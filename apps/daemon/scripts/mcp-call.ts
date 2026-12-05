@@ -12,7 +12,12 @@ if (!tool) {
   process.exit(2);
 }
 const client = new Client({ name: "mcp-call", version: "1" });
-await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(import.meta.dirname, "..", "src", "mcp", "main.ts")] }));
+// The SDK passes only HOME/PATH/USER-style variables to the child by default; forward TAPE_* so
+// TAPE_HOME=<dir> reads that data root instead of the default library.
+const tapeEnv = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[0].startsWith("TAPE_") && e[1] !== undefined));
+await client.connect(
+  new StdioClientTransport({ command: process.execPath, args: [join(import.meta.dirname, "..", "src", "mcp", "main.ts")], env: tapeEnv }),
+);
 const res = (await client.callTool({ name: tool, arguments: JSON.parse(json) })) as {
   content: Array<{ type: string; text?: string; data?: string }>;
   isError?: boolean;
