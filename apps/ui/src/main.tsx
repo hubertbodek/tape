@@ -1,9 +1,10 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import "./app.css";
+import "./index.css";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Toaster } from "@/components/ui/toast";
 import { Header } from "./Header.tsx";
 import { useRoute } from "./router.tsx";
-import { ToastProvider } from "./toast.tsx";
 import { Library } from "./views/Library.tsx";
 import { Recording } from "./views/Recording.tsx";
 
@@ -18,7 +19,12 @@ function App() {
       return (
         <>
           <Header />
-          <div className="empty">Page not found.</div>
+          <Empty>
+            <EmptyHeader>
+              <EmptyTitle>Page not found</EmptyTitle>
+              <EmptyDescription>This address does not match a Tape page.</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
         </>
       );
   }
@@ -26,8 +32,8 @@ function App() {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <ToastProvider>
+    <Toaster>
       <App />
-    </ToastProvider>
+    </Toaster>
   </StrictMode>,
 );

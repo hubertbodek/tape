@@ -1,9 +1,19 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { LinkIcon, SearchIcon } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { Item } from "@/components/ui/item";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { toast } from "@/components/ui/toast";
+import { cn } from "@/lib/utils";
 import { api, useRecordingStream, type IndexedEvent, type Recording as Meta, type TranscriptSegment } from "../api.ts";
 import { clock } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { native } from "../native.ts";
-import { useToast } from "../toast.tsx";
 
 type Tab = "timeline" | "network" | "console" | "transcript";
 type SayRow = { kind: "say"; ms: number; end: number; text: string; index?: undefined };
@@ -33,7 +43,6 @@ function rowsFor(tab: Tab, events: IndexedEvent[], transcript: TranscriptSegment
 }
 
 export function Recording({ id }: { id: string }) {
-  const toast = useToast();
   const video = useRef<HTMLVideoElement>(null);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -106,71 +115,95 @@ export function Recording({ id }: { id: string }) {
     return (
       <>
         <Header />
-        <div className="empty">{error}</div>
+        <Empty>
+          <EmptyHeader>
+            <EmptyTitle>Recording unavailable</EmptyTitle>
+            <EmptyDescription>{error}</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
       </>
     );
   }
 
   const playable = meta && (meta.status === "ready" || meta.status === "processing");
   return (
-    <>
+    <div className="flex h-svh flex-col max-[900px]:h-auto">
       <Header>
-        <span className="muted mono">{id}</span>
-        <span className="spacer" />
-        {meta && meta.status !== "ready" && <span className={`pill ${meta.status}`}>{meta.status}</span>}
-        <button
-          className="primary"
+        <span className="truncate type-code text-muted-foreground">{id}</span>
+        <span className="flex-1" />
+        {meta && meta.status !== "ready" && <Badge variant={meta.status === "processing" ? "secondary" : "destructive"}>{meta.status}</Badge>}
+        <Button
           disabled={!meta}
           onClick={async () => {
             if (!meta) return;
             await native.copy(meta.link);
-            toast("Link copied");
+            toast.success("Link copied");
           }}
         >
+          <LinkIcon data-icon="inline-start" />
           Copy link for agent
-        </button>
+        </Button>
       </Header>
-      <div className="rec">
-        <section className="stage">
-          {meta && <TitleInput meta={meta} onSaved={() => toast("Title saved")} />}
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_460px] max-[900px]:grid-cols-1">
+        <section className="flex flex-col gap-3 overflow-auto px-5 py-4.5">
+          {meta && <TitleInput meta={meta} onSaved={() => toast.success("Title saved")} />}
           <video
             ref={video}
             controls
             preload="metadata"
             playsInline
+            className="max-h-[calc(100svh-220px)] w-full bg-black"
             src={playable ? api.videoUrl(id) : undefined}
             poster={playable ? api.posterUrl(id) : undefined}
             onTimeUpdate={(e) => setNowMs(e.currentTarget.currentTime * 1000)}
           />
-          <div className="say">
-            <span className="label">Voiceover</span>
-            <span className={spoken ? "" : "muted"}>{spoken ? spoken.text : "—"}</span>
-          </div>
+          <Card size="sm">
+            <CardContent className="flex min-h-6 flex-col gap-0.5">
+              <span className="type-label text-muted-foreground">Voiceover</span>
+              <span className={cn("type-body", !spoken && "text-muted-foreground")}>{spoken ? spoken.text : "—"}</span>
+            </CardContent>
+          </Card>
           {meta && <Facts meta={meta} />}
         </section>
-        <aside className="side">
-          <nav className="tabs">
+        <aside className="flex min-h-0 flex-col border-l bg-card max-[900px]:h-[70vh] max-[900px]:border-t max-[900px]:border-l-0">
+          <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-h-0 flex-1 gap-0">
+            <TabsList variant="line" aria-label="Events" className="h-10! w-full justify-start border-b px-2.5">
+              {TABS.map((t) => (
+                <TabsTrigger key={t.id} value={t.id}>
+                  {t.label}
+                  {counts[t.id] > 0 && <span className="type-tag text-muted-foreground">{counts[t.id]}</span>}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            <div className="border-b p-2.5">
+              <InputGroup>
+                <InputGroupInput aria-label="Filter events" placeholder="Filter…" value={needle} onChange={(e) => setNeedle(e.target.value)} />
+                <InputGroupAddon>
+                  <SearchIcon />
+                </InputGroupAddon>
+              </InputGroup>
+            </div>
             {TABS.map((t) => (
-              <button key={t.id} className={tab === t.id ? "on" : ""} onClick={() => setTab(t.id)}>
-                {t.label}
-                <span className="n">{counts[t.id] || ""}</span>
-              </button>
+              <TabsContent key={t.id} value={t.id} className="min-h-0 overflow-auto">
+                {t.id === tab && rows.length === 0 && (
+                  <Empty>
+                    <EmptyHeader>
+                      <EmptyDescription>Nothing here.</EmptyDescription>
+                    </EmptyHeader>
+                  </Empty>
+                )}
+                {t.id === tab &&
+                  rows.map((e) => {
+                    const key = keyOf(e);
+                    const now = e.kind === "say" ? nowMs >= e.ms && nowMs < e.end : key === currentKey;
+                    return <EventRow key={key} e={e} now={now} open={open.has(key)} onSeek={seek} />;
+                  })}
+              </TabsContent>
             ))}
-          </nav>
-          <div className="filter">
-            <input placeholder="Filter…" value={needle} onChange={(e) => setNeedle(e.target.value)} />
-          </div>
-          <div className="list">
-            {rows.length === 0 && <div className="empty">Nothing here.</div>}
-            {rows.map((e) => {
-              const key = keyOf(e);
-              const now = e.kind === "say" ? nowMs >= e.ms && nowMs < e.end : key === currentKey;
-              return <EventRow key={key} e={e} now={now} open={open.has(key)} onSeek={seek} />;
-            })}
-          </div>
+          </Tabs>
         </aside>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -181,9 +214,10 @@ function TitleInput({ meta, onSaved }: { meta: Meta; onSaved: () => void }) {
     if (!focused) setValue(meta.title ?? "");
   }, [meta.title, focused]);
   return (
-    <div className="title-row">
-      <input
+    <Input
+        aria-label="Recording title"
         placeholder="Untitled recording"
+        className="-ml-2 h-auto border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input dark:bg-transparent"
         maxLength={200}
         value={value}
         onFocus={() => setFocused(true)}
@@ -198,7 +232,6 @@ function TitleInput({ meta, onSaved }: { meta: Meta; onSaved: () => void }) {
           if (e.key === "Enter") e.currentTarget.blur();
         }}
       />
-    </div>
   );
 }
 
@@ -210,7 +243,7 @@ function Facts({ meta }: { meta: Meta }) {
   if (meta.transcript?.status) f.push(`transcript: ${meta.transcript.status}${meta.transcript.language ? ` (${meta.transcript.language})` : ""}`);
   if (meta.sources?.length) f.push(`browser: ${meta.sources.map((s) => s.name).join(", ")}`);
   return (
-    <div className="facts">
+    <div className="flex flex-wrap gap-x-4 gap-y-1.5 type-body-sm text-muted-foreground">
       {f.map((x) => (
         <span key={x}>{x}</span>
       ))}
@@ -219,32 +252,25 @@ function Facts({ meta }: { meta: Meta }) {
 }
 
 const EventRow = memo(function EventRow({ e, now, open, onSeek }: { e: Row; now: boolean; open: boolean; onSeek: (e: Row) => void }) {
-  const cls = [
-    "ev",
-    e.kind === "say" && "say",
-    (failed(e) || (e.kind === "console" && e.level === "error")) && "err",
-    e.kind === "console" && e.level === "warn" && "warn",
-    now && "now",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const tone =
+    e.kind === "say" ? "text-record" : failed(e) || (e.kind === "console" && e.level === "error") ? "text-destructive" : e.kind === "console" && e.level === "warn" ? "text-warning" : "text-muted-foreground";
   return (
-    <div
-      className={cls}
-      onClick={(ev) => {
-        if ((ev.target as HTMLElement).closest(".detail")) return;
-        onSeek(e);
-      }}
-    >
-      <span className="t" title={e.index != null ? `#${e.index}` : undefined}>
-        {clock(e.ms)}
-      </span>
-      <span className="k">{kindLabel(e)}</span>
-      <span className="x">
-        <Summary e={e} />
-      </span>
+    <div data-event={e.kind} className={cn("border-b", now && "bg-record/10")}>
+      <Item
+        size="xs"
+        render={<button type="button" aria-expanded={canOpen(e) ? open : undefined} onClick={() => onSeek(e)} />}
+        className="grid grid-cols-[52px_62px_minmax(0,1fr)] items-baseline gap-1.5 border-0 px-2.5 py-1.5 text-left hover:bg-muted"
+      >
+        <span className="type-tag text-muted-foreground" title={e.index != null ? `#${e.index}` : undefined}>
+          {clock(e.ms)}
+        </span>
+        <span className={cn("type-tag", tone)}>{kindLabel(e)}</span>
+        <span className={cn("type-body-sm wrap-anywhere", e.kind === "say" && "italic")}>
+          <Summary e={e} />
+        </span>
+      </Item>
       {open && e.kind !== "say" && (
-        <div className="detail">
+        <div className="mx-2.5 mb-2 max-h-[340px] overflow-auto border bg-background px-2.5 py-2 type-code whitespace-pre-wrap wrap-anywhere">
           <Detail e={e} />
         </div>
       )}
@@ -283,25 +309,25 @@ function Summary({ e }: { e: Row }) {
     case "network":
       return (
         <>
-          {e.error ? <span className="status">{e.error}</span> : <span className={failed(e) ? "status" : "status ok"}>{e.status ?? "…"}</span>}
-          {e.method} <span className="url">{shortUrl(e.url)}</span>
+          <span className={cn("mr-1.5 type-code", failed(e) ? "text-destructive" : "text-success")}>{e.error ?? e.status ?? "…"}</span>
+          {e.method} <span className="type-code">{shortUrl(e.url)}</span>
         </>
       );
     case "console":
       return <>{e.message.slice(0, 400)}</>;
     case "navigation":
-      return <span className="url">{e.url}</span>;
+      return <span className="type-code">{e.url}</span>;
     case "click":
       return (
         <>
           {e.text ? `“${e.text}” ` : ""}
-          <span className="muted mono">{e.selector}</span>
+          <span className="type-code text-muted-foreground">{e.selector}</span>
         </>
       );
     case "input":
       return (
         <>
-          {e.value} <span className="muted mono">→ {e.selector}</span>
+          {e.value} <span className="type-code text-muted-foreground">→ {e.selector}</span>
         </>
       );
   }
@@ -311,7 +337,7 @@ function Block({ title, children }: { title: string; children?: ReactNode }) {
   if (children == null || children === "") return null;
   return (
     <>
-      <b>{title}</b>
+      <b className="mt-1.5 block type-label text-muted-foreground first:mt-0">{title}</b>
       {children}
     </>
   );

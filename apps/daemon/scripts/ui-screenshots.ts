@@ -9,7 +9,7 @@ for (const scheme of ["light", "dark"] as const) {
   await p.goto(`${base}/r/${id}`); await p.waitForTimeout(1200);
   await p.evaluate(() => { const v = document.querySelector("video") as HTMLVideoElement; v.currentTime = 1.6; });
   await p.waitForTimeout(600);
-  const rows = p.locator(".ev");
+  const rows = p.locator("[data-event] > button");
   const n = await rows.count();
   for (let i = 0; i < n; i++) { if ((await rows.nth(i).innerText()).includes("500")) { await rows.nth(i).click(); break; } }
   await p.waitForTimeout(500);
