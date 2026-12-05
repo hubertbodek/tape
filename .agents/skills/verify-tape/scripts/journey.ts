@@ -11,11 +11,12 @@
 import { execFileSync } from "node:child_process";
 import { cp, copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, request } from "node:http";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { chromium } from "playwright";
+import { EXTENSION_IDS } from "../../../../apps/daemon/src/daemon/server.ts";
 
 const args = process.argv.slice(2);
 const runDir = args.find((a) => !a.startsWith("--"));
@@ -51,6 +52,22 @@ function check(name: string, ok: boolean, detail?: unknown) {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok || detail === undefined ? "" : `  — ${String(detail).slice(0, 200)}`}`);
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Status of a raw request to the daemon with exactly these headers; 101 when a WebSocket upgrade went through. */
+function rawStatus(path: string, headers: Record<string, string>): Promise<number> {
+  const ws = {
+    connection: "Upgrade",
+    upgrade: "websocket",
+    "sec-websocket-version": "13",
+    "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+  };
+  return new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port: PORT, path, headers: { ...(path === "/ext" ? ws : {}), ...headers } });
+    req.on("upgrade", (res, socket) => (socket.destroy(), resolve(res.statusCode!)));
+    req.on("response", (res) => (res.resume(), resolve(res.statusCode!)));
+    req.on("error", reject);
+    req.end();
+  });
+}
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(BASE + path, init);
   if (!res.ok) throw new Error(`${init?.method ?? "GET"} ${path} → ${res.status} ${await res.text()}`);
@@ -116,7 +133,8 @@ await writeFile(join(ext, "version.json"), JSON.stringify({ hash: "0000000stale"
 const context = await chromium.launchPersistentContext(join(runDir, "chromium-profile"), {
   channel: "chromium",
   headless: !headed,
-  args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
+  // rebound.test resolves to 127.0.0.1, as a DNS-rebinding attacker's own hostname would.
+  args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, "--host-resolver-rules=MAP rebound.test 127.0.0.1"],
 });
 let exitCode = 0;
 try {
@@ -137,6 +155,27 @@ try {
     "extension stamped with another version reloads itself once, then stays connected",
     reconnects === 2 && health.extensions.length > 0,
     `${reconnects} connects in daemon.log, ${health.extensions.length} connected now`,
+  );
+
+  // DNS rebinding and foreign extensions: the daemon serves only its own host names and only Tape's extension.
+  const extId = new URL(context.serviceWorkers()[0]!.url()).host;
+  check("the loaded extension has the pinned ID (manifest key)", extId === EXTENSION_IDS[0], extId);
+  const probe = await context.newPage();
+  const rebound = await probe.goto(`http://rebound.test:${PORT}/api/recordings`);
+  check("a page on a rebound hostname gets 403 from GET /api/recordings", rebound?.status() === 403, rebound?.status());
+  const own = await probe.goto(`http://localhost:${PORT}/api/recordings`);
+  check("the same request on localhost still gets 200", own?.status() === 200, own?.status());
+  await probe.close();
+  const hosts = {
+    evilApi: await rawStatus("/api/recordings", { host: `evil.example:${PORT}` }),
+    evilExt: await rawStatus("/ext", { host: `evil.example:${PORT}`, origin: `chrome-extension://${extId}` }),
+    otherExt: await rawStatus("/ext", { host: `127.0.0.1:${PORT}`, origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop" }),
+    ownExt: await rawStatus("/ext", { host: `localhost:${PORT}`, origin: `chrome-extension://${extId}` }),
+  };
+  check(
+    "Host evil.example gets 403 on /api/recordings and /ext; another extension's /ext upgrade gets 403; ours gets 101",
+    hosts.evilApi === 403 && hosts.evilExt === 403 && hosts.otherExt === 403 && hosts.ownExt === 101,
+    JSON.stringify(hosts),
   );
 
   // 3. The user has the page open, then starts recording (Daemon.swift create(activeTabOnly: true)).

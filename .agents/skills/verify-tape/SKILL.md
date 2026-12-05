@@ -63,7 +63,7 @@ $S/mcp.sh "$RUN" get_frames '{"recording":"<id>","mode":"overview"}' "$RUN/evide
 node apps/daemon/scripts/ui-screenshots.ts "http://localhost:$TAPE_PORT" <id> "$RUN/evidence/ui"
 ```
 
-Non-GET requests need no `Origin` header (curl) or the daemon's own origin; any other origin gets 403.
+Every request needs `Host: 127.0.0.1:<port>` or `localhost:<port>` (anything else gets 403, against DNS rebinding). Non-GET requests need no `Origin` header (curl), the daemon's own origin or the extension's; any other origin gets 403.
 
 ## Evidence
 
