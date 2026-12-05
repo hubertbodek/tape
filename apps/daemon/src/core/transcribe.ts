@@ -48,7 +48,10 @@ export function parseWhisperJson(json: WhisperJson): { segments: TranscriptSegme
  * Runs whisper.cpp locally on the video's audio track. Nothing leaves the machine.
  * language: "auto" lets whisper detect it (works for Polish with English terms mixed in).
  */
-export async function transcribe(video: string, opts: { language?: string; model?: string; prompt?: string } = {}): Promise<TranscriptResult> {
+export async function transcribe(
+  video: string,
+  opts: { language?: string; model?: string; prompt?: string } = {},
+): Promise<TranscriptResult> {
   const model = opts.model ?? modelPath();
   if (!existsSync(model)) throw new Error(`Whisper model not found at ${model}`);
   const dir = await mkdtemp(join(tmpdir(), "tape-whisper-"));
@@ -57,15 +60,21 @@ export async function transcribe(video: string, opts: { language?: string; model
     await extractAudio(video, wav);
     const prefix = join(dir, "out");
     const args = [
-      "-m", model,
-      "-f", wav,
-      "-l", opts.language ?? process.env.TAPE_LANGUAGE ?? "auto",
-      "-t", String(Math.max(2, Math.min(8, cpus().length - 2))),
+      "-m",
+      model,
+      "-f",
+      wav,
+      "-l",
+      opts.language ?? process.env.TAPE_LANGUAGE ?? "auto",
+      "-t",
+      String(Math.max(2, Math.min(8, cpus().length - 2))),
       // Phrase-sized segments (≤90 chars, split on words) so voiceover lines line up with frames.
-      "-ml", "90",
+      "-ml",
+      "90",
       "-sow",
       "-oj",
-      "-of", prefix,
+      "-of",
+      prefix,
       "-np",
     ];
     const vad = vadModelPath(model);
@@ -85,7 +94,11 @@ export function toVtt(segments: TranscriptSegment[]): string {
 }
 
 export function toPlainText(segments: TranscriptSegment[]): string {
-  return segments.map((s) => s.text).join(" ").replace(/\s+/g, " ").trim();
+  return segments
+    .map((s) => s.text)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export async function writeTranscript(dir: string, segments: TranscriptSegment[]): Promise<void> {

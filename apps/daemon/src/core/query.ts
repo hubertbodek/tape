@@ -90,7 +90,11 @@ export interface RenderOptions {
 export function summarize(e: IndexedEvent): string {
   switch (e.kind) {
     case "network": {
-      const status = e.error ? `failed: ${e.error}` : e.status !== undefined ? `${e.status}${e.statusText ? " " + e.statusText : ""}` : "pending";
+      const status = e.error
+        ? `failed: ${e.error}`
+        : e.status !== undefined
+          ? `${e.status}${e.statusText ? " " + e.statusText : ""}`
+          : "pending";
       const extra = [e.resourceType, e.durationMs !== undefined ? `${Math.round(e.durationMs)} ms` : undefined].filter(Boolean).join(", ");
       return `${e.method} ${e.url} → ${status} (${extra})`;
     }
@@ -107,7 +111,9 @@ export function summarize(e: IndexedEvent): string {
 
 function headerBlock(h: Record<string, string> | undefined): string {
   if (!h || Object.keys(h).length === 0) return "(none)";
-  return Object.entries(h).map(([k, v]) => `${k}: ${v}`).join("\n      ");
+  return Object.entries(h)
+    .map(([k, v]) => `${k}: ${v}`)
+    .join("\n      ");
 }
 
 /** One event with the details under it, indented. */
@@ -124,7 +130,9 @@ export function renderEvent(e: IndexedEvent, opts: RenderOptions = {}): string {
     }
     if (showBody && e.requestBody) lines.push(`    request body: ${truncate(e.requestBody, limit)}`);
     if (showBody && e.responseBody !== undefined) {
-      lines.push(`    response body${e.mimeType ? ` (${e.mimeType})` : ""}: ${truncate(e.responseBody, limit)}${e.responseBodyTruncated ? " [truncated at capture]" : ""}`);
+      lines.push(
+        `    response body${e.mimeType ? ` (${e.mimeType})` : ""}: ${truncate(e.responseBody, limit)}${e.responseBodyTruncated ? " [truncated at capture]" : ""}`,
+      );
     }
   } else if (e.kind === "console") {
     if (e.stack) lines.push(`    ${e.stack.split("\n").slice(0, 12).join("\n    ")}`);

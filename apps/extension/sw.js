@@ -110,7 +110,8 @@ function connect() {
     }
     if (data.type === "hello" || data.type === "ping") {
       const id = data.recordingId || null;
-      if (id && (!recording || recording.id !== id)) await setRecording({ id, startedAtMs: data.startedAtMs || Date.now(), scope: data.scope || "activeTab" });
+      if (id && (!recording || recording.id !== id))
+        await setRecording({ id, startedAtMs: data.startedAtMs || Date.now(), scope: data.scope || "activeTab" });
       if (!id && recording) await setRecording(null);
     } else if (data.type === "start") {
       await setRecording({ id: data.recordingId, startedAtMs: data.startedAtMs, scope: data.scope || "activeTab" });
@@ -185,10 +186,19 @@ function fromWebRequest(d, extra) {
   const headers = {};
   for (const h of d.responseHeaders || []) headers[h.name.toLowerCase()] = h.value || "";
   push({
-    kind: "network", t: Math.round(start), requestId: `w${d.requestId}`, method: d.method, url: d.url,
+    kind: "network",
+    t: Math.round(start),
+    requestId: `w${d.requestId}`,
+    method: d.method,
+    url: d.url,
     resourceType: isDocument ? "document" : isApi ? "xhr" : d.type,
-    status: d.statusCode ?? 0, statusText: d.statusLine, durationMs: Math.round(d.timeStamp - start),
-    error: extra.error, responseHeaders: headers, mimeType: headers["content-type"], tabId: d.tabId,
+    status: d.statusCode ?? 0,
+    statusText: d.statusLine,
+    durationMs: Math.round(d.timeStamp - start),
+    error: extra.error,
+    responseHeaders: headers,
+    mimeType: headers["content-type"],
+    tabId: d.tabId,
     pageUrl: d.initiator,
   });
 }

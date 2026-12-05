@@ -20,12 +20,12 @@ macOS app (Swift)        ──HTTP──▶  daemon (Node, :47823)  ◀──We
 
 An npm workspaces monorepo run with [Turborepo](https://turborepo.com).
 
-| Path | What it is |
-| --- | --- |
-| `apps/macos` | Swift: menu bar, hotkey, ScreenCaptureKit and microphone, and the Tape window (a WKWebView showing `apps/ui`). |
-| `apps/daemon` | Node: recording store, whisper.cpp and ffmpeg processing, HTTP API, MCP server. Serves the built UI. |
-| `apps/ui` | React + Vite with Tailwind and shadcn/ui on UI SDK (preset `b3XobElBXE`, `components.json`): the library and the recording viewer. The same build runs in the Tape window and in the browser. Add components with `npx shadcn@latest add <name>` from `apps/ui`. |
-| `apps/extension` | Chromium MV3 extension, loaded unpacked. No build step. |
+| Path             | What it is                                                                                                                                                                                                                                                       |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/macos`     | Swift: menu bar, hotkey, ScreenCaptureKit and microphone, and the Tape window (a WKWebView showing `apps/ui`).                                                                                                                                                   |
+| `apps/daemon`    | Node: recording store, whisper.cpp and ffmpeg processing, HTTP API, MCP server. Serves the built UI.                                                                                                                                                             |
+| `apps/ui`        | React + Vite with Tailwind and shadcn/ui on UI SDK (preset `b3XobElBXE`, `components.json`): the library and the recording viewer. The same build runs in the Tape window and in the browser. Add components with `npx shadcn@latest add <name>` from `apps/ui`. |
+| `apps/extension` | Chromium MV3 extension, loaded unpacked. No build step.                                                                                                                                                                                                          |
 
 Nothing leaves the machine: transcription is whisper.cpp with `large-v3-turbo`, frames come from ffmpeg.
 
@@ -59,15 +59,15 @@ open ~/Applications/Tape.app
 
 ## MCP tools
 
-| Tool | What it returns |
-| --- | --- |
-| `get_recording` | Start here. One timeline of voiceover, navigations, clicks, typing, API calls and console errors as `[M:SS #index]`. |
-| `get_frames` | JPEG frames: `overview` grid, `at` timestamps, or `window`. `size` small/medium/large/full; `region` crops to zoom into part of the screen; `saveTo` writes files. |
-| `get_transcript` | Voiceover as WebVTT, plain text or JSON segments. |
-| `get_network` | Requests with bodies and headers. Filters: `statusCode` (`4xx`, `failed`), `method`, `host`, `contentType`, `index`, `fromMs`/`toMs`. |
-| `get_console` | Console output and uncaught errors with stacks. |
-| `get_events` | Everything, including clicks with CSS selectors. |
-| `list_recordings` | Recent recordings with links. |
+| Tool              | What it returns                                                                                                                                                    |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `get_recording`   | Start here. One timeline of voiceover, navigations, clicks, typing, API calls and console errors as `[M:SS #index]`.                                               |
+| `get_frames`      | JPEG frames: `overview` grid, `at` timestamps, or `window`. `size` small/medium/large/full; `region` crops to zoom into part of the screen; `saveTo` writes files. |
+| `get_transcript`  | Voiceover as WebVTT, plain text or JSON segments.                                                                                                                  |
+| `get_network`     | Requests with bodies and headers. Filters: `statusCode` (`4xx`, `failed`), `method`, `host`, `contentType`, `index`, `fromMs`/`toMs`.                              |
+| `get_console`     | Console output and uncaught errors with stacks.                                                                                                                    |
+| `get_events`      | Everything, including clicks with CSS selectors.                                                                                                                   |
+| `list_recordings` | Recent recordings with links.                                                                                                                                      |
 
 ## Capture details
 
@@ -97,7 +97,7 @@ defaults write app.tape.recorder uiURL http://localhost:5173
 defaults delete app.tape.recorder uiURL   # back to the daemon's build
 ```
 
-Web Inspector for the window: Safari → Develop → *your Mac* → Tape.
+Web Inspector for the window: Safari → Develop → _your Mac_ → Tape.
 
 The page reaches the app through `window.webkit.messageHandlers.tape` (`apps/ui/src/native.ts`, `apps/macos/Sources/Tape/MainWindow.swift`): start/stop recording and copying to the pasteboard. Everything else goes through the daemon's HTTP API, like in a browser.
 

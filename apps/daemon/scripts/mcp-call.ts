@@ -12,7 +12,9 @@ if (!tool) {
   process.exit(2);
 }
 const client = new Client({ name: "mcp-call", version: "1" });
-await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(import.meta.dirname, "..", "src", "mcp", "main.ts")] }));
+await client.connect(
+  new StdioClientTransport({ command: process.execPath, args: [join(import.meta.dirname, "..", "src", "mcp", "main.ts")] }),
+);
 const res = (await client.callTool({ name: tool, arguments: JSON.parse(json) })) as {
   content: Array<{ type: string; text?: string; data?: string }>;
   isError?: boolean;
