@@ -1,6 +1,6 @@
 // The tape strip: the whole recording on one ruler, one track per source, with the playhead in lamp red.
 // The current time sits in the corner above the track names. Clicking or dragging seeks the video; the arrow keys step five seconds.
-import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
 import { cn } from "@/lib/utils";
 import type { IndexedEvent, TranscriptSegment } from "../api.ts";
 import { clock } from "../format.ts";
@@ -71,14 +71,18 @@ export function TapeStrip({
   transcript,
   nowMs,
   onSeek,
+  media,
 }: {
   durationMs: number;
   events: IndexedEvent[];
   transcript: TranscriptSegment[];
   nowMs: number;
   onSeek: (ms: number) => void;
+  /** The video the strip follows. While it plays, the playhead tracks currentTime every frame. */
+  media?: RefObject<HTMLVideoElement | null>;
 }) {
   const area = useRef<HTMLDivElement>(null);
+  const head = useRef<HTMLDivElement>(null);
   const total = Math.max(1000, durationMs);
   const marks = useMemo(() => marksFor(events, transcript), [events, transcript]);
   const [width, setWidth] = useState(0);
@@ -96,6 +100,43 @@ export function TapeStrip({
     for (let t = 0; t < total; t += step) out.push(t);
     return out;
   }, [total, step]);
+
+  // The playhead is placed imperatively. timeupdate (which drives nowMs) fires about four times a second, so a
+  // React-placed playhead steps along in 250ms jumps; during playback a frame loop reads currentTime instead.
+  const place = (ms: number) => {
+    if (head.current) head.current.style.transform = `translateX(${pct(ms, total)})`;
+  };
+  useLayoutEffect(() => {
+    if (!media?.current || media.current.paused) place(nowMs);
+  });
+  useEffect(() => {
+    const video = media?.current;
+    if (!video) return;
+    let frame = 0;
+    const follow = () => {
+      place(video.currentTime * 1000);
+      frame = requestAnimationFrame(follow);
+    };
+    const start = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(follow);
+    };
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      place(video.currentTime * 1000);
+    };
+    video.addEventListener("play", start);
+    video.addEventListener("pause", stop);
+    video.addEventListener("ended", stop);
+    if (!video.paused) start();
+    return () => {
+      cancelAnimationFrame(frame);
+      video.removeEventListener("play", start);
+      video.removeEventListener("pause", stop);
+      video.removeEventListener("ended", stop);
+    };
+    // place reads `total` from this render; re-run when it changes so the loop uses the new scale.
+  }, [media, total]);
 
   function seekAt(clientX: number) {
     const r = area.current?.getBoundingClientRect();
@@ -156,8 +197,8 @@ export function TapeStrip({
           ))}
         </div>
         <Tracks marks={marks} total={total} />
-        {/* Moved with transform, not left: the playhead updates every frame during playback and must not trigger layout. */}
-        <div className="pointer-events-none absolute inset-0" style={{ transform: `translateX(${pct(nowMs, total)})` }}>
+        {/* Moved with transform, not left (no layout per frame); placed by `place` above. */}
+        <div ref={head} className="pointer-events-none absolute inset-0">
           <div className="absolute inset-y-0 left-0 w-px bg-record">
             <span className="absolute top-0 -left-[3px] size-[7px] bg-record" />
           </div>
