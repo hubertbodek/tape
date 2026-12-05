@@ -35,7 +35,7 @@ Selectors (from `apps/ui/src`):
 | Title            | `getByRole("textbox", { name: "Recording title" })`                                                                 |
 | Video            | `video` (seek with `currentTime`)                                                                                   |
 
-`journey.ts` checks: rows render on `/r/<id>`, a network row with "500" exists and expands, the library lists exactly one card for the recording, at 320px the card stays inside its column and `/r/<id>` has no horizontal overflow, and a cold load of `/r/<id>` on Slow 4G scores CLS < 0.05. Screenshots: `$RUN/evidence/ui/recording.png`, `library.png`, `recording-320.png`, `library-320.png`.
+`journey.ts` checks: rows render on `/r/<id>`, a network row with "500" exists and expands, the library lists exactly one card for the recording, the card's **Copy link** turns into "Copied" and puts the link on the clipboard, at 320px the card stays inside its column and `/r/<id>` has no horizontal overflow, and a cold load of `/r/<id>` on Slow 4G scores CLS < 0.05. Screenshots: `$RUN/evidence/ui/recording.png`, `library.png`, `recording-320.png`, `library-320.png`.
 
 ## Worst-case data on the dev server
 
@@ -47,7 +47,7 @@ For UI work with hot reload against a run: `TAPE_PORT=$TAPE_PORT npm run dev -w 
 
 - The library heading renders before the list fetch resolves (skeleton cards). Wait on the card link, not the heading.
 - The daemon serves `apps/ui/dist`. A stale or missing build shows old UI or the "Tape UI is not built" page; `launch.sh` builds only when `dist` is missing, so run `npm run build` after UI changes.
-- **Copy link** in a browser uses the Clipboard API, which headless Chromium may refuse without permission; the toast is not proof the pasteboard changed. In the Tape window it goes through the native bridge (human step).
+- **Copy link** in a browser uses the Clipboard API, which headless Chromium refuses until the context grants `clipboard-read`/`clipboard-write`; the journey grants both and reads the link back. Copy buttons confirm in place ("Copied" with a check for 1.6 s); only a failed copy raises a toast. In the Tape window it goes through the native bridge (human step).
 - Title rename saves on blur; type, then press Enter or click elsewhere, then check `GET /api/recordings/<id>` → `title`.
 - Vite's dev server (:5173) is shared and `strictPort`; check it is free before starting one.
 - **Connect agent → Add** runs agent CLIs and edits configs under `HOME`. In a run that is `$RUN/fake-home`; verify the written file there.
