@@ -12,6 +12,26 @@ let sent = 0;
 let counts = { network: 0, console: 0, click: 0 }; // per kind, for the popup's counters
 const requestStarts = new Map();
 
+// `npm run tape:use` copies this folder to one place the browser loads it from and stamps the copy
+// with version.json. When the daemon runs a checkout whose extension differs from what this worker
+// started with, reload once to pick up the copied files. Without a stamp (loaded straight from a
+// checkout, or in tests) nothing reloads.
+const OWN_VERSION = fetch(chrome.runtime.getURL("version.json"))
+  .then((r) => (r.ok ? r.json() : null))
+  .then((v) => (v && v.hash) || null)
+  .catch(() => null);
+
+async function reloadIfStale(daemonVersion, recordingId) {
+  const own = await OWN_VERSION;
+  if (!daemonVersion || !own || own === daemonVersion || recordingId) return false;
+  const pair = `${own}>${daemonVersion}`;
+  const { reloadedFor } = await chrome.storage.local.get("reloadedFor");
+  if (reloadedFor === pair) return false; // already tried; the copy on disk did not change
+  await chrome.storage.local.set({ reloadedFor: pair });
+  chrome.runtime.reload();
+  return true;
+}
+
 async function sourceInfo() {
   let { sourceId } = await chrome.storage.local.get("sourceId");
   if (!sourceId) {
@@ -116,6 +136,7 @@ function connect() {
     } catch {
       return;
     }
+    if (data.type === "hello" && (await reloadIfStale(data.extension, data.recordingId))) return;
     if (data.type === "hello" || data.type === "ping") {
       const id = data.recordingId || null;
       if (id && (!recording || recording.id !== id))

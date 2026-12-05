@@ -27,7 +27,11 @@ export interface AgentOptions {
   hasApp?: (name: string) => boolean;
 }
 
-const DEFAULT_ENTRY = join(dirname(fileURLToPath(import.meta.url)), "..", "mcp", "main.ts");
+// Tape.app passes TAPE_ROOT, the stable link `npm run tape:use` points at the live checkout, so the
+// registered command keeps working when that worktree is switched or removed.
+const DEFAULT_ENTRY = process.env.TAPE_ROOT
+  ? join(process.env.TAPE_ROOT, "apps", "daemon", "src", "mcp", "main.ts")
+  : join(dirname(fileURLToPath(import.meta.url)), "..", "mcp", "main.ts");
 
 function defaultExec(file: string, args: string[], opts: { cwd: string }): Promise<string> {
   return new Promise((resolve, reject) => {

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import { extractFrame, type FrameSize } from "../core/media.ts";
 import { processRecording, type ProcessOptions } from "../core/process.ts";
+import { checkoutInfo, extensionHash, type CheckoutInfo } from "../core/checkout.ts";
 import { recordingLink, RecordingStore } from "../core/store.ts";
 import type { CapturedEvent, CaptureScope, CaptureSource, RecordingMeta } from "../core/types.ts";
 import { createAgents, type AgentOptions } from "./agents.ts";
@@ -31,6 +32,10 @@ export interface DaemonOptions {
   log?: (msg: string) => void;
   /** Where agent configs live and how their CLIs run (tests point these at a temp home). */
   agents?: AgentOptions;
+  /** Reported by /api/health; defaults to this repo's git state. */
+  checkout?: CheckoutInfo;
+  /** Fingerprint of the extension this checkout ships, sent in the extension's hello. */
+  extensionHash?: string;
 }
 
 interface ExtensionClient {
@@ -124,6 +129,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const log = opts.log ?? ((m: string) => console.log(`[tape] ${m}`));
   const flushMs = opts.flushMs ?? 1500;
   const agents = createAgents(opts.agents);
+  const checkout = opts.checkout ?? checkoutInfo();
+  let extension = opts.extensionHash;
+  if (extension === undefined) {
+    try {
+      extension = extensionHash();
+    } catch {
+      extension = undefined; // no apps/extension next to this daemon
+    }
+  }
   await mkdir(store.root, { recursive: true });
 
   const clients = new Set<ExtensionClient>();
@@ -222,7 +236,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       if (method !== "GET" && method !== "HEAD" && !trustedOrigin(req, port)) return json(res, 403, { error: "forbidden origin" });
 
       if (path === "/api/health") {
-        return json(res, 200, { ok: true, recording: activeId, extensions: [...clients].map((c) => c.source).filter(Boolean) });
+        return json(res, 200, {
+          ok: true,
+          recording: activeId,
+          extensions: [...clients].map((c) => c.source).filter(Boolean),
+          checkout,
+          extension,
+        });
       }
       if (path === "/api/stream") {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
@@ -340,7 +360,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     const client: ExtensionClient = { ws, alive: true };
     clients.add(client);
     ws.send(
-      JSON.stringify({ type: "hello", recordingId: activeId, startedAtMs: activeId ? activeStartedAt : undefined, scope: activeScope }),
+      JSON.stringify({
+        type: "hello",
+        recordingId: activeId,
+        startedAtMs: activeId ? activeStartedAt : undefined,
+        scope: activeScope,
+        extension,
+      }),
     );
     ws.on("pong", () => (client.alive = true));
     ws.on("message", async (data) => {
