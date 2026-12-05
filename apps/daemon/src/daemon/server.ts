@@ -379,11 +379,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     // Only our extension (or a client without an Origin, like tests) may open the socket.
     const origin = req.headers.origin;
     if (!trustedHost(req, port) || (origin && !extensions.has(origin))) {
-      if (origin && !refusedOrigins.has(origin)) {
+      if (origin && !refusedOrigins.has(origin) && refusedOrigins.size < 20) {
         refusedOrigins.add(origin);
         log(`refused a socket from ${origin} (host ${req.headers.host}); only Tape's extension may connect, see TAPE_EXTENSION_IDS`);
       }
-      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", () => socket.destroy());
       return;
     }
     if (req.url !== "/ext") {

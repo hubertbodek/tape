@@ -135,6 +135,7 @@ describe("recording → MCP", () => {
 describe("daemon", () => {
   let daemon: Daemon;
   beforeAll(async () => {
+    delete process.env.TAPE_EXTENSION_IDS; // a developer's own override must not widen what these tests expect
     daemon = await startDaemon({
       store: new RecordingStore(await tempHome()),
       port: 0,
