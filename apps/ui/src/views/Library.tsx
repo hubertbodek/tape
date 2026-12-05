@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { CopyIcon, PlugIcon, VideoIcon } from "lucide-react";
+import { CopyIcon, PlugIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,6 +8,7 @@ import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { api, useRecordingStream, type Recording } from "../api.ts";
+import { TapeMark } from "../brand.tsx";
 import { clock, when } from "../format.ts";
 import { Header, RecordButton, useHealth } from "../Header.tsx";
 import { native } from "../native.ts";
@@ -48,12 +49,12 @@ export function Library({ connect = false }: { connect?: boolean }) {
           Give an agent a link; it reads the video, your voiceover and the browser's network and console over MCP.
         </p>
         {list && !list.length ? (
-          <Empty className="mt-6 border">
+          <Empty className="mt-6 border bg-card py-16">
             <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <VideoIcon />
+              <EmptyMedia className="text-[40px] text-foreground">
+                <TapeMark />
               </EmptyMedia>
-              <EmptyTitle>No recordings yet</EmptyTitle>
+              <EmptyTitle>Nothing on tape yet</EmptyTitle>
               <EmptyDescription>
                 Start one from the Tape menu bar icon or with{" "}
                 <KbdGroup>
@@ -77,7 +78,7 @@ export function Library({ connect = false }: { connect?: boolean }) {
   );
 }
 
-const STATUS_VARIANT = { recording: "destructive", processing: "secondary", failed: "destructive", ready: "outline" } as const;
+const STATUS_VARIANT = { recording: "record", processing: "warning", failed: "destructive", ready: "outline" } as const;
 
 function RecordingCard({ r }: { r: Recording }) {
   const ready = r.status === "ready";
@@ -87,11 +88,7 @@ function RecordingCard({ r }: { r: Recording }) {
         className="relative aspect-video bg-muted bg-cover bg-center"
         style={ready ? { backgroundImage: `url('${api.posterUrl(r.id)}')` } : undefined}
       >
-        {r.durationMs != null && (
-          <Badge variant="secondary" className="absolute right-2 bottom-2 font-mono tabular-nums">
-            {clock(r.durationMs)}
-          </Badge>
-        )}
+        {r.durationMs != null && <Badge className="absolute right-2 bottom-2 bg-black/75 text-white">{clock(r.durationMs)}</Badge>}
       </div>
       <CardHeader>
         <CardTitle className="min-w-0 truncate">

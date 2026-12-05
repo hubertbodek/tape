@@ -14,6 +14,7 @@ import { api, useRecordingStream, type IndexedEvent, type Recording as Meta, typ
 import { clock } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { native } from "../native.ts";
+import { TapeStrip } from "./TapeStrip.tsx";
 
 type Tab = "timeline" | "network" | "console" | "transcript";
 type SayRow = { kind: "say"; ms: number; end: number; text: string; index?: undefined };
@@ -99,6 +100,11 @@ export function Recording({ id }: { id: string }) {
   }, [rows, nowMs]);
   const spoken = transcript.find((s) => nowMs >= s.startMs && nowMs <= s.endMs);
 
+  const seekTo = useCallback((ms: number) => {
+    if (video.current) video.current.currentTime = ms / 1000;
+    setNowMs(ms);
+  }, []);
+
   const seek = useCallback((e: Row) => {
     if (video.current) video.current.currentTime = Math.max(0, e.ms / 1000 - 0.3);
     if (canOpen(e)) {
@@ -132,7 +138,9 @@ export function Recording({ id }: { id: string }) {
         <span className="truncate type-code text-muted-foreground">{id}</span>
         <span className="flex-1" />
         {meta && meta.status !== "ready" && (
-          <Badge variant={meta.status === "processing" ? "secondary" : "destructive"}>{meta.status}</Badge>
+          <Badge variant={meta.status === "processing" ? "warning" : meta.status === "recording" ? "record" : "destructive"}>
+            {meta.status}
+          </Badge>
         )}
         <Button
           disabled={!meta}
@@ -148,24 +156,37 @@ export function Recording({ id }: { id: string }) {
       </Header>
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_460px] max-[900px]:grid-cols-1">
         <section className="flex flex-col gap-3 overflow-auto px-5 py-4.5">
-          {meta && <TitleInput meta={meta} onSaved={() => toast.success("Title saved")} />}
+          {meta && (
+            <div className="flex flex-col gap-1">
+              <TitleInput meta={meta} onSaved={() => toast.success("Title saved")} />
+              <Facts meta={meta} />
+            </div>
+          )}
           <video
             ref={video}
             controls
             preload="metadata"
             playsInline
-            className="max-h-[calc(100svh-220px)] w-full bg-black"
+            className="max-h-[calc(100svh-330px)] min-h-48 w-full bg-black"
             src={playable ? api.videoUrl(id) : undefined}
             poster={playable ? api.posterUrl(id) : undefined}
             onTimeUpdate={(e) => setNowMs(e.currentTarget.currentTime * 1000)}
           />
+          {playable && (
+            <TapeStrip
+              durationMs={meta.durationMs ?? Math.max(0, ...events.map((e) => e.ms), ...transcript.map((s) => s.endMs))}
+              events={events}
+              transcript={transcript}
+              nowMs={nowMs}
+              onSeek={seekTo}
+            />
+          )}
           <Card size="sm">
             <CardContent className="flex min-h-6 flex-col gap-0.5">
               <span className="type-label text-muted-foreground">Voiceover</span>
               <span className={cn("type-body", !spoken && "text-muted-foreground")}>{spoken ? spoken.text : "—"}</span>
             </CardContent>
           </Card>
-          {meta && <Facts meta={meta} />}
         </section>
         <aside className="flex min-h-0 flex-col border-l bg-card max-[900px]:h-[70vh] max-[900px]:border-t max-[900px]:border-l-0">
           <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-h-0 flex-1 gap-0">
@@ -262,14 +283,14 @@ function Facts({ meta }: { meta: Meta }) {
 const EventRow = memo(function EventRow({ e, now, open, onSeek }: { e: Row; now: boolean; open: boolean; onSeek: (e: Row) => void }) {
   const tone =
     e.kind === "say"
-      ? "text-record"
+      ? "text-foreground"
       : failed(e) || (e.kind === "console" && e.level === "error")
         ? "text-destructive"
         : e.kind === "console" && e.level === "warn"
           ? "text-warning"
           : "text-muted-foreground";
   return (
-    <div data-event={e.kind} className={cn("border-b", now && "bg-record/10")}>
+    <div data-event={e.kind} className={cn("border-b", now && "bg-record/10 shadow-[inset_2px_0_0_var(--record)]")}>
       <Item
         size="xs"
         render={<button type="button" aria-expanded={canOpen(e) ? open : undefined} onClick={() => onSeek(e)} />}

@@ -2,7 +2,14 @@
 // listens on `window.webkit.messageHandlers.tape`. In a plain browser neither exists and the UI hides
 // what only the app can do.
 
-export type NativeMessage = { type: "toggleRecording" } | { type: "copy"; text: string } | { type: "openExternal"; url: string };
+export type Rect = { x: number; y: number; width: number; height: number };
+
+export type NativeMessage =
+  | { type: "toggleRecording" }
+  | { type: "copy"; text: string }
+  | { type: "openExternal"; url: string }
+  /** The header strip the window can be dragged by, minus the controls in it. In CSS px, which are points here. */
+  | { type: "titlebar"; height: number; controls: Rect[] };
 
 interface TapeNativeInfo {
   version: string;
@@ -24,8 +31,12 @@ function post(message: NativeMessage): boolean {
   return true;
 }
 
+// Lets CSS place the header around the traffic lights (the `titlebar:` variant in index.css).
+if (isNative()) document.documentElement.setAttribute("data-native", "");
+
 export const native = {
   toggleRecording: () => post({ type: "toggleRecording" }),
+  titlebar: (height: number, controls: Rect[]) => post({ type: "titlebar", height, controls }),
 
   /** The app writes to the macOS pasteboard; the browser falls back to the Clipboard API. */
   async copy(text: string) {

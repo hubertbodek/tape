@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { CircleIcon, SquareIcon } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { SquareIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, useRecordingStream, type Health } from "./api.ts";
+import { TapeLogo } from "./brand.tsx";
+import { clock } from "./format.ts";
 import { isNative, native } from "./native.ts";
 import { Link } from "./router.tsx";
 
@@ -22,31 +24,96 @@ export function useHealth(): Health | null {
   return health;
 }
 
+const CONTROLS = "a, button, input, textarea, select, [role=button], [role=tab], [data-no-drag]";
+
+/**
+ * In the Tape window the header doubles as the title bar: the app drags the window by it, except where a
+ * control sits. This reports the header's height and the controls' boxes whenever they move.
+ */
+function useTitlebar() {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const header = ref.current;
+    if (!header || !isNative()) return;
+    let frame = 0;
+    const report = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const controls = [...header.querySelectorAll(CONTROLS)].map((el) => {
+          const r = el.getBoundingClientRect();
+          return { x: r.x, y: r.y, width: r.width, height: r.height };
+        });
+        native.titlebar(header.getBoundingClientRect().height, controls);
+      });
+    };
+    report();
+    const resize = new ResizeObserver(report);
+    resize.observe(header);
+    const mutate = new MutationObserver(report);
+    mutate.observe(header, { subtree: true, childList: true, attributes: true, characterData: true });
+    window.addEventListener("resize", report);
+    return () => {
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      mutate.disconnect();
+      window.removeEventListener("resize", report);
+      native.titlebar(0, []);
+    };
+  }, []);
+  return ref;
+}
+
 export function Header({ children }: { children?: ReactNode }) {
+  const ref = useTitlebar();
   return (
-    <header className="sticky top-0 z-10 flex h-13 shrink-0 items-center gap-3 border-b bg-background px-5">
-      <Link className="flex items-center gap-2 type-heading no-underline" href="/">
-        <span className="size-2.5 rounded-full bg-record ring-3 ring-record/20" />
-        Tape
+    <header
+      ref={ref}
+      className="sticky top-0 z-10 flex h-13 shrink-0 items-center gap-3 border-b bg-background px-5 select-none titlebar:pl-[84px]"
+    >
+      <Link className="text-[19px] leading-none no-underline" href="/" aria-label="Tape, all recordings">
+        <TapeLogo />
       </Link>
       {children}
     </header>
   );
 }
 
+/** Time since the running recording started, ticking once a second. Null when nothing records. */
+function useElapsed(id: string | null): number | null {
+  const [startedAtMs, setStartedAtMs] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    setStartedAtMs(null);
+    if (!id) return;
+    let live = true;
+    api.recording(id).then(
+      (m) => live && setStartedAtMs(m.startedAtMs),
+      () => {},
+    );
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [id]);
+  return id && startedAtMs ? Math.max(0, now - startedAtMs) : null;
+}
+
 /** Start/stop from the window. Only the macOS app can record, so the browser does not show it. */
 export function RecordButton({ health }: { health: Health | null }) {
+  const recording = health?.recording ?? null;
+  const elapsed = useElapsed(recording);
   if (!isNative()) return null;
-  const recording = !!health?.recording;
   return (
     <Tooltip>
-      <TooltipTrigger render={<Button variant={recording ? "destructive" : "outline"} onClick={() => native.toggleRecording()} />}>
+      <TooltipTrigger render={<Button variant={recording ? "record" : "outline"} onClick={() => native.toggleRecording()} />}>
         {recording ? (
-          <SquareIcon data-icon="inline-start" className="fill-current" />
+          <SquareIcon data-icon="inline-start" className="size-3! fill-current" />
         ) : (
-          <CircleIcon data-icon="inline-start" className="fill-record text-record" />
+          <span aria-hidden="true" className="mx-0.5 size-2 rounded-full bg-record" />
         )}
-        {recording ? "Stop recording" : "Start recording"}
+        {recording ? "Stop" : "Record"}
+        {recording && <span className="type-counter opacity-80">{clock(elapsed ?? 0)}</span>}
       </TooltipTrigger>
       <TooltipContent side="bottom">
         <KbdGroup>

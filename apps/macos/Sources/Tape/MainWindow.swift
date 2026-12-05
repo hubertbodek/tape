@@ -13,6 +13,7 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     private var window: NSWindow?
     private var webView: WKWebView?
     private var titleObservation: NSKeyValueObservation?
+    private var dragView: TitlebarDragView?
 
     init(daemonBase: URL) {
         self.daemonBase = daemonBase
@@ -62,15 +63,31 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         webView.isInspectable = true // Safari → Develop → Tape
         webView.allowsBackForwardNavigationGestures = true
 
+        // No visible title bar: the page draws under it and its header takes its place. An empty unified toolbar
+        // makes the bar 52 pt tall, the header's height, so the traffic lights sit centred in the header.
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "Tape"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.toolbar = NSToolbar(identifier: "TapeTitlebar")
+        window.toolbarStyle = .unified
         window.minSize = NSSize(width: 820, height: 560)
-        window.contentView = webView
+
+        let container = NSView()
+        webView.frame = container.bounds
+        webView.autoresizingMask = [.width, .height]
+        container.addSubview(webView)
+        let dragView = TitlebarDragView(webView: webView)
+        dragView.frame = container.bounds
+        dragView.autoresizingMask = [.width, .height]
+        container.addSubview(dragView)
+        window.contentView = container
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
@@ -81,6 +98,7 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         }
         self.window = window
         self.webView = webView
+        self.dragView = dragView
         return (window, webView)
     }
 
@@ -88,6 +106,19 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
 
     func windowWillClose(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) { syncFullScreen() }
+    func windowDidExitFullScreen(_ notification: Notification) { syncFullScreen() }
+
+    /// Without traffic lights over it (full screen), the header drops its left inset.
+    private func syncFullScreen() {
+        let full = window?.styleMask.contains(.fullScreen) == true
+        webView?.evaluateJavaScript("document.documentElement.toggleAttribute('data-fullscreen', \(full))")
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        syncFullScreen()
     }
 
     // MARK: Navigation: the UI's own pages stay in the window, everything else opens in the browser
@@ -133,6 +164,12 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             guard let text = body["text"] as? String else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
+        case "titlebar":
+            let height = body["height"] as? Double ?? 0
+            let controls = (body["controls"] as? [[String: Any]] ?? []).map { r in
+                NSRect(x: r["x"] as? Double ?? 0, y: r["y"] as? Double ?? 0, width: r["width"] as? Double ?? 0, height: r["height"] as? Double ?? 0)
+            }
+            dragView?.update(height: CGFloat(height), controls: controls)
         case "openExternal":
             guard let s = body["url"] as? String, let url = URL(string: s), url.scheme == "http" || url.scheme == "https" else { return }
             NSWorkspace.shared.open(url)
@@ -150,6 +187,48 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     private func escapeHTML(_ s: String) -> String {
         s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
     }
+}
+
+/// Lies over the web view and drags the window by the page's header, the way a title bar would. Points outside the
+/// header, or on a control in it (reported by the page), fall through to the web view.
+final class TitlebarDragView: NSView {
+    private weak var webView: WKWebView?
+    private var height: CGFloat = 0
+    private var controls: [NSRect] = []
+
+    init(webView: WKWebView) {
+        self.webView = webView
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true } // top-left origin, like the page's coordinates
+
+    func update(height: CGFloat, controls: [NSRect]) {
+        self.height = height
+        self.controls = controls
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let p = convert(point, from: superview)
+        guard p.y >= 0, p.y < height, bounds.contains(p), !controls.contains(where: { $0.contains(p) }) else { return nil }
+        return self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard event.clickCount == 2 else { return window?.performDrag(with: event) ?? () }
+        // Double-click does what System Settings › Desktop & Dock says for title bars.
+        switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+        case "Minimize": window?.performMiniaturize(nil)
+        case "None": break
+        default: window?.performZoom(nil)
+        }
+    }
+
+    override func scrollWheel(with event: NSEvent) { webView?.scrollWheel(with: event) }
+    override func rightMouseDown(with event: NSEvent) { webView?.rightMouseDown(with: event) }
 }
 
 /// The menu bar shown at the top of the screen while the window is in front. Without an Edit menu,

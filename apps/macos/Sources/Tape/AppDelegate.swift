@@ -151,10 +151,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let button = item.button else { return }
         if let startedAt {
             let s = Int(Date().timeIntervalSince(startedAt))
-            button.image = symbol("record.circle.fill", color: .systemRed)
+            button.image = roll(recording: true)
             button.title = String(format: " %d:%02d", s / 60, s % 60)
         } else if flashText == nil {
-            button.image = symbol("record.circle", color: nil)
+            button.image = roll(recording: false)
             button.title = ""
         }
 
@@ -289,14 +289,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return mi
     }
 
-    private func symbol(_ name: String, color: NSColor?) -> NSImage? {
-        guard var img = NSImage(systemSymbolName: name, accessibilityDescription: "Tape") else { return nil }
-        if let color, let tinted = img.withSymbolConfiguration(.init(paletteColors: [color])) {
-            img = tinted
-            img.isTemplate = false
-        } else {
-            img.isTemplate = true
+    /// Tape's roll for the menu bar, drawn on the 18 pt grid from the brand file: ring r 4.5 with a 3 pt stroke,
+    /// tail 10 × 3 on the baseline. Idle is a template image, so macOS tints it; recording is red with the hub lit.
+    private func roll(recording: Bool) -> NSImage {
+        let img = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+            let color: NSColor = recording ? .systemRed : .black
+            color.setStroke()
+            color.setFill()
+            let ring = NSBezierPath(ovalIn: NSRect(x: 2.5, y: 4, width: 9, height: 9))
+            ring.lineWidth = 3
+            ring.stroke()
+            NSBezierPath(rect: NSRect(x: 7, y: 11.5, width: 10, height: 3)).fill()
+            if recording { NSBezierPath(ovalIn: NSRect(x: 5.5, y: 7, width: 3, height: 3)).fill() }
+            return true
         }
+        img.isTemplate = !recording
+        img.accessibilityDescription = recording ? "Tape, recording" : "Tape"
         return img
     }
 
