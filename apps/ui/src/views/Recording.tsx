@@ -7,6 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Item } from "@/components/ui/item";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
@@ -54,6 +55,7 @@ export function Recording({ id }: { id: string }) {
   const [needle, setNeedle] = useState("");
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [nowMs, setNowMs] = useState(0);
+  const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -62,6 +64,7 @@ export function Recording({ id }: { id: string }) {
       const [ev, tr] = await Promise.all([api.events(id), api.transcript(id)]);
       setEvents(ev);
       setTranscript(tr);
+      setLoaded(true);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -165,11 +168,13 @@ export function Recording({ id }: { id: string }) {
       </Header>
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_460px] max-[900px]:grid-cols-1">
         <section className="flex flex-col gap-3 overflow-auto px-5 py-4.5">
-          {meta && (
+          {meta ? (
             <div className="flex flex-col gap-1">
               <TitleInput meta={meta} onSaved={() => toast.success("Title saved")} />
               <Facts meta={meta} />
             </div>
+          ) : (
+            <TitleSkeleton />
           )}
           {meta?.status === "failed" && (
             <Alert variant="destructive">
@@ -193,14 +198,24 @@ export function Recording({ id }: { id: string }) {
               controls
               preload="metadata"
               playsInline
+              // The box takes the recording's shape before the video's metadata arrives, so the strip below never jumps.
+              // Until meta loads, 16:10 is the shape of a Mac display, which is what Tape records.
+              style={{ aspectRatio: meta?.video?.width && meta.video.height ? `${meta.video.width} / ${meta.video.height}` : "16 / 10" }}
               className="max-h-[calc(100svh-330px)] min-h-48 w-full bg-black"
               src={playable ? api.videoUrl(id) : undefined}
               poster={playable ? api.posterUrl(id) : undefined}
               onTimeUpdate={(e) => setNowMs(e.currentTarget.currentTime * 1000)}
             />
           )}
-          {playable && (
-            <TapeStrip durationMs={meta.durationMs ?? lastMs()} events={events} transcript={transcript} nowMs={nowMs} onSeek={seekTo} />
+          {/* Drawn empty while meta loads, so the voiceover card below starts where it ends up. */}
+          {(playable || !meta) && (
+            <TapeStrip
+              durationMs={meta ? (meta.durationMs ?? lastMs()) : 0}
+              events={events}
+              transcript={transcript}
+              nowMs={nowMs}
+              onSeek={seekTo}
+            />
           )}
           <Card size="sm">
             <CardContent className="flex min-h-6 flex-col gap-0.5">
@@ -217,7 +232,8 @@ export function Recording({ id }: { id: string }) {
               className="h-10! w-full shrink-0 justify-start overflow-x-auto overflow-y-hidden border-b px-2.5 [scrollbar-width:none]"
             >
               {TABS.map((t) => (
-                <TabsTrigger key={t.id} value={t.id} className="flex-none">
+                // Equal widths: a count arriving or growing does not push the other tabs along.
+                <TabsTrigger key={t.id} value={t.id} className="flex-1">
                   {t.label}
                   {counts[t.id] > 0 && <span className="type-tag text-muted-foreground">{count(counts[t.id])}</span>}
                 </TabsTrigger>
@@ -238,7 +254,7 @@ export function Recording({ id }: { id: string }) {
             </div>
             {TABS.map((t) => (
               <TabsContent key={t.id} value={t.id} className="min-h-0 overflow-auto">
-                {t.id === tab && rows.length === 0 && (
+                {t.id === tab && loaded && rows.length === 0 && (
                   <Empty>
                     <EmptyHeader>
                       <EmptyDescription className="wrap-anywhere">
@@ -257,6 +273,25 @@ export function Recording({ id }: { id: string }) {
             ))}
           </Tabs>
         </aside>
+      </div>
+    </div>
+  );
+}
+
+/** The title field and one line of facts (two on phones), at their loaded heights. */
+function TitleSkeleton() {
+  return (
+    <div className="flex flex-col gap-1" aria-hidden="true">
+      <div className="flex h-[30px] items-center">
+        <Skeleton className="h-5 w-2/3 max-w-96" />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <div className="flex h-[18px] items-center">
+          <Skeleton className="h-3 w-full max-w-96" />
+        </div>
+        <div className="flex h-[18px] items-center sm:hidden">
+          <Skeleton className="h-3 w-1/2" />
+        </div>
       </div>
     </div>
   );

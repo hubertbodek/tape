@@ -173,8 +173,16 @@ function AgentSteps({
             {agent.canInstall && (
               <ItemActions>
                 <Button variant={connected ? "outline" : "default"} disabled={busy} onClick={install}>
-                  {busy && <Spinner data-icon="inline-start" />}
-                  {busy ? "Adding…" : connected ? "Reinstall" : agent.connection === "stale" ? "Update" : `Add to ${agent.name}`}
+                  {/* Both labels share one grid cell, so the button keeps its width while it works. */}
+                  <span className="grid">
+                    <span className={cn("col-start-1 row-start-1", busy && "invisible")}>
+                      {connected ? "Reinstall" : agent.connection === "stale" ? "Update" : `Add to ${agent.name}`}
+                    </span>
+                    <span className={cn("col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5", !busy && "invisible")}>
+                      <Spinner />
+                      Adding…
+                    </span>
+                  </span>
                 </Button>
               </ItemActions>
             )}

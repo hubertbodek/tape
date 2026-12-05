@@ -142,9 +142,14 @@ function CardSkeleton() {
   return (
     <Card size="sm" className="pt-0">
       <Skeleton className="aspect-video" />
+      {/* Line boxes at the loaded card's heights (title 20px, date 18px), so the grid does not grow when cards arrive. */}
       <CardHeader>
-        <Skeleton className="h-4 w-2/3" />
-        <Skeleton className="h-3 w-1/3" />
+        <div className="flex h-5 items-center">
+          <Skeleton className="h-4 w-2/3" />
+        </div>
+        <div className="flex h-[18px] items-center">
+          <Skeleton className="h-3 w-1/3" />
+        </div>
       </CardHeader>
     </Card>
   );
