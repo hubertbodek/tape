@@ -1,0 +1,38 @@
+# Agent reads a recording (MCP)
+
+## Sub-features
+
+- `list_recordings`: newest first, with links on the configured base (`TAPE_URL` / `TAPE_PORT`).
+- `get_recording`: accepts an id or a link ending in `/r/<id>`; one timeline of voiceover, navigations, clicks, typing, API calls and console errors as `[M:SS #index]`; a header with screen size, capture scope, browser, transcript status.
+- `get_frames`: `overview` grid (12 cells), `at` timestamps, `window` with `count`; `size` small/medium/large/full; `region` crop; `saveTo` writes JPEGs; max 30 frames; refuses while `status: "recording"`.
+- `get_transcript`: `vtt` / `text` / `json`; "still being made" while pending.
+- `get_network`: filters `statusCode` (`5xx`, `failed`), `method`, `host`, `contentType`, `index`, `fromMs`/`toMs`; failed requests carry bodies by default; `headers: true`.
+- `get_console`, `get_events`: levels, types, windows, pagination (`More: after=N`), `format: "json"`.
+
+## How to get to it (user POV)
+
+1. Register the server once: menu bar → **Connect Agent…** → **Add**, or `claude mcp add -s user tape -- node "$PWD/apps/daemon/src/mcp/main.ts"`.
+2. Stop a recording; the link is on the clipboard.
+3. Paste the link to the agent; it calls `get_recording`, then `get_frames` and `get_network`.
+
+## Driving it with the stdio MCP client (mcp.sh, journey.ts)
+
+```sh
+S=.agents/skills/verify-tape/scripts
+$S/mcp.sh "$RUN" list_recordings '{}'
+$S/mcp.sh "$RUN" get_recording '{"recording":"http://localhost:<port>/r/<id>"}'
+$S/mcp.sh "$RUN" get_network '{"recording":"<id>","statusCode":["5xx"]}'
+$S/mcp.sh "$RUN" get_frames '{"recording":"<id>","mode":"at","at":[1000],"size":"small"}' "$RUN/evidence/frames"
+```
+
+- Both spawn `node apps/daemon/src/mcp/main.ts` over stdio, as agents do, with `TAPE_HOME`, `TAPE_PORT`, `TAPE_URL` of the run.
+- The MCP server reads the store directly; it does not need the daemon running (frames need ffmpeg).
+- `journey.ts` checks: `list_recordings` ids equal the dirs in `$TAPE_HOME/recordings` and every link is on the run port (isolation), `get_recording` has the 500 and the click, `get_network` 5xx has `POST <site>/api/save → 500` and the body, `get_console` has the exception, `get_transcript` has the words, `get_frames` returns and saves 2 JPEGs. Outputs in `$RUN/evidence/mcp/<tool>.txt`.
+
+## Gotchas
+
+- The MCP SDK's `StdioClientTransport` passes only `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `USER` to the child. Without an explicit `env`, `TAPE_HOME` is dropped and the server reads the user's real library. `mcp-call.ts` and `journey.ts` forward it; any new client must too.
+- The `.mcp.json` / Claude Code registration points at the user's default library, so the `tape` MCP tools in an agent session read real recordings. Use `mcp.sh` for verification.
+- Links use `TAPE_URL`, falling back to `http://localhost:${TAPE_PORT ?? 47823}`. A link on 47823 in a run's output means the env did not reach the server.
+- Indexes are stable per stored events, but the timeline hides some (`console.log`), so `#index` numbers skip; that is expected.
+- `[M:SS]` floors to the second: a fast journey shows everything at `0:00`. Use `format: "json"` for `ms`.

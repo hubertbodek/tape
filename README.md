@@ -88,6 +88,8 @@ npm run typecheck   # tsc for daemon and UI, swift build for the app
 node apps/daemon/scripts/ui-screenshots.ts http://localhost:47823 <id> /tmp/shots
 ```
 
+To prove a change in the running product (isolated daemon, real extension, MCP, viewer, kept evidence), follow `.agents/skills/verify-tape/SKILL.md`.
+
 If Tape.app is running, its daemon already holds :47823 and the dev daemon exits; Vite then proxies to the app's daemon, which is fine for UI work.
 
 UI work in the Tape window: point it at the Vite dev server, then reopen the window.

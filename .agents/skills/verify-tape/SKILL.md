@@ -1,0 +1,106 @@
+---
+name: verify-tape
+description: Prove a Tape change works in the running product, not only in unit tests. Launches an isolated daemon (own port, own TAPE_HOME), drives the real extension in Chromium, records through the app's HTTP calls, reads the result over stdio MCP and in the viewer, and keeps the evidence. Use when verifying, demoing or reproducing anything in the daemon, extension, MCP server, transcription or viewer UI.
+---
+
+# Verify Tape
+
+Tape has four surfaces (see the README's diagram): the Swift menu bar app (`apps/macos`), the Node daemon with the viewer UI (`apps/daemon`, `apps/ui`), the MV3 extension (`apps/extension`) and the stdio MCP server (`apps/daemon/src/mcp/main.ts`). Three of them run fully isolated from the user's own Tape. The app does not: it hard-codes port 47823 and the default library, so its capture is a **human step** (see [Human steps](#human-steps)).
+
+The user's Tape.app and its daemon on **:47823** stay untouched, and so does `~/Library/Application Support/Tape/recordings`. Every command below targets a **run**: a directory with its own port, `TAPE_HOME`, fake `HOME`, Chromium profile and `evidence/`.
+
+All paths are from the repo root. Scripts live in `.agents/skills/verify-tape/scripts/` (`$S` below).
+
+## Launch
+
+```sh
+S=.agents/skills/verify-tape/scripts
+RUN=$($S/launch.sh)          # prints the run dir, e.g. $TMPDIR/tape-verify/20261205-175258-13179
+```
+
+- Picks a free port (or `TAPE_VERIFY_PORT`), refuses 47823 and taken ports. Runs root: `TAPE_VERIFY_ROOT` (default `$TMPDIR/tape-verify`).
+- Builds `apps/ui` if `apps/ui/dist` is missing (log in `$RUN/ui-build.log`).
+- Starts `node apps/daemon/src/daemon/main.ts` with `TAPE_HOME=$RUN/home`, `HOME=$RUN/fake-home`, `TAPE_PORT`, `TAPE_URL`, and the user's whisper models passed read-only via `TAPE_WHISPER_MODEL` / `TAPE_VAD_MODEL`.
+- **Ready signal**: `GET http://127.0.0.1:$TAPE_PORT/api/health` returns `{"ok":true,…}` (launch.sh waits up to 10 s, then prints the run dir and exits 0). The daemon log line `listening on http://localhost:<port>  (data: <TAPE_HOME>/recordings)` confirms the data root.
+- Writes `$RUN/run.env` (sourceable: `TAPE_HOME`, `TAPE_PORT`, `TAPE_URL`, `TAPE_DAEMON_PID`, …) and `$RUN/daemon.log`.
+- **Teardown**: `$S/cleanup.sh "$RUN"` (see [Cleanup](#cleanup)).
+
+## Doctor
+
+```sh
+$S/doctor.sh            # machine + repo prerequisites
+$S/doctor.sh "$RUN"     # plus this run's daemon: pid alive, health, isolated data root, UI served
+```
+
+Read-only: changes, starts and kills nothing. Lines read `ok` / `WARN` / `FAIL`; exit 1 on any `FAIL`. It checks node ≥ 22.18, ffmpeg/ffprobe, whisper-cli and models, `say`, `node_modules`, `apps/ui/dist`, Playwright Chromium, and reports (never touches) the user's daemon on :47823. Fix every `FAIL` before driving; a `WARN` blocks only the feature it names (no whisper → transcription).
+
+## Drive
+
+The **journey** is the default proof. It is the main user path end to end:
+
+```sh
+node $S/journey.ts "$RUN"                 # add --no-speech to skip whisper, --headed to watch
+```
+
+1. Serves a test page (POST `/api/save` → 500, XHR, console error, uncaught exception, 404 image, email + password fields).
+2. Loads a copy of the real extension (only the port rewritten) into Playwright Chromium; waits until `/api/health` lists it.
+3. Opens the tab, then starts a recording with `POST /api/recordings {"captureScope":"activeTab"}`, the same call `Daemon.swift` makes.
+4. Reloads, types, clicks **Save changes**.
+5. Writes a video to the returned `videoPath` (ffmpeg test pattern + `say -v Samantha` voiceover), then `POST /api/recordings/<id>/stop` with the app's body. This stands in for ScreenCaptureKit + mic.
+6. Waits for `status: "ready"`, checks the stored events and meta, calls the MCP tools over stdio, opens `/r/<id>` and `/` in the browser.
+
+Every check lands in `$RUN/evidence/summary.json`; exit 0 only when all pass.
+
+For one feature at a time, start from its file in [`features/`](features/README.md): each maps the sub-features, the user's path to them, the exact commands and selectors, and the gotchas.
+
+Single calls against a run:
+
+```sh
+source "$RUN/run.env"
+curl -s "http://127.0.0.1:$TAPE_PORT/api/recordings" | jq
+$S/mcp.sh "$RUN" get_recording '{"recording":"<id>"}'
+$S/mcp.sh "$RUN" get_frames '{"recording":"<id>","mode":"overview"}' "$RUN/evidence/frames"
+node apps/daemon/scripts/ui-screenshots.ts "http://localhost:$TAPE_PORT" <id> "$RUN/evidence/ui"
+```
+
+Non-GET requests need no `Origin` header (curl) or the daemon's own origin; any other origin gets 403.
+
+## Evidence
+
+A feature counts as verified only when:
+
+- It went through the **real user path**: the real extension in a real browser, the daemon's HTTP API as the app calls it, the MCP server over stdio as an agent spawns it, the viewer as a person opens the link. Calling internal functions or seeding `events.jsonl` by hand proves the store, not the feature.
+- Its **side effects** are checked where they land: files in `$TAPE_HOME/recordings/<id>/` (meta.json, events.jsonl, poster.jpg, transcript.*), values in them (status, redacted headers, masked password), and what an agent reads back.
+- The proof is on disk in `$RUN/evidence/`: `summary.json` (every check, pass/fail, detail), `recording/` (copies of the stored files), `mcp/<tool>.txt` (each tool's text output), `frames/*.jpg`, `ui/*.png` (viewer, library, test page).
+- A failing check is diagnosed, then the product or the journey's _setup_ is fixed. A check stays as strict as the user's expectation; loosening it until it passes is a fake pass.
+
+Report the run dir, `N/N checks passed`, and the evidence paths. Name anything that stayed unverified.
+
+## Cleanup
+
+```sh
+$S/cleanup.sh "$RUN"               # stop this run's daemon, keep everything
+$S/cleanup.sh "$RUN" --purge-data  # also delete home, fake-home, chromium-profile, extension, media
+```
+
+Kills only `TAPE_DAEMON_PID`, and only after confirming it is `daemon/main.ts` listening on the run's port; closes leftover Chromium for this run's profile. `$RUN/evidence`, `run.env` and `daemon.log` always survive. Confirm afterwards: the run's port is free, the user's :47823 listener has the same pid as before.
+
+## Helpers
+
+| Script       | Invocation                                           | Does                                                                                        |
+| ------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `launch.sh`  | `RUN=$($S/launch.sh)`                                | Isolated daemon; prints run dir after the ready signal.                                     |
+| `doctor.sh`  | `$S/doctor.sh ["$RUN"]`                              | Read-only health check.                                                                     |
+| `journey.ts` | `node $S/journey.ts "$RUN" [--no-speech] [--headed]` | The end-to-end journey with checks and evidence. `TAPE_VERIFY_VOICE` picks the `say` voice. |
+| `mcp.sh`     | `$S/mcp.sh "$RUN" <tool> '<json>' [imageDir]`        | One MCP tool over stdio against the run's library.                                          |
+| `cleanup.sh` | `$S/cleanup.sh "$RUN" [--purge-data]`                | Stops only what launch started; evidence survives.                                          |
+
+Repo scripts reused: `apps/daemon/scripts/mcp-call.ts` (forwards `TAPE_*` to the MCP child; the SDK's stdio transport passes only `HOME`/`PATH`-style variables otherwise), `apps/daemon/scripts/ui-screenshots.ts`. The automated suites (`npm test`, `npm run test:e2e`, `npm run typecheck`) complement this skill; they do not replace a journey.
+
+## Human steps
+
+These need a person at the Mac. Ask for them explicitly and list them as unverified when nobody did them.
+
+1. **Tape.app capture**: build and install with `npm run app:build` (this _replaces_ `~/Applications/Tape.app`, so only with the user's go-ahead), grant **Microphone** and **Screen & System Audio Recording**, quit and reopen, then record with ⌃⌥⌘R. Every app build re-prompts TCC (ad hoc signing). Verifies: display under the pointer, mic audio, video timing (`startedAtMs` from the first frame), link copied on stop, menu (**Capture Active Tab Only**, recent recordings), `tape://` URLs, the WKWebView window and its native bridge (record button, pasteboard copy).
+2. **Extension in the user's browser**: `chrome://extensions` → Developer mode → **Load unpacked** → `apps/extension/`. It talks to :47823 only, so this exercises the user's real daemon and library; the popup should read "Connected to Tape on this Mac".
+3. **Connect agent → Add** against a real agent config: the isolated daemon writes only into `$RUN/fake-home`; registering with the user's real Claude Code / Cursor / etc. is the user's call.
