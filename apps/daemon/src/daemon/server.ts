@@ -176,6 +176,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     onStatus: broadcastUi,
   });
   let sweep: Promise<void> = Promise.resolve();
+  let closing = false;
   let extensionCopy: Promise<void> | null = null;
 
   const clients = new Set<ExtensionClient>();
@@ -212,6 +213,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       .then(async () => {
         if (!existsSync(models.path("whisper"))) return;
         for (const meta of await store.list()) {
+          if (closing) return;
           if (meta.transcript?.status !== "waiting" || meta.id === activeId) continue;
           const job = processRecording(store, meta.id, processOpts());
           processing.set(meta.id, job);
@@ -232,13 +234,16 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
 
   /** Copies apps/extension to the folder the browser loads, once, through a temp folder so a half copy never shows. */
   function copyExtension(): Promise<void> {
+    const tmp = `${extensionFolder}.tmp-${process.pid}`;
     extensionCopy ??= (async () => {
-      const tmp = `${extensionFolder}.tmp-${process.pid}`;
       await rm(tmp, { recursive: true, force: true });
       await syncExtension(EXTENSION_DIR, tmp);
       await rename(tmp, extensionFolder);
     })()
-      .catch((err: Error) => log(`extension copy: ${err.message}`))
+      .catch(async (err: Error) => {
+        log(`extension copy: ${err.message}`);
+        await rm(tmp, { recursive: true, force: true }).catch(() => {});
+      })
       .finally(() => (extensionCopy = null));
     return extensionCopy;
   }
@@ -366,7 +371,6 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       }
       if (path === "/api/models/download" && method === "DELETE") {
         await models.pause();
-        await sweep;
         return json(res, 200, await models.states());
       }
       if (path === "/api/agents" && method === "GET") {
@@ -565,13 +569,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     },
     close: async () => {
       clearInterval(heartbeat);
+      closing = true; // the waiting-transcript pass stops after its current recording
       await models.pause();
-      await sweep;
       for (const c of clients) c.ws.terminate();
       for (const r of sseClients) r.end();
       wss.close();
       await new Promise<void>((r) => server.close(() => r()));
       await Promise.allSettled(processing.values());
+      await sweep;
     },
   };
 }

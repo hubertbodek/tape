@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -196,6 +196,10 @@ describe("model download", () => {
     const [w] = await models.states();
     expect(w).toMatchObject({ status: "present", path: "/elsewhere/model.bin" });
     expect(models.path("whisper")).toBe("/elsewhere/model.bin");
+    // An explicit override wins over a downloaded copy, for the report and for transcription alike.
+    await writeFile(join(dir, "ggml-large-v3-turbo.bin"), "x");
+    expect(models.path("whisper")).toBe("/elsewhere/model.bin");
+    expect((await models.states())[0]!.path).toBe("/elsewhere/model.bin");
   });
 });
 
