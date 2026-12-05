@@ -1,6 +1,22 @@
 #!/usr/bin/env node
-import { DEFAULT_PORT } from "../core/store.ts";
+import { join } from "node:path";
+import { syncExtensionIfChanged } from "../core/checkout.ts";
+import { EXTENSION_DIR, RELEASE } from "../core/layout.ts";
+import { DEFAULT_PORT, tapeHome } from "../core/store.ts";
 import { startDaemon } from "./server.ts";
+
+// The release app ships its extension in the bundle; the browser loads a copy from the support
+// folder. After an app update the copy is replaced and stamped with the new hash, and the extension
+// reloads itself when the daemon's hello carries that hash. Checkouts sync through `npm run tape:use`.
+if (RELEASE) {
+  const dest = join(tapeHome(), "extension");
+  try {
+    const { hash, copied } = await syncExtensionIfChanged(EXTENSION_DIR, dest);
+    if (copied) console.log(`[tape] extension ${hash} copied to ${dest}`);
+  } catch (err) {
+    console.error(`[tape] could not copy the extension to ${dest}: ${(err as Error).message}`);
+  }
+}
 
 const port = Number(process.env.TAPE_PORT ?? DEFAULT_PORT);
 const daemon = await startDaemon({ port }).catch((err: NodeJS.ErrnoException) => {

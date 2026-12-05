@@ -1,25 +1,41 @@
 #!/bin/zsh
-# Builds Tape.app and installs it to ~/Applications.
+# Builds Tape.app.
 #
-#   build.sh [swift-package-dir]   build from that apps/macos (default: this one) and install
-#   build.sh --hash [dir]          print the build fingerprint and exit (`tape:use` skips a build
-#                                  when the installed app already has it)
+#   build.sh [swift-package-dir]   dev build from that apps/macos (default: this one), installed to
+#                                  ~/Applications; it runs the daemon from a checkout (below)
+#   build.sh --hash [dir]          print the dev build's fingerprint and exit (`tape:use` skips a
+#                                  build when the installed app already has it)
+#   build.sh --release [dest-dir]  self-contained build with Node, the daemon, the UI and the
+#                                  extension inside (layout: RELEASE.md), written to
+#                                  dest-dir/Tape.app (default: <repo>/dist); installs nothing
 #
-# The app starts the Node daemon from TapeRoot: a stable link that `npm run tape:use` points at the
-# live checkout, so switching worktrees needs no rebuild unless the Swift code differs.
-# It is signed with a local identity (signing.sh), so macOS keeps its permissions across builds.
+# The dev build starts the Node daemon from TapeRoot: a stable link that `npm run tape:use` points
+# at the live checkout, so switching worktrees needs no rebuild unless the Swift code differs.
+# Both are signed with a local identity (signing.sh), so macOS keeps its permissions across builds.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-HASH_ONLY=0
-if [[ "${1:-}" == "--hash" ]]; then
-  HASH_ONLY=1
-  shift
+MODE=dev
+case "${1:-}" in
+  --hash) MODE=hash; shift ;;
+  --release) MODE=release; shift ;;
+esac
+
+# Node shipped in the release build: an LTS line, arm64. The checksum is the tarball's line in
+# https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt; update both together.
+NODE_VERSION=24.23.0
+NODE_SHA256=4826b81554389e505b393282725544a0dbf3604701d6a1f3701810632200c017
+
+if [[ "$MODE" == release ]]; then
+  SRC="$HERE"
+  REPO="$(cd "$HERE/../.." && pwd)"
+  DEST="${1:-$REPO/dist}"
+else
+  SRC="$(cd "${1:-$HERE}" && pwd)"
+  NODE="${TAPE_NODE:-$(realpath "$(command -v node)")}"
+  DEST="${TAPE_APP_DEST:-$HOME/Applications}"
+  LINK="${TAPE_ROOT_LINK:-$HOME/Library/Application Support/Tape/checkout}"
 fi
-SRC="$(cd "${1:-$HERE}" && pwd)"
-NODE="${TAPE_NODE:-$(realpath "$(command -v node)")}"
-DEST="${TAPE_APP_DEST:-$HOME/Applications}"
-LINK="${TAPE_ROOT_LINK:-$HOME/Library/Application Support/Tape/checkout}"
 
 fingerprint() {
   {
@@ -28,16 +44,21 @@ fingerprint() {
     print -r -- "$NODE" "$LINK"
   } | shasum | cut -c1-12
 }
-BUILD_HASH="$(fingerprint)"
-if (( HASH_ONLY )); then
-  print -r -- "$BUILD_HASH"
+if [[ "$MODE" == hash ]]; then
+  fingerprint
   exit 0
 fi
 
-# Built on its own, the app still needs the link; point it at the checkout being built.
-if [[ ! -e "$LINK" ]]; then
-  mkdir -p "$(dirname "$LINK")"
-  ln -sfn "$(cd "$SRC/../.." && pwd)" "$LINK"
+if [[ "$MODE" == dev ]]; then
+  BUILD_HASH="$(fingerprint)"
+  # Built on its own, the app still needs the link; point it at the checkout being built.
+  if [[ ! -e "$LINK" ]]; then
+    mkdir -p "$(dirname "$LINK")"
+    ln -sfn "$(cd "$SRC/../.." && pwd)" "$LINK"
+  fi
+else
+  [[ "$(uname -m)" == arm64 ]] || { echo "error: the release build ships arm64 Node; build it on Apple silicon" >&2; exit 1; }
+  [[ -d "$REPO/node_modules/esbuild" ]] || { echo "error: run npm ci in $REPO first" >&2; exit 1; }
 fi
 
 IDENTITY="${TAPE_SIGN_IDENTITY:-}"
@@ -55,10 +76,43 @@ BIN="$(swift build -c release --show-bin-path)/Tape"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 BUNDLE="$STAGE/Tape.app"
-mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
+RES="$BUNDLE/Contents/Resources"
+mkdir -p "$BUNDLE/Contents/MacOS" "$RES"
 cp "$BIN" "$BUNDLE/Contents/MacOS/Tape"
 # Rendered by assets/brand/render-icons.swift.
-cp "$SRC/Resources/AppIcon.icns" "$BUNDLE/Contents/Resources/AppIcon.icns"
+cp "$SRC/Resources/AppIcon.icns" "$RES/AppIcon.icns"
+
+if [[ "$MODE" == release ]]; then
+  # Node: the official build, checked against the pinned checksum and nodejs.org's SHASUMS256.txt.
+  # Only the binary and its license ship; it keeps the Node.js project's own signature.
+  NODE_TAR="node-v$NODE_VERSION-darwin-arm64.tar.xz"
+  CACHE="${TAPE_NODE_CACHE:-$HOME/Library/Caches/Tape/node}"
+  mkdir -p "$CACHE"
+  if [[ ! -f "$CACHE/$NODE_TAR" || "$(shasum -a 256 "$CACHE/$NODE_TAR" | cut -d' ' -f1)" != "$NODE_SHA256" ]]; then
+    LISTED="$(curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt" | awk -v f="$NODE_TAR" '$2 == f { print $1 }')"
+    [[ "$LISTED" == "$NODE_SHA256" ]] || { echo "error: nodejs.org lists ${LISTED:-no checksum} for $NODE_TAR, not the pinned $NODE_SHA256" >&2; exit 1; }
+    curl -fsSL -o "$STAGE/$NODE_TAR" "https://nodejs.org/dist/v$NODE_VERSION/$NODE_TAR"
+    mv "$STAGE/$NODE_TAR" "$CACHE/$NODE_TAR"
+  fi
+  GOT="$(shasum -a 256 "$CACHE/$NODE_TAR" | cut -d' ' -f1)"
+  [[ "$GOT" == "$NODE_SHA256" ]] || { echo "error: $CACHE/$NODE_TAR has checksum $GOT, expected $NODE_SHA256" >&2; exit 1; }
+  mkdir -p "$STAGE/node" "$RES/bin" "$RES/licenses"
+  tar -xJf "$CACHE/$NODE_TAR" -C "$STAGE/node" --strip-components 1 "node-v$NODE_VERSION-darwin-arm64/bin/node" "node-v$NODE_VERSION-darwin-arm64/LICENSE"
+  cp "$STAGE/node/bin/node" "$RES/bin/node"
+  cp "$STAGE/node/LICENSE" "$RES/licenses/node-LICENSE"
+
+  node "$REPO/apps/daemon/scripts/bundle.ts" "$RES/daemon"
+  (cd "$REPO" && npm run build -w @tape/ui --silent >/dev/null)
+  ditto "$REPO/apps/ui/dist" "$RES/ui"
+  # The same files the daemon fingerprints and syncs (apps/daemon/src/core/checkout.ts): no dotfiles, no stamp.
+  rsync -a --exclude '.*' --exclude '/version.json' "$REPO/apps/extension/" "$RES/extension/"
+
+  DEV_KEYS=""
+else
+  DEV_KEYS="  <key>TapeNode</key><string>$NODE</string>
+  <key>TapeRoot</key><string>$LINK</string>
+  <key>TapeBuildHash</key><string>$BUILD_HASH</string>"
+fi
 
 cat > "$BUNDLE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -78,9 +132,7 @@ cat > "$BUNDLE/Contents/Info.plist" <<PLIST
   <key>NSMicrophoneUsageDescription</key><string>Tape records your voice so agents can read what you meant.</string>
   <key>CFBundleURLTypes</key>
   <array><dict><key>CFBundleURLName</key><string>Tape</string><key>CFBundleURLSchemes</key><array><string>tape</string></array></dict></array>
-  <key>TapeNode</key><string>$NODE</string>
-  <key>TapeRoot</key><string>$LINK</string>
-  <key>TapeBuildHash</key><string>$BUILD_HASH</string>
+$DEV_KEYS
 </dict>
 </plist>
 PLIST
@@ -90,4 +142,8 @@ codesign --force --sign "$IDENTITY" --identifier app.tape.recorder "$BUNDLE"
 mkdir -p "$DEST"
 rm -rf "$DEST/Tape.app"
 ditto "$BUNDLE" "$DEST/Tape.app"
-echo "Installed $DEST/Tape.app (build $BUILD_HASH, node: $NODE, repo: $LINK, signed: ${IDENTITY:0:8})"
+if [[ "$MODE" == release ]]; then
+  echo "Built $DEST/Tape.app (release, node v$NODE_VERSION, signed: ${IDENTITY:0:8})"
+else
+  echo "Installed $DEST/Tape.app (build $BUILD_HASH, node: $NODE, repo: $LINK, signed: ${IDENTITY:0:8})"
+fi

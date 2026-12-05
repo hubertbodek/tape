@@ -8,14 +8,18 @@
 // What it stands in for: Tape.app's ScreenCaptureKit + microphone capture. The video is generated
 // with ffmpeg (test pattern) and macOS `say` (voiceover) and written to the videoPath the daemon
 // hands out, exactly where the app writes its file. Everything after that is the real code path.
+//
+// Against a release app's daemon (launch.sh with TAPE_VERIFY_APP) the extension and the MCP server
+// come from the app's Contents/Resources too, and extra checks cover the bundle itself.
 import { execFileSync } from "node:child_process";
 import { cp, copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { chromium } from "playwright";
+import { extensionHash } from "../../../../apps/daemon/src/core/checkout.ts";
 import { EXTENSION_IDS } from "../../../../apps/daemon/src/daemon/server.ts";
 
 const args = process.argv.slice(2);
@@ -38,6 +42,8 @@ const PORT = Number(env.TAPE_PORT);
 if (!PORT || PORT === 47823) throw new Error("run.env has no isolated TAPE_PORT");
 const BASE = `http://127.0.0.1:${PORT}`;
 const REPO = env.TAPE_VERIFY_REPO!;
+/** Contents/Resources of the release app under test; empty when the daemon runs from the checkout. */
+const RES = env.TAPE_VERIFY_APP ? join(env.TAPE_VERIFY_APP, "Contents", "Resources") : "";
 const EVIDENCE = join(runDir, "evidence");
 const FFMPEG = existsSync("/opt/homebrew/bin/ffmpeg") ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
 const SPOKEN = "The save button failed. The server returned an error about a database timeout.";
@@ -109,7 +115,7 @@ const SITE = `http://127.0.0.1:${typeof siteAddr === "object" && siteAddr ? site
 
 // 2. The real extension, unchanged except for the daemon port (it hard-codes 47823).
 const ext = join(runDir, "extension");
-await cp(join(REPO, "apps", "extension"), ext, { recursive: true });
+await cp(RES ? join(RES, "extension") : join(REPO, "apps", "extension"), ext, { recursive: true });
 for (const f of ["sw.js", "popup.js"]) {
   const p = join(ext, f);
   await writeFile(p, (await readFile(p, "utf8")).replaceAll("47823", String(PORT)));
@@ -138,6 +144,34 @@ const context = await chromium.launchPersistentContext(join(runDir, "chromium-pr
 });
 let exitCode = 0;
 try {
+  if (RES) {
+    // The release app: its own Node and daemon bundle, no checkout, and the extension the browser
+    // loads replaced by the bundle's (launch.sh left an older app's copy there).
+    const health = await api<{ checkout?: unknown; extension?: string }>("/api/health");
+    const cmd = execFileSync("ps", ["-o", "command=", "-p", env.TAPE_DAEMON_PID!], { encoding: "utf8" }).trim();
+    check(
+      "the daemon is the release app's bundled Node running daemon/main.mjs, and /api/health reports no checkout",
+      cmd === `${RES}/bin/node ${RES}/daemon/main.mjs` && health.checkout === undefined,
+      JSON.stringify({ cmd, checkout: health.checkout }),
+    );
+    const synced = join(env.TAPE_HOME!, "extension");
+    const stamp = JSON.parse(await readFile(join(synced, "version.json"), "utf8")) as { hash?: string };
+    const bundled = extensionHash(join(RES, "extension"));
+    check(
+      "the bundled daemon replaced the older extension copy: stamp = /api/health extension = bundle's hash, old files gone",
+      stamp.hash === bundled && health.extension === bundled && extensionHash(synced) === bundled && !existsSync(join(synced, "old.js")),
+      JSON.stringify({ stamp: stamp.hash, health: health.extension, bundled, copy: extensionHash(synced) }),
+    );
+    const { server } = await api<{ server: { command: string; args: string[] } }>("/api/agents");
+    // Node reports its own path resolved ($TMPDIR is under the /var → /private/var link).
+    const real = realpathSync(RES);
+    check(
+      "Connect agent registers the bundled Node with daemon/mcp.mjs",
+      server.command === `${real}/bin/node` && JSON.stringify(server.args) === JSON.stringify([`${real}/daemon/mcp.mjs`]),
+      JSON.stringify(server),
+    );
+  }
+
   if (!context.serviceWorkers().length) await context.waitForEvent("serviceworker");
   let health = await api<{ extensions: { name: string }[] }>("/api/health");
   for (let end = Date.now() + 15_000; health.extensions.length === 0 && Date.now() < end; await sleep(200))
@@ -317,14 +351,19 @@ try {
   check("password masked", !!pw && pw.value !== "hunter22" && /^•+$/.test(pw.value), JSON.stringify(pw));
   check("no secret leaked into events.jsonl", !(await readFile(join(dir, "events.jsonl"), "utf8")).match(/secret-token|hunter22/));
 
-  // 9. An agent reads it over stdio MCP, isolated to this run's library.
+  // 9. An agent reads it over stdio MCP, isolated to this run's library. Against a release app it
+  //    runs the command the daemon registers with agents, with no checkout or Homebrew on PATH.
   const mcp = new Client({ name: "verify-tape", version: "1" });
+  const tapeEnv = { TAPE_HOME: env.TAPE_HOME!, TAPE_PORT: String(PORT), TAPE_URL: `http://localhost:${PORT}` };
   await mcp.connect(
-    new StdioClientTransport({
-      command: process.execPath,
-      args: [join(REPO, "apps", "daemon", "src", "mcp", "main.ts")],
-      env: { TAPE_HOME: env.TAPE_HOME!, TAPE_PORT: String(PORT), TAPE_URL: `http://localhost:${PORT}` },
-    }),
+    new StdioClientTransport(
+      RES
+        ? {
+            ...(await api<{ server: { command: string; args: string[] } }>("/api/agents")).server,
+            env: { ...tapeEnv, PATH: "/usr/bin:/bin" },
+          }
+        : { command: process.execPath, args: [join(REPO, "apps", "daemon", "src", "mcp", "main.ts")], env: tapeEnv },
+    ),
   );
   const call = async (name: string, a: Record<string, unknown>) => {
     const res = (await mcp.callTool({ name, arguments: a })) as {
@@ -420,7 +459,11 @@ try {
   exitCode = failed.length ? 1 : 0;
   await writeFile(
     join(EVIDENCE, "summary.json"),
-    JSON.stringify({ ok: exitCode === 0, port: PORT, tapeHome: env.TAPE_HOME, speech, checks }, null, 2) + "\n",
+    JSON.stringify(
+      { ok: exitCode === 0, port: PORT, tapeHome: env.TAPE_HOME, app: env.TAPE_VERIFY_APP || undefined, speech, checks },
+      null,
+      2,
+    ) + "\n",
   );
   console.log(`\n${checks.length - failed.length}/${checks.length} checks passed. Evidence: ${EVIDENCE}`);
 }

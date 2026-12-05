@@ -50,6 +50,11 @@ if [[ $# -ge 1 ]]; then
     # shellcheck disable=SC1091
     source "$RUN/run.env"
     if kill -0 "$TAPE_DAEMON_PID" 2>/dev/null; then ok "isolated daemon pid $TAPE_DAEMON_PID alive"; else bad "isolated daemon pid $TAPE_DAEMON_PID not running"; fi
+    if [[ -n "${TAPE_VERIFY_APP:-}" ]]; then
+      cmd="$(ps -o command= -p "$TAPE_DAEMON_PID" 2>/dev/null || true)"
+      [[ "$cmd" == "$TAPE_VERIFY_APP/Contents/Resources/bin/node $TAPE_VERIFY_APP/Contents/Resources/daemon/main.mjs" ]] &&
+        ok "daemon runs the release app's bundled Node and daemon ($TAPE_VERIFY_APP)" || bad "daemon is not the release app's: $cmd"
+    fi
     h="$(curl -fsS "http://127.0.0.1:$TAPE_PORT/api/health" 2>/dev/null || true)"
     if echo "$h" | grep -q '"ok":true'; then ok "health :$TAPE_PORT $h"; else bad "no health on :$TAPE_PORT"; fi
     grep -q "data: $TAPE_HOME/recordings" "$RUN/daemon.log" && ok "daemon data root is $TAPE_HOME/recordings" || bad "daemon log does not show the isolated data root"

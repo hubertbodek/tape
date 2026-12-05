@@ -49,12 +49,38 @@ final class Daemon {
         return try? JSONDecoder().decode(Health.self, from: data)
     }
 
+    /// How the app starts the daemon: from a checkout in dev builds (TapeNode + TapeRoot in Info.plist,
+    /// written by build.sh), from Contents/Resources in release builds (apps/macos/RELEASE.md).
+    struct Launch: Equatable {
+        let node: String
+        let script: String
+        let directory: String
+        /// The checkout link the daemon registers MCP servers under; nil for the bundled daemon.
+        let root: String?
+        /// Prepended to PATH: the bundle's own tools first, then Homebrew's (ffmpeg, whisper-cli).
+        let path: String
+
+        static func pick(info: [String: Any], resources: String?, exists: (String) -> Bool) -> Launch? {
+            let brew = "/opt/homebrew/bin:/usr/local/bin"
+            if let node = info["TapeNode"] as? String, let root = info["TapeRoot"] as? String {
+                return Launch(node: node, script: "\(root)/apps/daemon/src/daemon/main.ts", directory: root, root: root, path: brew)
+            }
+            guard let res = resources else { return nil }
+            let node = "\(res)/bin/node", script = "\(res)/daemon/main.mjs"
+            guard exists(node), exists(script) else { return nil }
+            return Launch(node: node, script: script, directory: res, root: nil, path: "\(res)/bin:" + brew)
+        }
+    }
+
     /// Ensures a daemon is answering. Returns an error message for the menu if it cannot.
     func ensureRunning() async -> String? {
         if await health() != nil { return nil }
-        let info = Bundle.main.infoDictionary ?? [:]
-        guard let node = info["TapeNode"] as? String, let root = info["TapeRoot"] as? String else {
-            return "Daemon not running and no TapeNode/TapeRoot in Info.plist"
+        guard let launch = Launch.pick(
+            info: Bundle.main.infoDictionary ?? [:],
+            resources: Bundle.main.resourcePath,
+            exists: FileManager.default.fileExists(atPath:)
+        ) else {
+            return "Daemon not running: no TapeNode/TapeRoot in Info.plist and no daemon in Contents/Resources"
         }
         let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Tape")
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
@@ -64,13 +90,13 @@ final class Daemon {
         log?.seekToEndOfFile()
 
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: node)
-        p.arguments = ["\(root)/apps/daemon/src/daemon/main.ts"]
-        p.currentDirectoryURL = URL(fileURLWithPath: root)
+        p.executableURL = URL(fileURLWithPath: launch.node)
+        p.arguments = [launch.script]
+        p.currentDirectoryURL = URL(fileURLWithPath: launch.directory)
         var env = ProcessInfo.processInfo.environment
-        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + (env["PATH"] ?? "")
+        env["PATH"] = launch.path + ":" + (env["PATH"] ?? "")
         // The stable link to the live checkout; the daemon registers MCP servers with paths under it.
-        env["TAPE_ROOT"] = root
+        env["TAPE_ROOT"] = launch.root
         p.environment = env
         p.standardOutput = log
         p.standardError = log

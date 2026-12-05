@@ -3,10 +3,17 @@
 #
 #   .agents/skills/verify-tape/scripts/launch.sh            # new run under $TAPE_VERIFY_ROOT
 #   TAPE_VERIFY_PORT=47901 .agents/skills/verify-tape/scripts/launch.sh
+#   TAPE_VERIFY_APP=dist/Tape.app .agents/skills/verify-tape/scripts/launch.sh   # a release build's daemon
 #
 # Isolation: its own port (never 47823), its own TAPE_HOME, and a fake HOME for the daemon process,
 # so "Connect agent → Add" and trash moves stay inside the run. Whisper models are read (only read)
 # from the user's models folder through TAPE_WHISPER_MODEL / TAPE_VAD_MODEL.
+#
+# With TAPE_VERIFY_APP (a release Tape.app, apps/macos/build.sh --release) it copies the app into the
+# run, as onto another Mac, and starts the daemon the way Daemon.swift does: the bundled Node running
+# Contents/Resources/daemon/main.mjs from Contents/Resources, with a launchd-like environment whose
+# PATH has no checkout and no Homebrew. The run's library gets a stale extension copy first, as left
+# by an older app version, which the bundled daemon must replace.
 #
 # Writes <run>/run.env (sourceable) and <run>/daemon.log. Ready signal: GET /api/health → {"ok":true}.
 set -euo pipefail
@@ -39,7 +46,17 @@ case "$RUN/home" in "$REAL_HOME_DATA"*) echo "refusing: TAPE_HOME would be the r
 MODEL="${TAPE_WHISPER_MODEL:-$REAL_HOME_DATA/models/ggml-large-v3-turbo.bin}"
 VAD="${TAPE_VAD_MODEL:-$REAL_HOME_DATA/models/ggml-silero-v5.1.2.bin}"
 
-if [[ ! -f "$REPO/apps/ui/dist/index.html" ]]; then
+APP=""
+if [[ -n "${TAPE_VERIFY_APP:-}" ]]; then
+  [[ -x "$TAPE_VERIFY_APP/Contents/Resources/bin/node" && -f "$TAPE_VERIFY_APP/Contents/Resources/daemon/main.mjs" ]] ||
+    { echo "refusing: $TAPE_VERIFY_APP is not a release Tape.app (apps/macos/build.sh --release)" >&2; exit 2; }
+  APP="$RUN/app/Tape.app"
+  mkdir -p "$RUN/app"
+  ditto "$TAPE_VERIFY_APP" "$APP"
+  mkdir -p "$RUN/home/extension"
+  echo '{"hash":"0000000stale"}' >"$RUN/home/extension/version.json"
+  echo '// left by an older Tape.app' >"$RUN/home/extension/old.js"
+elif [[ ! -f "$REPO/apps/ui/dist/index.html" ]]; then
   echo "building apps/ui (dist missing)…" >&2
   (cd "$REPO" && npm run build >"$RUN/ui-build.log" 2>&1)
 fi
@@ -52,17 +69,30 @@ TAPE_PORT='$PORT'
 TAPE_URL='http://localhost:$PORT'
 TAPE_WHISPER_MODEL='$MODEL'
 TAPE_VAD_MODEL='$VAD'
+TAPE_VERIFY_APP='$APP'
 ENV
 
 # The daemon gets a fake HOME so nothing it does can reach the user's real home directory.
-(
-  cd "$REPO"
-  env HOME="$RUN/fake-home" TAPE_HOME="$RUN/home" TAPE_PORT="$PORT" TAPE_URL="http://localhost:$PORT" \
-    TAPE_WHISPER_MODEL="$MODEL" TAPE_VAD_MODEL="$VAD" \
-    PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" \
-    nohup node apps/daemon/src/daemon/main.ts >"$RUN/daemon.log" 2>&1 &
-  echo $! >"$RUN/daemon.pid"
-)
+if [[ -n "$APP" ]]; then
+  (
+    RES="$APP/Contents/Resources"
+    cd "$RES"
+    env -i HOME="$RUN/fake-home" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" PATH="$RES/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+      TAPE_HOME="$RUN/home" TAPE_PORT="$PORT" TAPE_URL="http://localhost:$PORT" \
+      TAPE_WHISPER_MODEL="$MODEL" TAPE_VAD_MODEL="$VAD" \
+      nohup "$RES/bin/node" "$RES/daemon/main.mjs" >"$RUN/daemon.log" 2>&1 &
+    echo $! >"$RUN/daemon.pid"
+  )
+else
+  (
+    cd "$REPO"
+    env HOME="$RUN/fake-home" TAPE_HOME="$RUN/home" TAPE_PORT="$PORT" TAPE_URL="http://localhost:$PORT" \
+      TAPE_WHISPER_MODEL="$MODEL" TAPE_VAD_MODEL="$VAD" \
+      PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" \
+      nohup node apps/daemon/src/daemon/main.ts >"$RUN/daemon.log" 2>&1 &
+    echo $! >"$RUN/daemon.pid"
+  )
+fi
 echo "TAPE_DAEMON_PID='$(cat "$RUN/daemon.pid")'" >>"$RUN/run.env"
 
 for _ in $(seq 1 100); do

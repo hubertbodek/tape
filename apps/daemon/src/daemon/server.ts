@@ -2,19 +2,19 @@ import { createReadStream, existsSync } from "node:fs";
 import { mkdir, rename, stat } from "node:fs/promises";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
-import { dirname, extname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { extname, join } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { extractFrame, type FrameSize } from "../core/media.ts";
 import { processRecording, type ProcessOptions } from "../core/process.ts";
 import { checkoutInfo, extensionHash, type CheckoutInfo } from "../core/checkout.ts";
+import { RELEASE, UI_DIR as BUILT_UI_DIR } from "../core/layout.ts";
 import { recordingLink, RecordingStore } from "../core/store.ts";
 import type { CapturedEvent, CaptureScope, CaptureSource, RecordingMeta } from "../core/types.ts";
 import { createAgents, type AgentOptions } from "./agents.ts";
 import { sanitizeEvents } from "./sanitize.ts";
 
-/** The built React UI (apps/ui/dist). TAPE_UI_DIR overrides it. */
-const UI_DIR = process.env.TAPE_UI_DIR ?? join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "ui", "dist");
+/** The built React UI (apps/ui/dist, or ui/ in the release bundle). TAPE_UI_DIR overrides it. */
+const UI_DIR = process.env.TAPE_UI_DIR ?? BUILT_UI_DIR;
 
 /** Served in place of the UI when apps/ui has not been built yet. */
 const UI_MISSING = `<!doctype html><meta charset="utf-8"><title>Tape</title>
@@ -32,7 +32,7 @@ export interface DaemonOptions {
   log?: (msg: string) => void;
   /** Where agent configs live and how their CLIs run (tests point these at a temp home). */
   agents?: AgentOptions;
-  /** Reported by /api/health; defaults to this repo's git state. */
+  /** Reported by /api/health; defaults to this repo's git state, and to none in the release bundle. */
   checkout?: CheckoutInfo;
   /** Fingerprint of the extension this checkout ships, sent in the extension's hello. */
   extensionHash?: string;
@@ -150,7 +150,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const log = opts.log ?? ((m: string) => console.log(`[tape] ${m}`));
   const flushMs = opts.flushMs ?? 1500;
   const agents = createAgents(opts.agents);
-  const checkout = opts.checkout ?? checkoutInfo();
+  const checkout = opts.checkout ?? (RELEASE ? undefined : checkoutInfo());
   const extensions = extensionOrigins();
   let extension = opts.extensionHash;
   if (extension === undefined) {
