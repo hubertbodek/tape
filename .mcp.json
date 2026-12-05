@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "tasma": { "command": "node", "args": ["src/mcp/main.ts"] }
+  }
+}
