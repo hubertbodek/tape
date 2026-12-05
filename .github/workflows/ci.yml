@@ -1,0 +1,67 @@
+name: CI
+
+# No `branches:` filter on pull_request: stacked PRs target other feature branches, not main.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Stacked branches get rebased and force-pushed; drop the superseded run of the same PR.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: format, typecheck, test, e2e
+    # macOS for the Swift app (swift build / swift test), `say` and ScreenCaptureKit headers.
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run format:check
+
+      # The daemon tests build their fixture videos with ffmpeg. whisper-cli and the model
+      # are left out on purpose: the transcription test skips without the model.
+      - name: Install ffmpeg
+        run: command -v ffmpeg || brew install ffmpeg
+
+      - name: Read tool versions
+        id: versions
+        run: |
+          echo "playwright=$(node -p 'require("playwright/package.json").version')" >> "$GITHUB_OUTPUT"
+          echo "swift=$(swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/macos/.build
+          key: swiftpm-${{ runner.os }}-${{ steps.versions.outputs.swift }}-${{ hashFiles('apps/macos/Package.swift', 'apps/macos/Sources/**', 'apps/macos/Tests/**') }}
+          restore-keys: swiftpm-${{ runner.os }}-${{ steps.versions.outputs.swift }}-
+
+      - run: npm run typecheck
+
+      - run: npm test
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.versions.outputs.playwright }}
+
+      # A no-op when the cache already holds this version's Chromium.
+      - run: npx playwright install chromium
+
+      - run: npm run test:e2e
