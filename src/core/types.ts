@@ -26,8 +26,12 @@ export interface RecordingMeta {
   };
   /** Capture sources that sent events (browser extension instances). */
   sources?: CaptureSource[];
+  /** Which browser tabs the extension captured: only the one in front, or every open tab. */
+  captureScope?: CaptureScope;
   host?: { os?: string; display?: string };
 }
+
+export type CaptureScope = "activeTab" | "allTabs";
 
 export interface CaptureSource {
   id: string;

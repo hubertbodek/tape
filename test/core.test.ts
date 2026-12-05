@@ -107,6 +107,9 @@ describe("timeline", () => {
     expect(text).toContain("/r/abc123def0");
     expect(text).toContain("## Timeline");
     expect(text).toContain("get_frames");
+    expect(renderOverview({ ...meta, captureScope: "activeTab", sources: [{ id: "s", name: "Helium", kind: "chromium" }] }, events, null)).toContain(
+      "Browser capture: Helium (chromium), the active tab only.",
+    );
   });
 });
 

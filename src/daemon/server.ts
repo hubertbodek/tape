@@ -8,7 +8,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { extractFrame, type FrameSize } from "../core/media.ts";
 import { processRecording, type ProcessOptions } from "../core/process.ts";
 import { recordingLink, RecordingStore } from "../core/store.ts";
-import type { CapturedEvent, CaptureSource, RecordingMeta } from "../core/types.ts";
+import type { CapturedEvent, CaptureScope, CaptureSource, RecordingMeta } from "../core/types.ts";
 import { sanitizeEvents } from "./sanitize.ts";
 
 const VIEWER_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "viewer");
@@ -115,6 +115,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const sseClients = new Set<ServerResponse>();
   let activeId: string | null = null;
   let activeStartedAt = 0;
+  let activeScope: CaptureScope = "activeTab";
   const knownSources = new Map<string, Set<string>>(); // recording -> source ids written to meta
   const processing = new Map<string, Promise<RecordingMeta>>();
   let port = opts.port ?? 0;
@@ -145,12 +146,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     }
   }
 
-  async function startRecording(body: { title?: string; startedAtMs?: number }): Promise<RecordingMeta> {
+  async function startRecording(body: { title?: string; startedAtMs?: number; captureScope?: string }): Promise<RecordingMeta> {
     if (activeId) throw Object.assign(new Error(`Recording ${activeId} is already running`), { status: 409 });
-    const meta = await store.create({ startedAtMs: body.startedAtMs ?? Date.now(), title: body.title, host: { os: `macOS` } });
+    const captureScope: CaptureScope = body.captureScope === "allTabs" ? "allTabs" : "activeTab";
+    const meta = await store.create({ startedAtMs: body.startedAtMs ?? Date.now(), title: body.title, captureScope, host: { os: `macOS` } });
     activeId = meta.id;
     activeStartedAt = meta.startedAtMs;
-    broadcastExt({ type: "start", recordingId: meta.id, startedAtMs: meta.startedAtMs });
+    activeScope = captureScope;
+    broadcastExt({ type: "start", recordingId: meta.id, startedAtMs: meta.startedAtMs, scope: captureScope });
     broadcastUi(meta);
     log(`recording ${meta.id} started`);
     return meta;
@@ -213,7 +216,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         return json(res, 200, all.map((m) => ({ ...m, link: recordingLink(m.id, `http://localhost:${port}`) })));
       }
       if (path === "/api/recordings" && method === "POST") {
-        const meta = await startRecording((await readBody(req)) as { title?: string; startedAtMs?: number });
+        const meta = await startRecording((await readBody(req)) as { title?: string; startedAtMs?: number; captureScope?: string });
         return json(res, 201, {
           ...meta,
           dir: store.dir(meta.id),
@@ -297,7 +300,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   wss.on("connection", (ws: WebSocket) => {
     const client: ExtensionClient = { ws, alive: true };
     clients.add(client);
-    ws.send(JSON.stringify({ type: "hello", recordingId: activeId, startedAtMs: activeId ? activeStartedAt : undefined }));
+    ws.send(JSON.stringify({ type: "hello", recordingId: activeId, startedAtMs: activeId ? activeStartedAt : undefined, scope: activeScope }));
     ws.on("pong", () => (client.alive = true));
     ws.on("message", async (data) => {
       let msg: { type?: string; source?: CaptureSource; recordingId?: string; events?: unknown[] };
@@ -332,7 +335,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       }
       c.alive = false;
       c.ws.ping();
-      if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify({ type: "ping", recordingId: activeId }));
+      if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify({ type: "ping", recordingId: activeId, startedAtMs: activeStartedAt, scope: activeScope }));
     }
   }, 20_000);
 

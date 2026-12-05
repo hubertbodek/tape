@@ -40,6 +40,7 @@ open ~/Applications/Tasma.app
 
 - **⌃⌥⌘R** starts and stops, or the menu bar icon, or `open tasma://start` / `tasma://stop`.
 - It records the display under the mouse pointer, with the microphone.
+- Menu setting **Capture Active Tab Only** (on by default): network and console come only from the browser tab in front, following you when you switch tabs; other tabs' events never leave the browser. Turn it off to capture every open tab. Each recording notes which one it used.
 - On stop, the link (`http://localhost:47823/r/<id>`) is copied to the clipboard. Paste it to the agent.
 - The library is at http://localhost:47823.
 

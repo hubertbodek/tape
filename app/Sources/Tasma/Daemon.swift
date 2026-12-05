@@ -83,8 +83,8 @@ final class Daemon {
         child = nil
     }
 
-    func create() async throws -> CreatedRecording {
-        try await post("api/recordings", body: [:])
+    func create(activeTabOnly: Bool) async throws -> CreatedRecording {
+        try await post("api/recordings", body: ["captureScope": activeTabOnly ? "activeTab" : "allTabs"])
     }
 
     func stop(id: String, result: RecordingResult?, discard: Bool = false) async throws {

@@ -87,7 +87,7 @@ afterAll(async () => {
 });
 
 it("captures network, console, clicks and typing from a real page", async () => {
-  const created = (await (await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: "{}" })).json()) as {
+  const created = (await (await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })).json()) as {
     id: string; videoPath: string; startedAtMs: number;
   };
   await new Promise((r) => setTimeout(r, 500));
@@ -168,7 +168,7 @@ it("captures a tab whose page was loaded before the extension could hook it", as
       await new Promise((r) => setTimeout(r, 100));
     }
 
-    const created = (await (await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: "{}" })).json()) as {
+    const created = (await (await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })).json()) as {
       id: string; videoPath: string; startedAtMs: number;
     };
     await page.waitForFunction(() => "__tasmaHooked" in window, null, { timeout: 5000 });
@@ -187,4 +187,39 @@ it("captures a tab whose page was loaded before the extension could hook it", as
   } finally {
     await ctx.close();
   }
+}, 60_000);
+
+it("with the active-tab setting, keeps only the tab in front", async () => {
+  const front = await context.newPage();
+  await front.goto(`${siteUrl}/?tab=front`);
+  const back = await context.newPage();
+  await back.goto(`${siteUrl}/?tab=back`);
+  await front.bringToFront();
+  await front.waitForTimeout(300);
+
+  const created = (await (await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "activeTab" }) })).json()) as {
+    id: string; videoPath: string; startedAtMs: number;
+  };
+  await front.waitForTimeout(600);
+  await back.evaluate(() => fetch("/api/me?from=back"));
+  await front.evaluate(() => fetch("/api/me?from=front"));
+  await front.waitForTimeout(400);
+  // Switching tabs moves the capture with the user.
+  await back.bringToFront();
+  await back.waitForTimeout(400);
+  await back.evaluate(() => fetch("/api/me?from=back-after-switch"));
+  await front.evaluate(() => fetch("/api/me?from=front-after-switch"));
+  await back.waitForTimeout(1200);
+
+  await copyFile(silentVideo(), created.videoPath);
+  await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, { method: "POST", body: JSON.stringify({ startedAtMs: created.startedAtMs }) });
+  const meta = await daemon.processed(created.id);
+  expect(meta.captureScope).toBe("activeTab");
+  const urls = (await daemon.store.readEvents(created.id)).flatMap((e) => (e.kind === "network" ? [new URL(e.url).search] : []));
+  expect(urls).toContain("?from=front");
+  expect(urls).toContain("?from=back-after-switch");
+  expect(urls).not.toContain("?from=back");
+  expect(urls).not.toContain("?from=front-after-switch");
+  await front.close();
+  await back.close();
 }, 60_000);

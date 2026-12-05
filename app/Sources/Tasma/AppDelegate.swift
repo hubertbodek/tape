@@ -21,6 +21,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         set { UserDefaults.standard.set(newValue, forKey: "microphone") }
     }
 
+    /// Browser capture: only the tab in front (default) or every open tab.
+    private var activeTabOnly: Bool {
+        get { UserDefaults.standard.object(forKey: "activeTabOnly") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "activeTabOnly") }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.imagePosition = .imageLeading
@@ -85,7 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         do {
             let display = try await Recorder.displayUnderMouse()
-            let rec = try await daemon.create()
+            let rec = try await daemon.create(activeTabOnly: activeTabOnly)
             current = rec
             do {
                 try await recorder.start(display: display, to: URL(fileURLWithPath: rec.videoPath), microphone: mic)
@@ -125,6 +131,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Menu
 
     @MainActor private func refresh() async {
+        // Restart the daemon if it died, so library links keep working.
+        daemonError = await daemon.ensureRunning()
         health = await daemon.health()
         recent = await daemon.recent()
         render()
@@ -156,6 +164,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         mic.target = self
         mic.isEnabled = current == nil
         menu.addItem(mic)
+        let tabs = NSMenuItem(title: "Capture Active Tab Only", action: #selector(toggleTabs), keyEquivalent: "")
+        tabs.state = activeTabOnly ? .on : .off
+        tabs.target = self
+        tabs.isEnabled = current == nil
+        tabs.toolTip = "On: network and console from the browser tab in front. Off: from every open tab."
+        menu.addItem(tabs)
         menu.addItem(.separator())
 
         if let lastLink {
@@ -214,6 +228,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.flashText = nil
             self?.render()
         }
+    }
+
+    @objc private func toggleTabs() {
+        activeTabOnly.toggle()
+        render()
     }
 
     @objc private func toggleMic() {

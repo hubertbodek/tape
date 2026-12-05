@@ -87,7 +87,12 @@ export function renderOverview(meta: RecordingMeta, events: IndexedEvent[], tran
   }
   out.push(`Link: ${recordingLink(meta.id)}`);
   out.push(`Time 0:00 = ${new Date(meta.startedAtMs).toISOString()} (use it to match backend logs).`);
-  if (meta.sources?.length) out.push(`Browser capture: ${meta.sources.map((s) => `${s.name} (${s.kind})`).join(", ")}.`);
+  const scope = meta.captureScope === "allTabs" ? "all open tabs" : meta.captureScope === "activeTab" ? "the active tab only" : undefined;
+  if (meta.sources?.length) {
+    out.push(`Browser capture: ${meta.sources.map((s) => `${s.name} (${s.kind})`).join(", ")}${scope ? `, ${scope}` : ""}.`);
+  } else if (scope) {
+    out.push(`Browser capture: no extension sent events (was set to ${scope}).`);
+  }
   const tr = meta.transcript;
   out.push(
     `Transcript: ${tr?.status ?? "none"}${tr?.language ? `, language ${tr.language}` : ""}${tr?.error ? ` (${tr.error})` : ""}.`,

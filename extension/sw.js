@@ -5,7 +5,8 @@ const MAX_BUFFER = 5000;
 
 let ws = null;
 let connecting = false;
-let recording = null; // { id, startedAtMs }
+let recording = null; // { id, startedAtMs, scope: "activeTab" | "allTabs" }
+let activeTabId = null; // the tab in front of the most recently focused browser window
 let buffer = [];
 let sent = 0;
 const requestStarts = new Map();
@@ -45,11 +46,33 @@ async function injectOpenTabs() {
   );
 }
 
+async function refreshActiveTab(windowId) {
+  try {
+    const query = windowId !== undefined ? { active: true, windowId } : { active: true, lastFocusedWindow: true };
+    const [tab] = await chrome.tabs.query(query);
+    if (tab && tab.id !== undefined) activeTabId = tab.id;
+  } catch {}
+}
+chrome.tabs.onActivated.addListener(({ tabId }) => (activeTabId = tabId));
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  // WINDOW_ID_NONE means another app took focus; keep the last browser tab.
+  if (windowId !== chrome.windows.WINDOW_ID_NONE) refreshActiveTab(windowId);
+});
+
+/** With scope "activeTab", only events from the tab in front are kept; the rest never leave the browser. */
+function inScope(event) {
+  if (!recording || recording.scope === "allTabs") return true;
+  return event.tabId === undefined || event.tabId === activeTabId;
+}
+
 async function setRecording(r) {
   const starting = r && (!recording || recording.id !== r.id);
   recording = r;
   if (r) {
-    if (starting) sent = 0;
+    if (starting) {
+      sent = 0;
+      await refreshActiveTab();
+    }
     await chrome.storage.local.set({ recording: r });
     if (starting) await injectOpenTabs();
     chrome.action.setBadgeText({ text: "REC" });
@@ -87,10 +110,10 @@ function connect() {
     }
     if (data.type === "hello" || data.type === "ping") {
       const id = data.recordingId || null;
-      if (id && (!recording || recording.id !== id)) await setRecording({ id, startedAtMs: data.startedAtMs || Date.now() });
+      if (id && (!recording || recording.id !== id)) await setRecording({ id, startedAtMs: data.startedAtMs || Date.now(), scope: data.scope || "activeTab" });
       if (!id && recording) await setRecording(null);
     } else if (data.type === "start") {
-      await setRecording({ id: data.recordingId, startedAtMs: data.startedAtMs });
+      await setRecording({ id: data.recordingId, startedAtMs: data.startedAtMs, scope: data.scope || "activeTab" });
     } else if (data.type === "stop") {
       if (recording && recording.id === data.recordingId) await setRecording(null);
     }
@@ -115,7 +138,7 @@ function flush() {
 }
 
 function push(event) {
-  if (!recording) return;
+  if (!recording || !inScope(event)) return;
   buffer.push(event);
   if (buffer.length > MAX_BUFFER) buffer.splice(0, buffer.length - MAX_BUFFER);
   if (buffer.length >= 100) flush();

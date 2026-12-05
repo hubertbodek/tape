@@ -166,6 +166,8 @@ describe("daemon", () => {
     };
     expect(created.link).toBe(`http://localhost:${daemon.port}/r/${created.id}`);
     await until(() => ext.messages.some((m) => m.type === "start" && m.recordingId === created.id));
+    // The menu bar app did not say otherwise, so only the active tab is captured.
+    expect(ext.messages.find((m) => m.type === "start")!.scope).toBe("activeTab");
 
     // A second start while one runs is refused.
     expect((await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: "{}" })).status).toBe(409);
@@ -184,6 +186,7 @@ describe("daemon", () => {
     const meta = await daemon.processed(created.id);
     expect(meta.status).toBe("ready");
     expect(meta.sources).toEqual([{ id: "ext1", name: "Test Chromium", kind: "chromium" }]);
+    expect(meta.captureScope).toBe("activeTab");
 
     const events = (await (await fetch(`${daemon.url}/api/recordings/${created.id}/events`)).json()) as unknown[];
     expect(events).toHaveLength(9);
@@ -196,6 +199,17 @@ describe("daemon", () => {
     expect(page.headers.get("content-type")).toContain("text/html");
     const poster = await fetch(`${daemon.url}/api/recordings/${created.id}/poster.jpg`);
     expect(poster.headers.get("content-type")).toBe("image/jpeg");
+    ext.ws.close();
+  });
+
+  it("passes the all-tabs setting through to the extension and the recording", async () => {
+    const ext = await connectExtension();
+    const created = (await (await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })).json()) as {
+      id: string; captureScope: string;
+    };
+    expect(created.captureScope).toBe("allTabs");
+    await until(() => ext.messages.some((m) => m.type === "start" && m.scope === "allTabs"));
+    await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, { method: "POST", body: JSON.stringify({ discard: true }) });
     ext.ws.close();
   });
 
