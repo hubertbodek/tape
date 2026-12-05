@@ -371,6 +371,18 @@ try {
   check("library lists the recording", listedInLibrary && (await card.count()) === 1);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "library.png") });
 
+  // 11. The narrowest phone width: nothing may push the page sideways or clip a card.
+  await viewer.setViewportSize({ width: 320, height: 700 });
+  await card.waitFor({ timeout: 10_000 });
+  const cardRight = await card.evaluate((a) => a.closest("[data-slot=card]")!.getBoundingClientRect().right);
+  check("library card fits a 320px viewport", cardRight <= 320, { cardRight });
+  await viewer.screenshot({ path: join(EVIDENCE, "ui", "library-320.png"), fullPage: true });
+  await viewer.goto(`http://localhost:${PORT}/r/${created.id}`);
+  await viewer.locator("[data-event]").first().waitFor({ timeout: 10_000 });
+  const sideways = await viewer.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  check("viewer /r/<id> has no horizontal overflow at 320px", sideways <= 0, { overflowPx: sideways });
+  await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-320.png"), fullPage: true });
+
   await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${link}\n`);
 } catch (err) {
   check("journey ran without throwing", false, (err as Error).stack ?? err);
