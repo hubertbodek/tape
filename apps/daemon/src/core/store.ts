@@ -142,12 +142,8 @@ export class RecordingStore {
     } catch {
       return [];
     }
-    const metas = await Promise.all(
-      names.filter((n) => ID_RE.test(n)).map((n) => this.readMeta(n).catch(() => null)),
-    );
-    return metas
-      .filter((m): m is RecordingMeta => m !== null)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const metas = await Promise.all(names.filter((n) => ID_RE.test(n)).map((n) => this.readMeta(n).catch(() => null)));
+    return metas.filter((m): m is RecordingMeta => m !== null).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 }
 

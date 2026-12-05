@@ -80,7 +80,8 @@ document.getElementById('save').addEventListener('click', async () => {
 });
 </script></body></html>`;
 const site = createServer((req, res) => {
-  if (req.url === "/api/save") return res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ error: "db timeout" }));
+  if (req.url === "/api/save")
+    return res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ error: "db timeout" }));
   if (req.url === "/api/me") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: 7, name: "Ada" }));
   if (req.url === "/missing.png") return res.writeHead(404).end();
   res.writeHead(200, { "content-type": "text/html" }).end(PAGE);
@@ -105,7 +106,8 @@ let exitCode = 0;
 try {
   if (!context.serviceWorkers().length) await context.waitForEvent("serviceworker");
   let health = await api<{ extensions: { name: string }[] }>("/api/health");
-  for (let end = Date.now() + 15_000; health.extensions.length === 0 && Date.now() < end; await sleep(200)) health = await api("/api/health");
+  for (let end = Date.now() + 15_000; health.extensions.length === 0 && Date.now() < end; await sleep(200))
+    health = await api("/api/health");
   check("extension connects to the isolated daemon (GET /api/health lists it)", health.extensions.length > 0, JSON.stringify(health));
 
   // 3. The user has the page open, then starts recording (Daemon.swift create(activeTabOnly: true)).
@@ -119,7 +121,11 @@ try {
     body: JSON.stringify({ captureScope: "activeTab" }),
   });
   console.log(`recording ${created.id}  ${created.link}`);
-  check("POST /api/recordings returns a videoPath inside the isolated TAPE_HOME", created.videoPath.startsWith(env.TAPE_HOME!), created.videoPath);
+  check(
+    "POST /api/recordings returns a videoPath inside the isolated TAPE_HOME",
+    created.videoPath.startsWith(env.TAPE_HOME!),
+    created.videoPath,
+  );
   await sleep(600);
 
   // 4. What the user does on screen: reload to reproduce (document, navigation and the 404 image
@@ -138,7 +144,19 @@ try {
   const ff = ["-v", "error", "-y", "-f", "lavfi", "-i", `testsrc2=size=1280x720:rate=30:duration=${durationS}`];
   if (speech) {
     execFileSync("say", ["-v", VOICE, "-o", join(media, "speech.aiff"), SPOKEN]);
-    ff.push("-i", join(media, "speech.aiff"), "-filter_complex", "[1:a]adelay=500|500,apad[a]", "-map", "0:v", "-map", "[a]", "-c:a", "aac", "-shortest");
+    ff.push(
+      "-i",
+      join(media, "speech.aiff"),
+      "-filter_complex",
+      "[1:a]adelay=500|500,apad[a]",
+      "-map",
+      "0:v",
+      "-map",
+      "[a]",
+      "-c:a",
+      "aac",
+      "-shortest",
+    );
   }
   ff.push("-c:v", "libx264", "-pix_fmt", "yuv420p", join(media, "video.mp4"));
   execFileSync(FFMPEG, ff);
@@ -148,7 +166,13 @@ try {
   await api(`/api/recordings/${created.id}/stop`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ startedAtMs: created.startedAtMs, endedAtMs: created.startedAtMs + durationS * 1000, width: 1280, height: 720, hasAudio: speech }),
+    body: JSON.stringify({
+      startedAtMs: created.startedAtMs,
+      endedAtMs: created.startedAtMs + durationS * 1000,
+      width: 1280,
+      height: 720,
+      hasAudio: speech,
+    }),
   });
 
   // 7. Processing (whisper can take a while on the first model load).
@@ -160,7 +184,12 @@ try {
   check("recording reaches status 'ready'", meta.status === "ready", JSON.stringify({ status: meta.status, error: meta.error }));
   check("meta.captureScope is activeTab", meta.captureScope === "activeTab", meta.captureScope);
   check("meta.sources names the browser", Array.isArray(meta.sources) && meta.sources.length > 0, JSON.stringify(meta.sources));
-  if (speech) check("transcript done, language en", meta.transcript?.status === "done" && meta.transcript?.language === "en", JSON.stringify(meta.transcript));
+  if (speech)
+    check(
+      "transcript done, language en",
+      meta.transcript?.status === "done" && meta.transcript?.language === "en",
+      JSON.stringify(meta.transcript),
+    );
 
   // Side effects on disk, copied into evidence.
   const dir = join(env.TAPE_HOME!, "recordings", created.id);
@@ -172,18 +201,50 @@ try {
   // 8. What the extension delivered (HTTP read of the stored, indexed events).
   const events = await api<Array<Record<string, any>>>(`/api/recordings/${created.id}/events`);
   const save = events.filter((e) => e.kind === "network" && String(e.url).endsWith("/api/save"));
-  check("POST /api/save captured once with status 500", save.length === 1 && save[0]!.status === 500 && save[0]!.method === "POST", JSON.stringify(save));
-  check("request + response bodies captured", save[0]?.requestBody === '{"theme":"dark"}' && save[0]?.responseBody === '{"error":"db timeout"}', JSON.stringify(save[0]));
+  check(
+    "POST /api/save captured once with status 500",
+    save.length === 1 && save[0]!.status === 500 && save[0]!.method === "POST",
+    JSON.stringify(save),
+  );
+  check(
+    "request + response bodies captured",
+    save[0]?.requestBody === '{"theme":"dark"}' && save[0]?.responseBody === '{"error":"db timeout"}',
+    JSON.stringify(save[0]),
+  );
   check("authorization header redacted", save[0]?.requestHeaders?.authorization === "[redacted]", JSON.stringify(save[0]?.requestHeaders));
-  check("XHR /api/me captured with body", events.some((e) => e.kind === "network" && String(e.url).endsWith("/api/me") && e.resourceType === "xhr" && e.responseBody === '{"id":7,"name":"Ada"}'));
-  check("navigation to the test page captured", events.some((e) => e.kind === "navigation" && String(e.url).startsWith(SITE)));
-  check("document request captured (chrome.webRequest)", events.some((e) => e.kind === "network" && e.resourceType === "document" && e.status === 200));
-  check("404 image captured", events.some((e) => e.kind === "network" && String(e.url).endsWith("/missing.png") && e.status === 404));
-  check("console.error captured", events.some((e) => e.kind === "console" && e.level === "error" && String(e.message).startsWith("Save failed: db timeout")));
-  check("uncaught exception captured", events.some((e) => e.kind === "console" && e.origin === "exception" && String(e.message).includes("Boom after save")));
+  check(
+    "XHR /api/me captured with body",
+    events.some(
+      (e) =>
+        e.kind === "network" && String(e.url).endsWith("/api/me") && e.resourceType === "xhr" && e.responseBody === '{"id":7,"name":"Ada"}',
+    ),
+  );
+  check(
+    "navigation to the test page captured",
+    events.some((e) => e.kind === "navigation" && String(e.url).startsWith(SITE)),
+  );
+  check(
+    "document request captured (chrome.webRequest)",
+    events.some((e) => e.kind === "network" && e.resourceType === "document" && e.status === 200),
+  );
+  check(
+    "404 image captured",
+    events.some((e) => e.kind === "network" && String(e.url).endsWith("/missing.png") && e.status === 404),
+  );
+  check(
+    "console.error captured",
+    events.some((e) => e.kind === "console" && e.level === "error" && String(e.message).startsWith("Save failed: db timeout")),
+  );
+  check(
+    "uncaught exception captured",
+    events.some((e) => e.kind === "console" && e.origin === "exception" && String(e.message).includes("Boom after save")),
+  );
   const click = events.find((e) => e.kind === "click" && e.text === "Save changes");
   check("click captured with selector", click?.selector === 'button[data-testid="save-button"]', JSON.stringify(click));
-  check("typed email captured", events.some((e) => e.kind === "input" && String(e.selector).includes("email") && e.value === "ada@example.com"));
+  check(
+    "typed email captured",
+    events.some((e) => e.kind === "input" && String(e.selector).includes("email") && e.value === "ada@example.com"),
+  );
   const pw = events.find((e) => e.kind === "input" && String(e.selector).includes("pw"));
   check("password masked", !!pw && pw.value !== "hunter22" && /^•+$/.test(pw.value), JSON.stringify(pw));
   check("no secret leaked into events.jsonl", !(await readFile(join(dir, "events.jsonl"), "utf8")).match(/secret-token|hunter22/));
@@ -198,8 +259,14 @@ try {
     }),
   );
   const call = async (name: string, a: Record<string, unknown>) => {
-    const res = (await mcp.callTool({ name, arguments: a })) as { content: Array<{ type: string; text?: string; data?: string }>; isError?: boolean };
-    const text = res.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+    const res = (await mcp.callTool({ name, arguments: a })) as {
+      content: Array<{ type: string; text?: string; data?: string }>;
+      isError?: boolean;
+    };
+    const text = res.content
+      .filter((c) => c.type === "text")
+      .map((c) => c.text)
+      .join("\n");
     await writeFile(join(EVIDENCE, "mcp", `${name}.txt`), text + "\n");
     return { text, res };
   };
@@ -207,24 +274,51 @@ try {
   const list = await call("list_recordings", {});
   // Isolation: the MCP server lists exactly the recordings in this run's TAPE_HOME, linked on this run's port.
   const onDisk = (await readdir(join(env.TAPE_HOME!, "recordings"))).filter((n) => /^[a-z0-9]{6,32}$/.test(n)).sort();
-  const listed = list.text.trim().split("\n").map((l) => l.split(/\s+/)[0]!).sort();
+  const listed = list.text
+    .trim()
+    .split("\n")
+    .map((l) => l.split(/\s+/)[0]!)
+    .sort();
   check(
     "MCP list_recordings = this run's TAPE_HOME, links on the run port",
-    listed.includes(created.id) && JSON.stringify(listed) === JSON.stringify(onDisk) && list.text.trim().split("\n").every((l) => l.includes(`http://localhost:${PORT}/r/`)),
+    listed.includes(created.id) &&
+      JSON.stringify(listed) === JSON.stringify(onDisk) &&
+      list.text
+        .trim()
+        .split("\n")
+        .every((l) => l.includes(`http://localhost:${PORT}/r/`)),
     list.text,
   );
   const overview = await call("get_recording", { recording: link });
-  check("MCP get_recording timeline has the 500 and the click", overview.text.includes("500") && overview.text.includes("Save changes") && !overview.res.isError, overview.text);
+  check(
+    "MCP get_recording timeline has the 500 and the click",
+    overview.text.includes("500") && overview.text.includes("Save changes") && !overview.res.isError,
+    overview.text,
+  );
   const net = await call("get_network", { recording: created.id, statusCode: ["5xx"] });
-  check("MCP get_network 5xx returns POST /api/save → 500 with body", net.text.includes(`POST ${SITE}/api/save → 500`) && net.text.includes('{"error":"db timeout"}'), net.text);
+  check(
+    "MCP get_network 5xx returns POST /api/save → 500 with body",
+    net.text.includes(`POST ${SITE}/api/save → 500`) && net.text.includes('{"error":"db timeout"}'),
+    net.text,
+  );
   const con = await call("get_console", { recording: created.id, logLevel: ["error"] });
   check("MCP get_console errors include the exception", con.text.includes("Boom after save"), con.text);
   if (speech) {
     const tr = await call("get_transcript", { recording: created.id, format: "text" });
     check("MCP get_transcript has the spoken words", /save/i.test(tr.text) && /timeout/i.test(tr.text), tr.text);
   }
-  const frames = await call("get_frames", { recording: created.id, mode: "at", at: [1000, 2500], size: "small", saveTo: join(EVIDENCE, "frames") });
-  check("MCP get_frames returns 2 JPEGs and saves them", frames.res.content.filter((c) => c.type === "image").length === 2 && frames.text.includes("Saved:"), frames.text);
+  const frames = await call("get_frames", {
+    recording: created.id,
+    mode: "at",
+    at: [1000, 2500],
+    size: "small",
+    saveTo: join(EVIDENCE, "frames"),
+  });
+  check(
+    "MCP get_frames returns 2 JPEGs and saves them",
+    frames.res.content.filter((c) => c.type === "image").length === 2 && frames.text.includes("Saved:"),
+    frames.text,
+  );
   await mcp.close();
 
   // 10. The viewer, as a person opens the pasted link.
@@ -241,7 +335,10 @@ try {
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording.png") });
   await viewer.goto(`http://localhost:${PORT}/`);
   const card = viewer.locator(`a[href="/r/${created.id}"]`);
-  const listedInLibrary = await card.waitFor({ timeout: 10_000 }).then(() => true, () => false);
+  const listedInLibrary = await card.waitFor({ timeout: 10_000 }).then(
+    () => true,
+    () => false,
+  );
   check("library lists the recording", listedInLibrary && (await card.count()) === 1);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "library.png") });
 
@@ -253,7 +350,10 @@ try {
   site.close();
   const failed = checks.filter((c) => !c.ok);
   exitCode = failed.length ? 1 : 0;
-  await writeFile(join(EVIDENCE, "summary.json"), JSON.stringify({ ok: exitCode === 0, port: PORT, tapeHome: env.TAPE_HOME, speech, checks }, null, 2) + "\n");
+  await writeFile(
+    join(EVIDENCE, "summary.json"),
+    JSON.stringify({ ok: exitCode === 0, port: PORT, tapeHome: env.TAPE_HOME, speech, checks }, null, 2) + "\n",
+  );
   console.log(`\n${checks.length - failed.length}/${checks.length} checks passed. Evidence: ${EVIDENCE}`);
 }
 process.exit(exitCode);

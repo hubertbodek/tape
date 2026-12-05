@@ -24,16 +24,16 @@ node apps/daemon/scripts/ui-screenshots.ts "http://localhost:$TAPE_PORT" <id> "$
 
 Selectors (from `apps/ui/src`):
 
-| Target | Selector |
-| --- | --- |
-| Library heading | `getByRole("heading", { name: "Recordings" })` |
-| A recording card | `a[href="/r/<id>"]` |
-| Card copy button | `getByRole("button", { name: "Copy link for an agent" })` |
-| Event rows | `[data-event]`, by kind `[data-event="network"]`, `"console"`, `"say"`, `"click"`… ; expand with the row's `button` |
-| Event tabs | `getByRole("tablist", { name: "Events" })`, tabs "Timeline", "Network", "Console", "Transcript" |
-| Filter | `getByRole("textbox", { name: "Filter events" })` |
-| Title | `getByRole("textbox", { name: "Recording title" })` |
-| Video | `video` (seek with `currentTime`) |
+| Target           | Selector                                                                                                            |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Library heading  | `getByRole("heading", { name: "Recordings" })`                                                                      |
+| A recording card | `a[href="/r/<id>"]`                                                                                                 |
+| Card copy button | `getByRole("button", { name: "Copy link for an agent" })`                                                           |
+| Event rows       | `[data-event]`, by kind `[data-event="network"]`, `"console"`, `"say"`, `"click"`… ; expand with the row's `button` |
+| Event tabs       | `getByRole("tablist", { name: "Events" })`, tabs "Timeline", "Network", "Console", "Transcript"                     |
+| Filter           | `getByRole("textbox", { name: "Filter events" })`                                                                   |
+| Title            | `getByRole("textbox", { name: "Recording title" })`                                                                 |
+| Video            | `video` (seek with `currentTime`)                                                                                   |
 
 `journey.ts` checks: rows render on `/r/<id>`, a network row with "500" exists and expands, the library lists exactly one card for the recording. Screenshots: `$RUN/evidence/ui/recording.png`, `library.png`.
 

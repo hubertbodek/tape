@@ -38,7 +38,12 @@ export function run(cmd: string, args: string[], opts: { timeoutMs?: number } = 
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       if (code === 0) resolve({ stdout: Buffer.concat(out), stderr: err });
-      else reject(new Error(`${cmd} ${args.slice(0, 6).join(" ")} … exited with ${code ?? signal}: ${err.trim().split("\n").slice(-4).join(" | ")}`));
+      else
+        reject(
+          new Error(
+            `${cmd} ${args.slice(0, 6).join(" ")} … exited with ${code ?? signal}: ${err.trim().split("\n").slice(-4).join(" | ")}`,
+          ),
+        );
     });
   });
 }
@@ -82,8 +87,10 @@ export interface Region {
 
 function cropFilter(r: Region): string {
   const c = (v: number) => Math.min(1, Math.max(0, v));
-  const x = c(r.x), y = c(r.y);
-  const w = Math.min(c(r.w), 1 - x), h = Math.min(c(r.h), 1 - y);
+  const x = c(r.x),
+    y = c(r.y);
+  const w = Math.min(c(r.w), 1 - x),
+    h = Math.min(c(r.h), 1 - y);
   if (w <= 0 || h <= 0) throw new Error("region must have positive width and height inside the frame");
   // Keep even dimensions so the JPEG encoder and scaler stay happy.
   return `crop=trunc(iw*${w}/2)*2:trunc(ih*${h}/2)*2:trunc(iw*${x}):trunc(ih*${y})`;
@@ -148,12 +155,18 @@ export async function overviewGrid(
     await run(
       ffmpeg(),
       [
-        "-v", "error",
-        "-framerate", "1",
-        "-i", join(dir, "f%03d.jpg"),
-        "-vf", `scale=-2:${cellHeight},pad=iw+8:ih+8:4:4:color=0x202020,tile=${cols}x${rows}`,
-        "-frames:v", "1",
-        "-q:v", "3",
+        "-v",
+        "error",
+        "-framerate",
+        "1",
+        "-i",
+        join(dir, "f%03d.jpg"),
+        "-vf",
+        `scale=-2:${cellHeight},pad=iw+8:ih+8:4:4:color=0x202020,tile=${cols}x${rows}`,
+        "-frames:v",
+        "1",
+        "-q:v",
+        "3",
         out,
       ],
       { timeoutMs: 60_000 },

@@ -39,7 +39,13 @@ let siteUrl: string;
 let context: BrowserContext;
 
 beforeAll(async () => {
-  daemon = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, process: { transcribe: false }, flushMs: 800, log: () => {} });
+  daemon = await startDaemon({
+    store: new RecordingStore(await tempHome()),
+    port: 0,
+    process: { transcribe: false },
+    flushMs: 800,
+    log: () => {},
+  });
 
   site = createServer((req, res) => {
     if (req.url === "/api/save") {
@@ -87,8 +93,12 @@ afterAll(async () => {
 });
 
 it("captures network, console, clicks and typing from a real page", async () => {
-  const created = (await (await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })).json()) as {
-    id: string; videoPath: string; startedAtMs: number;
+  const created = (await (
+    await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+  ).json()) as {
+    id: string;
+    videoPath: string;
+    startedAtMs: number;
   };
   await new Promise((r) => setTimeout(r, 500));
 
@@ -108,13 +118,25 @@ it("captures network, console, clicks and typing from a real page", async () => 
   await daemon.processed(created.id);
   const events = await daemon.store.readEvents(created.id);
   const find = <K extends CapturedEvent["kind"]>(kind: K, pred: (e: Extract<CapturedEvent, { kind: K }>) => boolean) =>
-    events.find((e) => e.kind === kind && pred(e as unknown as Extract<CapturedEvent, { kind: K }>)) as unknown as Extract<CapturedEvent, { kind: K }> | undefined;
+    events.find((e) => e.kind === kind && pred(e as unknown as Extract<CapturedEvent, { kind: K }>)) as unknown as
+      | Extract<CapturedEvent, { kind: K }>
+      | undefined;
 
   const save = find("network", (e) => e.url.endsWith("/api/save"));
-  expect(save).toMatchObject({ method: "POST", status: 500, resourceType: "fetch", requestBody: '{"theme":"dark"}', responseBody: '{"error":"db timeout"}' });
+  expect(save).toMatchObject({
+    method: "POST",
+    status: 500,
+    resourceType: "fetch",
+    requestBody: '{"theme":"dark"}',
+    responseBody: '{"error":"db timeout"}',
+  });
   expect(save!.requestHeaders!.authorization).toBe("[redacted]");
 
-  expect(find("network", (e) => e.url.endsWith("/api/me"))).toMatchObject({ resourceType: "xhr", status: 200, responseBody: '{"id":7,"name":"Ada"}' });
+  expect(find("network", (e) => e.url.endsWith("/api/me"))).toMatchObject({
+    resourceType: "xhr",
+    status: 200,
+    responseBody: '{"id":7,"name":"Ada"}',
+  });
   expect(find("network", (e) => e.url.endsWith("/missing.png"))).toMatchObject({ status: 404, resourceType: "image" });
   // The webRequest fallback copy of each API call is dropped when the hook reported it.
   expect(events.filter((e) => e.kind === "network" && e.url.endsWith("/api/save"))).toHaveLength(1);
@@ -168,15 +190,22 @@ it("captures a tab whose page was loaded before the extension could hook it", as
       await new Promise((r) => setTimeout(r, 100));
     }
 
-    const created = (await (await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })).json()) as {
-      id: string; videoPath: string; startedAtMs: number;
+    const created = (await (
+      await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+    ).json()) as {
+      id: string;
+      videoPath: string;
+      startedAtMs: number;
     };
     await page.waitForFunction(() => "__tapeHooked" in window, null, { timeout: 5000 });
     await page.waitForTimeout(300);
     await page.click("#save"); // same document as before: no reload
     await page.waitForTimeout(1500);
     await copyFile(silentVideo(), created.videoPath);
-    await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, { method: "POST", body: JSON.stringify({ startedAtMs: created.startedAtMs }) });
+    await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
+      method: "POST",
+      body: JSON.stringify({ startedAtMs: created.startedAtMs }),
+    });
     await daemon.processed(created.id);
     const events = await daemon.store.readEvents(created.id);
     const save = events.filter((e) => e.kind === "network" && e.url.endsWith("/api/save"));
@@ -197,8 +226,12 @@ it("with the active-tab setting, keeps only the tab in front", async () => {
   await front.bringToFront();
   await front.waitForTimeout(300);
 
-  const created = (await (await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "activeTab" }) })).json()) as {
-    id: string; videoPath: string; startedAtMs: number;
+  const created = (await (
+    await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "activeTab" }) })
+  ).json()) as {
+    id: string;
+    videoPath: string;
+    startedAtMs: number;
   };
   await front.waitForTimeout(600);
   await back.evaluate(() => fetch("/api/me?from=back"));
@@ -212,7 +245,10 @@ it("with the active-tab setting, keeps only the tab in front", async () => {
   await back.waitForTimeout(1200);
 
   await copyFile(silentVideo(), created.videoPath);
-  await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, { method: "POST", body: JSON.stringify({ startedAtMs: created.startedAtMs }) });
+  await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
+    method: "POST",
+    body: JSON.stringify({ startedAtMs: created.startedAtMs }),
+  });
   const meta = await daemon.processed(created.id);
   expect(meta.captureScope).toBe("activeTab");
   const urls = (await daemon.store.readEvents(created.id)).flatMap((e) => (e.kind === "network" ? [new URL(e.url).search] : []));

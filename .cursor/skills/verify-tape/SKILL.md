@@ -72,7 +72,7 @@ A feature counts as verified only when:
 - It went through the **real user path**: the real extension in a real browser, the daemon's HTTP API as the app calls it, the MCP server over stdio as an agent spawns it, the viewer as a person opens the link. Calling internal functions or seeding `events.jsonl` by hand proves the store, not the feature.
 - Its **side effects** are checked where they land: files in `$TAPE_HOME/recordings/<id>/` (meta.json, events.jsonl, poster.jpg, transcript.*), values in them (status, redacted headers, masked password), and what an agent reads back.
 - The proof is on disk in `$RUN/evidence/`: `summary.json` (every check, pass/fail, detail), `recording/` (copies of the stored files), `mcp/<tool>.txt` (each tool's text output), `frames/*.jpg`, `ui/*.png` (viewer, library, test page).
-- A failing check is diagnosed, then the product or the journey's *setup* is fixed. A check stays as strict as the user's expectation; loosening it until it passes is a fake pass.
+- A failing check is diagnosed, then the product or the journey's _setup_ is fixed. A check stays as strict as the user's expectation; loosening it until it passes is a fake pass.
 
 Report the run dir, `N/N checks passed`, and the evidence paths. Name anything that stayed unverified.
 
@@ -87,13 +87,13 @@ Kills only `TAPE_DAEMON_PID`, and only after confirming it is `daemon/main.ts` l
 
 ## Helpers
 
-| Script | Invocation | Does |
-| --- | --- | --- |
-| `launch.sh` | `RUN=$($S/launch.sh)` | Isolated daemon; prints run dir after the ready signal. |
-| `doctor.sh` | `$S/doctor.sh ["$RUN"]` | Read-only health check. |
+| Script       | Invocation                                           | Does                                                                                        |
+| ------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `launch.sh`  | `RUN=$($S/launch.sh)`                                | Isolated daemon; prints run dir after the ready signal.                                     |
+| `doctor.sh`  | `$S/doctor.sh ["$RUN"]`                              | Read-only health check.                                                                     |
 | `journey.ts` | `node $S/journey.ts "$RUN" [--no-speech] [--headed]` | The end-to-end journey with checks and evidence. `TAPE_VERIFY_VOICE` picks the `say` voice. |
-| `mcp.sh` | `$S/mcp.sh "$RUN" <tool> '<json>' [imageDir]` | One MCP tool over stdio against the run's library. |
-| `cleanup.sh` | `$S/cleanup.sh "$RUN" [--purge-data]` | Stops only what launch started; evidence survives. |
+| `mcp.sh`     | `$S/mcp.sh "$RUN" <tool> '<json>' [imageDir]`        | One MCP tool over stdio against the run's library.                                          |
+| `cleanup.sh` | `$S/cleanup.sh "$RUN" [--purge-data]`                | Stops only what launch started; evidence survives.                                          |
 
 Repo scripts reused: `apps/daemon/scripts/mcp-call.ts` (forwards `TAPE_*` to the MCP child; the SDK's stdio transport passes only `HOME`/`PATH`-style variables otherwise), `apps/daemon/scripts/ui-screenshots.ts`. The automated suites (`npm test`, `npm run test:e2e`, `npm run typecheck`) complement this skill; they do not replace a journey.
 
@@ -101,6 +101,6 @@ Repo scripts reused: `apps/daemon/scripts/mcp-call.ts` (forwards `TAPE_*` to the
 
 These need a person at the Mac. Ask for them explicitly and list them as unverified when nobody did them.
 
-1. **Tape.app capture**: build and install with `npm run app:build` (this *replaces* `~/Applications/Tape.app`, so only with the user's go-ahead), grant **Microphone** and **Screen & System Audio Recording**, quit and reopen, then record with ⌃⌥⌘R. Every app build re-prompts TCC (ad hoc signing). Verifies: display under the pointer, mic audio, video timing (`startedAtMs` from the first frame), link copied on stop, menu (**Capture Active Tab Only**, recent recordings), `tape://` URLs, the WKWebView window and its native bridge (record button, pasteboard copy).
+1. **Tape.app capture**: build and install with `npm run app:build` (this _replaces_ `~/Applications/Tape.app`, so only with the user's go-ahead), grant **Microphone** and **Screen & System Audio Recording**, quit and reopen, then record with ⌃⌥⌘R. Every app build re-prompts TCC (ad hoc signing). Verifies: display under the pointer, mic audio, video timing (`startedAtMs` from the first frame), link copied on stop, menu (**Capture Active Tab Only**, recent recordings), `tape://` URLs, the WKWebView window and its native bridge (record button, pasteboard copy).
 2. **Extension in the user's browser**: `chrome://extensions` → Developer mode → **Load unpacked** → `apps/extension/`. It talks to :47823 only, so this exercises the user's real daemon and library; the popup should read "Connected to Tape on this Mac".
 3. **Connect agent → Add** against a real agent config: the isolated daemon writes only into `$RUN/fake-home`; registering with the user's real Claude Code / Cursor / etc. is the user's call.

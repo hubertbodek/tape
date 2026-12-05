@@ -3,15 +3,7 @@ import { CheckIcon, CopyIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -120,7 +112,15 @@ function ConnectBody() {
   );
 }
 
-function AgentSteps({ agent, server, onInstalled }: { agent: AgentStatus; server: AgentList["server"]; onInstalled: (a: AgentStatus) => void }) {
+function AgentSteps({
+  agent,
+  server,
+  onInstalled,
+}: {
+  agent: AgentStatus;
+  server: AgentList["server"];
+  onInstalled: (a: AgentStatus) => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
@@ -165,7 +165,9 @@ function AgentSteps({ agent, server, onInstalled }: { agent: AgentStatus; server
                   Now runs <code className="wrap-anywhere">{[agent.current.command, ...agent.current.args].join(" ")}</code>
                 </ItemDescription>
               )}
-              {done && connected && agent.afterInstall && <ItemDescription className="text-success">Done. {agent.afterInstall}</ItemDescription>}
+              {done && connected && agent.afterInstall && (
+                <ItemDescription className="text-success">Done. {agent.afterInstall}</ItemDescription>
+              )}
               {error && <ItemDescription className="line-clamp-none whitespace-pre-wrap text-destructive">{error}</ItemDescription>}
             </ItemContent>
             {agent.canInstall && (
@@ -210,7 +212,12 @@ function AgentSteps({ agent, server, onInstalled }: { agent: AgentStatus; server
         <p className="text-muted-foreground">Ask the agent one of these to check the connection:</p>
         <div className="flex flex-col items-start gap-2">
           {PROMPTS.map((p) => (
-            <Button key={p} variant="outline" className="h-auto max-w-full py-1.5 text-left whitespace-normal" onClick={() => copy(p, "Prompt copied")}>
+            <Button
+              key={p}
+              variant="outline"
+              className="h-auto max-w-full py-1.5 text-left whitespace-normal"
+              onClick={() => copy(p, "Prompt copied")}
+            >
               <CopyIcon data-icon="inline-start" className="text-muted-foreground" />
               {p}
             </Button>

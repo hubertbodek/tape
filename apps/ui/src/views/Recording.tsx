@@ -131,7 +131,9 @@ export function Recording({ id }: { id: string }) {
       <Header>
         <span className="truncate type-code text-muted-foreground">{id}</span>
         <span className="flex-1" />
-        {meta && meta.status !== "ready" && <Badge variant={meta.status === "processing" ? "secondary" : "destructive"}>{meta.status}</Badge>}
+        {meta && meta.status !== "ready" && (
+          <Badge variant={meta.status === "processing" ? "secondary" : "destructive"}>{meta.status}</Badge>
+        )}
         <Button
           disabled={!meta}
           onClick={async () => {
@@ -177,7 +179,12 @@ export function Recording({ id }: { id: string }) {
             </TabsList>
             <div className="border-b p-2.5">
               <InputGroup>
-                <InputGroupInput aria-label="Filter events" placeholder="Filter…" value={needle} onChange={(e) => setNeedle(e.target.value)} />
+                <InputGroupInput
+                  aria-label="Filter events"
+                  placeholder="Filter…"
+                  value={needle}
+                  onChange={(e) => setNeedle(e.target.value)}
+                />
                 <InputGroupAddon>
                   <SearchIcon />
                 </InputGroupAddon>
@@ -215,23 +222,23 @@ function TitleInput({ meta, onSaved }: { meta: Meta; onSaved: () => void }) {
   }, [meta.title, focused]);
   return (
     <Input
-        aria-label="Recording title"
-        placeholder="Untitled recording"
-        className="-ml-2 h-auto border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input dark:bg-transparent"
-        maxLength={200}
-        value={value}
-        onFocus={() => setFocused(true)}
-        onChange={(e) => setValue(e.target.value)}
-        onBlur={async () => {
-          setFocused(false);
-          if (value === (meta.title ?? "")) return;
-          await api.rename(meta.id, value);
-          onSaved();
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
-        }}
-      />
+      aria-label="Recording title"
+      placeholder="Untitled recording"
+      className="-ml-2 h-auto border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input dark:bg-transparent"
+      maxLength={200}
+      value={value}
+      onFocus={() => setFocused(true)}
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={async () => {
+        setFocused(false);
+        if (value === (meta.title ?? "")) return;
+        await api.rename(meta.id, value);
+        onSaved();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+      }}
+    />
   );
 }
 
@@ -240,7 +247,8 @@ function Facts({ meta }: { meta: Meta }) {
   if (meta.durationMs != null) f.push(clock(meta.durationMs));
   if (meta.video?.width) f.push(`${meta.video.width}×${meta.video.height}`);
   f.push(meta.video?.hasAudio ? "microphone" : "no audio");
-  if (meta.transcript?.status) f.push(`transcript: ${meta.transcript.status}${meta.transcript.language ? ` (${meta.transcript.language})` : ""}`);
+  if (meta.transcript?.status)
+    f.push(`transcript: ${meta.transcript.status}${meta.transcript.language ? ` (${meta.transcript.language})` : ""}`);
   if (meta.sources?.length) f.push(`browser: ${meta.sources.map((s) => s.name).join(", ")}`);
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-1.5 type-body-sm text-muted-foreground">
@@ -253,7 +261,13 @@ function Facts({ meta }: { meta: Meta }) {
 
 const EventRow = memo(function EventRow({ e, now, open, onSeek }: { e: Row; now: boolean; open: boolean; onSeek: (e: Row) => void }) {
   const tone =
-    e.kind === "say" ? "text-record" : failed(e) || (e.kind === "console" && e.level === "error") ? "text-destructive" : e.kind === "console" && e.level === "warn" ? "text-warning" : "text-muted-foreground";
+    e.kind === "say"
+      ? "text-record"
+      : failed(e) || (e.kind === "console" && e.level === "error")
+        ? "text-destructive"
+        : e.kind === "console" && e.level === "warn"
+          ? "text-warning"
+          : "text-muted-foreground";
   return (
     <div data-event={e.kind} className={cn("border-b", now && "bg-record/10")}>
       <Item

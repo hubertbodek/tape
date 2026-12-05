@@ -164,7 +164,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   async function startRecording(body: { title?: string; startedAtMs?: number; captureScope?: string }): Promise<RecordingMeta> {
     if (activeId) throw Object.assign(new Error(`Recording ${activeId} is already running`), { status: 409 });
     const captureScope: CaptureScope = body.captureScope === "allTabs" ? "allTabs" : "activeTab";
-    const meta = await store.create({ startedAtMs: body.startedAtMs ?? Date.now(), title: body.title, captureScope, host: { os: `macOS` } });
+    const meta = await store.create({
+      startedAtMs: body.startedAtMs ?? Date.now(),
+      title: body.title,
+      captureScope,
+      host: { os: `macOS` },
+    });
     activeId = meta.id;
     activeStartedAt = meta.startedAtMs;
     activeScope = captureScope;
@@ -237,7 +242,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       }
       if (path === "/api/recordings" && method === "GET") {
         const all = await store.list();
-        return json(res, 200, all.map((m) => ({ ...m, link: recordingLink(m.id, `http://localhost:${port}`) })));
+        return json(
+          res,
+          200,
+          all.map((m) => ({ ...m, link: recordingLink(m.id, `http://localhost:${port}`) })),
+        );
       }
       if (path === "/api/recordings" && method === "POST") {
         const meta = await startRecording((await readBody(req)) as { title?: string; startedAtMs?: number; captureScope?: string });
@@ -254,7 +263,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         const id = m[1]!;
         const sub = m[2];
         if (!(await store.exists(id))) return json(res, 404, { error: `recording ${id} not found` });
-        if (!sub && method === "GET") return json(res, 200, { ...(await store.readMeta(id)), link: recordingLink(id, `http://localhost:${port}`) });
+        if (!sub && method === "GET")
+          return json(res, 200, { ...(await store.readMeta(id)), link: recordingLink(id, `http://localhost:${port}`) });
         if (!sub && method === "PATCH") {
           const body = (await readBody(req)) as { title?: string };
           const meta = await store.updateMeta(id, (mm) => {
@@ -304,7 +314,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       }
       if (path.startsWith("/assets/")) {
         const name = path.slice("/assets/".length);
-        if (!/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*\.(js|css|svg|png|ico|woff2|map)$/.test(name)) return json(res, 404, { error: "not found" });
+        if (!/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*\.(js|css|svg|png|ico|woff2|map)$/.test(name))
+          return json(res, 404, { error: "not found" });
         return sendFile(req, res, join(UI_DIR, "assets", name));
       }
       return json(res, 404, { error: "not found" });
@@ -328,7 +339,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   wss.on("connection", (ws: WebSocket) => {
     const client: ExtensionClient = { ws, alive: true };
     clients.add(client);
-    ws.send(JSON.stringify({ type: "hello", recordingId: activeId, startedAtMs: activeId ? activeStartedAt : undefined, scope: activeScope }));
+    ws.send(
+      JSON.stringify({ type: "hello", recordingId: activeId, startedAtMs: activeId ? activeStartedAt : undefined, scope: activeScope }),
+    );
     ws.on("pong", () => (client.alive = true));
     ws.on("message", async (data) => {
       let msg: { type?: string; source?: CaptureSource; recordingId?: string; events?: unknown[] };
@@ -339,7 +352,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       }
       try {
         if (msg.type === "hello" && msg.source) {
-          client.source = { id: String(msg.source.id).slice(0, 64), name: String(msg.source.name).slice(0, 80), kind: String(msg.source.kind ?? "chromium").slice(0, 20) };
+          client.source = {
+            id: String(msg.source.id).slice(0, 64),
+            name: String(msg.source.name).slice(0, 80),
+            kind: String(msg.source.kind ?? "chromium").slice(0, 20),
+          };
           log(`extension connected: ${client.source.name}`);
         } else if (msg.type === "events" && msg.recordingId && Array.isArray(msg.events)) {
           await addEvents(msg.recordingId, msg.events, client.source);
@@ -363,7 +380,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       }
       c.alive = false;
       c.ws.ping();
-      if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify({ type: "ping", recordingId: activeId, startedAtMs: activeStartedAt, scope: activeScope }));
+      if (c.ws.readyState === c.ws.OPEN)
+        c.ws.send(JSON.stringify({ type: "ping", recordingId: activeId, startedAtMs: activeStartedAt, scope: activeScope }));
     }
   }, 20_000);
 
