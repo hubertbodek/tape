@@ -9,6 +9,8 @@ export interface Health {
   ok: boolean;
   recording: string | null;
   extensions: { id: string; name: string; kind: string }[];
+  /** The git checkout the daemon runs from. */
+  checkout?: { path: string; branch?: string; commit?: string };
 }
 
 export interface AgentList {

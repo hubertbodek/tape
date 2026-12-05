@@ -17,9 +17,16 @@ struct RecordingSummary: Decodable {
 
 struct Health: Decodable {
     struct Source: Decodable { let name: String }
+    /// The git checkout the daemon runs from (absent on daemons older than `npm run tape:use`).
+    struct Checkout: Decodable {
+        let path: String
+        let branch: String?
+        let commit: String?
+    }
     let ok: Bool
     let recording: String?
     let extensions: [Source]
+    let checkout: Checkout?
 }
 
 /// Talks to the Node daemon that stores recordings, serves the viewer and the browser extension.
@@ -62,6 +69,8 @@ final class Daemon {
         p.currentDirectoryURL = URL(fileURLWithPath: root)
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + (env["PATH"] ?? "")
+        // The stable link to the live checkout; the daemon registers MCP servers with paths under it.
+        env["TAPE_ROOT"] = root
         p.environment = env
         p.standardOutput = log
         p.standardError = log

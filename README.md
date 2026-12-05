@@ -46,14 +46,13 @@ curl -L -o ~/Library/Application\ Support/Tape/models/ggml-large-v3-turbo.bin \
 curl -L -o ~/Library/Application\ Support/Tape/models/ggml-silero-v5.1.2.bin \
   https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin
 npm install
-npm run app:build       # builds the UI, then builds and installs ~/Applications/Tape.app
-open ~/Applications/Tape.app
+npm run tape:use        # builds the UI and ~/Applications/Tape.app, then starts it from this checkout
 ```
 
-1. First recording: allow **Microphone** and **Screen & System Audio Recording** for Tape, then quit and reopen it. The app is signed ad hoc, so every `npm run app:build` makes macOS ask again.
-2. Browser: `chrome://extensions` → Developer mode → **Load unpacked** → `apps/extension/`. Works in any Chromium browser (Helium, Chrome, Arc, Brave).
+1. First recording: allow **Microphone** and **Screen & System Audio Recording** for Tape, then quit and reopen it. The app is signed with a local certificate (`apps/macos/signing.sh`), so later builds keep these permissions.
+2. Browser: `chrome://extensions` → Developer mode → **Load unpacked** → `~/Library/Application Support/Tape/extension` (press ⌘⇧G in the dialog to paste the path). `tape:use` keeps that folder in sync with the running checkout. Works in any Chromium browser (Helium, Chrome, Arc, Brave).
 3. Agents: menu bar → **Connect Agent…** (or `open tape://connect`). Pick Claude Code, Claude Desktop, Codex, Cursor or VS Code and press **Add**; Tape registers its MCP server through the agent's CLI or config file. Each agent also shows the manual command or JSON. By hand, for Claude Code:
-   `claude mcp add -s user tape -- node "$PWD/apps/daemon/src/mcp/main.ts"` (run from the repo root)
+   `claude mcp add -s user tape -- node ~/Library/Application\ Support/Tape/checkout/apps/daemon/src/mcp/main.ts` (the link `tape:use` keeps pointed at the live checkout)
 
 ## Recording
 
@@ -83,6 +82,33 @@ open ~/Applications/Tape.app
 - Clicks with a CSS selector and label; typed values on change, with password and card fields masked.
 - The extension stays passive until the daemon says a recording runs.
 
+## One Tape, many worktrees
+
+One Tape runs on the Mac at a time: one app, one daemon on :47823, one library. `npm run tape:use` picks which checkout it runs.
+
+```sh
+npm run tape:use                  # this worktree
+npm run tape:use -- main          # the main checkout, fast-forwarded to origin/main first
+npm run tape:use -- <branch|path> # the worktree with that branch, or that folder
+npm run app:build                 # same as tape:use --rebuild
+```
+
+Run without a terminal (an agent's shell, a script), it refuses unless given `--yes` (`npm run tape:use -- --yes`), so an agent in another worktree cannot replace your Tape by accident.
+
+It prepares the checkout (`npm install` when the lockfile changed, the UI build), refuses while a recording runs (`--force` overrides), stops every Tape app and the daemon on :47823 (also one under `npm run dev`), then starts Tape from the chosen checkout. The menu shows which one runs (**Running <branch> @ <commit>**), and so does `/api/health` (`checkout`).
+
+Nothing has to be redone by hand after a switch:
+
+| Stays put                                      | So that                                                                                                                           |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `~/Applications/Tape.app`                      | It is rebuilt only when its Swift code differs, and signed with the same local certificate, so permissions survive.               |
+| `~/Library/Application Support/Tape/checkout`  | A link to the live checkout. The app starts the daemon from it; **Connect Agent…** registers the MCP server with a path under it. |
+| `~/Library/Application Support/Tape/extension` | The browser loads this copy. It carries the checkout's extension hash; when the daemon's differs, the extension reloads itself.   |
+
+Stale copies of Tape.app (old builds in worktrees, scratch folders) are unregistered from Launch Services, so `tape://` links reach the installed app.
+
+Agents in other worktrees prove their changes with the `verify-tape` skill, which runs an isolated daemon on its own port and never touches this one.
+
 ## Development
 
 ```sh
@@ -96,13 +122,13 @@ node apps/daemon/scripts/ui-screenshots.ts http://localhost:47823 <id> /tmp/shot
 
 To prove a change in the running product (isolated daemon, real extension, MCP, viewer, kept evidence), follow `.agents/skills/verify-tape/SKILL.md`.
 
-If Tape.app is running, its daemon already holds :47823 and the dev daemon exits; Vite then proxies to the app's daemon, which is fine for UI work.
+If Tape.app is running, its daemon already holds :47823 and the dev daemon exits; Vite then proxies to the app's daemon, which serves the checkout picked by `tape:use`. For daemon work, `tape:use` that worktree first.
 
 UI work in the Tape window: point it at the Vite dev server, then reopen the window.
 
 ```sh
 defaults write app.tape.recorder uiURL http://localhost:5173
-defaults delete app.tape.recorder uiURL   # back to the daemon's build
+defaults delete app.tape.recorder uiURL   # back to the daemon's build (tape:use also clears it)
 ```
 
 Web Inspector for the window: Safari → Develop → _your Mac_ → Tape.

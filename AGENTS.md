@@ -13,3 +13,7 @@ A change to `apps/daemon`, `apps/extension` or `apps/ui` is done once it is **pr
 For `apps/macos`, step 1 covers the Swift build and tests. Recording through the app is a human step; say so in the PR.
 
 Docs-only and test-only changes need step 1 only.
+
+## The user's Tape
+
+The user runs one Tape (`~/Applications/Tape.app`, daemon on :47823) for all worktrees. `npm run tape:use` and `npm run app:build` stop it and start it from your checkout, so run them only when the user asks (they then need `-- --yes`). Prove changes with the `verify-tape` skill, which never touches it.

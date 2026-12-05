@@ -165,6 +165,18 @@ describe("daemon", () => {
     }
   };
 
+  it("tells the extension and /api/health which checkout and extension version it runs", async () => {
+    const ext = await connectExtension();
+    await until(() => ext.messages.some((m) => m.type === "hello"));
+    const hello = ext.messages.find((m) => m.type === "hello")!;
+    expect(hello.extension).toMatch(/^[0-9a-f]{12}$/);
+    const health = (await (await fetch(`${daemon.url}/api/health`)).json()) as { checkout: { commit: string }; extension: string };
+    expect(health.extension).toBe(hello.extension);
+    expect(health.checkout.commit).toMatch(/^[0-9a-f]{7,}$/);
+    ext.ws.close();
+    await until(() => daemon.extensions().length === 0);
+  });
+
   it("runs a recording end to end: start, extension events, stop, processing", async () => {
     const ext = await connectExtension();
     await until(() => ext.messages.some((m) => m.type === "hello"));

@@ -97,6 +97,22 @@ for (const f of ["sw.js", "popup.js"]) {
   const p = join(ext, f);
   await writeFile(p, (await readFile(p, "utf8")).replaceAll("47823", String(PORT)));
 }
+// `npm run tape:use` stamps the copy a browser loads. A stamp other than the daemon's stands for a
+// browser still running the extension of the previously used worktree.
+await writeFile(join(ext, "version.json"), JSON.stringify({ hash: "0000000stale" }));
+// Developer mode on, as in any browser where someone used Load unpacked. Without it Chromium
+// disables an unpacked extension that reloads itself.
+{
+  const setup = await chromium.launchPersistentContext(join(runDir, "chromium-profile"), { channel: "chromium", headless: true });
+  const devPage = await setup.newPage();
+  await devPage.goto("chrome://extensions");
+  await devPage.evaluate(() =>
+    (
+      globalThis as unknown as { chrome: { developerPrivate: { updateProfileConfiguration(c: object): Promise<void> } } }
+    ).chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }),
+  );
+  await setup.close();
+}
 const context = await chromium.launchPersistentContext(join(runDir, "chromium-profile"), {
   channel: "chromium",
   headless: !headed,
@@ -109,6 +125,19 @@ try {
   for (let end = Date.now() + 15_000; health.extensions.length === 0 && Date.now() < end; await sleep(200))
     health = await api("/api/health");
   check("extension connects to the isolated daemon (GET /api/health lists it)", health.extensions.length > 0, JSON.stringify(health));
+
+  // The stale stamp makes the extension reload itself once on the daemon's hello, then reconnect;
+  // the stamp on disk stays stale, so it must not reload again.
+  const connects = async () => ((await readFile(join(runDir, "daemon.log"), "utf8")).match(/extension connected/g) ?? []).length;
+  for (let end = Date.now() + 15_000; (await connects()) < 2 && Date.now() < end; await sleep(200));
+  await sleep(3000);
+  const reconnects = await connects();
+  health = await api("/api/health");
+  check(
+    "extension stamped with another version reloads itself once, then stays connected",
+    reconnects === 2 && health.extensions.length > 0,
+    `${reconnects} connects in daemon.log, ${health.extensions.length} connected now`,
+  );
 
   // 3. The user has the page open, then starts recording (Daemon.swift create(activeTabOnly: true)).
   const page = await context.newPage();

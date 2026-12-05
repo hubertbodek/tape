@@ -20,7 +20,8 @@
     "lint": "turbo run lint",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "app:build": "turbo run build && npm run app:build -w @tape/macos",
+    "tape:use": "./scripts/tape-use.sh",
+    "app:build": "./scripts/tape-use.sh --rebuild",
     "daemon": "npm run start -w @tape/daemon",
     "mcp": "npm run mcp -w @tape/daemon"
   },

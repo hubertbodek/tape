@@ -208,6 +208,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(disabled("⚠︎ \(daemonError)"))
         } else if let health {
             menu.addItem(disabled(health.extensions.isEmpty ? "Browser extension not connected" : "Browser: \(health.extensions.map(\.name).joined(separator: ", "))"))
+            if let checkout = health.checkout {
+                // Several worktrees can run Tape; say which one this is (`npm run tape:use` switches).
+                let label = [checkout.branch, checkout.commit].compactMap { $0 }.joined(separator: " @ ")
+                let row = disabled("Running \(label.isEmpty ? URL(fileURLWithPath: checkout.path).lastPathComponent : label)")
+                row.toolTip = checkout.path
+                menu.addItem(row)
+            }
         }
         if let lastError {
             menu.addItem(disabled("⚠︎ \(lastError)"))
