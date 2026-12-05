@@ -10,10 +10,10 @@ permissions:
   contents: read
 
 # Stacked branches get rebased and force-pushed; drop the superseded run of the same PR.
-# Pushes to main all run to the end, so every main commit gets a result and saves caches.
+# Each push to main gets a group of its own, so none is cancelled and every main commit gets a result.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   check:
