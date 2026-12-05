@@ -2,6 +2,7 @@
   "name": "tape",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Screen + voice + browser network/console recorder whose recordings agents read over MCP.",
   "type": "module",
   "engines": { "node": ">=22.18" },

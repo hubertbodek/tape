@@ -80,3 +80,7 @@ Environment: `TAPE_HOME` (data root), `TAPE_PORT` (default 47823), `TAPE_URL` (l
 
 - Hosted links: the daemon's HTTP API is the shape a hosted server would expose; the MCP server would read from it instead of the local folder.
 - Traffic outside the browser (iOS Simulator, Electron) through a local proxy.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
