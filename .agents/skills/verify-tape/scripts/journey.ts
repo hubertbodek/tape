@@ -362,6 +362,28 @@ try {
   if (await failedRow.count()) await failedRow.locator("button").first().click();
   await viewer.waitForTimeout(500);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording.png") });
+
+  // The playhead follows playback every frame. Driven by timeupdate it stepped about four times a second.
+  const playhead = await viewer.evaluate(async () => {
+    const video = document.querySelector("video")!;
+    video.muted = true;
+    video.currentTime = 0;
+    await video.play();
+    const head = document.querySelector("[role=slider] .bg-record")!.parentElement!;
+    const seen: string[] = [];
+    const start = performance.now();
+    await new Promise<void>((done) => {
+      const tick = () => {
+        seen.push(getComputedStyle(head).transform);
+        if (performance.now() - start < 1500) requestAnimationFrame(tick);
+        else done();
+      };
+      requestAnimationFrame(tick);
+    });
+    video.pause();
+    return { frames: seen.length, positions: new Set(seen).size };
+  });
+  check("playhead moves every frame during playback", playhead.positions >= Math.min(20, playhead.frames * 0.5), JSON.stringify(playhead));
   await viewer.goto(`http://localhost:${PORT}/`);
   const card = viewer.locator(`a[href="/r/${created.id}"]`);
   const listedInLibrary = await card.waitFor({ timeout: 10_000 }).then(

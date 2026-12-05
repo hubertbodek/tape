@@ -204,6 +204,7 @@ export function Recording({ id }: { id: string }) {
               transcript={transcript}
               nowMs={nowMs}
               onSeek={seekTo}
+              media={video}
             />
           )}
           <Card size="sm">

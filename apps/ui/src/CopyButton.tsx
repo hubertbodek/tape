@@ -13,7 +13,7 @@ const SHOWN_MS = 1600;
 const swap =
   "col-start-1 row-start-1 transition-[opacity,scale,filter] duration-200 ease-ui motion-reduce:scale-100! motion-reduce:blur-none!";
 const shown = "opacity-100 scale-100 blur-none";
-const hidden = "opacity-0 scale-75 blur-[2px]";
+const hidden = "opacity-0 scale-90 blur-[2px]";
 
 export function CopyButton({
   text,
