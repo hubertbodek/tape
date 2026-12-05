@@ -1,15 +1,15 @@
 // Runs in the page's own JavaScript world at document_start, so it sees the page's fetch,
 // XHR and console calls. It stays passive until relay.js says a recording is running.
 (() => {
-  if (window.__tasmaHooked) return;
-  window.__tasmaHooked = true;
+  if (window.__tapeHooked) return;
+  window.__tapeHooked = true;
 
   const MAX_BODY = 200_000;
   const MAX_ARG = 4_000;
   let enabled = false;
   let seq = 0;
 
-  window.addEventListener("__tasma_ctl", (e) => {
+  window.addEventListener("__tape_ctl", (e) => {
     try {
       enabled = !!JSON.parse(e.detail).enabled;
     } catch {}
@@ -18,12 +18,12 @@
   const emit = (event) => {
     if (!enabled) return;
     try {
-      window.dispatchEvent(new CustomEvent("__tasma_event", { detail: JSON.stringify(event) }));
+      window.dispatchEvent(new CustomEvent("__tape_event", { detail: JSON.stringify(event) }));
     } catch {}
   };
 
   // Ask the relay for the current state, in case it initialised before this script.
-  queueMicrotask(() => window.dispatchEvent(new CustomEvent("__tasma_hello")));
+  queueMicrotask(() => window.dispatchEvent(new CustomEvent("__tape_hello")));
 
   const textual = (mime) => !mime || /json|text|xml|javascript|graphql|x-www-form-urlencoded|html|csv|yaml/i.test(mime);
 
@@ -63,7 +63,7 @@
   // ---------- fetch ----------
   const origFetch = window.fetch;
   if (origFetch) {
-    window.fetch = function tasmaFetch(input, init) {
+    window.fetch = function tapeFetch(input, init) {
       const t = Date.now();
       const t0 = performance.now();
       const requestId = `f${t}-${++seq}`;
@@ -122,15 +122,15 @@
     const origSend = XHR.send;
     const origSetHeader = XHR.setRequestHeader;
     XHR.open = function (method, url) {
-      this.__tasma = { method: String(method || "GET").toUpperCase(), url: absolute(url), headers: {} };
+      this.__tape = { method: String(method || "GET").toUpperCase(), url: absolute(url), headers: {} };
       return origOpen.apply(this, arguments);
     };
     XHR.setRequestHeader = function (k, v) {
-      if (this.__tasma) this.__tasma.headers[String(k).toLowerCase()] = String(v);
+      if (this.__tape) this.__tape.headers[String(k).toLowerCase()] = String(v);
       return origSetHeader.apply(this, arguments);
     };
     XHR.send = function (body) {
-      const info = this.__tasma;
+      const info = this.__tape;
       if (info) {
         info.t = Date.now();
         info.t0 = performance.now();

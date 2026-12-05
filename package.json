@@ -1,5 +1,5 @@
 {
-  "name": "tasma",
+  "name": "tape",
   "version": "0.1.0",
   "private": true,
   "description": "Screen + voice + browser network/console recorder whose recordings agents read over MCP.",

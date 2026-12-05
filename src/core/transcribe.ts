@@ -4,23 +4,23 @@ import { cpus, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { vttTime } from "./format.ts";
 import { extractAudio, findTool, run } from "./media.ts";
-import { tasmaHome } from "./store.ts";
+import { tapeHome } from "./store.ts";
 import type { TranscriptSegment } from "./types.ts";
 
 export const DEFAULT_MODEL = "ggml-large-v3-turbo.bin";
 export const VAD_MODEL = "ggml-silero-v5.1.2.bin";
 
-/** TASMA_WHISPER_MODEL, else the models folder of TASMA_HOME, else of the default home (shared by test homes). */
+/** TAPE_WHISPER_MODEL, else the models folder of TAPE_HOME, else of the default home (shared by test homes). */
 export function modelPath(): string {
-  if (process.env.TASMA_WHISPER_MODEL) return process.env.TASMA_WHISPER_MODEL;
-  const own = join(tasmaHome(), "models", DEFAULT_MODEL);
+  if (process.env.TAPE_WHISPER_MODEL) return process.env.TAPE_WHISPER_MODEL;
+  const own = join(tapeHome(), "models", DEFAULT_MODEL);
   if (existsSync(own)) return own;
-  return join(homedir(), "Library", "Application Support", "Tasma", "models", DEFAULT_MODEL);
+  return join(homedir(), "Library", "Application Support", "Tape", "models", DEFAULT_MODEL);
 }
 
 /** Silero VAD next to the whisper model. With it, segments start and end where speech does. */
 export function vadModelPath(model = modelPath()): string | null {
-  if (process.env.TASMA_VAD_MODEL) return process.env.TASMA_VAD_MODEL;
+  if (process.env.TAPE_VAD_MODEL) return process.env.TAPE_VAD_MODEL;
   const p = join(model, "..", VAD_MODEL);
   return existsSync(p) ? p : null;
 }
@@ -51,7 +51,7 @@ export function parseWhisperJson(json: WhisperJson): { segments: TranscriptSegme
 export async function transcribe(video: string, opts: { language?: string; model?: string; prompt?: string } = {}): Promise<TranscriptResult> {
   const model = opts.model ?? modelPath();
   if (!existsSync(model)) throw new Error(`Whisper model not found at ${model}`);
-  const dir = await mkdtemp(join(tmpdir(), "tasma-whisper-"));
+  const dir = await mkdtemp(join(tmpdir(), "tape-whisper-"));
   try {
     const wav = join(dir, "audio.wav");
     await extractAudio(video, wav);
@@ -59,7 +59,7 @@ export async function transcribe(video: string, opts: { language?: string; model
     const args = [
       "-m", model,
       "-f", wav,
-      "-l", opts.language ?? process.env.TASMA_LANGUAGE ?? "auto",
+      "-l", opts.language ?? process.env.TAPE_LANGUAGE ?? "auto",
       "-t", String(Math.max(2, Math.min(8, cpus().length - 2))),
       // Phrase-sized segments (≤90 chars, split on words) so voiceover lines line up with frames.
       "-ml", "90",
@@ -71,7 +71,7 @@ export async function transcribe(video: string, opts: { language?: string; model
     const vad = vadModelPath(model);
     if (vad) args.push("--vad", "-vm", vad);
     if (opts.prompt) args.push("--prompt", opts.prompt);
-    await run(findTool("whisper-cli", "TASMA_WHISPER"), args, { timeoutMs: 30 * 60_000 });
+    await run(findTool("whisper-cli", "TAPE_WHISPER"), args, { timeoutMs: 30 * 60_000 });
     const parsed = parseWhisperJson(JSON.parse(await readFile(`${prefix}.json`, "utf8")) as WhisperJson);
     return { ...parsed, model: model.split("/").pop()! };
   } finally {

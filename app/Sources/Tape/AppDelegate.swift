@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         daemon.stopChild()
     }
 
-    /// tasma://start, tasma://stop, tasma://toggle — for Raycast, scripts and tests.
+    /// tape://start, tape://stop, tape://toggle — for Raycast, scripts and tests.
     @objc func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
         guard let s = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: s) else { return }
         switch url.host {
@@ -86,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if !CGPreflightScreenCaptureAccess() {
             CGRequestScreenCaptureAccess()
-            fail("Allow Tasma in System Settings → Privacy & Security → Screen & System Audio Recording, then quit and reopen Tasma.")
+            fail("Allow Tape in System Settings → Privacy & Security → Screen & System Audio Recording, then quit and reopen Tape.")
             return
         }
         do {
@@ -203,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let lastError {
             menu.addItem(disabled("⚠︎ \(lastError)"))
         }
-        let quit = NSMenuItem(title: "Quit Tasma", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "Quit Tape", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
     }
 
@@ -270,7 +270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func symbol(_ name: String, color: NSColor?) -> NSImage? {
-        guard var img = NSImage(systemSymbolName: name, accessibilityDescription: "Tasma") else { return nil }
+        guard var img = NSImage(systemSymbolName: name, accessibilityDescription: "Tape") else { return nil }
         if let color, let tinted = img.withSymbolConfiguration(.init(paletteColors: [color])) {
             img = tinted
             img.isTemplate = false

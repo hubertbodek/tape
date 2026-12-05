@@ -3,17 +3,17 @@
 (() => {
   // A newer copy (after the extension reloads, or when injected into an open tab) takes over;
   // the old copy's chrome.* APIs are dead, so it must stop listening.
-  window.dispatchEvent(new CustomEvent("__tasma_relay_takeover"));
+  window.dispatchEvent(new CustomEvent("__tape_relay_takeover"));
   const ac = new AbortController();
   const opts = { signal: ac.signal };
-  window.addEventListener("__tasma_relay_takeover", () => ac.abort(), { once: true });
+  window.addEventListener("__tape_relay_takeover", () => ac.abort(), { once: true });
 
   let recording = null; // { id, startedAtMs }
   let queue = [];
   let timer = null;
 
   const tellHook = () =>
-    window.dispatchEvent(new CustomEvent("__tasma_ctl", { detail: JSON.stringify({ enabled: !!recording }) }));
+    window.dispatchEvent(new CustomEvent("__tape_ctl", { detail: JSON.stringify({ enabled: !!recording }) }));
 
   function setRecording(r) {
     recording = r || null;
@@ -24,7 +24,7 @@
   chrome.storage.onChanged.addListener((changes, area) => {
     if (!ac.signal.aborted && area === "local" && changes.recording) setRecording(changes.recording.newValue);
   });
-  window.addEventListener("__tasma_hello", tellHook, opts);
+  window.addEventListener("__tape_hello", tellHook, opts);
 
   function push(event) {
     if (!recording) return;
@@ -40,7 +40,7 @@
     const events = queue;
     queue = [];
     try {
-      chrome.runtime.sendMessage({ type: "tasma-events", events }).catch(() => {});
+      chrome.runtime.sendMessage({ type: "tape-events", events }).catch(() => {});
     } catch {
       // The extension was reloaded; this page's copy of the script is orphaned.
     }
@@ -48,7 +48,7 @@
   window.addEventListener("pagehide", flush, opts);
 
   window.addEventListener(
-    "__tasma_event",
+    "__tape_event",
     (e) => {
       try {
         push(JSON.parse(e.detail));

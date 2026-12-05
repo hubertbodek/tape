@@ -107,7 +107,7 @@ function trustedOrigin(req: IncomingMessage, selfPort: number): boolean {
 
 export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const store = opts.store ?? new RecordingStore();
-  const log = opts.log ?? ((m: string) => console.log(`[tasma] ${m}`));
+  const log = opts.log ?? ((m: string) => console.log(`[tape] ${m}`));
   const flushMs = opts.flushMs ?? 1500;
   await mkdir(store.root, { recursive: true });
 
@@ -190,7 +190,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     const dir = store.dir(id);
     if (!existsSync(dir)) return;
     const trashDir = join(homedir(), ".Trash");
-    const target = existsSync(trashDir) && !process.env.TASMA_HOME ? join(trashDir, `tasma-${id}`) : `${dir}.deleted-${Date.now()}`;
+    const target = existsSync(trashDir) && !process.env.TAPE_HOME ? join(trashDir, `tape-${id}`) : `${dir}.deleted-${Date.now()}`;
     await rename(dir, target);
   }
 

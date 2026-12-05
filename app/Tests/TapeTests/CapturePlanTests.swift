@@ -1,5 +1,5 @@
 import CoreMedia
-@testable import Tasma
+@testable import Tape
 import XCTest
 
 final class CapturePlanTests: XCTestCase {

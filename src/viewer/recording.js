@@ -168,7 +168,7 @@ title.addEventListener("change", async () => {
 
 function showMeta() {
   document.getElementById("rid").textContent = id;
-  document.title = `${meta.title || "Recording"} · Tasma`;
+  document.title = `${meta.title || "Recording"} · Tape`;
   if (document.activeElement !== title) title.value = meta.title || "";
   const st = document.getElementById("status");
   st.innerHTML = meta.status === "ready" ? "" : `<span class="pill ${meta.status}">${meta.status}</span>`;

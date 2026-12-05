@@ -1,4 +1,4 @@
-// Service worker: keeps one WebSocket to the Tasma daemon on this Mac. The daemon says when a
+// Service worker: keeps one WebSocket to the Tape daemon on this Mac. The daemon says when a
 // recording starts and stops; while it runs, page events and browser-level events go to it.
 const DAEMON = "ws://127.0.0.1:47823/ext";
 const MAX_BUFFER = 5000;
@@ -146,7 +146,7 @@ function push(event) {
 setInterval(flush, 300);
 
 chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (!msg || msg.type !== "tasma-events" || !recording || !Array.isArray(msg.events)) return;
+  if (!msg || msg.type !== "tape-events" || !recording || !Array.isArray(msg.events)) return;
   const tabId = sender.tab ? sender.tab.id : undefined;
   for (const e of msg.events) {
     e.tabId = tabId;
@@ -202,7 +202,7 @@ chrome.webRequest.onErrorOccurred.addListener((d) => {
 }, FILTER);
 
 // ---------- staying connected ----------
-chrome.alarms.create("tasma-reconnect", { periodInMinutes: 0.5 });
+chrome.alarms.create("tape-reconnect", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(() => connect());
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(async () => {
@@ -211,7 +211,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   connect();
 });
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
-  if (msg && msg.type === "tasma-status") {
+  if (msg && msg.type === "tape-status") {
     connect();
     reply({ connected: !!ws, recording, sent });
   }

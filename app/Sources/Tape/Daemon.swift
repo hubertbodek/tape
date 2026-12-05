@@ -46,10 +46,10 @@ final class Daemon {
     func ensureRunning() async -> String? {
         if await health() != nil { return nil }
         let info = Bundle.main.infoDictionary ?? [:]
-        guard let node = info["TasmaNode"] as? String, let root = info["TasmaRoot"] as? String else {
-            return "Daemon not running and no TasmaNode/TasmaRoot in Info.plist"
+        guard let node = info["TapeNode"] as? String, let root = info["TapeRoot"] as? String else {
+            return "Daemon not running and no TapeNode/TapeRoot in Info.plist"
         }
-        let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Tasma")
+        let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Tape")
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
         let logURL = logs.appendingPathComponent("daemon.log")
         if !FileManager.default.fileExists(atPath: logURL.path) { FileManager.default.createFile(atPath: logURL.path, contents: nil) }
@@ -75,7 +75,7 @@ final class Daemon {
             try? await Task.sleep(nanoseconds: 100_000_000)
             if await health() != nil { return nil }
         }
-        return "Daemon did not start; see ~/Library/Logs/Tasma/daemon.log"
+        return "Daemon did not start; see ~/Library/Logs/Tape/daemon.log"
     }
 
     func stopChild() {
@@ -113,7 +113,7 @@ final class Daemon {
         let (data, response) = try await session.data(for: req)
         if let http = response as? HTTPURLResponse, http.statusCode >= 300 {
             let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-            throw NSError(domain: "Tasma", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg ?? "HTTP \(http.statusCode)"])
+            throw NSError(domain: "Tape", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg ?? "HTTP \(http.statusCode)"])
         }
         return try JSONDecoder().decode(T.self, from: data)
     }

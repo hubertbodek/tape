@@ -16,7 +16,7 @@ describe("recording refs", () => {
   it("accepts ids and links", () => {
     expect(parseRecordingRef("abc123def0")).toBe("abc123def0");
     expect(parseRecordingRef("http://localhost:47823/r/abc123def0")).toBe("abc123def0");
-    expect(parseRecordingRef("https://tasma.example.com/r/abc123def0?t=12#x")).toBe("abc123def0");
+    expect(parseRecordingRef("https://tape.example.com/r/abc123def0?t=12#x")).toBe("abc123def0");
     expect(() => parseRecordingRef("../../etc/passwd")).toThrow();
   });
 });

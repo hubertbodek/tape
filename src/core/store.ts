@@ -6,12 +6,12 @@ import type { CapturedEvent, IndexedEvent, RecordingMeta, TranscriptSegment } fr
 
 export const DEFAULT_PORT = 47823;
 
-export function tasmaHome(): string {
-  return process.env.TASMA_HOME ?? join(homedir(), "Library", "Application Support", "Tasma");
+export function tapeHome(): string {
+  return process.env.TAPE_HOME ?? join(homedir(), "Library", "Application Support", "Tape");
 }
 
 export function serverUrl(): string {
-  return process.env.TASMA_URL ?? `http://localhost:${process.env.TASMA_PORT ?? DEFAULT_PORT}`;
+  return process.env.TAPE_URL ?? `http://localhost:${process.env.TAPE_PORT ?? DEFAULT_PORT}`;
 }
 
 export function recordingLink(id: string, base = serverUrl()): string {
@@ -26,7 +26,7 @@ export function parseRecordingRef(ref: string): string {
   if (ID_RE.test(trimmed)) return trimmed;
   const m = trimmed.match(/\/r\/([a-z0-9]{6,32})(?:[/?#]|$)/);
   if (m) return m[1]!;
-  throw new Error(`Not a Tasma recording id or link: ${ref}`);
+  throw new Error(`Not a Tape recording id or link: ${ref}`);
 }
 
 export function newRecordingId(): string {
@@ -38,7 +38,7 @@ export function newRecordingId(): string {
 export class RecordingStore {
   readonly root: string;
 
-  constructor(home = tasmaHome()) {
+  constructor(home = tapeHome()) {
     this.root = join(home, "recordings");
   }
 

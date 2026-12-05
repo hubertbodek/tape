@@ -43,8 +43,8 @@ export function run(cmd: string, args: string[], opts: { timeoutMs?: number } = 
   });
 }
 
-const ffmpeg = () => findTool("ffmpeg", "TASMA_FFMPEG");
-const ffprobe = () => findTool("ffprobe", "TASMA_FFPROBE");
+const ffmpeg = () => findTool("ffmpeg", "TAPE_FFMPEG");
+const ffprobe = () => findTool("ffprobe", "TAPE_FFPROBE");
 
 export interface ProbeResult {
   durationMs: number;
@@ -138,7 +138,7 @@ export async function overviewGrid(
   // Avoid the very first and last frame: they are usually the record button and the stop click.
   const margin = Math.min(500, durationMs / (cols * rows * 2));
   const times = evenlySpaced(cols * rows, margin, Math.max(margin, durationMs - margin));
-  const dir = await mkdtemp(join(tmpdir(), "tasma-grid-"));
+  const dir = await mkdtemp(join(tmpdir(), "tape-grid-"));
   try {
     const frames = await mapLimit(times, 4, (ms) =>
       extractFrame(video, ms, { durationMs, size: "full", quality: 3 }).then((buf) => ({ ms, buf })),

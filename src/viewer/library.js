@@ -3,7 +3,7 @@ const grid = document.getElementById("grid");
 async function load() {
   const list = await (await fetch("/api/recordings")).json();
   if (!list.length) {
-    grid.innerHTML = `<div class="empty">No recordings yet. Start one from the Tasma menu bar icon.</div>`;
+    grid.innerHTML = `<div class="empty">No recordings yet. Start one from the Tape menu bar icon.</div>`;
     return;
   }
   grid.innerHTML = list

@@ -62,12 +62,12 @@ beforeAll(async () => {
   siteUrl = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
 
   // The extension talks to a fixed port; point a copy of it at this test daemon.
-  const ext = await mkdtemp(join(tmpdir(), "tasma-ext-"));
+  const ext = await mkdtemp(join(tmpdir(), "tape-ext-"));
   await cp(join(import.meta.dirname, "..", "..", "extension"), ext, { recursive: true });
   const sw = join(ext, "sw.js");
   await writeFile(sw, (await readFile(sw, "utf8")).replaceAll("47823", String(daemon.port)));
 
-  context = await chromium.launchPersistentContext(await mkdtemp(join(tmpdir(), "tasma-profile-")), {
+  context = await chromium.launchPersistentContext(await mkdtemp(join(tmpdir(), "tape-profile-")), {
     channel: "chromium",
     headless: true,
     args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
@@ -146,13 +146,13 @@ it("captures a tab whose page was loaded before the extension could hook it", as
   // A copy of the extension without manifest content scripts: the only way into the page is the
   // injection the service worker does when a recording starts. That is the situation of a tab
   // that was open before the extension was installed.
-  const ext = await mkdtemp(join(tmpdir(), "tasma-ext-noscripts-"));
+  const ext = await mkdtemp(join(tmpdir(), "tape-ext-noscripts-"));
   await cp(join(import.meta.dirname, "..", "..", "extension"), ext, { recursive: true });
   const manifest = JSON.parse(await readFile(join(ext, "manifest.json"), "utf8"));
   delete manifest.content_scripts;
   await writeFile(join(ext, "manifest.json"), JSON.stringify(manifest));
   await writeFile(join(ext, "sw.js"), (await readFile(join(ext, "sw.js"), "utf8")).replaceAll("47823", String(daemon.port)));
-  const ctx = await chromium.launchPersistentContext(await mkdtemp(join(tmpdir(), "tasma-profile2-")), {
+  const ctx = await chromium.launchPersistentContext(await mkdtemp(join(tmpdir(), "tape-profile2-")), {
     channel: "chromium",
     headless: true,
     args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
@@ -161,7 +161,7 @@ it("captures a tab whose page was loaded before the extension could hook it", as
     const before = daemon.extensions().length;
     const page = await ctx.newPage();
     await page.goto(siteUrl);
-    expect(await page.evaluate(() => "__tasmaHooked" in window)).toBe(false);
+    expect(await page.evaluate(() => "__tapeHooked" in window)).toBe(false);
     const end = Date.now() + 15_000;
     while (daemon.extensions().length <= before) {
       if (Date.now() > end) throw new Error("second extension never connected");
@@ -171,7 +171,7 @@ it("captures a tab whose page was loaded before the extension could hook it", as
     const created = (await (await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })).json()) as {
       id: string; videoPath: string; startedAtMs: number;
     };
-    await page.waitForFunction(() => "__tasmaHooked" in window, null, { timeout: 5000 });
+    await page.waitForFunction(() => "__tapeHooked" in window, null, { timeout: 5000 });
     await page.waitForTimeout(300);
     await page.click("#save"); // same document as before: no reload
     await page.waitForTimeout(1500);

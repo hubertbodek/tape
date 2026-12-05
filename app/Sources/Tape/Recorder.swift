@@ -54,7 +54,7 @@ struct RecordingResult {
 
 /// Records one display plus the microphone into an MP4 with ScreenCaptureKit and AVAssetWriter.
 final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
-    private let queue = DispatchQueue(label: "tasma.capture", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "tape.capture", qos: .userInitiated)
     private var stream: SCStream?
     private var writer: AVAssetWriter?
     private var videoInput: AVAssetWriterInput?

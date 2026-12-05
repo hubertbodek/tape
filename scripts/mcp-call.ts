@@ -1,4 +1,4 @@
-// Calls one Tasma MCP tool over stdio, like an agent would.
+// Calls one Tape MCP tool over stdio, like an agent would.
 //   node scripts/mcp-call.ts get_recording '{"recording":"http://localhost:47823/r/<id>"}' [imageDir]
 // Images are written to imageDir (default: current dir) and printed as paths.
 import { mkdirSync, writeFileSync } from "node:fs";

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { findTool } from "../src/core/media.ts";
 import type { CapturedEvent } from "../src/core/types.ts";
 
-const FIXTURES = join(tmpdir(), "tasma-test-fixtures");
+const FIXTURES = join(tmpdir(), "tape-test-fixtures");
 
 export const SPOKEN = "Kliknąłem przycisk zapisz i nic się nie stało. Serwer zwrócił błąd.";
 
@@ -46,7 +46,7 @@ export function silentVideo(): string {
 }
 
 export async function tempHome(): Promise<string> {
-  return mkdtemp(join(tmpdir(), "tasma-home-"));
+  return mkdtemp(join(tmpdir(), "tape-home-"));
 }
 
 /** Width and height from a JPEG's SOF marker. */

@@ -2,10 +2,10 @@
 import { DEFAULT_PORT } from "../core/store.ts";
 import { startDaemon } from "./server.ts";
 
-const port = Number(process.env.TASMA_PORT ?? DEFAULT_PORT);
+const port = Number(process.env.TAPE_PORT ?? DEFAULT_PORT);
 const daemon = await startDaemon({ port }).catch((err: NodeJS.ErrnoException) => {
   if (err.code === "EADDRINUSE") {
-    console.error(`[tasma] port ${port} is taken; another daemon is probably running.`);
+    console.error(`[tape] port ${port} is taken; another daemon is probably running.`);
     process.exit(0);
   }
   throw err;
