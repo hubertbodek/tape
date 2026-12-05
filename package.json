@@ -5,19 +5,27 @@
   "license": "MIT",
   "description": "Screen + voice + browser network/console recorder whose recordings agents read over MCP.",
   "packageManager": "npm@10.9.9",
-  "engines": { "node": ">=22.18" },
-  "workspaces": ["apps/*"],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "workspaces": [
+    "apps/*"
+  ],
   "scripts": {
     "build": "turbo run build",
     "dev": "turbo run dev",
     "test": "turbo run test",
     "test:e2e": "turbo run test:e2e",
     "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
     "app:build": "turbo run build && npm run app:build -w @tape/macos",
     "daemon": "npm run start -w @tape/daemon",
     "mcp": "npm run mcp -w @tape/daemon"
   },
   "devDependencies": {
+    "oxfmt": "0.81.0",
     "turbo": "^2.11.13"
   }
 }

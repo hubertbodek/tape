@@ -55,7 +55,8 @@ export function sanitizeEvents(raw: unknown[], sourceId?: string): CapturedEvent
           requestBody: str(e.requestBody, MAX_BODY),
           responseHeaders: headers(e.responseHeaders),
           responseBody: body,
-          responseBodyTruncated: e.responseBodyTruncated === true || (typeof e.responseBody === "string" && e.responseBody.length > MAX_BODY) || undefined,
+          responseBodyTruncated:
+            e.responseBodyTruncated === true || (typeof e.responseBody === "string" && e.responseBody.length > MAX_BODY) || undefined,
           mimeType: str(e.mimeType, 200),
         });
         break;
@@ -74,7 +75,15 @@ export function sanitizeEvents(raw: unknown[], sourceId?: string): CapturedEvent
         out.push({ ...base, kind: "navigation", url: str(e.url, 4000) ?? "", transition: str(e.transition, 64) });
         break;
       case "click":
-        out.push({ ...base, kind: "click", selector: str(e.selector, 500) ?? "", text: str(e.text, 300), tag: str(e.tag, 32), x: num(e.x), y: num(e.y) });
+        out.push({
+          ...base,
+          kind: "click",
+          selector: str(e.selector, 500) ?? "",
+          text: str(e.text, 300),
+          tag: str(e.tag, 32),
+          x: num(e.x),
+          y: num(e.y),
+        });
         break;
       case "input":
         out.push({ ...base, kind: "input", selector: str(e.selector, 500) ?? "", value: str(e.value, 2000) ?? "", tag: str(e.tag, 32) });

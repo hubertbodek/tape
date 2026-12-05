@@ -12,16 +12,12 @@ import type { IndexedEvent, RecordingMeta } from "../core/types.ts";
 
 const MAX_FRAMES = 30;
 
-type Content =
-  | { type: "text"; text: string }
-  | { type: "image"; data: string; mimeType: string };
+type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 const fail = (t: string) => ({ content: [{ type: "text" as const, text: t }], isError: true });
 
-const recordingArg = z
-  .string()
-  .describe("Recording id or its link, e.g. http://localhost:47823/r/ab12cd34ef");
+const recordingArg = z.string().describe("Recording id or its link, e.g. http://localhost:47823/r/ab12cd34ef");
 
 const windowArgs = {
   fromMs: z.number().int().min(0).optional().describe("Only events at or after this ms into the recording"),
@@ -37,7 +33,10 @@ const networkArgs = {
   method: z.array(z.string()).optional().describe("e.g. ['POST','PUT']"),
   host: z.array(z.string()).optional().describe("Substrings of the host, e.g. ['localhost:3000']"),
   contentType: z.array(z.string()).optional().describe("Substrings of the response type, e.g. ['json']"),
-  bodies: z.enum(["errors", "all", "none"]).optional().describe("'errors' (default): failed requests' bodies; 'all': every body, cut at 4 KB"),
+  bodies: z
+    .enum(["errors", "all", "none"])
+    .optional()
+    .describe("'errors' (default): failed requests' bodies; 'all': every body, cut at 4 KB"),
   headers: z.boolean().optional().describe("Add request and response headers (auth and cookies redacted at capture)"),
   assets: z.boolean().optional().describe("Include scripts, images and styles that loaded fine. Default false"),
 };
@@ -62,13 +61,25 @@ export function createServer(store = new RecordingStore()): McpServer {
     return { meta, events };
   }
 
-  function eventsResponse(meta: RecordingMeta, events: IndexedEvent[], filter: EventFilter, args: { limit?: number; after?: number; format?: "text" | "json" }, render: RenderOptions) {
+  function eventsResponse(
+    meta: RecordingMeta,
+    events: IndexedEvent[],
+    filter: EventFilter,
+    args: { limit?: number; after?: number; format?: "text" | "json" },
+    render: RenderOptions,
+  ) {
     const matched = filterEvents(events, filter);
     // Reading by index means the caller wants the details, so bodies come along.
     const opts: RenderOptions = filter.index ? { ...render, bodies: render.bodies ?? "all" } : render;
     const page = paginate(matched, args.limit ?? 200, args.after);
     if (args.format === "json") {
-      return text(JSON.stringify({ total: page.total, next: page.next, startedAt: new Date(meta.startedAtMs).toISOString(), events: page.items }, null, 2));
+      return text(
+        JSON.stringify(
+          { total: page.total, next: page.next, startedAt: new Date(meta.startedAtMs).toISOString(), events: page.items },
+          null,
+          2,
+        ),
+      );
     }
     const head = `${page.total} matching event${page.total === 1 ? "" : "s"}; [0:00] = ${new Date(meta.startedAtMs).toISOString()}`;
     const body = page.items.map((e) => renderEvent(e, opts)).join("\n");
@@ -202,7 +213,8 @@ export function createServer(store = new RecordingStore()): McpServer {
     "get_transcript",
     {
       title: "Get transcript",
-      description: "What the user said while recording, transcribed locally. 'vtt' (default) has timestamps, 'text' is plain prose, 'json' has segments in ms.",
+      description:
+        "What the user said while recording, transcribed locally. 'vtt' (default) has timestamps, 'text' is plain prose, 'json' has segments in ms.",
       inputSchema: { recording: recordingArg, format: z.enum(["vtt", "text", "json"]).optional() },
       annotations: { readOnlyHint: true },
     },
@@ -213,7 +225,8 @@ export function createServer(store = new RecordingStore()): McpServer {
         const segments = await store.readTranscript(id);
         if (!segments) {
           const status = meta.transcript?.status ?? "none";
-          if (status === "pending" || meta.status === "processing") return text("The transcript is still being made. Try again in a moment.");
+          if (status === "pending" || meta.status === "processing")
+            return text("The transcript is still being made. Try again in a moment.");
           return text(`No transcript (${status}${meta.transcript?.error ? `: ${meta.transcript.error}` : ""}).`);
         }
         if (format === "text") return text(toPlainText(segments));
@@ -252,7 +265,10 @@ export function createServer(store = new RecordingStore()): McpServer {
       description: "The page's console output and uncaught errors: `[M:SS #index] console.level: message` with the stack under it.",
       inputSchema: {
         recording: recordingArg,
-        logLevel: z.array(z.enum(["error", "warn", "info", "log", "debug"])).optional().describe("e.g. ['error','warn']"),
+        logLevel: z
+          .array(z.enum(["error", "warn", "info", "log", "debug"]))
+          .optional()
+          .describe("e.g. ['error','warn']"),
         index: z.array(z.number().int().min(0)).max(500).optional(),
         ...windowArgs,
       },
@@ -276,7 +292,10 @@ export function createServer(store = new RecordingStore()): McpServer {
         "Every captured event in time order: network, console, and user actions (clicks with CSS selectors, typing, navigations). Use fromMs/toMs to read everything around a moment, bodies included for failures.",
       inputSchema: {
         recording: recordingArg,
-        types: z.array(z.enum(["network", "console", "user"])).optional().describe("Default: all"),
+        types: z
+          .array(z.enum(["network", "console", "user"]))
+          .optional()
+          .describe("Default: all"),
         logLevel: z.array(z.enum(["error", "warn", "info", "log", "debug"])).optional(),
         ...networkArgs,
         ...windowArgs,

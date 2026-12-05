@@ -97,17 +97,36 @@
             } catch {}
           }
           emit({
-            kind: "network", t, requestId, method, url, resourceType: "fetch",
-            status: res.status, statusText: res.statusText, durationMs,
-            requestHeaders, requestBody, responseHeaders: headersToObject(res.headers),
-            responseBody, responseBodyTruncated, mimeType,
+            kind: "network",
+            t,
+            requestId,
+            method,
+            url,
+            resourceType: "fetch",
+            status: res.status,
+            statusText: res.statusText,
+            durationMs,
+            requestHeaders,
+            requestBody,
+            responseHeaders: headersToObject(res.headers),
+            responseBody,
+            responseBodyTruncated,
+            mimeType,
           });
         },
         (err) => {
           emit({
-            kind: "network", t, requestId, method, url, resourceType: "fetch", status: 0,
-            durationMs: performance.now() - t0, error: String((err && (err.name === "AbortError" ? "aborted" : err.message)) || err),
-            requestHeaders, requestBody,
+            kind: "network",
+            t,
+            requestId,
+            method,
+            url,
+            resourceType: "fetch",
+            status: 0,
+            durationMs: performance.now() - t0,
+            error: String((err && (err.name === "AbortError" ? "aborted" : err.message)) || err),
+            requestHeaders,
+            requestBody,
           });
         },
       );
@@ -154,11 +173,22 @@
           } catch {}
           const truncated = responseBody && responseBody.length > MAX_BODY;
           emit({
-            kind: "network", t: info.t, requestId: `x${info.t}-${++seq}`, method: info.method, url: info.url, resourceType: "xhr",
-            status: xhr.status, statusText: xhr.statusText, durationMs: performance.now() - info.t0,
+            kind: "network",
+            t: info.t,
+            requestId: `x${info.t}-${++seq}`,
+            method: info.method,
+            url: info.url,
+            resourceType: "xhr",
+            status: xhr.status,
+            statusText: xhr.statusText,
+            durationMs: performance.now() - info.t0,
             error: xhr.status === 0 ? "network error or aborted" : undefined,
-            requestHeaders: info.headers, requestBody: info.body, responseHeaders,
-            responseBody: responseBody && responseBody.slice(0, MAX_BODY), responseBodyTruncated: truncated || undefined, mimeType,
+            requestHeaders: info.headers,
+            requestBody: info.body,
+            responseHeaders,
+            responseBody: responseBody && responseBody.slice(0, MAX_BODY),
+            responseBodyTruncated: truncated || undefined,
+            mimeType,
           });
         });
       }
@@ -203,8 +233,14 @@
         try {
           const err = args.find((a) => a instanceof Error);
           emit({
-            kind: "console", t: Date.now(), level, origin: "console",
-            message: args.map((a) => describe(a)).join(" ").slice(0, 16_000),
+            kind: "console",
+            t: Date.now(),
+            level,
+            origin: "console",
+            message: args
+              .map((a) => describe(a))
+              .join(" ")
+              .slice(0, 16_000),
             stack: err ? err.stack : level === "error" || level === "warn" ? new Error().stack?.split("\n").slice(2).join("\n") : undefined,
           });
         } catch {}
@@ -216,7 +252,10 @@
   window.addEventListener("error", (e) => {
     if (!e || !e.message) return; // resource load errors have no message; webRequest reports those
     emit({
-      kind: "console", t: Date.now(), level: "error", origin: "exception",
+      kind: "console",
+      t: Date.now(),
+      level: "error",
+      origin: "exception",
       message: e.error ? describe(e.error) : e.message,
       stack: (e.error && e.error.stack) || `at ${e.filename}:${e.lineno}:${e.colno}`,
     });
@@ -224,7 +263,10 @@
   window.addEventListener("unhandledrejection", (e) => {
     const r = e.reason;
     emit({
-      kind: "console", t: Date.now(), level: "error", origin: "exception",
+      kind: "console",
+      t: Date.now(),
+      level: "error",
+      origin: "exception",
       message: `Unhandled promise rejection: ${describe(r)}`,
       stack: r && r.stack,
     });

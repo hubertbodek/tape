@@ -40,7 +40,14 @@ function defaultExec(file: string, args: string[], opts: { cwd: string }): Promi
 
 /** The app starts the daemon with a short PATH, so also look where these CLIs usually install. */
 function defaultWhich(home: string) {
-  const extra = [join(home, ".local", "bin"), join(home, ".claude", "local"), "/opt/homebrew/bin", "/usr/local/bin", join(home, ".npm-global", "bin"), join(home, ".bun", "bin")];
+  const extra = [
+    join(home, ".local", "bin"),
+    join(home, ".claude", "local"),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    join(home, ".npm-global", "bin"),
+    join(home, ".bun", "bin"),
+  ];
   return (name: string): string | null => {
     for (const dir of [...(process.env.PATH ?? "").split(delimiter), ...extra]) {
       if (!dir) continue;
@@ -81,7 +88,9 @@ export function createAgents(opts: AgentOptions = {}) {
   const entry = opts.entry ?? DEFAULT_ENTRY;
   const exec = opts.exec ?? defaultExec;
   const which = opts.which ?? defaultWhich(home);
-  const hasApp = opts.hasApp ?? ((name: string) => existsSync(join("/Applications", `${name}.app`)) || existsSync(join(home, "Applications", `${name}.app`)));
+  const hasApp =
+    opts.hasApp ??
+    ((name: string) => existsSync(join("/Applications", `${name}.app`)) || existsSync(join(home, "Applications", `${name}.app`)));
   const server = { command: node, args: [entry] };
   const serverJson = (extra: Record<string, unknown> = {}) => ({ ...extra, command: node, args: [entry] });
 
@@ -94,7 +103,15 @@ export function createAgents(opts: AgentOptions = {}) {
 
   // --- JSON-configured apps ---------------------------------------------------------------
 
-  function jsonAgent(id: AgentId, name: string, app: string, file: string, key: "mcpServers" | "servers", afterInstall: string, extra: Record<string, unknown> = {}) {
+  function jsonAgent(
+    id: AgentId,
+    name: string,
+    app: string,
+    file: string,
+    key: "mcpServers" | "servers",
+    afterInstall: string,
+    extra: Record<string, unknown> = {},
+  ) {
     return {
       async status(): Promise<AgentStatus> {
         const config = await readJson(file).catch(() => null);
@@ -211,7 +228,14 @@ export function createAgents(opts: AgentOptions = {}) {
         await exec(bin, codexAdd, { cwd: home });
       },
     },
-    cursor: jsonAgent("cursor", "Cursor", "Cursor", join(home, ".cursor", "mcp.json"), "mcpServers", "Cursor picks it up in Settings → MCP; restart Cursor if it does not."),
+    cursor: jsonAgent(
+      "cursor",
+      "Cursor",
+      "Cursor",
+      join(home, ".cursor", "mcp.json"),
+      "mcpServers",
+      "Cursor picks it up in Settings → MCP; restart Cursor if it does not.",
+    ),
     vscode: {
       async status() {
         const bin = which("code");
@@ -230,7 +254,10 @@ export function createAgents(opts: AgentOptions = {}) {
       },
       async install() {
         const bin = which("code");
-        if (!bin) throw new Error("The `code` command is not installed (VS Code → Command Palette → Shell Command: Install 'code' command in PATH)");
+        if (!bin)
+          throw new Error(
+            "The `code` command is not installed (VS Code → Command Palette → Shell Command: Install 'code' command in PATH)",
+          );
         await exec(bin, ["--add-mcp", vscodeJson], { cwd: home });
       },
     },

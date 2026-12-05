@@ -9,7 +9,13 @@ import { sanitizeEvents } from "../src/daemon/sanitize.ts";
 import { sampleEvents, tempHome } from "./helpers.ts";
 
 const START = 1_800_000_000_000;
-const meta: RecordingMeta = { id: "abc123def0", createdAt: "2026-12-05T10:00:00.000Z", startedAtMs: START, durationMs: 6000, status: "ready" };
+const meta: RecordingMeta = {
+  id: "abc123def0",
+  createdAt: "2026-12-05T10:00:00.000Z",
+  startedAtMs: START,
+  durationMs: 6000,
+  status: "ready",
+};
 const events = indexEvents(sampleEvents(START), meta);
 
 describe("recording refs", () => {
@@ -32,12 +38,42 @@ describe("indexEvents", () => {
 
 describe("dropFallbackDuplicates", () => {
   it("keeps the hook's copy of a request and fallbacks nobody else reported", () => {
-    const hook = { kind: "network" as const, t: 1000, requestId: "f1", method: "GET", url: "http://x/api/a", resourceType: "fetch", status: 200, responseBody: "{}" };
-    const dup = { kind: "network" as const, t: 1012, requestId: "w99", method: "GET", url: "http://x/api/a", resourceType: "xhr", status: 200 };
+    const hook = {
+      kind: "network" as const,
+      t: 1000,
+      requestId: "f1",
+      method: "GET",
+      url: "http://x/api/a",
+      resourceType: "fetch",
+      status: 200,
+      responseBody: "{}",
+    };
+    const dup = {
+      kind: "network" as const,
+      t: 1012,
+      requestId: "w99",
+      method: "GET",
+      url: "http://x/api/a",
+      resourceType: "xhr",
+      status: 200,
+    };
     const second = { ...dup, t: 1500, requestId: "w100" }; // a second call the hook did not see
     const other = { ...dup, url: "http://x/api/b", requestId: "w101" };
-    const doc = { kind: "network" as const, t: 900, requestId: "w1", method: "GET", url: "http://x/", resourceType: "document", status: 200 };
-    expect(dropFallbackDuplicates([doc, hook, dup, second, other]).map((e) => (e as { requestId: string }).requestId)).toEqual(["w1", "f1", "w100", "w101"]);
+    const doc = {
+      kind: "network" as const,
+      t: 900,
+      requestId: "w1",
+      method: "GET",
+      url: "http://x/",
+      resourceType: "document",
+      status: 200,
+    };
+    expect(dropFallbackDuplicates([doc, hook, dup, second, other]).map((e) => (e as { requestId: string }).requestId)).toEqual([
+      "w1",
+      "f1",
+      "w100",
+      "w101",
+    ]);
   });
 });
 
@@ -107,9 +143,9 @@ describe("timeline", () => {
     expect(text).toContain("/r/abc123def0");
     expect(text).toContain("## Timeline");
     expect(text).toContain("get_frames");
-    expect(renderOverview({ ...meta, captureScope: "activeTab", sources: [{ id: "s", name: "Helium", kind: "chromium" }] }, events, null)).toContain(
-      "Browser capture: Helium (chromium), the active tab only.",
-    );
+    expect(
+      renderOverview({ ...meta, captureScope: "activeTab", sources: [{ id: "s", name: "Helium", kind: "chromium" }] }, events, null),
+    ).toContain("Browser capture: Helium (chromium), the active tab only.");
   });
 });
 
@@ -142,7 +178,15 @@ describe("sanitizeEvents", () => {
   it("keeps known fields, redacts credentials, drops junk", () => {
     const out = sanitizeEvents(
       [
-        { kind: "network", t: 1, method: "post", url: "http://x/api", resourceType: "fetch", requestHeaders: { Authorization: "Bearer s3cret", "X-Trace": "1" }, evil: "x" },
+        {
+          kind: "network",
+          t: 1,
+          method: "post",
+          url: "http://x/api",
+          resourceType: "fetch",
+          requestHeaders: { Authorization: "Bearer s3cret", "X-Trace": "1" },
+          evil: "x",
+        },
         { kind: "script", t: 1 },
         { kind: "console", t: "nope" },
         null,

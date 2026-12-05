@@ -12,15 +12,17 @@
   let queue = [];
   let timer = null;
 
-  const tellHook = () =>
-    window.dispatchEvent(new CustomEvent("__tape_ctl", { detail: JSON.stringify({ enabled: !!recording }) }));
+  const tellHook = () => window.dispatchEvent(new CustomEvent("__tape_ctl", { detail: JSON.stringify({ enabled: !!recording }) }));
 
   function setRecording(r) {
     recording = r || null;
     tellHook();
   }
 
-  chrome.storage.local.get("recording").then(({ recording: r }) => setRecording(r)).catch(() => {});
+  chrome.storage.local
+    .get("recording")
+    .then(({ recording: r }) => setRecording(r))
+    .catch(() => {});
   chrome.storage.onChanged.addListener((changes, area) => {
     if (!ac.signal.aborted && area === "local" && changes.recording) setRecording(changes.recording.newValue);
   });
@@ -111,8 +113,13 @@
       if (!recording || !(e.target instanceof Element)) return;
       const { target, text } = labelFor(e.target);
       push({
-        kind: "click", t: Date.now(), selector: selectorFor(target), text: text || undefined,
-        tag: target.tagName.toLowerCase(), x: Math.round(e.clientX), y: Math.round(e.clientY),
+        kind: "click",
+        t: Date.now(),
+        selector: selectorFor(target),
+        text: text || undefined,
+        tag: target.tagName.toLowerCase(),
+        x: Math.round(e.clientX),
+        y: Math.round(e.clientY),
         pageUrl: location.href,
       });
     },
@@ -128,7 +135,14 @@
       if (el instanceof HTMLInputElement && (el.type === "password" || /card|cvc|cvv|iban/i.test(el.name + el.autocomplete))) {
         value = "•".repeat(Math.min(12, value.length));
       }
-      push({ kind: "input", t: Date.now(), selector: selectorFor(el), value: String(value).slice(0, 2000), tag: el.tagName.toLowerCase(), pageUrl: location.href });
+      push({
+        kind: "input",
+        t: Date.now(),
+        selector: selectorFor(el),
+        value: String(value).slice(0, 2000),
+        tag: el.tagName.toLowerCase(),
+        pageUrl: location.href,
+      });
     },
     { capture: true, signal: ac.signal },
   );

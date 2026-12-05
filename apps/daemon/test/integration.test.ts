@@ -24,7 +24,10 @@ describe("media", () => {
     expect(jpegSize(await extractFrame(video, 1000, { size: "small" }))).toEqual({ width: 640, height: 360 });
     expect(jpegSize(await extractFrame(video, 1000, { size: "full" }))).toEqual({ width: 1920, height: 1080 });
     // Top-right quarter at full resolution: 960×540, under the 720p cap so not scaled.
-    expect(jpegSize(await extractFrame(video, 1000, { size: "medium", region: { x: 0.5, y: 0, w: 0.5, h: 0.5 } }))).toEqual({ width: 960, height: 540 });
+    expect(jpegSize(await extractFrame(video, 1000, { size: "medium", region: { x: 0.5, y: 0, w: 0.5, h: 0.5 } }))).toEqual({
+      width: 960,
+      height: 540,
+    });
     // Past the end clamps to the last frame instead of failing.
     expect((await extractFrame(video, 60_000, { size: "small", durationMs: info.durationMs })).length).toBeGreaterThan(1000);
 
@@ -131,7 +134,13 @@ describe("recording → MCP", () => {
 describe("daemon", () => {
   let daemon: Daemon;
   beforeAll(async () => {
-    daemon = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, process: { transcribe: false }, flushMs: 200, log: () => {} });
+    daemon = await startDaemon({
+      store: new RecordingStore(await tempHome()),
+      port: 0,
+      process: { transcribe: false },
+      flushMs: 200,
+      log: () => {},
+    });
   });
   afterAll(async () => daemon?.close());
 
@@ -162,7 +171,10 @@ describe("daemon", () => {
     await until(() => daemon.extensions().length === 1);
 
     const created = (await (await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: "{}" })).json()) as {
-      id: string; videoPath: string; startedAtMs: number; link: string;
+      id: string;
+      videoPath: string;
+      startedAtMs: number;
+      link: string;
     };
     expect(created.link).toBe(`http://localhost:${daemon.port}/r/${created.id}`);
     await until(() => ext.messages.some((m) => m.type === "start" && m.recordingId === created.id));
@@ -204,8 +216,11 @@ describe("daemon", () => {
 
   it("passes the all-tabs setting through to the extension and the recording", async () => {
     const ext = await connectExtension();
-    const created = (await (await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })).json()) as {
-      id: string; captureScope: string;
+    const created = (await (
+      await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+    ).json()) as {
+      id: string;
+      captureScope: string;
     };
     expect(created.captureScope).toBe("allTabs");
     await until(() => ext.messages.some((m) => m.type === "start" && m.scope === "allTabs"));

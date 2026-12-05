@@ -2,10 +2,7 @@
 // listens on `window.webkit.messageHandlers.tape`. In a plain browser neither exists and the UI hides
 // what only the app can do.
 
-export type NativeMessage =
-  | { type: "toggleRecording" }
-  | { type: "copy"; text: string }
-  | { type: "openExternal"; url: string };
+export type NativeMessage = { type: "toggleRecording" } | { type: "copy"; text: string } | { type: "openExternal"; url: string };
 
 interface TapeNativeInfo {
   version: string;

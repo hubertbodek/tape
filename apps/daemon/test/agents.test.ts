@@ -65,7 +65,10 @@ describe("agents", () => {
 
   it("reports a registration pointing at another checkout as stale", async () => {
     await mkdir(join(home, ".cursor"));
-    await writeFile(join(home, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { tape: { command: NODE, args: ["/old/src/mcp/main.ts"] } } }));
+    await writeFile(
+      join(home, ".cursor", "mcp.json"),
+      JSON.stringify({ mcpServers: { tape: { command: NODE, args: ["/old/src/mcp/main.ts"] } } }),
+    );
     const status = await createAgents(options()).status("cursor");
     expect(status!.connection).toBe("stale");
     expect(status!.current).toEqual({ command: NODE, args: ["/old/src/mcp/main.ts"] });
