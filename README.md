@@ -37,6 +37,14 @@ Nothing leaves the machine: transcription is whisper.cpp with `large-v3-turbo`, 
 
 ## Setup
 
+Requires macOS 15 or newer on Apple silicon, Xcode Command Line Tools (Swift 6+), Node.js 22.18+, and Homebrew.
+
+```sh
+git clone https://github.com/hubertbodek/tape.git && cd tape && ./scripts/install.sh
+```
+
+Or run the steps by hand:
+
 ```sh
 brew install whisper-cpp ffmpeg
 mkdir -p ~/Library/Application\ Support/Tape/models
