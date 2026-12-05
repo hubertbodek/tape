@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Recording · Tasma</title>
+    <link rel="stylesheet" href="/static/app.css" />
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="/"><i></i>Tasma</a>
+      <span class="muted mono" id="rid"></span>
+      <span class="spacer"></span>
+      <span id="status"></span>
+      <button class="primary" id="copy">Copy link for agent</button>
+    </header>
+    <div class="rec">
+      <section class="stage">
+        <div class="title-row"><input id="title" placeholder="Untitled recording" maxlength="200" /></div>
+        <video id="video" controls preload="metadata" playsinline></video>
+        <div class="say"><span class="label">Voiceover</span><span id="say" class="muted">—</span></div>
+        <div class="facts" id="facts"></div>
+      </section>
+      <aside class="side">
+        <nav class="tabs" id="tabs">
+          <button data-tab="timeline" class="on">Timeline<span class="n"></span></button>
+          <button data-tab="network">Network<span class="n"></span></button>
+          <button data-tab="console">Console<span class="n"></span></button>
+          <button data-tab="transcript">Transcript<span class="n"></span></button>
+        </nav>
+        <div class="filter"><input id="q" placeholder="Filter…" /></div>
+        <div class="list" id="list"></div>
+      </aside>
+    </div>
+    <div class="toast" id="toast"></div>
+    <script src="/static/common.js"></script>
+    <script src="/static/recording.js"></script>
+  </body>
+</html>

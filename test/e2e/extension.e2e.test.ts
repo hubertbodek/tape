@@ -1,0 +1,141 @@
+// Loads the real extension into Playwright's Chromium, runs a recording against a test page,
+// and checks what reaches the daemon and the MCP tools.
+import { cp, copyFile, readFile, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { chromium, type BrowserContext } from "playwright";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { RecordingStore } from "../../src/core/store.ts";
+import type { CapturedEvent } from "../../src/core/types.ts";
+import { startDaemon, type Daemon } from "../../src/daemon/server.ts";
+import { createServer as createMcp } from "../../src/mcp/server.ts";
+import { silentVideo, tempHome } from "../helpers.ts";
+
+const PAGE = `<!doctype html><html><body>
+<h1>Settings</h1>
+<input name="email" placeholder="Email">
+<input type="password" name="pw">
+<button id="save" data-testid="save-button">Save changes</button>
+<img src="/missing.png">
+<script>
+  document.getElementById('save').addEventListener('click', async () => {
+    const res = await fetch('/api/save', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer secret-token' }, body: JSON.stringify({ theme: 'dark' }) });
+    const body = await res.json();
+    console.error('Save failed:', body.error, { code: res.status });
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', '/api/me');
+    xhr.onload = () => { console.log('me loaded', xhr.status); setTimeout(() => { throw new Error('Boom after save'); }, 0); };
+    xhr.send();
+  });
+</script></body></html>`;
+
+let daemon: Daemon;
+let site: Server;
+let siteUrl: string;
+let context: BrowserContext;
+
+beforeAll(async () => {
+  daemon = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, process: { transcribe: false }, flushMs: 800, log: () => {} });
+
+  site = createServer((req, res) => {
+    if (req.url === "/api/save") {
+      res.writeHead(500, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ error: "db timeout" }));
+    }
+    if (req.url === "/api/me") {
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ id: 7, name: "Ada" }));
+    }
+    if (req.url === "/missing.png") {
+      res.writeHead(404);
+      return res.end();
+    }
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(PAGE);
+  });
+  await new Promise<void>((r) => site.listen(0, "127.0.0.1", r));
+  const addr = site.address();
+  siteUrl = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+
+  // The extension talks to a fixed port; point a copy of it at this test daemon.
+  const ext = await mkdtemp(join(tmpdir(), "tasma-ext-"));
+  await cp(join(import.meta.dirname, "..", "..", "extension"), ext, { recursive: true });
+  const sw = join(ext, "sw.js");
+  await writeFile(sw, (await readFile(sw, "utf8")).replaceAll("47823", String(daemon.port)));
+
+  context = await chromium.launchPersistentContext(await mkdtemp(join(tmpdir(), "tasma-profile-")), {
+    channel: "chromium",
+    headless: true,
+    args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
+  });
+  if (!context.serviceWorkers().length) await context.waitForEvent("serviceworker");
+  const end = Date.now() + 15_000;
+  while (daemon.extensions().length === 0) {
+    if (Date.now() > end) throw new Error("extension never connected to the daemon");
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}, 60_000);
+
+afterAll(async () => {
+  await context?.close();
+  await daemon?.close();
+  site?.close();
+});
+
+it("captures network, console, clicks and typing from a real page", async () => {
+  const created = (await (await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: "{}" })).json()) as {
+    id: string; videoPath: string; startedAtMs: number;
+  };
+  await new Promise((r) => setTimeout(r, 500));
+
+  const page = await context.newPage();
+  await page.goto(siteUrl);
+  await page.fill("input[name=email]", "ada@example.com");
+  await page.fill("input[name=pw]", "hunter22");
+  await page.click("#save");
+  await page.waitForTimeout(1500);
+
+  await copyFile(silentVideo(), created.videoPath);
+  await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
+    method: "POST",
+    // Pretend the video started when the recording did and lasted long enough to cover the test.
+    body: JSON.stringify({ startedAtMs: created.startedAtMs }),
+  });
+  await daemon.processed(created.id);
+  const events = await daemon.store.readRawEvents(created.id);
+  const find = <K extends CapturedEvent["kind"]>(kind: K, pred: (e: Extract<CapturedEvent, { kind: K }>) => boolean) =>
+    events.find((e) => e.kind === kind && pred(e as Extract<CapturedEvent, { kind: K }>)) as Extract<CapturedEvent, { kind: K }> | undefined;
+
+  const save = find("network", (e) => e.url.endsWith("/api/save"));
+  expect(save).toMatchObject({ method: "POST", status: 500, resourceType: "fetch", requestBody: '{"theme":"dark"}', responseBody: '{"error":"db timeout"}' });
+  expect(save!.requestHeaders!.authorization).toBe("[redacted]");
+
+  expect(find("network", (e) => e.url.endsWith("/api/me"))).toMatchObject({ resourceType: "xhr", status: 200, responseBody: '{"id":7,"name":"Ada"}' });
+  expect(find("network", (e) => e.url.endsWith("/missing.png"))).toMatchObject({ status: 404, resourceType: "image" });
+  expect(find("network", (e) => e.resourceType === "document")).toMatchObject({ status: 200 });
+  expect(find("navigation", (e) => e.url.startsWith(siteUrl))).toBeTruthy();
+
+  expect(find("console", (e) => e.level === "error" && e.message.startsWith("Save failed: db timeout"))?.message).toContain('{"code":500}');
+  expect(find("console", (e) => e.origin === "exception")?.message).toContain("Boom after save");
+  expect(find("console", (e) => e.level === "log")?.message).toBe("me loaded 200");
+
+  expect(find("click", (e) => e.text === "Save changes")?.selector).toBe('button[data-testid="save-button"]');
+  expect(find("input", (e) => e.selector.includes("email"))?.value).toBe("ada@example.com");
+  expect(find("input", (e) => e.selector.includes("pw"))?.value).toBe("••••••••");
+
+  // And an agent reads it back through MCP.
+  const mcp = createMcp(daemon.store);
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "e2e", version: "1" });
+  await Promise.all([mcp.connect(a), client.connect(b)]);
+  const res = (await client.callTool({ name: "get_network", arguments: { recording: created.id, statusCode: ["5xx"] } })) as {
+    content: Array<{ text: string }>;
+  };
+  expect(res.content[0]!.text).toContain("POST " + siteUrl + "/api/save → 500");
+  expect(res.content[0]!.text).toContain('{"error":"db timeout"}');
+  await client.close();
+}, 60_000);

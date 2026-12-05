@@ -1,0 +1,127 @@
+// Isolated-world content script: turns the page hook on and off, records clicks and typing,
+// and forwards everything to the service worker in small batches.
+(() => {
+  if (window.__tasmaRelay) return;
+  window.__tasmaRelay = true;
+
+  let recording = null; // { id, startedAtMs }
+  let queue = [];
+  let timer = null;
+
+  const tellHook = () =>
+    window.dispatchEvent(new CustomEvent("__tasma_ctl", { detail: JSON.stringify({ enabled: !!recording }) }));
+
+  function setRecording(r) {
+    recording = r || null;
+    tellHook();
+  }
+
+  chrome.storage.local.get("recording").then(({ recording: r }) => setRecording(r)).catch(() => {});
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.recording) setRecording(changes.recording.newValue);
+  });
+  window.addEventListener("__tasma_hello", tellHook);
+
+  function push(event) {
+    if (!recording) return;
+    queue.push(event);
+    if (queue.length >= 200) flush();
+    else if (!timer) timer = setTimeout(flush, 250);
+  }
+
+  function flush() {
+    clearTimeout(timer);
+    timer = null;
+    if (!queue.length) return;
+    const events = queue;
+    queue = [];
+    try {
+      chrome.runtime.sendMessage({ type: "tasma-events", events }).catch(() => {});
+    } catch {
+      // The extension was reloaded; this page's copy of the script is orphaned.
+    }
+  }
+  window.addEventListener("pagehide", flush);
+
+  window.addEventListener("__tasma_event", (e) => {
+    try {
+      push(JSON.parse(e.detail));
+    } catch {}
+  });
+
+  // ---------- user actions ----------
+  const cssEscape = (s) => (window.CSS && CSS.escape ? CSS.escape(s) : s.replace(/[^a-zA-Z0-9_-]/g, "\\$&"));
+
+  function selectorFor(el) {
+    if (!(el instanceof Element)) return "";
+    const parts = [];
+    let node = el;
+    for (let depth = 0; node && node.nodeType === 1 && depth < 5; depth++) {
+      const tag = node.tagName.toLowerCase();
+      const testId = node.getAttribute("data-testid") || node.getAttribute("data-test") || node.getAttribute("data-cy");
+      if (testId) {
+        parts.unshift(`${tag}[data-testid="${testId}"]`);
+        break;
+      }
+      if (node.id && !/\d{3,}|:/.test(node.id)) {
+        parts.unshift(`${tag}#${cssEscape(node.id)}`);
+        break;
+      }
+      let part = tag;
+      const name = node.getAttribute("name");
+      if (name) part += `[name="${name}"]`;
+      else {
+        const classes = [...node.classList].filter((c) => !/^(css|sc|jsx|_)|[0-9a-f]{5,}/i.test(c)).slice(0, 2);
+        if (classes.length) part += "." + classes.map(cssEscape).join(".");
+        const parent = node.parentElement;
+        if (parent) {
+          const same = [...parent.children].filter((c) => c.tagName === node.tagName);
+          if (same.length > 1) part += `:nth-of-type(${same.indexOf(node) + 1})`;
+        }
+      }
+      parts.unshift(part);
+      node = node.parentElement;
+    }
+    return parts.join(" > ");
+  }
+
+  function labelFor(el) {
+    const target = el.closest("button, a, [role=button], [role=menuitem], [role=tab], label, summary, input, select, option") || el;
+    const text =
+      target.getAttribute("aria-label") ||
+      (target instanceof HTMLInputElement ? target.value || target.placeholder : "") ||
+      target.innerText ||
+      target.getAttribute("title") ||
+      target.getAttribute("alt") ||
+      "";
+    return { target, text: text.replace(/\s+/g, " ").trim().slice(0, 120) };
+  }
+
+  document.addEventListener(
+    "click",
+    (e) => {
+      if (!recording || !(e.target instanceof Element)) return;
+      const { target, text } = labelFor(e.target);
+      push({
+        kind: "click", t: Date.now(), selector: selectorFor(target), text: text || undefined,
+        tag: target.tagName.toLowerCase(), x: Math.round(e.clientX), y: Math.round(e.clientY),
+        pageUrl: location.href,
+      });
+    },
+    true,
+  );
+
+  document.addEventListener(
+    "change",
+    (e) => {
+      const el = e.target;
+      if (!recording || !(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) return;
+      let value = el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio") ? String(el.checked) : el.value;
+      if (el instanceof HTMLInputElement && (el.type === "password" || /card|cvc|cvv|iban/i.test(el.name + el.autocomplete))) {
+        value = "•".repeat(Math.min(12, value.length));
+      }
+      push({ kind: "input", t: Date.now(), selector: selectorFor(el), value: String(value).slice(0, 2000), tag: el.tagName.toLowerCase(), pageUrl: location.href });
+    },
+    true,
+  );
+})();

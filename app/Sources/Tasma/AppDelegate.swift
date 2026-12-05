@@ -1,0 +1,272 @@
+import AppKit
+import AVFoundation
+import ScreenCaptureKit
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private var item: NSStatusItem!
+    private let daemon = Daemon()
+    private let recorder = Recorder()
+    private var hotkey: Hotkey?
+    private var current: CreatedRecording?
+    private var startedAt: Date?
+    private var tick: Timer?
+    private var busy = false
+    private var lastLink: String?
+    private var daemonError: String?
+    private var health: Health?
+    private var recent: [RecordingSummary] = []
+
+    private var microphone: Bool {
+        get { UserDefaults.standard.object(forKey: "microphone") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "microphone") }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.imagePosition = .imageLeading
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        render()
+        hotkey = Hotkey.defaultToggle { [weak self] in self?.toggle() }
+        recorder.onStreamError = { [weak self] error in
+            DispatchQueue.main.async { self?.fail("Capture stopped: \(error.localizedDescription)") }
+        }
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)), forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+        Task { @MainActor in
+            daemonError = await daemon.ensureRunning()
+            await refresh()
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        daemon.stopChild()
+    }
+
+    /// tasma://start, tasma://stop, tasma://toggle — for Raycast, scripts and tests.
+    @objc func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let s = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: s) else { return }
+        switch url.host {
+        case "start": if current == nil { toggle() }
+        case "stop": if current != nil { toggle() }
+        default: toggle()
+        }
+    }
+
+    // MARK: Recording
+
+    @objc func toggle() {
+        guard !busy else { return }
+        busy = true
+        Task { @MainActor in
+            defer { busy = false; render() }
+            if current == nil { await start() } else { await stop() }
+        }
+    }
+
+    @MainActor private func start() async {
+        if let err = await daemon.ensureRunning() {
+            fail(err)
+            return
+        }
+        daemonError = nil
+        if !CGPreflightScreenCaptureAccess() {
+            CGRequestScreenCaptureAccess()
+            fail("Allow Tasma in System Settings → Privacy & Security → Screen & System Audio Recording, then quit and reopen Tasma.")
+            return
+        }
+        var mic = microphone
+        if mic {
+            let ok = await AVCaptureDevice.requestAccess(for: .audio)
+            if !ok {
+                mic = false
+                note("Microphone access denied; recording without voice.")
+            }
+        }
+        do {
+            let display = try await Recorder.displayUnderMouse()
+            let rec = try await daemon.create()
+            current = rec
+            do {
+                try await recorder.start(display: display, to: URL(fileURLWithPath: rec.videoPath), microphone: mic)
+            } catch {
+                try? await daemon.stop(id: rec.id, result: nil, discard: true)
+                current = nil
+                throw error
+            }
+            startedAt = Date()
+            tick = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.render() }
+            NSSound(named: "Tink")?.play()
+        } catch {
+            fail(error.localizedDescription)
+        }
+    }
+
+    @MainActor private func stop() async {
+        guard let rec = current else { return }
+        tick?.invalidate()
+        tick = nil
+        current = nil
+        startedAt = nil
+        do {
+            let result = try await recorder.stop()
+            try await daemon.stop(id: rec.id, result: result)
+            lastLink = rec.link
+            copy(rec.link)
+            NSSound(named: "Pop")?.play()
+            flash("Link copied")
+        } catch {
+            try? await daemon.stop(id: rec.id, result: nil, discard: true)
+            fail(error.localizedDescription)
+        }
+        await refresh()
+    }
+
+    // MARK: Menu
+
+    @MainActor private func refresh() async {
+        health = await daemon.health()
+        recent = await daemon.recent()
+        render()
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        Task { @MainActor in await refresh() }
+    }
+
+    private func render() {
+        guard let button = item.button else { return }
+        if let startedAt {
+            let s = Int(Date().timeIntervalSince(startedAt))
+            button.image = symbol("record.circle.fill", color: .systemRed)
+            button.title = String(format: " %d:%02d", s / 60, s % 60)
+        } else if flashText == nil {
+            button.image = symbol("record.circle", color: nil)
+            button.title = ""
+        }
+
+        let menu = item.menu!
+        menu.removeAllItems()
+        let main = NSMenuItem(title: current == nil ? "Start Recording" : "Stop Recording", action: #selector(toggle), keyEquivalent: "r")
+        main.keyEquivalentModifierMask = [.control, .option, .command]
+        main.target = self
+        menu.addItem(main)
+        let mic = NSMenuItem(title: "Record Microphone", action: #selector(toggleMic), keyEquivalent: "")
+        mic.state = microphone ? .on : .off
+        mic.target = self
+        mic.isEnabled = current == nil
+        menu.addItem(mic)
+        menu.addItem(.separator())
+
+        if let lastLink {
+            let copyItem = NSMenuItem(title: "Copy Last Link", action: #selector(copyLast), keyEquivalent: "c")
+            copyItem.target = self
+            copyItem.toolTip = lastLink
+            menu.addItem(copyItem)
+        }
+        if !recent.isEmpty {
+            menu.addItem(disabled("Recent"))
+            for r in recent {
+                let dur = r.durationMs.map { String(format: "%d:%02d", Int($0 / 1000) / 60, Int($0 / 1000) % 60) } ?? r.status
+                let title = "\(r.title ?? shortDate(r.createdAt))  ·  \(dur)"
+                let mi = NSMenuItem(title: title, action: #selector(openRecent(_:)), keyEquivalent: "")
+                mi.representedObject = r.link
+                mi.target = self
+                mi.toolTip = "Open; ⌥-click copies the link"
+                menu.addItem(mi)
+            }
+        }
+        let lib = NSMenuItem(title: "Open Library", action: #selector(openLibrary), keyEquivalent: "l")
+        lib.target = self
+        menu.addItem(lib)
+        menu.addItem(.separator())
+
+        if let daemonError {
+            menu.addItem(disabled("⚠︎ \(daemonError)"))
+        } else if let health {
+            menu.addItem(disabled(health.extensions.isEmpty ? "Browser extension not connected" : "Browser: \(health.extensions.map(\.name).joined(separator: ", "))"))
+        }
+        if let lastError {
+            menu.addItem(disabled("⚠︎ \(lastError)"))
+        }
+        let quit = NSMenuItem(title: "Quit Tasma", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(quit)
+    }
+
+    private var lastError: String?
+    private var flashText: String?
+
+    private func fail(_ message: String) {
+        lastError = message
+        NSSound(named: "Basso")?.play()
+        flash("Error")
+        render()
+    }
+
+    private func note(_ message: String) {
+        lastError = message
+    }
+
+    private func flash(_ text: String) {
+        flashText = text
+        item.button?.title = " \(text)"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            self?.flashText = nil
+            self?.render()
+        }
+    }
+
+    @objc private func toggleMic() {
+        microphone.toggle()
+        render()
+    }
+
+    @objc private func copyLast() {
+        if let lastLink { copy(lastLink) }
+    }
+
+    @objc private func openRecent(_ sender: NSMenuItem) {
+        guard let link = sender.representedObject as? String else { return }
+        if NSEvent.modifierFlags.contains(.option) {
+            copy(link)
+            flash("Link copied")
+        } else if let url = URL(string: link) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func openLibrary() {
+        NSWorkspace.shared.open(daemon.base.appendingPathComponent("/"))
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func disabled(_ title: String) -> NSMenuItem {
+        let mi = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        mi.isEnabled = false
+        return mi
+    }
+
+    private func symbol(_ name: String, color: NSColor?) -> NSImage? {
+        guard var img = NSImage(systemSymbolName: name, accessibilityDescription: "Tasma") else { return nil }
+        if let color, let tinted = img.withSymbolConfiguration(.init(paletteColors: [color])) {
+            img = tinted
+            img.isTemplate = false
+        } else {
+            img.isTemplate = true
+        }
+        return img
+    }
+
+    private func shortDate(_ iso: String) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let d = f.date(from: iso) else { return iso }
+        let out = DateFormatter()
+        out.dateFormat = "d MMM HH:mm"
+        return out.string(from: d)
+    }
+}
