@@ -164,3 +164,5 @@ export function sampleEvents(start: number): CapturedEvent[] {
     { kind: "console", t: start - 10_000, level: "error", message: "old noise" },
   ];
 }
+
+export const BROKEN_ON_PURPOSE: number = "not a number";
