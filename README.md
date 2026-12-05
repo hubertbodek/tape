@@ -24,7 +24,7 @@ An npm workspaces monorepo run with [Turborepo](https://turborepo.com).
 | --- | --- |
 | `apps/macos` | Swift: menu bar, hotkey, ScreenCaptureKit and microphone, and the Tape window (a WKWebView showing `apps/ui`). |
 | `apps/daemon` | Node: recording store, whisper.cpp and ffmpeg processing, HTTP API, MCP server. Serves the built UI. |
-| `apps/ui` | React + Vite: the library and the recording viewer. The same build runs in the Tape window and in the browser. |
+| `apps/ui` | React + Vite with Tailwind and shadcn/ui on UI SDK (preset `b3XobElBXE`, `components.json`): the library and the recording viewer. The same build runs in the Tape window and in the browser. Add components with `npx shadcn@latest add <name>` from `apps/ui`. |
 | `apps/extension` | Chromium MV3 extension, loaded unpacked. No build step. |
 
 Nothing leaves the machine: transcription is whisper.cpp with `large-v3-turbo`, frames come from ffmpeg.

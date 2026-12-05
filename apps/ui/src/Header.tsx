@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { CircleIcon, SquareIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Kbd, KbdGroup } from "@/components/ui/kbd";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, useRecordingStream, type Health } from "./api.ts";
 import { isNative, native } from "./native.ts";
 import { Link } from "./router.tsx";
@@ -20,9 +24,9 @@ export function useHealth(): Health | null {
 
 export function Header({ children }: { children?: ReactNode }) {
   return (
-    <header className="top">
-      <Link className="brand" href="/">
-        <i />
+    <header className="sticky top-0 z-10 flex h-13 shrink-0 items-center gap-3 border-b bg-background px-5">
+      <Link className="flex items-center gap-2 type-heading no-underline" href="/">
+        <span className="size-2.5 rounded-full bg-record ring-3 ring-record/20" />
         Tape
       </Link>
       {children}
@@ -35,9 +39,23 @@ export function RecordButton({ health }: { health: Health | null }) {
   if (!isNative()) return null;
   const recording = !!health?.recording;
   return (
-    <button className={recording ? "rec-btn on" : "rec-btn"} onClick={() => native.toggleRecording()} title="⌃⌥⌘R">
-      <i />
-      {recording ? "Stop recording" : "Start recording"}
-    </button>
+    <Tooltip>
+      <TooltipTrigger render={<Button variant={recording ? "destructive" : "outline"} onClick={() => native.toggleRecording()} />}>
+        {recording ? (
+          <SquareIcon data-icon="inline-start" className="fill-current" />
+        ) : (
+          <CircleIcon data-icon="inline-start" className="fill-record text-record" />
+        )}
+        {recording ? "Stop recording" : "Start recording"}
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        <KbdGroup>
+          <Kbd>⌃</Kbd>
+          <Kbd>⌥</Kbd>
+          <Kbd>⌘</Kbd>
+          <Kbd>R</Kbd>
+        </KbdGroup>
+      </TooltipContent>
+    </Tooltip>
   );
 }

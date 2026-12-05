@@ -4,6 +4,15 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Tape</title>
+    <script>
+      // Follow the system appearance before first paint; shadcn's dark tokens hang off the .dark class.
+      (() => {
+        const q = matchMedia("(prefers-color-scheme: dark)");
+        const sync = () => document.documentElement.classList.toggle("dark", q.matches);
+        sync();
+        q.addEventListener("change", sync);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
