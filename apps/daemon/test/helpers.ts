@@ -8,7 +8,7 @@ import type { CapturedEvent } from "../src/core/types.ts";
 
 const FIXTURES = join(tmpdir(), "tape-test-fixtures");
 
-export const SPOKEN = "Kliknąłem przycisk zapisz i nic się nie stało. Serwer zwrócił błąd.";
+export const SPOKEN   =   "Kliknąłem przycisk zapisz i nic się nie stało. Serwer zwrócił błąd.";
 
 /**
  * A 6 s 1280×720 video with a moving test pattern and real Polish speech (macOS `say`),
