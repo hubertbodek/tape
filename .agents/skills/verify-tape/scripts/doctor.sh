@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Read-only health check. Changes nothing, starts nothing, kills nothing.
 #
-#   .cursor/skills/verify-tape/scripts/doctor.sh            # machine + repo prerequisites
-#   .cursor/skills/verify-tape/scripts/doctor.sh <run-dir>  # plus the isolated daemon of that run
+#   .agents/skills/verify-tape/scripts/doctor.sh            # machine + repo prerequisites
+#   .agents/skills/verify-tape/scripts/doctor.sh <run-dir>  # plus the isolated daemon of that run
 #
 # Exit 0 when everything the automated journey needs is present; 1 otherwise. Lines start with
 # ok / WARN / FAIL. WARN items only block the parts that need them.

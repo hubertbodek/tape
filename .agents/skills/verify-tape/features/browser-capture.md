@@ -20,7 +20,7 @@
 ## Driving it with Playwright + journey.ts
 
 ```sh
-node .cursor/skills/verify-tape/scripts/journey.ts "$RUN" --no-speech   # capture only, faster
+node .agents/skills/verify-tape/scripts/journey.ts "$RUN" --no-speech   # capture only, faster
 ```
 
 - Extension: copied to `$RUN/extension`, `47823` rewritten to the run port in `sw.js` and `popup.js`, loaded with `--disable-extensions-except=<dir> --load-extension=<dir>` into `chromium.launchPersistentContext("$RUN/chromium-profile", { channel: "chromium" })`. `channel: "chromium"` is what makes extensions work headless.

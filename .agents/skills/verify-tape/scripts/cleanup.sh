@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Stops what launch.sh started for one run. Evidence always survives.
 #
-#   .cursor/skills/verify-tape/scripts/cleanup.sh <run-dir>              # stop the daemon, keep everything
-#   .cursor/skills/verify-tape/scripts/cleanup.sh <run-dir> --purge-data # also delete <run>/home, chromium-profile, extension copy
+#   .agents/skills/verify-tape/scripts/cleanup.sh <run-dir>              # stop the daemon, keep everything
+#   .agents/skills/verify-tape/scripts/cleanup.sh <run-dir> --purge-data # also delete <run>/home, chromium-profile, extension copy
 #
 # Kills only the PID recorded in <run>/run.env, and only if that process is this run's daemon
 # (node …/daemon/main.ts listening on the run's port). Never touches :47823 or Tape.app.

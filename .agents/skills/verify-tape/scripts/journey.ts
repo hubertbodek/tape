@@ -3,7 +3,7 @@
 // calls Tape.app makes → processing (ffprobe, poster, whisper) → an agent reads it over stdio MCP
 // → the viewer renders it. Every check is written to <evidence>/summary.json.
 //
-//   node .cursor/skills/verify-tape/scripts/journey.ts <run-dir> [--no-speech] [--headed]
+//   node .agents/skills/verify-tape/scripts/journey.ts <run-dir> [--no-speech] [--headed]
 //
 // What it stands in for: Tape.app's ScreenCaptureKit + microphone capture. The video is generated
 // with ffmpeg (test pattern) and macOS `say` (voiceover) and written to the videoPath the daemon

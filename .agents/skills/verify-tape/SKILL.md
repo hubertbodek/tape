@@ -9,12 +9,12 @@ Tape has four surfaces (see the README's diagram): the Swift menu bar app (`apps
 
 The user's Tape.app and its daemon on **:47823** stay untouched, and so does `~/Library/Application Support/Tape/recordings`. Every command below targets a **run**: a directory with its own port, `TAPE_HOME`, fake `HOME`, Chromium profile and `evidence/`.
 
-All paths are from the repo root. Scripts live in `.cursor/skills/verify-tape/scripts/` (`$S` below).
+All paths are from the repo root. Scripts live in `.agents/skills/verify-tape/scripts/` (`$S` below).
 
 ## Launch
 
 ```sh
-S=.cursor/skills/verify-tape/scripts
+S=.agents/skills/verify-tape/scripts
 RUN=$($S/launch.sh)          # prints the run dir, e.g. $TMPDIR/tape-verify/20261205-175258-13179
 ```
 

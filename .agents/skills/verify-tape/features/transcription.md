@@ -17,8 +17,8 @@
 ## Driving it with ffmpeg + say + journey.ts
 
 ```sh
-node .cursor/skills/verify-tape/scripts/journey.ts "$RUN"          # speech on by default
-TAPE_VERIFY_VOICE=Zosia node .cursor/skills/verify-tape/scripts/journey.ts "$RUN"   # change voice (the check expects English words)
+node .agents/skills/verify-tape/scripts/journey.ts "$RUN"          # speech on by default
+TAPE_VERIFY_VOICE=Zosia node .agents/skills/verify-tape/scripts/journey.ts "$RUN"   # change voice (the check expects English words)
 ```
 
 - The journey writes `say -v Samantha` speech into the video (`adelay` 500 ms) and passes `hasAudio: true` on stop.

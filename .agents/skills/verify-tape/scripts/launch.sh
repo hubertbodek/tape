@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Starts an isolated Tape daemon for verification and prints the run directory.
 #
-#   .cursor/skills/verify-tape/scripts/launch.sh            # new run under $TAPE_VERIFY_ROOT
-#   TAPE_VERIFY_PORT=47901 .cursor/skills/verify-tape/scripts/launch.sh
+#   .agents/skills/verify-tape/scripts/launch.sh            # new run under $TAPE_VERIFY_ROOT
+#   TAPE_VERIFY_PORT=47901 .agents/skills/verify-tape/scripts/launch.sh
 #
 # Isolation: its own port (never 47823), its own TAPE_HOME, and a fake HOME for the daemon process,
 # so "Connect agent → Add" and trash moves stay inside the run. Whisper models are read (only read)

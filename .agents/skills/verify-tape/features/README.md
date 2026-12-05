@@ -4,7 +4,7 @@ The user-facing features of Tape, one file each. Every file has the same four se
 
 - **Sub-features**: what the feature promises, as checkable behaviours.
 - **How to get to it (user POV)**: the path a person takes, in the product's own words.
-- **Driving it with \<harness\>**: the commands, endpoints and selectors that drive that path in an isolated run (`RUN=$(.cursor/skills/verify-tape/scripts/launch.sh)`).
+- **Driving it with \<harness\>**: the commands, endpoints and selectors that drive that path in an isolated run (`RUN=$(.agents/skills/verify-tape/scripts/launch.sh)`).
 - **Gotchas**: what makes a journey pass for the wrong reason or fail for a reason outside the product.
 
 | Feature                                           | File                                     | Automated?                                   |

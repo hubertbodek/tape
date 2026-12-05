@@ -18,7 +18,7 @@
 ## Driving it with the stdio MCP client (mcp.sh, journey.ts)
 
 ```sh
-S=.cursor/skills/verify-tape/scripts
+S=.agents/skills/verify-tape/scripts
 $S/mcp.sh "$RUN" list_recordings '{}'
 $S/mcp.sh "$RUN" get_recording '{"recording":"http://localhost:<port>/r/<id>"}'
 $S/mcp.sh "$RUN" get_network '{"recording":"<id>","statusCode":["5xx"]}'
