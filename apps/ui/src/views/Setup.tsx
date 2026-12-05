@@ -147,7 +147,7 @@ export function Setup({ doctor }: { doctor: boolean }) {
 
         <ol className="flex flex-col gap-4">
           <Step n={1} done={modelDone} loading={!report} title="Transcription model" testId="setup-model">
-            {report && <ModelStep models={report.models} downloading={report.downloading} onModels={setModels} />}
+            {report && <ModelStep models={report.models} onModels={setModels} />}
           </Step>
           {/* In a browser the permissions are unknown, so no badge rather than a To do that cannot be cleared there. */}
           <Step n={2} done={permsDone} loading={!perms} title="Microphone and screen recording" testId="setup-permissions">
@@ -245,12 +245,13 @@ function Step({
 
 // --- 1. Models ---------------------------------------------------------------------------------
 
-function ModelStep({ models, downloading, onModels }: { models: ModelState[]; downloading: boolean; onModels: (m: ModelState[]) => void }) {
+function ModelStep({ models, onModels }: { models: ModelState[]; onModels: (m: ModelState[]) => void }) {
   const [busy, setBusy] = useState(false);
   const todo = models.filter((m) => m.status !== "present");
   const remaining = todo.reduce((sum, m) => sum + Math.max(0, (m.total ?? 0) - m.bytes), 0);
   const partial = todo.some((m) => m.bytes > 0);
-  const running = downloading || models.some((m) => m.status === "downloading" || m.status === "verifying");
+  // From the model states alone: they arrive over SSE the moment a download stops, the report's flag only with the next poll.
+  const running = models.some((m) => m.status === "downloading" || m.status === "verifying");
 
   async function act(fn: () => Promise<ModelState[]>) {
     setBusy(true);
