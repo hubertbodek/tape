@@ -22,11 +22,36 @@ async function sourceInfo() {
   return { id: sourceId, name: brand ? `${brand.brand} ${brand.version}` : `Chromium ${ua ? ua[1] : ""}`.trim(), kind: "chromium" };
 }
 
+// Chrome injects manifest content scripts only into pages loaded after the extension.
+// Tabs that were already open get them here; the scripts' own guards make this idempotent.
+async function injectOpenTabs() {
+  let tabs = [];
+  try {
+    tabs = await chrome.tabs.query({ url: ["http://*/*", "https://*/*", "file:///*"] });
+  } catch {
+    return;
+  }
+  await Promise.all(
+    tabs.map(async (tab) => {
+      if (tab.id === undefined || tab.discarded) return;
+      const target = { tabId: tab.id, allFrames: true };
+      try {
+        await chrome.scripting.executeScript({ target, files: ["page-hook.js"], world: "MAIN", injectImmediately: true });
+        await chrome.scripting.executeScript({ target, files: ["relay.js"], injectImmediately: true });
+      } catch {
+        // chrome:// pages, the Web Store, PDFs: not scriptable.
+      }
+    }),
+  );
+}
+
 async function setRecording(r) {
+  const starting = r && (!recording || recording.id !== r.id);
   recording = r;
   if (r) {
-    sent = 0;
+    if (starting) sent = 0;
     await chrome.storage.local.set({ recording: r });
+    if (starting) await injectOpenTabs();
     chrome.action.setBadgeText({ text: "REC" });
     chrome.action.setBadgeBackgroundColor({ color: "#d92d20" });
   } else {
@@ -123,18 +148,22 @@ chrome.webRequest.onBeforeRequest.addListener((d) => {
   if (recording && d.tabId >= 0) requestStarts.set(d.requestId, d.timeStamp);
 }, FILTER);
 
+// fetch/XHR are recorded here too, without bodies, as a fallback for pages whose hook did not run
+// (for example a request fired before the page script loaded). The reader drops these duplicates
+// when the page hook reported the same request with its bodies.
 function fromWebRequest(d, extra) {
   const start = requestStarts.get(d.requestId) ?? d.timeStamp;
   requestStarts.delete(d.requestId);
-  if (!recording || d.tabId < 0 || d.type === "xmlhttprequest" || d.url.startsWith("ws://127.0.0.1:47823")) return;
+  if (!recording || d.tabId < 0 || d.url.startsWith("ws://127.0.0.1:47823") || d.url.startsWith("http://127.0.0.1:47823")) return;
+  const isApi = d.type === "xmlhttprequest";
   const failed = extra.error || (d.statusCode !== undefined && d.statusCode >= 400);
   const isDocument = d.type === "main_frame" || d.type === "sub_frame";
-  if (!isDocument && !failed) return;
+  if (!isDocument && !isApi && !failed) return;
   const headers = {};
   for (const h of d.responseHeaders || []) headers[h.name.toLowerCase()] = h.value || "";
   push({
     kind: "network", t: Math.round(start), requestId: `w${d.requestId}`, method: d.method, url: d.url,
-    resourceType: isDocument ? "document" : d.type === "other" ? "other" : d.type,
+    resourceType: isDocument ? "document" : isApi ? "xhr" : d.type,
     status: d.statusCode ?? 0, statusText: d.statusLine, durationMs: Math.round(d.timeStamp - start),
     error: extra.error, responseHeaders: headers, mimeType: headers["content-type"], tabId: d.tabId,
     pageUrl: d.initiator,
@@ -142,7 +171,10 @@ function fromWebRequest(d, extra) {
 }
 chrome.webRequest.onCompleted.addListener((d) => fromWebRequest(d, {}), FILTER, ["responseHeaders"]);
 chrome.webRequest.onErrorOccurred.addListener((d) => {
-  if (d.error === "net::ERR_ABORTED" && d.type !== "main_frame") return requestStarts.delete(d.requestId);
+  // Aborted subresources and requests an ad blocker stopped are noise, not page failures.
+  if ((d.error === "net::ERR_ABORTED" || d.error === "net::ERR_BLOCKED_BY_CLIENT") && d.type !== "main_frame") {
+    return requestStarts.delete(d.requestId);
+  }
   fromWebRequest(d, { error: d.error });
 }, FILTER);
 
@@ -152,6 +184,7 @@ chrome.alarms.onAlarm.addListener(() => connect());
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(async () => {
   await chrome.storage.local.remove("recording");
+  await injectOpenTabs();
   connect();
 });
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {

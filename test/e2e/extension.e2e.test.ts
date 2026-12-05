@@ -106,7 +106,7 @@ it("captures network, console, clicks and typing from a real page", async () => 
     body: JSON.stringify({ startedAtMs: created.startedAtMs }),
   });
   await daemon.processed(created.id);
-  const events = await daemon.store.readRawEvents(created.id);
+  const events = await daemon.store.readEvents(created.id);
   const find = <K extends CapturedEvent["kind"]>(kind: K, pred: (e: Extract<CapturedEvent, { kind: K }>) => boolean) =>
     events.find((e) => e.kind === kind && pred(e as Extract<CapturedEvent, { kind: K }>)) as Extract<CapturedEvent, { kind: K }> | undefined;
 
@@ -116,6 +116,8 @@ it("captures network, console, clicks and typing from a real page", async () => 
 
   expect(find("network", (e) => e.url.endsWith("/api/me"))).toMatchObject({ resourceType: "xhr", status: 200, responseBody: '{"id":7,"name":"Ada"}' });
   expect(find("network", (e) => e.url.endsWith("/missing.png"))).toMatchObject({ status: 404, resourceType: "image" });
+  // The webRequest fallback copy of each API call is dropped when the hook reported it.
+  expect(events.filter((e) => e.kind === "network" && e.url.endsWith("/api/save"))).toHaveLength(1);
   expect(find("network", (e) => e.resourceType === "document")).toMatchObject({ status: 200 });
   expect(find("navigation", (e) => e.url.startsWith(siteUrl))).toBeTruthy();
 
@@ -138,4 +140,51 @@ it("captures network, console, clicks and typing from a real page", async () => 
   expect(res.content[0]!.text).toContain("POST " + siteUrl + "/api/save → 500");
   expect(res.content[0]!.text).toContain('{"error":"db timeout"}');
   await client.close();
+}, 60_000);
+
+it("captures a tab whose page was loaded before the extension could hook it", async () => {
+  // A copy of the extension without manifest content scripts: the only way into the page is the
+  // injection the service worker does when a recording starts. That is the situation of a tab
+  // that was open before the extension was installed.
+  const ext = await mkdtemp(join(tmpdir(), "tasma-ext-noscripts-"));
+  await cp(join(import.meta.dirname, "..", "..", "extension"), ext, { recursive: true });
+  const manifest = JSON.parse(await readFile(join(ext, "manifest.json"), "utf8"));
+  delete manifest.content_scripts;
+  await writeFile(join(ext, "manifest.json"), JSON.stringify(manifest));
+  await writeFile(join(ext, "sw.js"), (await readFile(join(ext, "sw.js"), "utf8")).replaceAll("47823", String(daemon.port)));
+  const ctx = await chromium.launchPersistentContext(await mkdtemp(join(tmpdir(), "tasma-profile2-")), {
+    channel: "chromium",
+    headless: true,
+    args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
+  });
+  try {
+    const before = daemon.extensions().length;
+    const page = await ctx.newPage();
+    await page.goto(siteUrl);
+    expect(await page.evaluate(() => "__tasmaHooked" in window)).toBe(false);
+    const end = Date.now() + 15_000;
+    while (daemon.extensions().length <= before) {
+      if (Date.now() > end) throw new Error("second extension never connected");
+      await new Promise((r) => setTimeout(r, 100));
+    }
+
+    const created = (await (await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: "{}" })).json()) as {
+      id: string; videoPath: string; startedAtMs: number;
+    };
+    await page.waitForFunction(() => "__tasmaHooked" in window, null, { timeout: 5000 });
+    await page.waitForTimeout(300);
+    await page.click("#save"); // same document as before: no reload
+    await page.waitForTimeout(1500);
+    await copyFile(silentVideo(), created.videoPath);
+    await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, { method: "POST", body: JSON.stringify({ startedAtMs: created.startedAtMs }) });
+    await daemon.processed(created.id);
+    const events = await daemon.store.readEvents(created.id);
+    const save = events.filter((e) => e.kind === "network" && e.url.endsWith("/api/save"));
+    expect(save).toHaveLength(1);
+    expect(save[0]).toMatchObject({ status: 500, responseBody: '{"error":"db timeout"}' });
+    expect(events.some((e) => e.kind === "click" && e.text === "Save changes")).toBe(true);
+    expect(events.some((e) => e.kind === "console" && e.message.includes("Boom after save"))).toBe(true);
+  } finally {
+    await ctx.close();
+  }
 }, 60_000);

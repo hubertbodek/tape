@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { clock, vttTime } from "../src/core/format.ts";
 import { filterEvents, paginate, renderEvent } from "../src/core/query.ts";
-import { indexEvents, parseRecordingRef, RecordingStore } from "../src/core/store.ts";
+import { dropFallbackDuplicates, indexEvents, parseRecordingRef, RecordingStore } from "../src/core/store.ts";
 import { buildTimeline, renderOverview } from "../src/core/timeline.ts";
 import { parseWhisperJson, toPlainText, toVtt } from "../src/core/transcribe.ts";
 import type { RecordingMeta } from "../src/core/types.ts";
@@ -27,6 +27,17 @@ describe("indexEvents", () => {
     expect(events.some((e) => e.kind === "console" && e.message === "old noise")).toBe(false);
     expect(events[0]!.ms).toBe(200);
     expect(events.every((e, i) => i === 0 || e.ms >= events[i - 1]!.ms)).toBe(true);
+  });
+});
+
+describe("dropFallbackDuplicates", () => {
+  it("keeps the hook's copy of a request and fallbacks nobody else reported", () => {
+    const hook = { kind: "network" as const, t: 1000, requestId: "f1", method: "GET", url: "http://x/api/a", resourceType: "fetch", status: 200, responseBody: "{}" };
+    const dup = { kind: "network" as const, t: 1012, requestId: "w99", method: "GET", url: "http://x/api/a", resourceType: "xhr", status: 200 };
+    const second = { ...dup, t: 1500, requestId: "w100" }; // a second call the hook did not see
+    const other = { ...dup, url: "http://x/api/b", requestId: "w101" };
+    const doc = { kind: "network" as const, t: 900, requestId: "w1", method: "GET", url: "http://x/", resourceType: "document", status: 200 };
+    expect(dropFallbackDuplicates([doc, hook, dup, second, other]).map((e) => (e as { requestId: string }).requestId)).toEqual(["w1", "f1", "w100", "w101"]);
   });
 });
 

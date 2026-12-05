@@ -156,6 +156,7 @@ export class RecordingStore {
  * and assigns indexes. Indexes depend only on the stored events, so they stay stable across reads.
  */
 export function indexEvents(events: CapturedEvent[], meta: RecordingMeta): IndexedEvent[] {
+  events = dropFallbackDuplicates(events);
   const start = meta.startedAtMs;
   const end = meta.endedAtMs ?? (meta.durationMs !== undefined ? start + meta.durationMs : Infinity);
   const graceMs = 1500;
@@ -164,4 +165,31 @@ export function indexEvents(events: CapturedEvent[], meta: RecordingMeta): Index
     .filter(({ e }) => e.t >= start - graceMs && e.t <= end + graceMs)
     .sort((a, b) => a.e.t - b.e.t || a.order - b.order)
     .map(({ e }, index) => ({ ...e, index, ms: Math.max(0, e.t - start) }));
+}
+
+/**
+ * The extension reports each fetch/XHR twice: from the page hook (with bodies) and from
+ * chrome.webRequest (requestId "w…", no bodies, a fallback for pages without the hook).
+ * Keep the hook's copy; keep a fallback only when no hook event matches it.
+ */
+export function dropFallbackDuplicates(events: CapturedEvent[]): CapturedEvent[] {
+  const hooked = new Map<string, number[]>();
+  for (const e of events) {
+    if (e.kind === "network" && !e.requestId.startsWith("w") && (e.resourceType === "fetch" || e.resourceType === "xhr")) {
+      const key = `${e.method} ${e.url}`;
+      const list = hooked.get(key) ?? [];
+      list.push(e.t);
+      hooked.set(key, list);
+    }
+  }
+  if (hooked.size === 0) return events;
+  return events.filter((e) => {
+    if (e.kind !== "network" || !e.requestId.startsWith("w") || e.resourceType !== "xhr") return true;
+    const times = hooked.get(`${e.method} ${e.url}`);
+    if (!times) return true;
+    const i = times.findIndex((t) => Math.abs(t - e.t) <= 2000);
+    if (i === -1) return true;
+    times.splice(i, 1); // each hook event absorbs one fallback
+    return false;
+  });
 }

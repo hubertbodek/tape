@@ -1,8 +1,12 @@
 // Isolated-world content script: turns the page hook on and off, records clicks and typing,
 // and forwards everything to the service worker in small batches.
 (() => {
-  if (window.__tasmaRelay) return;
-  window.__tasmaRelay = true;
+  // A newer copy (after the extension reloads, or when injected into an open tab) takes over;
+  // the old copy's chrome.* APIs are dead, so it must stop listening.
+  window.dispatchEvent(new CustomEvent("__tasma_relay_takeover"));
+  const ac = new AbortController();
+  const opts = { signal: ac.signal };
+  window.addEventListener("__tasma_relay_takeover", () => ac.abort(), { once: true });
 
   let recording = null; // { id, startedAtMs }
   let queue = [];
@@ -18,9 +22,9 @@
 
   chrome.storage.local.get("recording").then(({ recording: r }) => setRecording(r)).catch(() => {});
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.recording) setRecording(changes.recording.newValue);
+    if (!ac.signal.aborted && area === "local" && changes.recording) setRecording(changes.recording.newValue);
   });
-  window.addEventListener("__tasma_hello", tellHook);
+  window.addEventListener("__tasma_hello", tellHook, opts);
 
   function push(event) {
     if (!recording) return;
@@ -41,13 +45,17 @@
       // The extension was reloaded; this page's copy of the script is orphaned.
     }
   }
-  window.addEventListener("pagehide", flush);
+  window.addEventListener("pagehide", flush, opts);
 
-  window.addEventListener("__tasma_event", (e) => {
-    try {
-      push(JSON.parse(e.detail));
-    } catch {}
-  });
+  window.addEventListener(
+    "__tasma_event",
+    (e) => {
+      try {
+        push(JSON.parse(e.detail));
+      } catch {}
+    },
+    opts,
+  );
 
   // ---------- user actions ----------
   const cssEscape = (s) => (window.CSS && CSS.escape ? CSS.escape(s) : s.replace(/[^a-zA-Z0-9_-]/g, "\\$&"));
@@ -108,7 +116,7 @@
         pageUrl: location.href,
       });
     },
-    true,
+    { capture: true, signal: ac.signal },
   );
 
   document.addEventListener(
@@ -122,6 +130,6 @@
       }
       push({ kind: "input", t: Date.now(), selector: selectorFor(el), value: String(value).slice(0, 2000), tag: el.tagName.toLowerCase(), pageUrl: location.href });
     },
-    true,
+    { capture: true, signal: ac.signal },
   );
 })();
