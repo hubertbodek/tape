@@ -70,11 +70,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         daemonError = nil
-        if !CGPreflightScreenCaptureAccess() {
-            CGRequestScreenCaptureAccess()
-            fail("Allow Tasma in System Settings → Privacy & Security → Screen & System Audio Recording, then quit and reopen Tasma.")
-            return
-        }
         var mic = microphone
         if mic {
             let ok = await AVCaptureDevice.requestAccess(for: .audio)
@@ -82,6 +77,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 mic = false
                 note("Microphone access denied; recording without voice.")
             }
+        }
+        if !CGPreflightScreenCaptureAccess() {
+            CGRequestScreenCaptureAccess()
+            fail("Allow Tasma in System Settings → Privacy & Security → Screen & System Audio Recording, then quit and reopen Tasma.")
+            return
         }
         do {
             let display = try await Recorder.displayUnderMouse()

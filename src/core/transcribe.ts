@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { cpus, tmpdir } from "node:os";
+import { cpus, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { vttTime } from "./format.ts";
 import { extractAudio, findTool, run } from "./media.ts";
@@ -9,8 +9,12 @@ import type { TranscriptSegment } from "./types.ts";
 
 export const DEFAULT_MODEL = "ggml-large-v3-turbo.bin";
 
+/** TASMA_WHISPER_MODEL, else the models folder of TASMA_HOME, else of the default home (shared by test homes). */
 export function modelPath(): string {
-  return process.env.TASMA_WHISPER_MODEL ?? join(tasmaHome(), "models", DEFAULT_MODEL);
+  if (process.env.TASMA_WHISPER_MODEL) return process.env.TASMA_WHISPER_MODEL;
+  const own = join(tasmaHome(), "models", DEFAULT_MODEL);
+  if (existsSync(own)) return own;
+  return join(homedir(), "Library", "Application Support", "Tasma", "models", DEFAULT_MODEL);
 }
 
 export interface TranscriptResult {

@@ -119,13 +119,18 @@ function counts() {
 
 function highlight() {
   const now = video.currentTime * 1000;
-  let current = null;
+  // One "current" event: the last one at or before the playhead. Voiceover rows light up while spoken.
+  let last = null;
   for (const row of list.children) {
+    if (!row.dataset.ms) continue;
     const ms = Number(row.dataset.ms);
-    const on = row.dataset.ms && now >= ms && now < Number(row.dataset.end);
-    row.classList.toggle("now", !!on);
-    if (on && row.classList.contains("say")) current = row;
+    if (row.classList.contains("say")) row.classList.toggle("now", now >= ms && now < Number(row.dataset.end));
+    else {
+      row.classList.remove("now");
+      if (ms <= now) last = row;
+    }
   }
+  if (last && video.currentTime > 0) last.classList.add("now");
   const seg = transcript.find((s) => now >= s.startMs && now <= s.endMs);
   const say = document.getElementById("say");
   say.textContent = seg ? seg.text : "—";
