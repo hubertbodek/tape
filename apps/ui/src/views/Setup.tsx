@@ -359,7 +359,7 @@ function PermissionsStep({ perms, onPerms }: { perms: Permissions | null | undef
           <p className="flex-1 text-muted-foreground">
             After you allow screen recording, macOS asks you to quit and reopen Tape. It is safe to do from here.
           </p>
-          <Button variant="outline" onClick={() => native.relaunch()}>
+          <Button variant="outline" onClick={() => native.relaunch().catch(bridgeError)}>
             <RotateCwIcon data-icon="inline-start" />
             Quit and reopen Tape
           </Button>
@@ -388,7 +388,7 @@ function PermissionRow({
   const granted = state === "granted";
   async function allow() {
     // The app shows the macOS prompt where it still can, otherwise opens the System Settings pane.
-    const next = await native.requestPermission(permission);
+    const next = await native.requestPermission(permission).catch(bridgeError);
     if (next) onPerms(next);
   }
   return (
@@ -459,7 +459,7 @@ function ExtensionStep({ report }: { report: SetupReport }) {
                   Copy path
                 </Button>
                 {canQueryNative() && (
-                  <Button size="xs" variant="outline" onClick={() => native.reveal(folder)}>
+                  <Button size="xs" variant="outline" onClick={() => native.reveal(folder).catch(bridgeError)}>
                     <FolderOpenIcon data-icon="inline-start" />
                     Show in Finder
                   </Button>
@@ -504,6 +504,12 @@ function Environment({ report }: { report: SetupReport }) {
       )}
     </section>
   );
+}
+
+/** The app answered a bridge call with an error ("no such folder", "refused"). */
+function bridgeError(err: Error): null {
+  toast.error(err.message);
+  return null;
 }
 
 function tilde(path: string): string {

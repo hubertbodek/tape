@@ -5,6 +5,9 @@ import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { mkdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream } from "node:stream/web";
 import { DEFAULT_MODEL, modelPath, VAD_MODEL, vadModelPath } from "./transcribe.ts";
 import type { ModelId, ModelState, ModelStatus } from "./types.ts";
 
@@ -108,7 +111,8 @@ export function createModels(opts: ModelsOptions) {
 
   async function state(s: ModelSpec): Promise<ModelState> {
     const base = { id: s.id, label: s.label, file: s.file, required: s.required };
-    const found = existsSync(dest(s)) ? dest(s) : inUse(s.id);
+    // What transcription reads wins (an explicit TAPE_WHISPER_MODEL over a downloaded copy), as in path().
+    const found = inUse(s.id) ?? (existsSync(dest(s)) ? dest(s) : null);
     const l = live.get(s.id);
     if (found && l?.status !== "downloading" && l?.status !== "verifying") {
       return { ...base, status: "present", path: found, bytes: await size(found), total: await size(found) };
@@ -138,27 +142,36 @@ export function createModels(opts: ModelsOptions) {
     await notify(true);
 
     const res = await doFetch(s.url, { headers: have ? { range: `bytes=${have}-` } : {}, signal, redirect: "follow" });
+    const range = res.headers.get("content-range")?.match(/^bytes (?:(\d+)-\d+|\*)\/(\d+)$/);
+    const restart = async (why: string) => {
+      await res.body?.cancel();
+      await rm(tmp, { force: true });
+      throw Object.assign(new Error(`${why}; the next try starts over`), { restart: true });
+    };
     if (res.status === 416 && have) {
-      // Nothing left to fetch: the partial file is already complete.
+      // Nothing left to fetch, if the partial file already has every byte.
+      if (Number(range?.[2]) !== have) await restart(`the server refused to resume at byte ${have}`);
       await res.body?.cancel();
     } else if (res.ok && res.body) {
       const resumed = res.status === 206;
+      if (resumed && Number(range?.[1]) !== have) await restart(`the server resumed at another byte than ${have}`);
       if (!resumed) have = 0; // the server ignored Range: start over
       const length = Number(res.headers.get("content-length")) || undefined;
       const fromRange = Number(res.headers.get("content-range")?.match(/\/(\d+)$/)?.[1]) || undefined;
       const total = fromRange ?? (length !== undefined ? have + length : s.size);
       set({ bytes: have, total });
-      const out = createWriteStream(tmp, { flags: resumed ? "a" : "w" });
-      try {
-        for await (const chunk of res.body as AsyncIterable<Uint8Array>) {
-          if (!out.write(chunk)) await new Promise<void>((r) => out.once("drain", r));
-          have += chunk.byteLength;
+      const count = new Transform({
+        transform(chunk: Buffer, _enc, done) {
+          have += chunk.length;
           set({ bytes: have });
           void notify();
-        }
-      } finally {
-        await new Promise<void>((r, j) => out.end((err?: Error | null) => (err ? j(err) : r())));
-      }
+          done(null, chunk);
+        },
+      });
+      // pipeline surfaces a write error (a full disk) as a rejection instead of an uncaught 'error'.
+      await pipeline(Readable.fromWeb(res.body as ReadableStream), count, createWriteStream(tmp, { flags: resumed ? "a" : "w" }), {
+        signal,
+      });
       if (total !== undefined && have < total) throw new Error(`the connection closed after ${have} of ${total} bytes`);
     } else {
       await res.body?.cancel();

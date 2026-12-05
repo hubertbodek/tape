@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,12 +23,13 @@ function fixture() {
   let cutAfter: number | null = null;
   let stallAfter: number | null = null;
   let ignoreRange = false;
+  let wrongStart = false;
   const server = createServer((req, res) => {
     const body = req.url === "/vad.bin" ? VAD_BODY : req.url === "/model.bin" ? BODY : null;
     if (!body) return res.writeHead(404).end();
     if (req.url === "/model.bin") ranges.push(req.headers.range);
     const m = !ignoreRange && req.headers.range?.match(/^bytes=(\d+)-$/);
-    const start = m ? Number(m[1]) : 0;
+    const start = m && !wrongStart ? Number(m[1]) : 0;
     if (start >= body.length) return res.writeHead(416, { "content-range": `bytes */${body.length}` }).end();
     const slice = body.subarray(start);
     res.writeHead(m ? 206 : 200, {
@@ -54,6 +55,7 @@ function fixture() {
     cut: (n: number) => (cutAfter = n),
     stall: (n: number) => (stallAfter = n),
     ignoreRange: () => (ignoreRange = true),
+    wrongStart: () => (wrongStart = true),
     async listen() {
       await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
       const a = server.address();
@@ -155,6 +157,18 @@ describe("model download", () => {
     expect((await readFile(join(dir, "ggml-large-v3-turbo.bin"))).equals(BODY)).toBe(true);
   });
 
+  it("never appends a 206 that starts at another byte; the next try starts over", async () => {
+    const models = createModels({ dir, specs: specs(), inUse: () => null });
+    fx.cut(500_000);
+    await models.start();
+    fx.wrongStart();
+    await models.start();
+    const [w] = await models.states();
+    expect(w).toMatchObject({ status: "failed", bytes: 0 });
+    expect(w!.error).toMatch(/another byte/);
+    expect(existsSync(join(dir, "ggml-large-v3-turbo.bin.part"))).toBe(false);
+  });
+
   it("rejects a file whose SHA-256 does not match and deletes it", async () => {
     const models = createModels({ dir, specs: specs({ whisper: { sha256: "0".repeat(64) } }), inUse: () => null });
     await models.start();
@@ -164,6 +178,17 @@ describe("model download", () => {
     expect(existsSync(join(dir, "ggml-large-v3-turbo.bin"))).toBe(false);
     expect(existsSync(join(dir, "ggml-large-v3-turbo.bin.part"))).toBe(false);
     expect(v!.status).toBe("present"); // the other model still downloads
+  });
+
+  it("reports a write error (read-only folder) as a failed download instead of crashing", async () => {
+    const ro = join(dir, "ro");
+    await mkdir(ro, { mode: 0o500 });
+    const models = createModels({ dir: ro, specs: specs(), inUse: () => null });
+    await models.start();
+    const [w] = await models.states();
+    expect(w!.status).toBe("failed");
+    expect(w!.error).toMatch(/EACCES/);
+    await chmod(ro, 0o700);
   });
 
   it("reports a model found elsewhere (TAPE_WHISPER_MODEL, the default home) as present without downloading", async () => {
@@ -210,6 +235,31 @@ describe("transcription waits for the model", () => {
       await daemon.processed(meta.id);
       const report = (await (await fetch(`${daemon.url}/api/setup`)).json()) as { models: { status: string }[] };
       expect(report.models.map((s) => s.status)).toEqual(["present", "present"]);
+    } finally {
+      await daemon.close();
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("waiting transcripts at startup", () => {
+  it("transcribes recordings left waiting when the daemon starts with the model on disk", async () => {
+    const home = await mkdtemp(join(tmpdir(), "tape-home-"));
+    const store = new RecordingStore(home);
+    const meta = await store.create({ startedAtMs: Date.now() });
+    await copyFile(fixtureVideo(), store.file(meta.id, "video.mp4"));
+    await processRecording(store, meta.id, { model: () => join(home, "nope.bin") });
+    expect((await store.readMeta(meta.id)).transcript?.status).toBe("waiting");
+    const daemon = await startDaemon({
+      store,
+      port: 0,
+      log: () => {},
+      extensionHash: "test",
+      models: { specs: specs(), inUse: (id) => (id === "whisper" ? fixtureVideo() : null) }, // any existing file stands in
+    });
+    try {
+      const done = await daemon.processed(meta.id);
+      expect(done.transcript?.status).not.toBe("waiting");
     } finally {
       await daemon.close();
       await rm(home, { recursive: true, force: true });

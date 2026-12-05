@@ -148,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         health = await daemon.health()
         recent = await daemon.recent()
         let setup = await daemon.setup()
-        setupNeeded = Permissions.missing || setup?.missing == true
+        setupNeeded = Permissions.missing(microphone: microphone) || setup?.missing == true
         render()
     }
 

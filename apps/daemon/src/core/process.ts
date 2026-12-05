@@ -11,6 +11,8 @@ export interface ProcessOptions {
   language?: string;
   /** The whisper model to use; without it on disk the transcript waits (status "waiting"). */
   model?: () => string;
+  /** The VAD model to use, null for none; default: next to the whisper model. */
+  vad?: () => string | null;
   onStatus?: (meta: RecordingMeta) => void;
 }
 
@@ -59,7 +61,7 @@ export async function processRecording(store: RecordingStore, id: string, opts: 
       });
     } else if (info.hasAudio && opts.transcribe !== false) {
       try {
-        const result = await transcribe(videoFile, { language: opts.language, model });
+        const result = await transcribe(videoFile, { language: opts.language, model, vad: opts.vad?.() });
         await writeTranscript(store.dir(id), result.segments);
         meta = await store.updateMeta(id, (m) => {
           m.transcript = { status: "done", language: result.language, model: result.model };

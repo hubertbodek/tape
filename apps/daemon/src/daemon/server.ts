@@ -1,5 +1,5 @@
 import { createReadStream, existsSync } from "node:fs";
-import { mkdir, rename, stat } from "node:fs/promises";
+import { mkdir, rename, rm, stat } from "node:fs/promises";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { extname, join } from "node:path";
@@ -169,7 +169,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const home = dirname(store.root);
   const extensionFolder = opts.extensionFolder ?? join(home, "extension");
   const models = createModels({ dir: join(home, "models"), ...opts.models, onChange: broadcastModels });
-  const processOpts = (): ProcessOptions => ({ model: () => models.path("whisper"), ...opts.process, onStatus: broadcastUi });
+  const processOpts = (): ProcessOptions => ({
+    model: () => models.path("whisper"),
+    vad: () => (existsSync(models.path("vad")) ? models.path("vad") : null),
+    ...opts.process,
+    onStatus: broadcastUi,
+  });
+  let sweep: Promise<void> = Promise.resolve();
+  let extensionCopy: Promise<void> | null = null;
 
   const clients = new Set<ExtensionClient>();
   const sseClients = new Set<ServerResponse>();
@@ -195,29 +202,48 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     for (const res of sseClients) res.write(data);
   }
 
-  /** Recordings stopped before the whisper model was on disk get their transcript once it is. */
-  async function transcribeWaiting() {
-    for (const meta of await store.list()) {
-      if (meta.transcript?.status !== "waiting") continue;
-      const job = processRecording(store, meta.id, processOpts());
-      processing.set(meta.id, job);
-      await job;
-    }
+  /**
+   * Recordings stopped before the whisper model was on disk get their transcript once it is: after a download,
+   * and at startup (the model may have come from install.sh, a copy, or a download the daemon quit after).
+   * One pass at a time.
+   */
+  function transcribeWaiting() {
+    sweep = sweep.then(async () => {
+      if (!existsSync(models.path("whisper"))) return;
+      for (const meta of await store.list()) {
+        if (meta.transcript?.status !== "waiting" || meta.id === activeId) continue;
+        const job = processRecording(store, meta.id, processOpts());
+        processing.set(meta.id, job);
+        await job;
+      }
+    });
+    sweep.catch((err: Error) => log(`transcribing waiting recordings: ${err.message}`));
   }
 
   function startDownload() {
     if (models.downloading()) return;
     models
       .start()
-      .then(() => transcribeWaiting())
+      .then(transcribeWaiting)
       .catch((err: Error) => log(`model download: ${err.message}`));
+  }
+
+  /** Copies apps/extension to the folder the browser loads, once, through a temp folder so a half copy never shows. */
+  function copyExtension(): Promise<void> {
+    extensionCopy ??= (async () => {
+      const tmp = `${extensionFolder}.tmp-${process.pid}`;
+      await rm(tmp, { recursive: true, force: true });
+      await syncExtension(EXTENSION_DIR, tmp);
+      await rename(tmp, extensionFolder);
+    })()
+      .catch((err: Error) => log(`extension copy: ${err.message}`))
+      .finally(() => (extensionCopy = null));
+    return extensionCopy;
   }
 
   /** What the setup screen and the doctor show. Permissions are the app's to report; agents have their own endpoint. */
   async function setupReport(): Promise<SetupReport> {
-    if (!existsSync(extensionFolder) && existsSync(EXTENSION_DIR)) {
-      await syncExtension(EXTENSION_DIR, extensionFolder).catch((err: Error) => log(`extension copy: ${err.message}`));
-    }
+    if (!existsSync(extensionFolder) && existsSync(EXTENSION_DIR)) await copyExtension();
     const tool = (name: string, env: string) => {
       const p = findTool(name, env);
       return { name, path: existsSync(p) ? p : null };
@@ -334,6 +360,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       }
       if (path === "/api/models/download" && method === "DELETE") {
         await models.pause();
+        await sweep.catch(() => {});
         return json(res, 200, await models.states());
       }
       if (path === "/api/agents" && method === "GET") {
@@ -515,6 +542,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const addr = server.address();
   port = typeof addr === "object" && addr ? addr.port : port;
   log(`listening on http://localhost:${port}  (data: ${store.root})`);
+  transcribeWaiting();
 
   return {
     server,
@@ -532,6 +560,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     close: async () => {
       clearInterval(heartbeat);
       await models.pause();
+      await sweep.catch(() => {});
       for (const c of clients) c.ws.terminate();
       for (const r of sseClients) r.end();
       wss.close();

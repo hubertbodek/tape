@@ -20,18 +20,22 @@ enum Permissions {
 
     static func current() -> [String: String] { ["microphone": microphone(), "screen": screen()] }
 
-    /// What recording needs and macOS has not granted. The window opens on the setup screen at launch when true.
-    static var missing: Bool { microphone() != "granted" || screen() != "granted" }
+    /// What recording needs and macOS has not granted (the microphone only when Tape records it). The window opens
+    /// on the setup screen at launch when true.
+    static func missing(microphone recordsMicrophone: Bool) -> Bool {
+        (recordsMicrophone && microphone() != "granted") || screen() != "granted"
+    }
 
-    /// Shows the system prompt the first time (it adds Tape to the list in System Settings), then opens the pane.
+    /// The microphone prompt while macOS still shows it, otherwise the System Settings pane. For screen recording,
+    /// the request (a no-op after the first) adds Tape to the pane's list, which then opens.
     @MainActor static func request(_ permission: String) async -> [String: String] {
         switch permission {
         case "microphone" where microphone() == "notDetermined":
             _ = await AVCaptureDevice.requestAccess(for: .audio)
-        case "screen" where !UserDefaults.standard.bool(forKey: "askedScreenCapture"):
-            UserDefaults.standard.set(true, forKey: "askedScreenCapture")
+        case "screen":
             _ = CGRequestScreenCaptureAccess()
-        case "microphone", "screen":
+            openSettings(permission)
+        case "microphone":
             openSettings(permission)
         default:
             break
