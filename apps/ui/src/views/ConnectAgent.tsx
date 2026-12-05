@@ -178,8 +178,10 @@ function AgentSteps({
                     <span className={cn("col-start-1 row-start-1", busy && "invisible")}>
                       {connected ? "Reinstall" : agent.connection === "stale" ? "Update" : `Add to ${agent.name}`}
                     </span>
+                    {/* The spinner mounts only while busy: a running animation inside a tab panel holds that panel on
+                        screen through a tab switch (Base UI waits for it to finish before unmounting). */}
                     <span className={cn("col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5", !busy && "invisible")}>
-                      <Spinner />
+                      {busy ? <Spinner /> : <span className="size-4" />}
                       Adding…
                     </span>
                   </span>

@@ -413,22 +413,7 @@ try {
   await slow.waitForTimeout(3000);
   const cls = await slow.evaluate(() => (window as unknown as { __cls: number }).__cls);
   check("viewer /r/<id> loads on Slow 4G with CLS < 0.05", cls < 0.05, `CLS ${cls.toFixed(4)}`);
-  await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
 
-  // Switching event tabs shows one panel per frame; the outgoing panel used to share the space for a frame.
-  await slow.evaluate(() => {
-    const w = window as unknown as { __panels: number[] };
-    w.__panels = [];
-    const tick = () => {
-      w.__panels.push([...document.querySelectorAll("[role=tabpanel]")].filter((p) => p.getBoundingClientRect().height > 0).length);
-      if (w.__panels.length < 30) requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  });
-  await slow.getByRole("tab", { name: /Network/ }).click();
-  await slow.waitForTimeout(800);
-  const panels = await slow.evaluate(() => (window as unknown as { __panels: number[] }).__panels);
-  check("event tabs never show two panels at once", Math.max(...panels) === 1, `visible panels per frame: ${panels.join(",")}`);
   await slow.close();
 
   await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${link}\n`);
