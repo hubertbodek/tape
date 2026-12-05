@@ -1,4 +1,9 @@
-# Tape
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/tape-logo-dark.png" />
+    <img alt="Tape" src="assets/brand/tape-logo-light.png" width="200" />
+  </picture>
+</h1>
 
 Record your screen while you talk. Tape saves the video, transcribes your voice on this Mac, and captures the browser's network requests and console alongside. You hand an agent the link; it reads everything over MCP.
 
@@ -26,6 +31,7 @@ An npm workspaces monorepo run with [Turborepo](https://turborepo.com).
 | `apps/daemon`    | Node: recording store, whisper.cpp and ffmpeg processing, HTTP API, MCP server. Serves the built UI.                                                                                                                                                             |
 | `apps/ui`        | React + Vite with Tailwind and shadcn/ui on UI SDK (preset `b3XobElBXE`, `components.json`): the library and the recording viewer. The same build runs in the Tape window and in the browser. Add components with `npx shadcn@latest add <name>` from `apps/ui`. |
 | `apps/extension` | Chromium MV3 extension, loaded unpacked. No build step.                                                                                                                                                                                                          |
+| `assets/brand`   | The mark and logo. `swift assets/brand/render-icons.swift` renders the app icon and the extension icons from the mark's geometry.                                                                                                                                |
 
 Nothing leaves the machine: transcription is whisper.cpp with `large-v3-turbo`, frames come from ffmpeg.
 

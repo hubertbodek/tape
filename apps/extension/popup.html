@@ -3,71 +3,164 @@
   <head>
     <meta charset="utf-8" />
     <style>
+      /* Tape design system ("Deck"), the subset the popup needs. Values mirror apps/ui/src/index.css. */
       :root {
         color-scheme: light dark;
-        --fg: #1a1a1a;
-        --muted: #6b6b6b;
-        --bg: #fff;
-        --ok: #12805c;
-        --rec: #d92d20;
+        --bg: #ffffff;
+        --fg: #111111;
+        --muted: #5e5e5e;
+        --border: #d6d6d6;
+        --surface: #f2f2f2;
+        --record: #e5342b;
+        --success: #1f7a4d;
+        --sans: "Geist", ui-sans-serif, -apple-system, BlinkMacSystemFont, sans-serif;
+        --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
       }
       @media (prefers-color-scheme: dark) {
         :root {
-          --fg: #ececec;
+          --bg: #141414;
+          --fg: #f2f2f2;
           --muted: #9a9a9a;
-          --bg: #1c1c1e;
-          --ok: #3ccf91;
+          --border: #2a2a2a;
+          --surface: #0a0a0a;
+          --record: #ff4a3d;
+          --success: #4cc38a;
         }
       }
       body {
         margin: 0;
-        width: 260px;
-        padding: 14px 16px;
-        font:
-          13px/1.45 -apple-system,
-          BlinkMacSystemFont,
-          sans-serif;
+        width: 300px;
+        font: 13px/18px var(--sans);
         color: var(--fg);
         background: var(--bg);
       }
-      h1 {
-        font-size: 13px;
-        margin: 0 0 8px;
-        font-weight: 600;
-      }
-      .row {
+      header {
         display: flex;
         align-items: center;
         gap: 8px;
-        margin: 4px 0;
+        height: 40px;
+        padding: 0 12px;
+        border-bottom: 1px solid var(--border);
       }
-      .dot {
+      .mark {
+        height: 13px;
+        width: auto;
+      }
+      .wordmark {
+        font-weight: 600;
+        font-size: 15px;
+        letter-spacing: -0.05em;
+      }
+      .label,
+      .tag {
+        font: 500 11px/16px var(--mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      header .tag {
+        margin-left: auto;
+      }
+      .status {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 12px;
+      }
+      .lamp {
         width: 8px;
         height: 8px;
         border-radius: 50%;
-        background: var(--muted);
         flex: none;
+        box-sizing: border-box;
+        border: 1.5px solid var(--muted);
       }
-      .ok .dot {
-        background: var(--ok);
+      .ok .lamp {
+        border: none;
+        background: var(--success);
       }
-      .rec .dot {
-        background: var(--rec);
+      .rec .lamp {
+        border: none;
+        background: var(--record);
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--record) 25%, transparent);
       }
-      p {
+      .counter {
+        margin-left: auto;
+        font: 500 13px/16px var(--mono);
+        font-variant-numeric: tabular-nums;
+      }
+      .counters {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        border-top: 1px solid var(--border);
+      }
+      .counters div {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 10px 12px;
+      }
+      .counters div + div {
+        border-left: 1px solid var(--border);
+      }
+      .counters b {
+        font: 500 18px/24px var(--mono);
+        font-variant-numeric: tabular-nums;
+      }
+      footer {
+        padding: 10px 12px;
+        border-top: 1px solid var(--border);
+        background: var(--surface);
         color: var(--muted);
-        margin: 10px 0 0;
+        font-size: 12px;
+      }
+      footer:has(a) {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .keys {
+        display: inline-flex;
+        gap: 2px;
+        margin-left: 4px;
+        vertical-align: 1px;
+      }
+      kbd {
+        font: 11px var(--sans);
+        padding: 0 4px;
+        background: var(--bg);
+        border: 1px solid var(--border);
       }
       a {
-        color: inherit;
+        color: var(--fg);
+        text-underline-offset: 3px;
+      }
+      [hidden] {
+        display: none !important;
       }
     </style>
   </head>
   <body>
-    <h1>Tape Capture</h1>
-    <div class="row" id="conn"><span class="dot"></span><span>Checking…</span></div>
-    <div class="row" id="rec"><span class="dot"></span><span></span></div>
-    <p id="hint"></p>
+    <header>
+      <svg class="mark" viewBox="3 6 27 20" aria-hidden="true">
+        <circle cx="13" cy="16" r="7.5" fill="none" stroke="currentColor" stroke-width="5" />
+        <rect x="13" y="21" width="17" height="5" fill="currentColor" />
+        <circle cx="13" cy="16" r="2.25" fill="var(--record)" />
+      </svg>
+      <span class="wordmark">tape</span>
+      <span class="tag">Capture</span>
+    </header>
+    <div class="status" id="status">
+      <span class="lamp"></span>
+      <span id="status-text">Checking…</span>
+      <span class="counter" id="elapsed" hidden></span>
+    </div>
+    <div class="counters" id="counters" hidden>
+      <div><span class="label">Requests</span><b id="n-network">0</b></div>
+      <div><span class="label">Console</span><b id="n-console">0</b></div>
+      <div><span class="label">Clicks</span><b id="n-click">0</b></div>
+    </div>
+    <footer id="hint"></footer>
     <script src="popup.js"></script>
   </body>
 </html>

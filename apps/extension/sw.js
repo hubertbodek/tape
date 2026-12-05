@@ -9,6 +9,7 @@ let recording = null; // { id, startedAtMs, scope: "activeTab" | "allTabs" }
 let activeTabId = null; // the tab in front of the most recently focused browser window
 let buffer = [];
 let sent = 0;
+let counts = { network: 0, console: 0, click: 0 }; // per kind, for the popup's counters
 const requestStarts = new Map();
 
 async function sourceInfo() {
@@ -65,22 +66,29 @@ function inScope(event) {
   return event.tabId === undefined || event.tabId === activeTabId;
 }
 
+const ICONS = { 16: "icons/16.png", 32: "icons/32.png", 48: "icons/48.png", 128: "icons/128.png" };
+const ICONS_REC = { 16: "icons/rec-16.png", 32: "icons/rec-32.png", 48: "icons/rec-48.png", 128: "icons/rec-128.png" };
+
 async function setRecording(r) {
   const starting = r && (!recording || recording.id !== r.id);
   recording = r;
   if (r) {
     if (starting) {
       sent = 0;
+      counts = { network: 0, console: 0, click: 0 };
       await refreshActiveTab();
     }
     await chrome.storage.local.set({ recording: r });
     if (starting) await injectOpenTabs();
+    chrome.action.setIcon({ path: ICONS_REC });
     chrome.action.setBadgeText({ text: "REC" });
-    chrome.action.setBadgeBackgroundColor({ color: "#d92d20" });
+    chrome.action.setBadgeBackgroundColor({ color: "#e5342b" });
+    chrome.action.setBadgeTextColor?.({ color: "#ffffff" });
   } else {
     flush();
     buffer = [];
     await chrome.storage.local.remove("recording");
+    chrome.action.setIcon({ path: ICONS });
     chrome.action.setBadgeText({ text: "" });
   }
 }
@@ -134,6 +142,7 @@ function flush() {
   const events = buffer;
   buffer = [];
   sent += events.length;
+  for (const e of events) if (e.kind in counts) counts[e.kind]++;
   ws.send(JSON.stringify({ type: "events", recordingId: recording.id, events }));
   chrome.storage.local.set({ sent });
 }
@@ -223,7 +232,7 @@ chrome.runtime.onInstalled.addListener(async () => {
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (msg && msg.type === "tape-status") {
     connect();
-    reply({ connected: !!ws, recording, sent });
+    reply({ connected: !!ws, recording, sent, counts });
   }
 });
 connect();
