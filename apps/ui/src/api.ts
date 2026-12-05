@@ -1,8 +1,8 @@
 // Typed access to the daemon's HTTP API. Shapes come from the daemon package, so the two cannot drift.
 import { useEffect, useRef } from "react";
-import type { AgentStatus, IndexedEvent, RecordingMeta, TranscriptSegment } from "@tape/daemon/types";
+import type { AgentStatus, IndexedEvent, ModelState, RecordingMeta, SetupReport, TranscriptSegment } from "@tape/daemon/types";
 
-export type { AgentStatus, IndexedEvent, RecordingMeta, TranscriptSegment };
+export type { AgentStatus, IndexedEvent, ModelState, RecordingMeta, SetupReport, TranscriptSegment };
 export type Recording = RecordingMeta & { link: string };
 
 export interface Health {
@@ -35,10 +35,24 @@ export const api = {
   rename: (id: string, title: string) =>
     fetch(`/api/recordings/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) }),
   agents: () => get<AgentList>("/api/agents"),
+  setup: () => get<SetupReport>("/api/setup"),
+  downloadModels: () => get<ModelState[]>("/api/models/download", { method: "POST" }),
+  pauseModels: () => get<ModelState[]>("/api/models/download", { method: "DELETE" }),
   installAgent: (id: string) => get<AgentStatus>(`/api/agents/${id}/install`, { method: "POST" }),
   videoUrl: (id: string) => `/api/recordings/${id}/video`,
   posterUrl: (id: string) => `/api/recordings/${id}/poster.jpg`,
 };
+
+/** Model download progress, pushed by the daemon while a download runs. */
+export function useModelStream(onModels: (models: ModelState[]) => void) {
+  const handler = useRef(onModels);
+  handler.current = onModels;
+  useEffect(() => {
+    const es = new EventSource("/api/stream");
+    es.addEventListener("models", (e) => handler.current(JSON.parse((e as MessageEvent).data)));
+    return () => es.close();
+  }, []);
+}
 
 /** Calls `onRecording` whenever any recording changes (started, stopped, processed, renamed). */
 export function useRecordingStream(onRecording: (meta: RecordingMeta) => void) {

@@ -2,13 +2,15 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { extractFrame, probe } from "./media.ts";
 import type { RecordingStore } from "./store.ts";
-import { transcribe, writeTranscript } from "./transcribe.ts";
+import { modelPath, transcribe, writeTranscript } from "./transcribe.ts";
 import type { RecordingMeta } from "./types.ts";
 
 export interface ProcessOptions {
   /** Skip whisper (tests, or when the user turned it off). */
   transcribe?: boolean;
   language?: string;
+  /** The whisper model to use; without it on disk the transcript waits (status "waiting"). */
+  model?: () => string;
   onStatus?: (meta: RecordingMeta) => void;
 }
 
@@ -49,9 +51,15 @@ export async function processRecording(store: RecordingStore, id: string, opts: 
     const poster = await extractFrame(videoFile, Math.min(1000, info.durationMs / 2), { size: "small", durationMs: info.durationMs });
     await writeFile(store.file(id, "poster.jpg"), poster);
 
-    if (info.hasAudio && opts.transcribe !== false) {
+    const model = (opts.model ?? modelPath)();
+    if (info.hasAudio && opts.transcribe !== false && !existsSync(model)) {
+      // Recording works without the model; the daemon transcribes this one once the download finishes.
+      meta = await store.updateMeta(id, (m) => {
+        m.transcript = { status: "waiting", error: "Waiting for the transcription model (Tape → Setup downloads it)" };
+      });
+    } else if (info.hasAudio && opts.transcribe !== false) {
       try {
-        const result = await transcribe(videoFile, { language: opts.language });
+        const result = await transcribe(videoFile, { language: opts.language, model });
         await writeTranscript(store.dir(id), result.segments);
         meta = await store.updateMeta(id, (m) => {
           m.transcript = { status: "done", language: result.language, model: result.model };

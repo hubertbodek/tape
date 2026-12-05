@@ -13,10 +13,12 @@
 // come from the app's Contents/Resources too, and extra checks cover the bundle itself. The daemon
 // and the MCP server then run in a sandbox that hides Homebrew, so poster, frames and transcript
 // come from the app's own ffmpeg, ffprobe and whisper-cli.
-import { execFileSync } from "node:child_process";
-import { cp, copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { cp, copyFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
 import { createServer, request } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -88,8 +90,8 @@ function rawStatus(path: string, headers: Record<string, string>): Promise<numbe
     req.end();
   });
 }
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(BASE + path, init);
+async function api<T>(path: string, init?: RequestInit, base = BASE): Promise<T> {
+  const res = await fetch(base + path, init);
   if (!res.ok) throw new Error(`${init?.method ?? "GET"} ${path} → ${res.status} ${await res.text()}`);
   return (await res.json()) as T;
 }
@@ -157,6 +159,8 @@ const context = await chromium.launchPersistentContext(join(runDir, "chromium-pr
   args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, "--host-resolver-rules=MAP rebound.test 127.0.0.1"],
 });
 let exitCode = 0;
+let fresh: ChildProcess | undefined;
+let models: ReturnType<typeof createServer> | undefined;
 try {
   if (RES) {
     // The release app: its own Node and daemon bundle, no checkout, and the extension the browser
@@ -499,6 +503,290 @@ try {
   check("library lists the recording", listedInLibrary && (await card.count()) === 1);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "library.png") });
 
+  // 11. First run on a fresh Mac: a second isolated daemon with an empty TAPE_HOME and HOME, its model
+  //     URLs pointed at a local fixture (never the 1.6 GB download). The setup screen downloads through
+  //     a checksum failure, an interrupted connection and a resume; a recording made before the model
+  //     waits for its transcript.
+  const MODEL = randomBytes(2 * 1024 * 1024 + 123);
+  const VAD = randomBytes(8192);
+  const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+  let modelMode: "corrupt" | "cut" | "ok" = "corrupt";
+  const modelRanges: string[] = [];
+  models = createServer(async (req, res) => {
+    const body = req.url === "/model.bin" ? MODEL : req.url === "/vad.bin" ? VAD : null;
+    if (!body) return res.writeHead(404).end();
+    const m = req.headers.range?.match(/^bytes=(\d+)-$/);
+    const start = m ? Number(m[1]) : 0;
+    if (req.url === "/model.bin") modelRanges.push(req.headers.range ?? "");
+    let slice = body.subarray(start);
+    if (req.url === "/model.bin" && modelMode === "corrupt") {
+      slice = Buffer.from(slice);
+      slice[slice.length - 1]! ^= 0xff;
+    }
+    res.writeHead(m ? 206 : 200, {
+      "content-length": slice.length,
+      ...(m ? { "content-range": `bytes ${start}-${body.length - 1}/${body.length}` } : {}),
+    });
+    if (req.url !== "/model.bin" || modelMode === "corrupt") return res.end(slice);
+    // Slow enough for the progress bar to show; "cut" drops the connection a bit past half.
+    const stop = modelMode === "cut" ? 1_300_000 : slice.length;
+    for (let off = 0; off < stop && !res.destroyed; off += 64 * 1024) {
+      res.write(slice.subarray(off, Math.min(off + 64 * 1024, stop)));
+      await sleep(100);
+    }
+    if (modelMode === "cut") res.destroy();
+    else res.end();
+  });
+  await new Promise<void>((r) => models!.listen(0, "127.0.0.1", r));
+  const modelsAddr = models.address();
+  const MODELS = `http://127.0.0.1:${typeof modelsAddr === "object" && modelsAddr ? modelsAddr.port : 0}`;
+  const freshPort = await new Promise<number>((resolve) => {
+    const s = createNetServer().listen(0, "127.0.0.1", () => {
+      const a = s.address();
+      s.close(() => resolve(typeof a === "object" && a ? a.port : 0));
+    });
+  });
+  const FRESH = `http://127.0.0.1:${freshPort}`;
+  const freshDir = join(runDir, "fresh");
+  await mkdir(join(freshDir, "home"), { recursive: true });
+  await mkdir(join(freshDir, "fake-home"), { recursive: true });
+  const freshEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: join(freshDir, "fake-home"),
+    TAPE_HOME: join(freshDir, "home"),
+    TAPE_PORT: String(freshPort),
+    TAPE_URL: `http://localhost:${freshPort}`,
+    TAPE_WHISPER_MODEL_URL: `${MODELS}/model.bin`,
+    TAPE_WHISPER_MODEL_SHA256: sha(MODEL),
+    TAPE_VAD_MODEL_URL: `${MODELS}/vad.bin`,
+    TAPE_VAD_MODEL_SHA256: sha(VAD),
+    PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`,
+  };
+  delete freshEnv.TAPE_WHISPER_MODEL;
+  delete freshEnv.TAPE_VAD_MODEL;
+  const freshLog = (await import("node:fs")).createWriteStream(join(freshDir, "daemon.log"));
+  fresh = spawn(process.execPath, [join(REPO, "apps", "daemon", "src", "daemon", "main.ts")], {
+    env: freshEnv,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  fresh.stdout!.pipe(freshLog);
+  fresh.stderr!.pipe(freshLog);
+  for (let end = Date.now() + 10_000; Date.now() < end; await sleep(100)) {
+    if (
+      await fetch(`${FRESH}/api/health`).then(
+        (r) => r.ok,
+        () => false,
+      )
+    )
+      break;
+  }
+  const freshModelFile = join(freshDir, "home", "models", "ggml-large-v3-turbo.bin");
+
+  // A recording before the model exists: it works, its transcript waits.
+  const early = await api<{ id: string; videoPath: string; startedAtMs: number }>(
+    "/api/recordings",
+    { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+    FRESH,
+  );
+  await copyFile(join(media, "video.mp4"), early.videoPath);
+  await api(`/api/recordings/${early.id}/stop`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }, FRESH);
+  let earlyMeta: Record<string, any> = {};
+  for (let end = Date.now() + 60_000; Date.now() < end; await sleep(500)) {
+    earlyMeta = await api(`/api/recordings/${early.id}`, undefined, FRESH);
+    if (earlyMeta.status === "ready" || earlyMeta.status === "failed") break;
+  }
+  check(
+    speech
+      ? "without the model a recording still becomes ready; its transcript waits"
+      : "without the model a recording still becomes ready",
+    earlyMeta.status === "ready" && (!speech || earlyMeta.transcript?.status === "waiting"),
+    JSON.stringify({ status: earlyMeta.status, transcript: earlyMeta.transcript }),
+  );
+
+  const setup = await context.newPage();
+  await setup.setViewportSize({ width: 1100, height: 1000 });
+  await setup.goto(`http://localhost:${freshPort}/`);
+  const banner = await setup
+    .getByTestId("setup-banner")
+    .waitFor({ timeout: 10_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  check("library on a fresh Mac links to setup because transcripts wait for the model", banner);
+  await setup.goto(`http://localhost:${freshPort}/setup`);
+  const whisperRow = setup.locator("[data-model='whisper']");
+  await whisperRow.waitFor({ timeout: 10_000 });
+  await setup.screenshot({ path: join(EVIDENCE, "ui", "setup-first-run.png"), fullPage: true });
+  const folder = (await setup.getByTestId("extension-folder").textContent())?.trim();
+  check(
+    "setup: model missing, extension step shows the folder to load unpacked (copied there by the daemon)",
+    (await whisperRow.getAttribute("data-status")) === "missing" &&
+      folder === join(freshDir, "home", "extension") &&
+      existsSync(join(folder!, "manifest.json")),
+    JSON.stringify({ status: await whisperRow.getAttribute("data-status"), folder }),
+  );
+
+  // A download whose bytes do not match the pinned SHA-256 is refused and deleted.
+  await setup.getByRole("button", { name: /^Download/ }).click();
+  await setup.locator("[data-model='whisper'][data-status='failed']").waitFor({ timeout: 20_000 });
+  const mismatch = (await whisperRow.textContent()) ?? "";
+  check(
+    "setup: a corrupt download fails the SHA-256 check and leaves no file",
+    /checksum mismatch/.test(mismatch) && !existsSync(freshModelFile) && !existsSync(`${freshModelFile}.part`),
+    mismatch,
+  );
+
+  // Progress, then the connection drops: the partial file stays for a resume.
+  modelMode = "cut";
+  await setup.getByRole("button", { name: /^Download/ }).click();
+  await setup.locator("[data-model='whisper'][data-status='downloading'] [data-slot='progress']").waitFor({ timeout: 10_000 });
+  const progressText = (await whisperRow.textContent()) ?? "";
+  await setup.screenshot({ path: join(EVIDENCE, "ui", "setup-downloading.png"), fullPage: true });
+  check("setup: the download shows live progress (bytes of total, progress bar)", /of 2\.1 MB/.test(progressText), progressText);
+  await setup.locator("[data-model='whisper'][data-status='failed']").waitFor({ timeout: 20_000 });
+  const partial = existsSync(`${freshModelFile}.part`) ? (await stat(`${freshModelFile}.part`)).size : 0;
+  await setup.screenshot({ path: join(EVIDENCE, "ui", "setup-interrupted.png"), fullPage: true });
+  check(
+    "setup: an interrupted download keeps the partial file and offers Resume",
+    partial > 0 && partial < MODEL.length && (await setup.getByRole("button", { name: /^Resume download/ }).count()) === 1,
+    `${partial} bytes; ${await whisperRow.textContent()}`,
+  );
+
+  modelMode = "ok";
+  await setup.getByRole("button", { name: /^Resume download/ }).click();
+  await setup.locator("[data-model='whisper'][data-status='present']").waitFor({ timeout: 30_000 });
+  const finalSha = existsSync(freshModelFile) ? sha(await readFile(freshModelFile)) : "";
+  check(
+    "setup: Resume continues with a Range request from the partial file and verifies the SHA-256",
+    modelRanges.at(-1) === `bytes=${partial}-` && finalSha === sha(MODEL) && !existsSync(`${freshModelFile}.part`),
+    JSON.stringify({ ranges: modelRanges, finalShaOk: finalSha === sha(MODEL) }),
+  );
+  const report = await api<{ models: { id: string; status: string }[] }>("/api/setup", undefined, FRESH);
+  check(
+    "GET /api/setup reports both models present after the download",
+    report.models.every((m) => m.status === "present"),
+    JSON.stringify(report.models),
+  );
+  await setup
+    .locator("[data-testid='setup-model'][data-done='true']")
+    .waitFor({ timeout: 5_000 })
+    .catch(() => {});
+  await setup.screenshot({ path: join(EVIDENCE, "ui", "setup-model-done.png"), fullPage: true });
+  if (speech) {
+    // The fixture is not a real whisper model, so the retried transcript fails; what counts is that it stopped waiting.
+    for (let end = Date.now() + 60_000; Date.now() < end; await sleep(500)) {
+      earlyMeta = await api(`/api/recordings/${early.id}`, undefined, FRESH);
+      if (earlyMeta.transcript?.status !== "waiting" && earlyMeta.status === "ready") break;
+    }
+    check(
+      "the waiting transcript is retried once the model is downloaded",
+      earlyMeta.transcript?.status !== "waiting" && earlyMeta.transcript?.status !== "pending",
+      JSON.stringify(earlyMeta.transcript),
+    );
+  }
+  await setup.close();
+
+  // 12. Permissions as the Tape window reports them. The page talks to a stand-in for the Swift bridge;
+  //     the real TCC prompts and System Settings panes are a human step.
+  const perms = await context.newPage();
+  await perms.setViewportSize({ width: 1100, height: 1000 });
+  await perms.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    const calls: unknown[] = [];
+    let state = { microphone: "notDetermined", screen: "denied" };
+    w.__nativeCalls = calls;
+    w.tapeNative = Object.freeze({ version: "journey" });
+    w.webkit = {
+      messageHandlers: {
+        tape: { postMessage: (m: unknown) => calls.push(m) },
+        tapeQuery: {
+          postMessage: async (q: { type: string; permission?: string }) => {
+            calls.push(q);
+            if (q.type === "requestPermission" && q.permission === "microphone") state = { ...state, microphone: "granted" };
+            return q.type === "permissions" || q.type === "requestPermission" ? state : null;
+          },
+        },
+      },
+    };
+  });
+  await perms.goto(`http://localhost:${PORT}/doctor`);
+  const mic = perms.locator("[data-permission='microphone']");
+  await mic.waitFor({ timeout: 10_000 });
+  await perms
+    .locator("[data-testid='setup-extension'][data-done='true']")
+    .waitFor({ timeout: 10_000 })
+    .catch(() => {});
+  const before = {
+    mic: await mic.getAttribute("data-state"),
+    screen: await perms.locator("[data-permission='screen']").getAttribute("data-state"),
+    relaunch: await perms.getByRole("button", { name: "Quit and reopen Tape" }).count(),
+  };
+  await perms.screenshot({ path: join(EVIDENCE, "ui", "doctor-permissions-missing.png"), fullPage: true });
+  await mic.getByRole("button", { name: "Allow" }).click();
+  await perms
+    .locator("[data-permission='microphone'][data-state='granted']")
+    .waitFor({ timeout: 5_000 })
+    .catch(() => {});
+  await perms.locator("[data-permission='screen']").getByRole("button").click();
+  await perms
+    .getByRole("button", { name: "Copy path" })
+    .click()
+    .catch(() => {});
+  const calls = (
+    (await perms.evaluate(() => (window as unknown as { __nativeCalls: unknown[] }).__nativeCalls)) as Record<string, unknown>[]
+  ).filter((c) => c.type !== "titlebar");
+  check(
+    "doctor in the window: permissions from the app, Allow asks the app, screen recording offers Quit and reopen",
+    before.mic === "notDetermined" &&
+      before.screen === "denied" &&
+      before.relaunch === 1 &&
+      (await mic.getAttribute("data-state")) === "granted" &&
+      calls.some((c) => c.type === "requestPermission" && c.permission === "microphone") &&
+      calls.some((c) => c.type === "requestPermission" && c.permission === "screen"),
+    JSON.stringify({ before, calls }),
+  );
+  await perms.close();
+
+  // 13. The doctor in a browser, against the run's daemon: the extension is connected and the model is in use.
+  //     Step 4 reuses Connect agent: Add writes Claude Desktop's config, inside the run's fake HOME.
+  const doctor = await context.newPage();
+  await doctor.setViewportSize({ width: 1100, height: 1100 });
+  await doctor.goto(`http://localhost:${PORT}/doctor`);
+  await doctor.getByTestId("setup-environment").waitFor({ timeout: 10_000 });
+  await doctor
+    .locator("[data-testid='setup-extension'][data-done='true']")
+    .waitFor({ timeout: 10_000 })
+    .catch(() => {});
+  const env1 = (await doctor.getByTestId("setup-environment").textContent()) ?? "";
+  check(
+    "doctor: model and extension done, environment lists the daemon, data folder and tools",
+    (await doctor.getByTestId("setup-model").getAttribute("data-done")) === "true" &&
+      (await doctor.getByTestId("setup-extension").getAttribute("data-done")) === "true" &&
+      env1.includes(`localhost:${PORT}`) &&
+      env1.includes("ffmpeg/"),
+    env1,
+  );
+  await doctor.getByRole("button", { name: "Connect agent…" }).click();
+  await doctor.getByRole("tab", { name: /Claude Desktop/ }).click();
+  await doctor.getByRole("button", { name: "Add to Claude Desktop" }).click();
+  await doctor.getByText("Tape is connected to Claude Desktop.").waitFor({ timeout: 10_000 });
+  await doctor.getByRole("button", { name: "Done" }).click();
+  await doctor
+    .locator("[data-testid='setup-agent'][data-done='true']")
+    .waitFor({ timeout: 10_000 })
+    .catch(() => {});
+  const desktopConfig = join(runDir, "fake-home", "Library", "Application Support", "Claude", "claude_desktop_config.json");
+  check(
+    "doctor step 4: Connect agent… → Add registers Tape (in the run's fake HOME) and the step turns done",
+    (await doctor.getByTestId("setup-agent").getAttribute("data-done")) === "true" &&
+      existsSync(desktopConfig) &&
+      !!JSON.parse(await readFile(desktopConfig, "utf8")).mcpServers?.tape,
+    await doctor.getByTestId("setup-agent").textContent(),
+  );
+  await doctor.screenshot({ path: join(EVIDENCE, "ui", "doctor.png"), fullPage: true });
+  await doctor.close();
+
   await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${link}\n`);
 
   // 11. Against a release app: Connect Agent → Add, then the person moves Tape.app to another folder
@@ -554,6 +842,8 @@ try {
 } finally {
   await context.close().catch(() => {});
   site.close();
+  models?.close();
+  fresh?.kill("SIGTERM");
   const failed = checks.filter((c) => !c.ok);
   exitCode = failed.length ? 1 : 0;
   await writeFile(

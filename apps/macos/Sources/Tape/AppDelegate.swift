@@ -16,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var daemonError: String?
     private var health: Health?
     private var recent: [RecordingSummary] = []
+    /// Something recording, transcription or processing needs is missing (permissions, the model, a tool).
+    private var setupNeeded = false
 
     private var microphone: Bool {
         get { UserDefaults.standard.object(forKey: "microphone") as? Bool ?? true }
@@ -45,6 +47,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Task { @MainActor in
             daemonError = await daemon.ensureRunning()
             await refresh()
+            // First run, and whenever something is missing later: open on the setup screen.
+            if setupNeeded { window.show(path: "/setup") }
         }
     }
 
@@ -52,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         daemon.stopChild()
     }
 
-    /// tape://start, tape://stop, tape://toggle, tape://library, tape://connect — for Raycast, scripts and tests.
+    /// tape://start, tape://stop, tape://toggle, tape://library, tape://connect, tape://setup, tape://doctor — for Raycast, scripts and tests.
     @objc func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
         guard let s = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: s) else { return }
         switch url.host {
@@ -60,6 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "stop": if current != nil { toggle() }
         case "library": openWindow(path: "/")
         case "connect": openWindow(path: "/connect")
+        case "setup": openWindow(path: "/setup")
+        case "doctor": openWindow(path: "/doctor")
         default: toggle()
         }
     }
@@ -92,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !CGPreflightScreenCaptureAccess() {
             CGRequestScreenCaptureAccess()
             fail("Allow Tape in System Settings → Privacy & Security → Screen & System Audio Recording, then quit and reopen Tape.")
+            openWindow(path: "/setup")
             return
         }
         do {
@@ -140,6 +147,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         daemonError = await daemon.ensureRunning()
         health = await daemon.health()
         recent = await daemon.recent()
+        let setup = await daemon.setup()
+        setupNeeded = Permissions.missing || setup?.missing == true
         render()
     }
 
@@ -202,6 +211,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         connect.target = self
         connect.toolTip = "Add Tape's MCP server to Claude Code, Codex, Cursor and others"
         menu.addItem(connect)
+        let doctor = NSMenuItem(title: setupNeeded ? "Finish Setting Up Tape…" : "Doctor…", action: #selector(openDoctor), keyEquivalent: "")
+        doctor.target = self
+        doctor.toolTip = "Model, permissions, browser extension and agents: what Tape needs and what is missing"
+        menu.addItem(doctor)
         menu.addItem(.separator())
 
         if let daemonError {
@@ -276,6 +289,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openConnect() {
         openWindow(path: "/connect")
+    }
+
+    @objc private func openDoctor() {
+        openWindow(path: setupNeeded ? "/setup" : "/doctor")
     }
 
     private func openWindow(path: String) {

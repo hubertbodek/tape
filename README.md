@@ -57,6 +57,8 @@ npm install
 npm run tape:use        # builds the UI and ~/Applications/Tape.app, then starts it from this checkout
 ```
 
+The Tape window opens on **Set up Tape** the first time, and on every launch while a permission, the model or a tool is missing: it downloads the models (with resume and a SHA-256 check), shows the permissions with buttons to System Settings, the extension folder to load, and **Connect Agent…**. The menu's **Doctor…** shows the same checks later (`tape://setup`, `tape://doctor`, or http://localhost:47823/doctor). Recording works without the model; transcripts wait for it.
+
 1. First recording: allow **Microphone** and **Screen & System Audio Recording** for Tape, then quit and reopen it. The app is signed with a local certificate (`apps/macos/signing.sh`), so later builds keep these permissions.
 2. Browser: `chrome://extensions` → Developer mode → **Load unpacked** → `~/Library/Application Support/Tape/extension` (press ⌘⇧G in the dialog to paste the path). `tape:use` keeps that folder in sync with the running checkout. Works in any Chromium browser (Helium, Chrome, Arc, Brave). The daemon accepts only this extension's ID (`eadginnlmnbjmbijlfekmiejefbhecfa`, fixed by the `key` in its manifest); if the popup stays disconnected after an update, remove the extension and load it unpacked again. A copy with another ID needs `TAPE_EXTENSION_IDS=<id>` in the daemon's environment.
 3. Agents: menu bar → **Connect Agent…** (or `open tape://connect`). Pick Claude Code, Claude Desktop, Codex, Cursor or VS Code and press **Add**; Tape registers its MCP server through the agent's CLI or config file. Each agent also shows the manual command or JSON. By hand, for Claude Code:
@@ -64,7 +66,7 @@ npm run tape:use        # builds the UI and ~/Applications/Tape.app, then starts
 
 ## Recording
 
-- **⌃⌥⌘R** starts and stops, or the menu bar icon, or `open tape://start` / `tape://stop`. `tape://library` and `tape://connect` open the window.
+- **⌃⌥⌘R** starts and stops, or the menu bar icon, or `open tape://start` / `tape://stop`. `tape://library`, `tape://connect`, `tape://setup` and `tape://doctor` open the window.
 - It records the display under the mouse pointer, with the microphone.
 - Menu setting **Capture Active Tab Only** (on by default): network and console come only from the browser tab in front, following you when you switch tabs; other tabs' events never leave the browser. Turn it off to capture every open tab. Each recording notes which one it used.
 - On stop, the link (`http://localhost:47823/r/<id>`) is copied to the clipboard. Paste it to the agent.
@@ -143,7 +145,7 @@ Web Inspector for the window: Safari → Develop → _your Mac_ → Tape.
 
 The page reaches the app through `window.webkit.messageHandlers.tape` (`apps/ui/src/native.ts`, `apps/macos/Sources/Tape/MainWindow.swift`): start/stop recording and copying to the pasteboard. Everything else goes through the daemon's HTTP API, like in a browser.
 
-Environment: `TAPE_HOME` (data root), `TAPE_PORT` (default 47823), `TAPE_URL` (link base), `TAPE_LANGUAGE` (default `auto`), `TAPE_WHISPER_MODEL`, `TAPE_VAD_MODEL`.
+Environment: `TAPE_HOME` (data root), `TAPE_PORT` (default 47823), `TAPE_URL` (link base), `TAPE_LANGUAGE` (default `auto`), `TAPE_WHISPER_MODEL`, `TAPE_VAD_MODEL`, and for the setup screen's download `TAPE_WHISPER_MODEL_URL` / `TAPE_WHISPER_MODEL_SHA256`, `TAPE_VAD_MODEL_URL` / `TAPE_VAD_MODEL_SHA256` (a mirror, or a local fixture in tests; the pinned values are in `apps/daemon/src/core/models.ts`).
 
 ## Later
 
