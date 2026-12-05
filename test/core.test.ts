@@ -1,0 +1,163 @@
+import { describe, expect, it } from "vitest";
+import { clock, vttTime } from "../src/core/format.ts";
+import { filterEvents, paginate, renderEvent } from "../src/core/query.ts";
+import { indexEvents, parseRecordingRef, RecordingStore } from "../src/core/store.ts";
+import { buildTimeline, renderOverview } from "../src/core/timeline.ts";
+import { parseWhisperJson, toPlainText, toVtt } from "../src/core/transcribe.ts";
+import type { RecordingMeta } from "../src/core/types.ts";
+import { sanitizeEvents } from "../src/daemon/sanitize.ts";
+import { sampleEvents, tempHome } from "./helpers.ts";
+
+const START = 1_800_000_000_000;
+const meta: RecordingMeta = { id: "abc123def0", createdAt: "2026-12-05T10:00:00.000Z", startedAtMs: START, durationMs: 6000, status: "ready" };
+const events = indexEvents(sampleEvents(START), meta);
+
+describe("recording refs", () => {
+  it("accepts ids and links", () => {
+    expect(parseRecordingRef("abc123def0")).toBe("abc123def0");
+    expect(parseRecordingRef("http://localhost:47823/r/abc123def0")).toBe("abc123def0");
+    expect(parseRecordingRef("https://tasma.example.com/r/abc123def0?t=12#x")).toBe("abc123def0");
+    expect(() => parseRecordingRef("../../etc/passwd")).toThrow();
+  });
+});
+
+describe("indexEvents", () => {
+  it("sorts, drops events outside the window and indexes from 0", () => {
+    expect(events.map((e) => e.index)).toEqual(events.map((_, i) => i));
+    expect(events.some((e) => e.kind === "console" && e.message === "old noise")).toBe(false);
+    expect(events[0]!.ms).toBe(200);
+    expect(events.every((e, i) => i === 0 || e.ms >= events[i - 1]!.ms)).toBe(true);
+  });
+});
+
+describe("filterEvents", () => {
+  it("filters failures by status class", () => {
+    const failed = filterEvents(events, { statusCode: ["5xx"] });
+    expect(failed).toHaveLength(1);
+    expect(failed[0]!.kind === "network" && failed[0]!.url).toContain("/api/settings");
+  });
+  it("hides assets unless asked", () => {
+    expect(filterEvents(events, { types: ["network"] }).map((e) => e.kind === "network" && e.requestId)).toEqual(["r1", "r2", "r3"]);
+    expect(filterEvents(events, { types: ["network"], assets: true })).toHaveLength(4);
+  });
+  it("combines filters with AND and values with OR", () => {
+    expect(filterEvents(events, { method: ["get", "PUT"], host: ["localhost:3000"] })).toHaveLength(2);
+    expect(filterEvents(events, { logLevel: ["error"] })).toHaveLength(1);
+    expect(filterEvents(events, { types: ["user"] }).map((e) => e.kind)).toEqual(["navigation", "click", "input"]);
+    expect(filterEvents(events, { fromMs: 1500, toMs: 1700 }).map((e) => e.kind)).toEqual(["click", "network", "console"]);
+  });
+  it("reads by index", () => {
+    expect(filterEvents(events, { index: [0, 2] }).map((e) => e.index)).toEqual([0, 2]);
+  });
+  it("paginates with a cursor", () => {
+    const p1 = paginate([1, 2, 3, 4, 5], 2);
+    expect(p1).toEqual({ items: [1, 2], total: 5, next: 2 });
+    expect(paginate([1, 2, 3, 4, 5], 2, 4)).toEqual({ items: [5], total: 5, next: undefined });
+  });
+});
+
+describe("renderEvent", () => {
+  const failed = events.find((e) => e.kind === "network" && e.status === 500)!;
+  const ok = events.find((e) => e.kind === "network" && e.status === 200)!;
+  it("shows bodies of failed requests by default", () => {
+    const text = renderEvent(failed);
+    expect(text).toMatch(/^\[0:01 #\d+\] POST http:\/\/localhost:3000\/api\/settings → 500 Internal Server Error \(fetch, 42 ms\)/);
+    expect(text).toContain('response body (application/json): {"error":"db timeout"}');
+    expect(text).toContain('request body: {"theme":"dark"}');
+    expect(renderEvent(ok)).not.toContain("response body");
+  });
+  it("adds headers and every body on request", () => {
+    const text = renderEvent(ok, { bodies: "all", headers: true });
+    expect(text).toContain('response body (application/json): {"id":1}');
+    expect(text).toContain("response headers:");
+  });
+});
+
+describe("timeline", () => {
+  const transcript = [
+    { startMs: 1000, endMs: 2500, text: "Klikam zapisz" },
+    { startMs: 3000, endMs: 4000, text: "i nic." },
+  ];
+  it("merges voiceover with events and collapses repeated requests", () => {
+    const lines = buildTimeline(meta, events, transcript);
+    expect(lines[0]).toBe("[0:00] Recording started");
+    expect(lines.at(-1)).toBe("[0:06] Recording stopped");
+    expect(lines).toContain('[0:01] Voiceover: "Klikam zapisz"');
+    const me = lines.filter((l) => l.includes("/api/me"));
+    expect(me).toHaveLength(1);
+    expect(me[0]).toMatch(/\(×2, last \[0:02 #\d+\]\)$/);
+    expect(lines.some((l) => l.includes("logo.png"))).toBe(false);
+    expect(lines.some((l) => l.includes("rendered settings"))).toBe(false);
+    expect(lines.some((l) => l.includes("console.error: Save failed"))).toBe(true);
+  });
+  it("renders an overview with a link and guide", () => {
+    const text = renderOverview(meta, events, transcript);
+    expect(text).toContain("# Recording abc123def0");
+    expect(text).toContain("/r/abc123def0");
+    expect(text).toContain("## Timeline");
+    expect(text).toContain("get_frames");
+  });
+});
+
+describe("transcript", () => {
+  it("parses whisper JSON and drops non-speech markers", () => {
+    const parsed = parseWhisperJson({
+      result: { language: "pl" },
+      transcription: [
+        { offsets: { from: 0, to: 1200 }, text: " Cześć," },
+        { offsets: { from: 1200, to: 2000 }, text: " [BLANK_AUDIO]" },
+        { offsets: { from: 2000, to: 3000 }, text: " to jest test." },
+      ],
+    });
+    expect(parsed.language).toBe("pl");
+    expect(parsed.segments).toEqual([
+      { startMs: 0, endMs: 1200, text: "Cześć," },
+      { startMs: 2000, endMs: 3000, text: "to jest test." },
+    ]);
+    expect(toPlainText(parsed.segments)).toBe("Cześć, to jest test.");
+    expect(toVtt(parsed.segments)).toContain("00:00:02.000 --> 00:00:03.000\nto jest test.");
+  });
+  it("formats clocks", () => {
+    expect(clock(83_450)).toBe("1:23");
+    expect(clock(83_450, true)).toBe("1:23.450");
+    expect(vttTime(3_723_004)).toBe("01:02:03.004");
+  });
+});
+
+describe("sanitizeEvents", () => {
+  it("keeps known fields, redacts credentials, drops junk", () => {
+    const out = sanitizeEvents(
+      [
+        { kind: "network", t: 1, method: "post", url: "http://x/api", resourceType: "fetch", requestHeaders: { Authorization: "Bearer s3cret", "X-Trace": "1" }, evil: "x" },
+        { kind: "script", t: 1 },
+        { kind: "console", t: "nope" },
+        null,
+        { kind: "console", t: 2, level: "fatal", message: { a: 1 } },
+      ],
+      "src1",
+    );
+    expect(out).toHaveLength(2);
+    const net = out[0]!;
+    expect(net.kind === "network" && net.method).toBe("POST");
+    expect(net.kind === "network" && net.requestHeaders).toEqual({ authorization: "[redacted]", "x-trace": "1" });
+    expect("evil" in net).toBe(false);
+    expect(net.sourceId).toBe("src1");
+    const con = out[1]!;
+    expect(con.kind === "console" && con.level).toBe("log");
+    expect(con.kind === "console" && con.message).toBe('{"a":1}');
+  });
+});
+
+describe("RecordingStore", () => {
+  it("creates, appends, lists and survives a torn last line", async () => {
+    const store = new RecordingStore(await tempHome());
+    const m = await store.create({ startedAtMs: START });
+    expect(m.status).toBe("recording");
+    await store.appendEvents(m.id, sampleEvents(START).slice(0, 3));
+    const { appendFile } = await import("node:fs/promises");
+    await appendFile(store.file(m.id, "events.jsonl"), '{"kind":"cons');
+    expect(await store.readRawEvents(m.id)).toHaveLength(3);
+    expect((await store.list()).map((x) => x.id)).toEqual([m.id]);
+    await expect(store.readMeta("zzzzzzzzzz")).rejects.toThrow(/not found/);
+  });
+});

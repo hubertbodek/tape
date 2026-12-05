@@ -1,0 +1,213 @@
+import { copyFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import WebSocket from "ws";
+import { extractFrame, overviewGrid, probe } from "../src/core/media.ts";
+import { processRecording } from "../src/core/process.ts";
+import { RecordingStore } from "../src/core/store.ts";
+import { modelPath } from "../src/core/transcribe.ts";
+import { startDaemon, type Daemon } from "../src/daemon/server.ts";
+import { createServer } from "../src/mcp/server.ts";
+import { fixtureVideo, jpegSize, sampleEvents, silentVideo, tempHome } from "./helpers.ts";
+
+type ToolResult = { content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>; isError?: boolean };
+
+describe("media", () => {
+  it("probes, extracts sized and cropped frames, and builds an overview grid", async () => {
+    const video = silentVideo();
+    const info = await probe(video);
+    expect(info).toMatchObject({ width: 1920, height: 1080, hasAudio: false });
+    expect(info.durationMs).toBeGreaterThan(3900);
+
+    expect(jpegSize(await extractFrame(video, 1000, { size: "small" }))).toEqual({ width: 640, height: 360 });
+    expect(jpegSize(await extractFrame(video, 1000, { size: "full" }))).toEqual({ width: 1920, height: 1080 });
+    // Top-right quarter at full resolution: 960×540, under the 720p cap so not scaled.
+    expect(jpegSize(await extractFrame(video, 1000, { size: "medium", region: { x: 0.5, y: 0, w: 0.5, h: 0.5 } }))).toEqual({ width: 960, height: 540 });
+    // Past the end clamps to the last frame instead of failing.
+    expect((await extractFrame(video, 60_000, { size: "small", durationMs: info.durationMs })).length).toBeGreaterThan(1000);
+
+    const grid = await overviewGrid(video, info.durationMs);
+    expect(grid.times).toHaveLength(12);
+    const size = jpegSize(grid.image);
+    expect(size.height).toBe((270 + 8) * 3);
+    expect(size.width).toBe((480 + 8) * 4);
+  });
+});
+
+describe("recording → MCP", () => {
+  let store: RecordingStore;
+  let id: string;
+  let client: Client;
+  const start = Date.UTC(2026, 11, 5, 10, 0, 0);
+
+  beforeAll(async () => {
+    store = new RecordingStore(await tempHome());
+    const meta = await store.create({ startedAtMs: start, title: "Save button" });
+    id = meta.id;
+    await copyFile(fixtureVideo(), store.file(id, "video.mp4"));
+    await store.appendEvents(id, sampleEvents(start));
+    const transcribe = existsSync(modelPath());
+    const done = await processRecording(store, id, { transcribe });
+    expect(done.status).toBe("ready");
+
+    const server = createServer(store);
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    client = new Client({ name: "test", version: "1" });
+    await Promise.all([server.connect(a), client.connect(b)]);
+  }, 180_000);
+
+  afterAll(async () => client?.close());
+
+  const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args }) as Promise<ToolResult>;
+
+  it("lists the tools", async () => {
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name).sort()).toEqual(
+      ["get_console", "get_events", "get_frames", "get_network", "get_recording", "get_transcript", "list_recordings"].sort(),
+    );
+  });
+
+  it("get_recording returns the merged timeline from a link", async () => {
+    const res = await call("get_recording", { recording: `http://localhost:47823/r/${id}` });
+    const text = res.content[0]!.text!;
+    expect(text).toContain(`# Recording ${id}: Save button`);
+    expect(text).toContain("Screen 1280×720, with microphone");
+    expect(text).toMatch(/POST http:\/\/localhost:3000\/api\/settings → 500/);
+    expect(text).toContain('Clicked <button> "Save" (button#save)');
+  });
+
+  it("get_frames returns an overview grid and specific frames as JPEG images", async () => {
+    const overview = await call("get_frames", { recording: id });
+    expect(overview.isError).toBeFalsy();
+    const img = overview.content.find((c) => c.type === "image")!;
+    expect(img.mimeType).toBe("image/jpeg");
+    expect(overview.content[0]!.text).toMatch(/4×3 grid/);
+
+    const at = await call("get_frames", { recording: id, mode: "at", at: [1500, 3000], size: "small" });
+    const images = at.content.filter((c) => c.type === "image");
+    expect(images).toHaveLength(2);
+    expect(jpegSize(Buffer.from(images[0]!.data!, "base64"))).toEqual({ width: 640, height: 360 });
+    expect(at.content[0]!.text).toBe("Frame at 0:01.500 (1500 ms)");
+
+    const tooMany = await call("get_frames", { recording: id, mode: "at", at: Array.from({ length: 31 }, (_, i) => i * 100) });
+    expect(tooMany.isError).toBe(true);
+  });
+
+  it("get_network filters and shows bodies", async () => {
+    const res = await call("get_network", { recording: id, statusCode: ["5xx"] });
+    const text = res.content[0]!.text!;
+    expect(text.split("\n")[0]).toMatch(/^1 matching event; \[0:00\] = 2026-12-05T10:00:00.000Z/);
+    expect(text).toContain('{"error":"db timeout"}');
+
+    const all = await call("get_network", { recording: id, bodies: "all", format: "json" });
+    const parsed = JSON.parse(all.content[0]!.text!) as { total: number; events: Array<{ url: string }> };
+    expect(parsed.total).toBe(3);
+  });
+
+  it("get_console and get_events read the rest", async () => {
+    const con = await call("get_console", { recording: id, logLevel: ["error"] });
+    expect(con.content[0]!.text).toContain("console.error: Save failed: db timeout");
+    expect(con.content[0]!.text).toContain("at save (app.js:10:5)");
+    const user = await call("get_events", { recording: id, types: ["user"] });
+    expect(user.content[0]!.text).toContain('Typed "a@b.co" into <input> (input[name=email])');
+    const list = await call("list_recordings", {});
+    expect(list.content[0]!.text).toContain(id);
+  });
+
+  it.skipIf(!existsSync(modelPath()))("transcribes the Polish voiceover locally", async () => {
+    const res = await call("get_transcript", { recording: id, format: "text" });
+    const said = res.content[0]!.text!.toLowerCase();
+    expect(said).toMatch(/zapisz/);
+    expect(said).toMatch(/serwer|błąd/);
+    const meta = await store.readMeta(id);
+    expect(meta.transcript).toMatchObject({ status: "done", language: "pl" });
+    const vtt = await call("get_transcript", { recording: id });
+    expect(vtt.content[0]!.text).toMatch(/^WEBVTT/);
+  });
+});
+
+describe("daemon", () => {
+  let daemon: Daemon;
+  beforeAll(async () => {
+    daemon = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, process: { transcribe: false }, flushMs: 200, log: () => {} });
+  });
+  afterAll(async () => daemon?.close());
+
+  function connectExtension(): Promise<{ ws: WebSocket; messages: Array<Record<string, unknown>> }> {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${daemon.port}/ext`, { origin: "chrome-extension://testext" });
+      const messages: Array<Record<string, unknown>> = [];
+      ws.on("message", (d) => messages.push(JSON.parse(d.toString())));
+      ws.on("open", () => {
+        ws.send(JSON.stringify({ type: "hello", source: { id: "ext1", name: "Test Chromium", kind: "chromium" } }));
+        resolve({ ws, messages });
+      });
+      ws.on("error", reject);
+    });
+  }
+
+  const until = async (cond: () => boolean, ms = 3000) => {
+    const end = Date.now() + ms;
+    while (!cond()) {
+      if (Date.now() > end) throw new Error("timed out");
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+
+  it("runs a recording end to end: start, extension events, stop, processing", async () => {
+    const ext = await connectExtension();
+    await until(() => ext.messages.some((m) => m.type === "hello"));
+    await until(() => daemon.extensions().length === 1);
+
+    const created = (await (await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: "{}" })).json()) as {
+      id: string; videoPath: string; startedAtMs: number; link: string;
+    };
+    expect(created.link).toBe(`http://localhost:${daemon.port}/r/${created.id}`);
+    await until(() => ext.messages.some((m) => m.type === "start" && m.recordingId === created.id));
+
+    // A second start while one runs is refused.
+    expect((await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: "{}" })).status).toBe(409);
+
+    ext.ws.send(JSON.stringify({ type: "events", recordingId: created.id, events: sampleEvents(created.startedAtMs) }));
+    await copyFile(silentVideo(), created.videoPath);
+    await until(() => true, 10);
+    await new Promise((r) => setTimeout(r, 100));
+
+    const stopRes = await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
+      method: "POST",
+      body: JSON.stringify({ startedAtMs: created.startedAtMs, width: 1920, height: 1080, hasAudio: false }),
+    });
+    expect(stopRes.status).toBe(200);
+    await until(() => ext.messages.some((m) => m.type === "stop"));
+    const meta = await daemon.processed(created.id);
+    expect(meta.status).toBe("ready");
+    expect(meta.sources).toEqual([{ id: "ext1", name: "Test Chromium", kind: "chromium" }]);
+
+    const events = (await (await fetch(`${daemon.url}/api/recordings/${created.id}/events`)).json()) as unknown[];
+    expect(events).toHaveLength(9);
+
+    const range = await fetch(`${daemon.url}/api/recordings/${created.id}/video`, { headers: { range: "bytes=0-99" } });
+    expect(range.status).toBe(206);
+    expect((await range.arrayBuffer()).byteLength).toBe(100);
+
+    const page = await fetch(`${daemon.url}/r/${created.id}`);
+    expect(page.headers.get("content-type")).toContain("text/html");
+    const poster = await fetch(`${daemon.url}/api/recordings/${created.id}/poster.jpg`);
+    expect(poster.headers.get("content-type")).toBe("image/jpeg");
+    ext.ws.close();
+  });
+
+  it("refuses writes from other websites and sockets from pages", async () => {
+    const res = await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: "{}", headers: { origin: "https://evil.example" } });
+    expect(res.status).toBe(403);
+    await expect(
+      new Promise((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${daemon.port}/ext`, { origin: "https://evil.example" });
+        ws.on("open", resolve);
+        ws.on("error", reject);
+      }),
+    ).rejects.toThrow();
+  });
+});

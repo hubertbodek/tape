@@ -1,0 +1,106 @@
+// Shapes stored on disk. One recording = one directory:
+//   meta.json        RecordingMeta
+//   video.mp4        screen + microphone
+//   events.jsonl     one CapturedEvent per line, as received from capture sources
+//   transcript.json  TranscriptSegment[] (whisper output, ms relative to video start)
+//   transcript.vtt   the same as WebVTT
+
+export type RecordingStatus = "recording" | "processing" | "ready" | "failed";
+
+export interface RecordingMeta {
+  id: string;
+  title?: string;
+  createdAt: string; // ISO
+  /** Epoch ms of video time 0. Every event offset is measured from here. */
+  startedAtMs: number;
+  endedAtMs?: number;
+  durationMs?: number;
+  status: RecordingStatus;
+  error?: string;
+  video?: { file: string; width?: number; height?: number; hasAudio?: boolean };
+  transcript?: {
+    status: "pending" | "done" | "failed" | "none";
+    language?: string;
+    model?: string;
+    error?: string;
+  };
+  /** Capture sources that sent events (browser extension instances). */
+  sources?: CaptureSource[];
+  host?: { os?: string; display?: string };
+}
+
+export interface CaptureSource {
+  id: string;
+  name: string; // e.g. "Helium 141"
+  kind: string; // "chromium"
+}
+
+interface EventBase {
+  /** Epoch ms when it happened (for network: when the request started). */
+  t: number;
+  sourceId?: string;
+  tabId?: number;
+  pageUrl?: string;
+}
+
+export interface NetworkEvent extends EventBase {
+  kind: "network";
+  requestId: string;
+  method: string;
+  url: string;
+  /** fetch | xhr | document | script | image | ... */
+  resourceType: string;
+  status?: number;
+  statusText?: string;
+  durationMs?: number;
+  error?: string;
+  requestHeaders?: Record<string, string>;
+  requestBody?: string;
+  responseHeaders?: Record<string, string>;
+  responseBody?: string;
+  responseBodyTruncated?: boolean;
+  mimeType?: string;
+}
+
+export interface ConsoleEvent extends EventBase {
+  kind: "console";
+  level: "error" | "warn" | "info" | "log" | "debug";
+  message: string;
+  stack?: string;
+  /** "console" for console.* calls, "exception" for uncaught errors and rejections. */
+  origin?: "console" | "exception";
+}
+
+export interface NavigationEvent extends EventBase {
+  kind: "navigation";
+  url: string;
+  transition?: string;
+}
+
+export interface ClickEvent extends EventBase {
+  kind: "click";
+  selector: string;
+  text?: string;
+  tag?: string;
+  x?: number;
+  y?: number;
+}
+
+export interface InputEvent extends EventBase {
+  kind: "input";
+  selector: string;
+  value: string;
+  tag?: string;
+}
+
+export type CapturedEvent = NetworkEvent | ConsoleEvent | NavigationEvent | ClickEvent | InputEvent;
+export type EventKind = CapturedEvent["kind"];
+
+/** An event placed on the recording's clock. `index` is stable for one recording. */
+export type IndexedEvent = CapturedEvent & { index: number; ms: number };
+
+export interface TranscriptSegment {
+  startMs: number;
+  endMs: number;
+  text: string;
+}

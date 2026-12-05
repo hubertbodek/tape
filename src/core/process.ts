@@ -1,0 +1,78 @@
+import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { extractFrame, probe } from "./media.ts";
+import type { RecordingStore } from "./store.ts";
+import { transcribe, writeTranscript } from "./transcribe.ts";
+import type { RecordingMeta } from "./types.ts";
+
+export interface ProcessOptions {
+  /** Skip whisper (tests, or when the user turned it off). */
+  transcribe?: boolean;
+  language?: string;
+  onStatus?: (meta: RecordingMeta) => void;
+}
+
+/**
+ * Turns a stopped recording into a readable one: measures the video, makes a poster,
+ * transcribes the voice locally. Safe to run again on the same recording.
+ */
+export async function processRecording(store: RecordingStore, id: string, opts: ProcessOptions = {}): Promise<RecordingMeta> {
+  const notify = (m: RecordingMeta) => {
+    opts.onStatus?.(m);
+    return m;
+  };
+  const videoFile = store.file(id, "video.mp4");
+  let meta = await store.updateMeta(id, (m) => {
+    m.status = "processing";
+  });
+  notify(meta);
+
+  if (!existsSync(videoFile)) {
+    meta = await store.updateMeta(id, (m) => {
+      m.status = "failed";
+      m.error = "video.mp4 is missing";
+    });
+    return notify(meta);
+  }
+
+  try {
+    const info = await probe(videoFile);
+    meta = await store.updateMeta(id, (m) => {
+      m.durationMs = info.durationMs;
+      // The video is the source of truth for the window events are matched against.
+      m.endedAtMs = m.startedAtMs + info.durationMs;
+      m.video = { file: "video.mp4", width: info.width, height: info.height, hasAudio: info.hasAudio };
+      m.transcript = { status: info.hasAudio && opts.transcribe !== false ? "pending" : "none" };
+    });
+    notify(meta);
+
+    const poster = await extractFrame(videoFile, Math.min(1000, info.durationMs / 2), { size: "small", durationMs: info.durationMs });
+    await writeFile(store.file(id, "poster.jpg"), poster);
+
+    if (info.hasAudio && opts.transcribe !== false) {
+      try {
+        const result = await transcribe(videoFile, { language: opts.language });
+        await writeTranscript(store.dir(id), result.segments);
+        meta = await store.updateMeta(id, (m) => {
+          m.transcript = { status: "done", language: result.language, model: result.model };
+        });
+      } catch (err) {
+        meta = await store.updateMeta(id, (m) => {
+          m.transcript = { status: "failed", error: (err as Error).message.slice(0, 500) };
+        });
+      }
+    }
+
+    meta = await store.updateMeta(id, (m) => {
+      m.status = "ready";
+      delete m.error;
+    });
+    return notify(meta);
+  } catch (err) {
+    meta = await store.updateMeta(id, (m) => {
+      m.status = "failed";
+      m.error = (err as Error).message.slice(0, 500);
+    });
+    return notify(meta);
+  }
+}
