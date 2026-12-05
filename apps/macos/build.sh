@@ -59,6 +59,7 @@ if [[ "$MODE" == dev ]]; then
 else
   [[ "$(uname -m)" == arm64 ]] || { echo "error: the release build ships arm64 Node; build it on Apple silicon" >&2; exit 1; }
   [[ -d "$REPO/node_modules/esbuild" ]] || { echo "error: run npm ci in $REPO first" >&2; exit 1; }
+  [[ "$DEST" != "${HOME:a}/Applications" ]] || { echo "error: $DEST holds the installed dev Tape.app; pick another folder" >&2; exit 1; }
 fi
 
 IDENTITY="${TAPE_SIGN_IDENTITY:-}"
