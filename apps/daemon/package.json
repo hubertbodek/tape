@@ -1,0 +1,30 @@
+{
+  "name": "@tape/daemon",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Stores recordings, runs whisper.cpp and ffmpeg, serves the UI and the MCP server.",
+  "exports": {
+    "./types": "./src/core/types.ts"
+  },
+  "scripts": {
+    "start": "node src/daemon/main.ts",
+    "dev": "node --watch src/daemon/main.ts",
+    "mcp": "node src/mcp/main.ts",
+    "test": "vitest run",
+    "test:e2e": "vitest run --config vitest.e2e.config.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ws": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "@types/ws": "^8.18.2",
+    "playwright": "^1.57.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

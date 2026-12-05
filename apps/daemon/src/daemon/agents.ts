@@ -1,0 +1,276 @@
+// Registers Tape's MCP server with coding agents: Claude Code, Codex and VS Code through their own
+// CLIs, Claude Desktop and Cursor by editing their JSON config. Every agent gets the same stdio
+// command: this Node binary running this checkout's apps/daemon/src/mcp/main.ts.
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { AgentId, AgentStatus, Connection } from "../core/types.ts";
+
+export type { AgentId, AgentStatus, Connection };
+
+export const SERVER_NAME = "tape";
+
+export interface AgentOptions {
+  home?: string;
+  /** Absolute path of the Node binary agents should run. */
+  node?: string;
+  /** Absolute path of the MCP server entry. */
+  entry?: string;
+  /** Runs a CLI; resolves with stdout or rejects. Tests replace it. */
+  exec?: (file: string, args: string[], opts: { cwd: string }) => Promise<string>;
+  /** Finds a CLI on this Mac. Tests replace it. */
+  which?: (name: string) => string | null;
+  /** Whether a /Applications app exists. Tests replace it. */
+  hasApp?: (name: string) => boolean;
+}
+
+const DEFAULT_ENTRY = join(dirname(fileURLToPath(import.meta.url)), "..", "mcp", "main.ts");
+
+function defaultExec(file: string, args: string[], opts: { cwd: string }): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, { cwd: opts.cwd, timeout: 20_000, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) reject(Object.assign(err, { output: `${stdout}${stderr}`.trim() }));
+      else resolve(`${stdout}${stderr}`);
+    });
+  });
+}
+
+/** The app starts the daemon with a short PATH, so also look where these CLIs usually install. */
+function defaultWhich(home: string) {
+  const extra = [join(home, ".local", "bin"), join(home, ".claude", "local"), "/opt/homebrew/bin", "/usr/local/bin", join(home, ".npm-global", "bin"), join(home, ".bun", "bin")];
+  return (name: string): string | null => {
+    for (const dir of [...(process.env.PATH ?? "").split(delimiter), ...extra]) {
+      if (!dir) continue;
+      const p = join(dir, name);
+      if (existsSync(p)) return p;
+    }
+    return null;
+  };
+}
+
+async function readJson(file: string): Promise<Record<string, unknown> | null> {
+  try {
+    return JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new Error(`${file} is not valid JSON; fix or remove it and try again`);
+  }
+}
+
+/** Writes through a temp file so a crash never leaves the agent with half a config. */
+async function writeJson(file: string, data: unknown) {
+  await mkdir(dirname(file), { recursive: true });
+  const tmp = `${file}.tape-${process.pid}.tmp`;
+  await writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`);
+  await rename(tmp, file);
+}
+
+function asServer(v: unknown): { command: string; args: string[] } | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as { command?: unknown; args?: unknown };
+  if (typeof o.command !== "string") return undefined;
+  return { command: o.command, args: Array.isArray(o.args) ? o.args.map(String) : [] };
+}
+
+export function createAgents(opts: AgentOptions = {}) {
+  const home = opts.home ?? homedir();
+  const node = opts.node ?? process.execPath;
+  const entry = opts.entry ?? DEFAULT_ENTRY;
+  const exec = opts.exec ?? defaultExec;
+  const which = opts.which ?? defaultWhich(home);
+  const hasApp = opts.hasApp ?? ((name: string) => existsSync(join("/Applications", `${name}.app`)) || existsSync(join(home, "Applications", `${name}.app`)));
+  const server = { command: node, args: [entry] };
+  const serverJson = (extra: Record<string, unknown> = {}) => ({ ...extra, command: node, args: [entry] });
+
+  function connection(current: { command: string; args: string[] } | undefined): Connection {
+    if (!current) return "missing";
+    const sameEntry = current.args.join(" ").includes(entry);
+    const nodeOk = current.command === node || (current.command === "node" ? !!which("node") : existsSync(current.command));
+    return sameEntry && nodeOk ? "connected" : "stale";
+  }
+
+  // --- JSON-configured apps ---------------------------------------------------------------
+
+  function jsonAgent(id: AgentId, name: string, app: string, file: string, key: "mcpServers" | "servers", afterInstall: string, extra: Record<string, unknown> = {}) {
+    return {
+      async status(): Promise<AgentStatus> {
+        const config = await readJson(file).catch(() => null);
+        const current = asServer((config?.[key] as Record<string, unknown> | undefined)?.[SERVER_NAME]);
+        return {
+          id,
+          name,
+          installed: hasApp(app) || existsSync(dirname(file)),
+          canInstall: true,
+          connection: connection(current),
+          current,
+          afterInstall,
+          manual: { kind: "json", file, text: JSON.stringify({ [key]: { [SERVER_NAME]: serverJson(extra) } }, null, 2) },
+        };
+      },
+      async install() {
+        const config = (await readJson(file)) ?? {};
+        const servers = (config[key] && typeof config[key] === "object" ? config[key] : {}) as Record<string, unknown>;
+        config[key] = { ...servers, [SERVER_NAME]: serverJson(extra) };
+        await writeJson(file, config);
+      },
+    };
+  }
+
+  // --- CLI-configured agents --------------------------------------------------------------
+
+  /** Parses `claude mcp get tape`; run from $HOME so a project's .mcp.json does not answer instead. */
+  async function claudeCurrent(bin: string): Promise<{ command: string; args: string[] } | undefined> {
+    let out: string;
+    try {
+      out = await exec(bin, ["mcp", "get", SERVER_NAME], { cwd: home });
+    } catch {
+      return undefined; // "No MCP server named tape"
+    }
+    const command = out.match(/^\s*Command:\s*(.+)$/m)?.[1]?.trim();
+    // Claude Code prints the args space-joined, so a path with spaces cannot be split back; keep the line.
+    const args = out.match(/^\s*Args:\s*(.*)$/m)?.[1]?.trim();
+    return command ? { command, args: args ? [args] : [] } : undefined;
+  }
+
+  /** Reads [mcp_servers.tape] from ~/.codex/config.toml. */
+  async function codexCurrent(): Promise<{ command: string; args: string[] } | undefined> {
+    let toml: string;
+    try {
+      toml = await readFile(join(home, ".codex", "config.toml"), "utf8");
+    } catch {
+      return undefined;
+    }
+    const section = toml.match(/^\[mcp_servers\.tape\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/m)?.[1];
+    if (!section) return undefined;
+    const command = section.match(/^\s*command\s*=\s*"((?:[^"\\]|\\.)*)"/m)?.[1];
+    const argsRaw = section.match(/^\s*args\s*=\s*\[([^\]]*)\]/m)?.[1] ?? "";
+    const args = [...argsRaw.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]!.replace(/\\(.)/g, "$1"));
+    return command ? { command: command.replace(/\\(.)/g, "$1"), args } : undefined;
+  }
+
+  const quote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+  const claudeAdd = ["mcp", "add", "-s", "user", SERVER_NAME, "--", node, entry];
+  const codexAdd = ["mcp", "add", SERVER_NAME, "--", node, entry];
+  const vscodeJson = JSON.stringify({ name: SERVER_NAME, type: "stdio", command: node, args: [entry] });
+
+  const vscodeFile = join(home, "Library", "Application Support", "Code", "User", "mcp.json");
+
+  const agents: Record<AgentId, { status(): Promise<AgentStatus>; install?(): Promise<void> }> = {
+    "claude-code": {
+      async status() {
+        const bin = which("claude");
+        const current = bin ? await claudeCurrent(bin) : undefined;
+        return {
+          id: "claude-code",
+          name: "Claude Code",
+          installed: !!bin,
+          canInstall: !!bin,
+          connection: bin ? connection(current) : "unknown",
+          current,
+          afterInstall: "New Claude Code sessions can use Tape.",
+          manual: { kind: "command", text: `claude ${claudeAdd.map(quote).join(" ")}` },
+        };
+      },
+      async install() {
+        const bin = which("claude");
+        if (!bin) throw new Error("Claude Code is not installed");
+        await exec(bin, ["mcp", "remove", "-s", "user", SERVER_NAME], { cwd: home }).catch(() => {});
+        await exec(bin, claudeAdd, { cwd: home });
+      },
+    },
+    "claude-desktop": jsonAgent(
+      "claude-desktop",
+      "Claude Desktop",
+      "Claude",
+      join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json"),
+      "mcpServers",
+      "Quit and reopen Claude to load Tape.",
+    ),
+    codex: {
+      async status() {
+        const bin = which("codex");
+        const current = await codexCurrent();
+        return {
+          id: "codex",
+          name: "Codex",
+          installed: !!bin,
+          canInstall: !!bin,
+          connection: connection(current),
+          current,
+          afterInstall: "New Codex sessions can use Tape.",
+          manual: { kind: "command", text: `codex ${codexAdd.map(quote).join(" ")}` },
+        };
+      },
+      async install() {
+        const bin = which("codex");
+        if (!bin) throw new Error("Codex is not installed");
+        await exec(bin, ["mcp", "remove", SERVER_NAME], { cwd: home }).catch(() => {});
+        await exec(bin, codexAdd, { cwd: home });
+      },
+    },
+    cursor: jsonAgent("cursor", "Cursor", "Cursor", join(home, ".cursor", "mcp.json"), "mcpServers", "Cursor picks it up in Settings → MCP; restart Cursor if it does not."),
+    vscode: {
+      async status() {
+        const bin = which("code");
+        const config = await readJson(vscodeFile).catch(() => null);
+        const current = asServer((config?.servers as Record<string, unknown> | undefined)?.[SERVER_NAME]);
+        return {
+          id: "vscode",
+          name: "VS Code",
+          installed: !!bin || hasApp("Visual Studio Code"),
+          canInstall: !!bin,
+          connection: connection(current),
+          current,
+          afterInstall: "Use it from Copilot Chat in agent mode.",
+          manual: { kind: "command", text: `code --add-mcp ${quote(vscodeJson)}` },
+        };
+      },
+      async install() {
+        const bin = which("code");
+        if (!bin) throw new Error("The `code` command is not installed (VS Code → Command Palette → Shell Command: Install 'code' command in PATH)");
+        await exec(bin, ["--add-mcp", vscodeJson], { cwd: home });
+      },
+    },
+    other: {
+      async status() {
+        return {
+          id: "other",
+          name: "Other agents",
+          installed: true,
+          canInstall: false,
+          connection: "unknown",
+          manual: { kind: "json", text: JSON.stringify({ mcpServers: { [SERVER_NAME]: serverJson() } }, null, 2) },
+        };
+      },
+    },
+  };
+
+  return {
+    server,
+    ids: Object.keys(agents) as AgentId[],
+    async list(): Promise<AgentStatus[]> {
+      return Promise.all(Object.values(agents).map((a) => a.status()));
+    },
+    async status(id: string): Promise<AgentStatus | null> {
+      return id in agents ? agents[id as AgentId].status() : null;
+    },
+    /** Registers Tape with the agent and returns its new status. */
+    async install(id: string): Promise<AgentStatus> {
+      const agent = agents[id as AgentId];
+      if (!agent) throw Object.assign(new Error(`unknown agent ${id}`), { status: 404 });
+      if (!agent.install) throw Object.assign(new Error(`${id} has no automatic install; use the manual steps`), { status: 400 });
+      try {
+        await agent.install();
+      } catch (err) {
+        const output = (err as { output?: string }).output;
+        throw Object.assign(new Error(output || (err as Error).message), { status: 500 });
+      }
+      return agent.status();
+    },
+  };
+}
+
+export type Agents = ReturnType<typeof createAgents>;

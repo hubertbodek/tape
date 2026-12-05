@@ -108,3 +108,25 @@ export interface TranscriptSegment {
   endMs: number;
   text: string;
 }
+
+// --- API shapes (not stored) ---
+
+export type AgentId = "claude-code" | "claude-desktop" | "codex" | "cursor" | "vscode" | "other";
+
+/** "stale": registered, but with another command or path (an old checkout, a moved Node). */
+export type Connection = "connected" | "stale" | "missing" | "unknown";
+
+export interface AgentStatus {
+  id: AgentId;
+  name: string;
+  /** False when the agent is not installed on this Mac; manual steps still apply. */
+  installed: boolean;
+  /** Whether Tape can register itself (an install button) or only show manual steps. */
+  canInstall: boolean;
+  connection: Connection;
+  /** What the agent currently runs for "tape", when registered. */
+  current?: { command: string; args: string[] };
+  /** What to do after installing, e.g. restart the app. */
+  afterInstall?: string;
+  manual: { kind: "command" | "json"; text: string; file?: string };
+}

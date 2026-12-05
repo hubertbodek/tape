@@ -1,0 +1,11 @@
+{
+  "name": "@tape/macos",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Menu bar app and window (Swift): ScreenCaptureKit, microphone, hotkey, WKWebView.",
+  "scripts": {
+    "app:build": "./build.sh",
+    "test": "swift test",
+    "typecheck": "swift build"
+  }
+}

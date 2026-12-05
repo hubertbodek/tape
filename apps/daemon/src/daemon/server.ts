@@ -1,5 +1,5 @@
 import { createReadStream, existsSync } from "node:fs";
-import { mkdir, readFile, rename, stat } from "node:fs/promises";
+import { mkdir, rename, stat } from "node:fs/promises";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, extname, join } from "node:path";
@@ -9,9 +9,17 @@ import { extractFrame, type FrameSize } from "../core/media.ts";
 import { processRecording, type ProcessOptions } from "../core/process.ts";
 import { recordingLink, RecordingStore } from "../core/store.ts";
 import type { CapturedEvent, CaptureScope, CaptureSource, RecordingMeta } from "../core/types.ts";
+import { createAgents, type AgentOptions } from "./agents.ts";
 import { sanitizeEvents } from "./sanitize.ts";
 
-const VIEWER_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "viewer");
+/** The built React UI (apps/ui/dist). TAPE_UI_DIR overrides it. */
+const UI_DIR = process.env.TAPE_UI_DIR ?? join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "ui", "dist");
+
+/** Served in place of the UI when apps/ui has not been built yet. */
+const UI_MISSING = `<!doctype html><meta charset="utf-8"><title>Tape</title>
+<body style="font:15px -apple-system,system-ui,sans-serif;max-width:520px;margin:80px auto;padding:0 20px;color-scheme:light dark">
+<h1 style="font-size:20px">The Tape UI is not built</h1>
+<p>Run <code>npm run build</code> in the repo root, then reload. For development, <code>npm run dev</code> serves it with hot reload on port 5173.</p>`;
 
 export interface DaemonOptions {
   store?: RecordingStore;
@@ -21,6 +29,8 @@ export interface DaemonOptions {
   /** How long to wait after stop for the extension's last batch before processing. */
   flushMs?: number;
   log?: (msg: string) => void;
+  /** Where agent configs live and how their CLIs run (tests point these at a temp home). */
+  agents?: AgentOptions;
 }
 
 interface ExtensionClient {
@@ -49,6 +59,10 @@ const MIME: Record<string, string> = {
   ".jpg": "image/jpeg",
   ".vtt": "text/vtt; charset=utf-8",
   ".json": "application/json",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".map": "application/json",
 };
 
 function json(res: ServerResponse, status: number, body: unknown) {
@@ -109,6 +123,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const store = opts.store ?? new RecordingStore();
   const log = opts.log ?? ((m: string) => console.log(`[tape] ${m}`));
   const flushMs = opts.flushMs ?? 1500;
+  const agents = createAgents(opts.agents);
   await mkdir(store.root, { recursive: true });
 
   const clients = new Set<ExtensionClient>();
@@ -211,6 +226,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         req.on("close", () => sseClients.delete(res));
         return;
       }
+      if (path === "/api/agents" && method === "GET") {
+        return json(res, 200, { server: agents.server, agents: await agents.list() });
+      }
+      const agentMatch = path.match(/^\/api\/agents\/([a-z-]+)\/install$/);
+      if (agentMatch && method === "POST") {
+        const status = await agents.install(agentMatch[1]!);
+        log(`registered the MCP server with ${status.name}`);
+        return json(res, 200, status);
+      }
       if (path === "/api/recordings" && method === "GET") {
         const all = await store.list();
         return json(res, 200, all.map((m) => ({ ...m, link: recordingLink(m.id, `http://localhost:${port}`) })));
@@ -271,13 +295,17 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         return json(res, 404, { error: "unknown endpoint" });
       }
 
-      // Viewer pages
-      if (path === "/" || path === "/index.html") return sendFile(req, res, join(VIEWER_DIR, "library.html"));
-      if (/^\/r\/[a-z0-9]+\/?$/.test(path)) return sendFile(req, res, join(VIEWER_DIR, "recording.html"));
-      if (path.startsWith("/static/")) {
-        const name = path.slice("/static/".length);
-        if (!/^[a-z0-9-]+\.(css|js|svg)$/.test(name)) return json(res, 404, { error: "not found" });
-        return sendFile(req, res, join(VIEWER_DIR, name));
+      // UI: a single-page app; the client routes / and /r/<id>.
+      if (path === "/" || path === "/index.html" || path === "/connect" || /^\/r\/[a-z0-9]+\/?$/.test(path)) {
+        const index = join(UI_DIR, "index.html");
+        if (existsSync(index)) return sendFile(req, res, index);
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+        return res.end(UI_MISSING);
+      }
+      if (path.startsWith("/assets/")) {
+        const name = path.slice("/assets/".length);
+        if (!/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*\.(js|css|svg|png|ico|woff2|map)$/.test(name)) return json(res, 404, { error: "not found" });
+        return sendFile(req, res, join(UI_DIR, "assets", name));
       }
       return json(res, 404, { error: "not found" });
     } catch (err) {
@@ -369,8 +397,4 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       await Promise.allSettled(processing.values());
     },
   };
-}
-
-export async function readViewerFile(name: string): Promise<string> {
-  return readFile(join(VIEWER_DIR, name), "utf8");
 }

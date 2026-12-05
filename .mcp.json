@@ -1,5 +1,5 @@
 {
   "mcpServers": {
-    "tape": { "command": "node", "args": ["src/mcp/main.ts"] }
+    "tape": { "command": "node", "args": ["apps/daemon/src/mcp/main.ts"] }
   }
 }

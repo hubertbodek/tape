@@ -58,7 +58,7 @@ final class Daemon {
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: node)
-        p.arguments = ["\(root)/src/daemon/main.ts"]
+        p.arguments = ["\(root)/apps/daemon/src/daemon/main.ts"]
         p.currentDirectoryURL = URL(fileURLWithPath: root)
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + (env["PATH"] ?? "")

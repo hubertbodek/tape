@@ -3,9 +3,11 @@
 Record your screen while you talk. Tape saves the video, transcribes your voice on this Mac, and captures the browser's network requests and console alongside. You hand an agent the link; it reads everything over MCP.
 
 ```
-menu bar app (Swift)  ──HTTP──▶  daemon (Node, :47823)  ◀──WebSocket──  browser extension (MV3)
- ScreenCaptureKit + mic           stores recordings,                     fetch/XHR with bodies,
- → video.mp4                      whisper.cpp, viewer UI                  console, clicks, typing
+macOS app (Swift)        ──HTTP──▶  daemon (Node, :47823)  ◀──WebSocket──  browser extension (MV3)
+ menu bar, hotkey,                   stores recordings,                     fetch/XHR with bodies,
+ ScreenCaptureKit + mic              whisper.cpp, ffmpeg,                   console, clicks, typing
+ → video.mp4                         serves the UI (React)
+ window: WKWebView ──── shows ───────────────┘
                                          │
                                          ▼
                       ~/Library/Application Support/Tape/recordings/<id>/
@@ -13,6 +15,17 @@ menu bar app (Swift)  ──HTTP──▶  daemon (Node, :47823)  ◀──WebSo
                                          ▲
                                   MCP server (stdio) ── agents
 ```
+
+## Repository
+
+An npm workspaces monorepo run with [Turborepo](https://turborepo.com).
+
+| Path | What it is |
+| --- | --- |
+| `apps/macos` | Swift: menu bar, hotkey, ScreenCaptureKit and microphone, and the Tape window (a WKWebView showing `apps/ui`). |
+| `apps/daemon` | Node: recording store, whisper.cpp and ffmpeg processing, HTTP API, MCP server. Serves the built UI. |
+| `apps/ui` | React + Vite: the library and the recording viewer. The same build runs in the Tape window and in the browser. |
+| `apps/extension` | Chromium MV3 extension, loaded unpacked. No build step. |
 
 Nothing leaves the machine: transcription is whisper.cpp with `large-v3-turbo`, frames come from ffmpeg.
 
@@ -27,22 +40,22 @@ curl -L -o ~/Library/Application\ Support/Tape/models/ggml-large-v3-turbo.bin \
 curl -L -o ~/Library/Application\ Support/Tape/models/ggml-silero-v5.1.2.bin \
   https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin
 npm install
-app/build.sh            # builds and installs ~/Applications/Tape.app
+npm run app:build       # builds the UI, then builds and installs ~/Applications/Tape.app
 open ~/Applications/Tape.app
 ```
 
-1. First recording: allow **Microphone** and **Screen & System Audio Recording** for Tape, then quit and reopen it. The app is signed ad hoc, so every `app/build.sh` makes macOS ask again.
-2. Browser: `chrome://extensions` → Developer mode → **Load unpacked** → `extension/`. Works in any Chromium browser (Helium, Chrome, Arc, Brave).
-3. Agents: register the MCP server, e.g. for Claude Code
-   `claude mcp add -s user tape -- node "$PWD/src/mcp/main.ts"` (run from the repo root)
+1. First recording: allow **Microphone** and **Screen & System Audio Recording** for Tape, then quit and reopen it. The app is signed ad hoc, so every `npm run app:build` makes macOS ask again.
+2. Browser: `chrome://extensions` → Developer mode → **Load unpacked** → `apps/extension/`. Works in any Chromium browser (Helium, Chrome, Arc, Brave).
+3. Agents: menu bar → **Connect Agent…** (or `open tape://connect`). Pick Claude Code, Claude Desktop, Codex, Cursor or VS Code and press **Add**; Tape registers its MCP server through the agent's CLI or config file. Each agent also shows the manual command or JSON. By hand, for Claude Code:
+   `claude mcp add -s user tape -- node "$PWD/apps/daemon/src/mcp/main.ts"` (run from the repo root)
 
 ## Recording
 
-- **⌃⌥⌘R** starts and stops, or the menu bar icon, or `open tape://start` / `tape://stop`.
+- **⌃⌥⌘R** starts and stops, or the menu bar icon, or `open tape://start` / `tape://stop`. `tape://library` and `tape://connect` open the window.
 - It records the display under the mouse pointer, with the microphone.
 - Menu setting **Capture Active Tab Only** (on by default): network and console come only from the browser tab in front, following you when you switch tabs; other tabs' events never leave the browser. Turn it off to capture every open tab. Each recording notes which one it used.
 - On stop, the link (`http://localhost:47823/r/<id>`) is copied to the clipboard. Paste it to the agent.
-- The library is at http://localhost:47823.
+- **Open Library** (⌘L in the menu) opens the Tape window; recent recordings in the menu open there too. While the window is open, Tape is in the Dock and ⌘-Tab. The same library is at http://localhost:47823 in any browser.
 
 ## MCP tools
 
@@ -67,12 +80,26 @@ open ~/Applications/Tape.app
 ## Development
 
 ```sh
-npm test            # unit + integration (real ffmpeg, real whisper if the model is present)
+npm run dev         # Vite on :5173 with hot reload (proxies /api to the daemon) + the daemon in watch mode
+npm run build       # builds apps/ui into apps/ui/dist, which the daemon serves
+npm test            # daemon unit + integration (real ffmpeg, real whisper if the model is present) and swift test
 npm run test:e2e    # loads the extension into Playwright's Chromium against a test page
-npm run typecheck
-cd app && swift test
-node scripts/ui-screenshots.ts http://localhost:47823 <id> /tmp/shots
+npm run typecheck   # tsc for daemon and UI, swift build for the app
+node apps/daemon/scripts/ui-screenshots.ts http://localhost:47823 <id> /tmp/shots
 ```
+
+If Tape.app is running, its daemon already holds :47823 and the dev daemon exits; Vite then proxies to the app's daemon, which is fine for UI work.
+
+UI work in the Tape window: point it at the Vite dev server, then reopen the window.
+
+```sh
+defaults write app.tape.recorder uiURL http://localhost:5173
+defaults delete app.tape.recorder uiURL   # back to the daemon's build
+```
+
+Web Inspector for the window: Safari → Develop → *your Mac* → Tape.
+
+The page reaches the app through `window.webkit.messageHandlers.tape` (`apps/ui/src/native.ts`, `apps/macos/Sources/Tape/MainWindow.swift`): start/stop recording and copying to the pasteboard. Everything else goes through the daemon's HTTP API, like in a browser.
 
 Environment: `TAPE_HOME` (data root), `TAPE_PORT` (default 47823), `TAPE_URL` (link base), `TAPE_LANGUAGE` (default `auto`), `TAPE_WHISPER_MODEL`, `TAPE_VAD_MODEL`.
 

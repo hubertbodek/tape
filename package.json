@@ -1,29 +1,23 @@
 {
-  "name": "tape",
+  "name": "tape-monorepo",
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
   "description": "Screen + voice + browser network/console recorder whose recordings agents read over MCP.",
-  "type": "module",
+  "packageManager": "npm@10.9.9",
   "engines": { "node": ">=22.18" },
+  "workspaces": ["apps/*"],
   "scripts": {
-    "daemon": "node src/daemon/main.ts",
-    "mcp": "node src/mcp/main.ts",
-    "test": "vitest run",
-    "test:e2e": "vitest run --config vitest.e2e.config.ts",
-    "typecheck": "tsc --noEmit",
-    "app:build": "app/build.sh"
-  },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "ws": "^8.23.1",
-    "zod": "^4.6.7"
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "test": "turbo run test",
+    "test:e2e": "turbo run test:e2e",
+    "typecheck": "turbo run typecheck",
+    "app:build": "turbo run build && npm run app:build -w @tape/macos",
+    "daemon": "npm run start -w @tape/daemon",
+    "mcp": "npm run mcp -w @tape/daemon"
   },
   "devDependencies": {
-    "@types/node": "^22.18.0",
-    "@types/ws": "^8.18.2",
-    "playwright": "^1.57.0",
-    "typescript": "^5.9.3",
-    "vitest": "^5.1.2"
+    "turbo": "^2.11.13"
   }
 }

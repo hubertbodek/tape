@@ -1,0 +1,25 @@
+{
+  "name": "@tape/ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Library and recording viewer (React). Served by the daemon; shown in the Tape window and in the browser.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tape/daemon": "*",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.1"
+  }
+}

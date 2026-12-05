@@ -37,6 +37,11 @@ button {
 }
 button:hover { background: var(--sel); }
 button.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+button:disabled { opacity: .5; cursor: default; }
+.rec-btn { display: inline-flex; align-items: center; gap: 7px; }
+.rec-btn i { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+.rec-btn.on { color: var(--accent); border-color: var(--accent); }
+.rec-btn.on i { border-radius: 2px; }
 
 .top {
   display: flex; align-items: center; gap: 14px; padding: 12px 20px;
@@ -56,7 +61,7 @@ button.primary { background: var(--fg); color: var(--bg); border-color: var(--fg
 /* Library */
 .library { max-width: 1180px; margin: 0 auto; padding: 24px 20px 60px; }
 .library h1 { font-size: 20px; margin: 0 0 4px; letter-spacing: -0.02em; }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; margin-top: 18px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; margin-top: 18px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; text-decoration: none; display: flex; flex-direction: column; }
 .card:hover { border-color: var(--muted); }
 .card .thumb { aspect-ratio: 16 / 9; background: var(--sel) center / cover no-repeat; position: relative; }
@@ -65,6 +70,8 @@ button.primary { background: var(--fg); color: var(--bg); border-color: var(--fg
 .card .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .meta { display: flex; gap: 8px; align-items: center; font-size: 12.5px; color: var(--muted); }
 .card .meta .spacer { flex: 1; }
+.card .meta > * { white-space: nowrap; flex-shrink: 0; }
+.card .meta .spacer { flex-shrink: 1; min-width: 0; }
 .empty { padding: 60px 0; text-align: center; color: var(--muted); }
 
 /* Recording */
@@ -112,4 +119,52 @@ video { width: 100%; max-height: calc(100vh - 220px); background: #000; border-r
 @media (max-width: 900px) {
   .rec { grid-template-columns: 1fr; height: auto; }
   .side { border-left: none; border-top: 1px solid var(--line); height: 70vh; }
+}
+
+/* Connect your agent */
+.modal-backdrop { position: fixed; inset: 0; z-index: 10; background: rgba(0,0,0,.38); display: flex; align-items: center; justify-content: center; padding: 24px; }
+.modal { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 24px 64px rgba(0,0,0,.28); display: flex; flex-direction: column; width: min(920px, 100%); max-height: min(720px, 100%); overflow: hidden; }
+.modal h2 { margin: 0; padding: 20px 24px; font-size: 19px; letter-spacing: -0.015em; border-bottom: 1px solid var(--line); }
+.modal footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px 12px 24px; border-top: 1px solid var(--line); font-size: 13px; }
+.modal footer .primary { padding: 7px 18px; }
+.modal.connect { height: min(720px, 100%); }
+.connect-body { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 0; flex: 1; }
+.agents { border-right: 1px solid var(--line); padding: 8px; display: flex; flex-direction: column; gap: 2px; overflow: auto; }
+.agents button { display: flex; align-items: center; gap: 10px; border: none; background: none; text-align: left; padding: 7px 8px; border-radius: 8px; }
+.agents button:hover { background: var(--sel); }
+.agents button.on { background: var(--sel); font-weight: 600; }
+.agents .agent-name { flex: 1; }
+.mono-tile { width: 26px; height: 26px; flex-shrink: 0; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); display: inline-flex; align-items: center; justify-content: center; font: 600 11px var(--mono); color: var(--muted); }
+.agents button.on .mono-tile { color: var(--fg); border-color: var(--muted); }
+.dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.dot.ok { background: var(--ok); }
+.dot.warn { background: var(--warn); }
+.steps { padding: 22px 28px 28px; overflow: auto; display: flex; flex-direction: column; gap: 26px; }
+.step h3 { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: 15px; letter-spacing: -0.01em; }
+.check { width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--line); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.check.done { background: var(--ok); border-color: var(--ok); color: #fff; }
+.step-body { padding-left: 30px; display: flex; flex-direction: column; gap: 10px; }
+.step-body p { margin: 0; }
+.small { font-size: 12.5px; }
+.ok-text { color: var(--ok); margin-top: 4px; }
+.err-text { color: var(--err); margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+code { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+code.cmd { display: block; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px; color: var(--muted); }
+.install-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 12px 12px 16px; }
+.install-row > button { flex-shrink: 0; padding: 6px 14px; }
+.manual { border: 1px solid var(--line); border-radius: 10px; }
+.manual-head { width: 100%; display: flex; justify-content: space-between; align-items: center; border: none; background: none; padding: 11px 16px; color: var(--muted); border-radius: 10px; }
+.manual-head .plus { font-size: 18px; line-height: 1; }
+.manual-body { padding: 0 16px 14px; display: flex; flex-direction: column; gap: 8px; }
+.snippet { position: relative; }
+.snippet pre { margin: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 10px 12px; padding-right: 64px; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.snippet button { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 3px 8px; }
+.prompts { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.prompts button { display: inline-flex; align-items: center; gap: 9px; border-radius: 99px; padding: 6px 14px; text-align: left; }
+.prompts button svg { color: var(--muted); flex-shrink: 0; }
+
+@media (max-width: 720px) {
+  .connect-body { grid-template-columns: 1fr; }
+  .agents { flex-direction: row; overflow-x: auto; border-right: none; border-bottom: 1px solid var(--line); }
+  .agents .agent-name { white-space: nowrap; }
 }

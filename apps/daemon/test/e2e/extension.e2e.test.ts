@@ -63,7 +63,7 @@ beforeAll(async () => {
 
   // The extension talks to a fixed port; point a copy of it at this test daemon.
   const ext = await mkdtemp(join(tmpdir(), "tape-ext-"));
-  await cp(join(import.meta.dirname, "..", "..", "extension"), ext, { recursive: true });
+  await cp(join(import.meta.dirname, "..", "..", "..", "extension"), ext, { recursive: true });
   const sw = join(ext, "sw.js");
   await writeFile(sw, (await readFile(sw, "utf8")).replaceAll("47823", String(daemon.port)));
 
@@ -147,7 +147,7 @@ it("captures a tab whose page was loaded before the extension could hook it", as
   // injection the service worker does when a recording starts. That is the situation of a tab
   // that was open before the extension was installed.
   const ext = await mkdtemp(join(tmpdir(), "tape-ext-noscripts-"));
-  await cp(join(import.meta.dirname, "..", "..", "extension"), ext, { recursive: true });
+  await cp(join(import.meta.dirname, "..", "..", "..", "extension"), ext, { recursive: true });
   const manifest = JSON.parse(await readFile(join(ext, "manifest.json"), "utf8"));
   delete manifest.content_scripts;
   await writeFile(join(ext, "manifest.json"), JSON.stringify(manifest));
