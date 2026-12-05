@@ -1,8 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { LinkIcon, SearchIcon } from "lucide-react";
+import { SearchIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -13,9 +12,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { api, useRecordingStream, type IndexedEvent, type Recording as Meta, type TranscriptSegment } from "../api.ts";
+import { CopyButton } from "../CopyButton.tsx";
 import { clock, count } from "../format.ts";
 import { Header } from "../Header.tsx";
-import { native } from "../native.ts";
 import { TapeStrip } from "./TapeStrip.tsx";
 
 type Tab = "timeline" | "network" | "console" | "transcript";
@@ -152,19 +151,9 @@ export function Recording({ id }: { id: string }) {
             {meta.status}
           </Badge>
         )}
-        <Button
-          disabled={!meta}
-          onClick={async () => {
-            if (!meta) return;
-            await native.copy(meta.link);
-            toast.success("Link copied");
-          }}
-        >
-          <LinkIcon data-icon="inline-start" />
-          <span>
-            Copy link<span className="max-sm:hidden"> for agent</span>
-          </span>
-        </Button>
+        <CopyButton text={meta?.link ?? ""} disabled={!meta}>
+          Copy link<span className="max-sm:hidden"> for agent</span>
+        </CopyButton>
       </Header>
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_460px] max-[900px]:grid-cols-1">
         <section className="flex flex-col gap-3 overflow-auto px-5 py-4.5">

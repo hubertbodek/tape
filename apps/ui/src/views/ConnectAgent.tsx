@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { CheckIcon, CopyIcon, MinusIcon, PlusIcon } from "lucide-react";
+import { CheckIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -7,10 +7,9 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { api, type AgentList, type AgentStatus } from "../api.ts";
-import { native } from "../native.ts";
+import { CopyButton } from "../CopyButton.tsx";
 
 const PROMPTS = [
   "List my recent Tape recordings",
@@ -141,11 +140,6 @@ function AgentSteps({
     }
   }
 
-  const copy = async (text: string, label = "Copied") => {
-    await native.copy(text);
-    toast.success(label);
-  };
-
   return (
     <>
       <Step done title="Tape is running">
@@ -209,10 +203,9 @@ function AgentSteps({
             </p>
             <div className="relative">
               <pre className="border bg-muted/50 py-2.5 pr-20 pl-3 type-code whitespace-pre-wrap wrap-anywhere">{agent.manual.text}</pre>
-              <Button variant="outline" size="xs" className="absolute top-1.5 right-1.5" onClick={() => copy(agent.manual.text)}>
-                <CopyIcon data-icon="inline-start" />
+              <CopyButton text={agent.manual.text} variant="outline" size="xs" className="absolute top-1.5 right-1.5">
                 Copy
-              </Button>
+              </CopyButton>
             </div>
           </CollapsibleContent>
         </Collapsible>
@@ -222,15 +215,16 @@ function AgentSteps({
         <p className="text-muted-foreground">Ask the agent one of these to check the connection:</p>
         <div className="flex flex-col items-start gap-2">
           {PROMPTS.map((p) => (
-            <Button
+            <CopyButton
               key={p}
+              text={p}
+              copiedLabel={null}
               variant="outline"
               className="h-auto max-w-full py-1.5 text-left whitespace-normal"
-              onClick={() => copy(p, "Prompt copied")}
+              iconClassName="text-muted-foreground"
             >
-              <CopyIcon data-icon="inline-start" className="text-muted-foreground" />
               {p}
-            </Button>
+            </CopyButton>
           ))}
         </div>
       </Step>

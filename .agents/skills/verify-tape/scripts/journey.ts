@@ -371,6 +371,25 @@ try {
   check("library lists the recording", listedInLibrary && (await card.count()) === 1);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "library.png") });
 
+  // Copy link confirms on the button itself, and the link really lands on the clipboard.
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: `http://localhost:${PORT}` });
+  const copyButton = viewer.getByRole("button", { name: "Copy link for an agent" }).first();
+  await copyButton.click();
+  const confirmed = await copyButton
+    .getByText("Copied", { exact: true })
+    .waitFor({ state: "visible", timeout: 2_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  const clipboard = await viewer.evaluate(() => navigator.clipboard.readText()).catch((err: Error) => `error: ${err.message}`);
+  check(
+    "library Copy link confirms on the button and copies the link",
+    confirmed && clipboard === link,
+    JSON.stringify({ confirmed, clipboard }),
+  );
+  await viewer.screenshot({ path: join(EVIDENCE, "ui", "library-copied.png") });
+
   // 11. The narrowest phone width: nothing may push the page sideways or clip a card.
   await viewer.setViewportSize({ width: 320, height: 700 });
   await card.waitFor({ timeout: 10_000 });
