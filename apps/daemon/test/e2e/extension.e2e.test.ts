@@ -173,7 +173,13 @@ it("captures a tab whose page was loaded before the extension could hook it", as
   const manifest = JSON.parse(await readFile(join(ext, "manifest.json"), "utf8"));
   delete manifest.content_scripts;
   await writeFile(join(ext, "manifest.json"), JSON.stringify(manifest));
-  await writeFile(join(ext, "sw.js"), (await readFile(join(ext, "sw.js"), "utf8")).replaceAll("47823", String(daemon.port)));
+  // The worker also injects into open tabs on install. Here the tab opens while the worker is still
+  // starting, so that injection lands before or after page.goto depending on the machine's speed
+  // (after it on CI). Take it out so only the recording start can hook the page.
+  const sw = (await readFile(join(ext, "sw.js"), "utf8")).replaceAll("47823", String(daemon.port));
+  const installInjection = 'await chrome.storage.local.remove("recording");\n  await injectOpenTabs();\n';
+  expect(sw).toContain(installInjection);
+  await writeFile(join(ext, "sw.js"), sw.replace(installInjection, 'await chrome.storage.local.remove("recording");\n'));
   const ctx = await chromium.launchPersistentContext(await mkdtemp(join(tmpdir(), "tape-profile2-")), {
     channel: "chromium",
     headless: true,
