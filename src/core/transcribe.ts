@@ -8,6 +8,7 @@ import { tasmaHome } from "./store.ts";
 import type { TranscriptSegment } from "./types.ts";
 
 export const DEFAULT_MODEL = "ggml-large-v3-turbo.bin";
+export const VAD_MODEL = "ggml-silero-v5.1.2.bin";
 
 /** TASMA_WHISPER_MODEL, else the models folder of TASMA_HOME, else of the default home (shared by test homes). */
 export function modelPath(): string {
@@ -15,6 +16,13 @@ export function modelPath(): string {
   const own = join(tasmaHome(), "models", DEFAULT_MODEL);
   if (existsSync(own)) return own;
   return join(homedir(), "Library", "Application Support", "Tasma", "models", DEFAULT_MODEL);
+}
+
+/** Silero VAD next to the whisper model. With it, segments start and end where speech does. */
+export function vadModelPath(model = modelPath()): string | null {
+  if (process.env.TASMA_VAD_MODEL) return process.env.TASMA_VAD_MODEL;
+  const p = join(model, "..", VAD_MODEL);
+  return existsSync(p) ? p : null;
 }
 
 export interface TranscriptResult {
@@ -53,10 +61,15 @@ export async function transcribe(video: string, opts: { language?: string; model
       "-f", wav,
       "-l", opts.language ?? process.env.TASMA_LANGUAGE ?? "auto",
       "-t", String(Math.max(2, Math.min(8, cpus().length - 2))),
+      // Phrase-sized segments (≤90 chars, split on words) so voiceover lines line up with frames.
+      "-ml", "90",
+      "-sow",
       "-oj",
       "-of", prefix,
       "-np",
     ];
+    const vad = vadModelPath(model);
+    if (vad) args.push("--vad", "-vm", vad);
     if (opts.prompt) args.push("--prompt", opts.prompt);
     await run(findTool("whisper-cli", "TASMA_WHISPER"), args, { timeoutMs: 30 * 60_000 });
     const parsed = parseWhisperJson(JSON.parse(await readFile(`${prefix}.json`, "utf8")) as WhisperJson);

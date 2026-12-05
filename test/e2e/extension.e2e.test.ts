@@ -108,7 +108,7 @@ it("captures network, console, clicks and typing from a real page", async () => 
   await daemon.processed(created.id);
   const events = await daemon.store.readEvents(created.id);
   const find = <K extends CapturedEvent["kind"]>(kind: K, pred: (e: Extract<CapturedEvent, { kind: K }>) => boolean) =>
-    events.find((e) => e.kind === kind && pred(e as Extract<CapturedEvent, { kind: K }>)) as Extract<CapturedEvent, { kind: K }> | undefined;
+    events.find((e) => e.kind === kind && pred(e as unknown as Extract<CapturedEvent, { kind: K }>)) as unknown as Extract<CapturedEvent, { kind: K }> | undefined;
 
   const save = find("network", (e) => e.url.endsWith("/api/save"));
   expect(save).toMatchObject({ method: "POST", status: 500, resourceType: "fetch", requestBody: '{"theme":"dark"}', responseBody: '{"error":"db timeout"}' });

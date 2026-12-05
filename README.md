@@ -23,6 +23,9 @@ brew install whisper-cpp ffmpeg
 mkdir -p ~/Library/Application\ Support/Tasma/models
 curl -L -o ~/Library/Application\ Support/Tasma/models/ggml-large-v3-turbo.bin \
   https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin
+# optional, recommended: voice activity detection for accurate voiceover timestamps
+curl -L -o ~/Library/Application\ Support/Tasma/models/ggml-silero-v5.1.2.bin \
+  https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin
 npm install
 app/build.sh            # builds and installs ~/Applications/Tasma.app
 open ~/Applications/Tasma.app
@@ -70,7 +73,7 @@ cd app && swift test
 node scripts/ui-screenshots.ts http://localhost:47823 <id> /tmp/shots
 ```
 
-Environment: `TASMA_HOME` (data root), `TASMA_PORT` (default 47823), `TASMA_URL` (link base), `TASMA_LANGUAGE` (default `auto`), `TASMA_WHISPER_MODEL`.
+Environment: `TASMA_HOME` (data root), `TASMA_PORT` (default 47823), `TASMA_URL` (link base), `TASMA_LANGUAGE` (default `auto`), `TASMA_WHISPER_MODEL`, `TASMA_VAD_MODEL`.
 
 ## Later
 
