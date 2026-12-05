@@ -1,6 +1,6 @@
 ---
 name: verify-tape
-description: Prove a Tape change works in the running product, not only in unit tests. Launches an isolated daemon (own port, own TAPE_HOME), drives the real extension in Chromium, records through the app's HTTP calls, reads the result over stdio MCP and in the viewer, and keeps the evidence. Use when verifying, demoing or reproducing anything in the daemon, extension, MCP server, transcription or viewer UI.
+description: Prove a Tape change works in the running product, not only in tests: an isolated daemon, the real extension in Chromium, MCP over stdio and the viewer, with evidence kept on disk. Use before opening a PR or reporting done on a change to the daemon, extension, MCP server, transcription or viewer UI, and when asked to verify, demo or reproduce behaviour there.
 ---
 
 # Verify Tape
