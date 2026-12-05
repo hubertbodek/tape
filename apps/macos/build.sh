@@ -4,7 +4,7 @@
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
-ROOT="$(cd "$APP_DIR/.." && pwd)"
+ROOT="$(cd "$APP_DIR/../.." && pwd)"
 NODE="${TAPE_NODE:-$(realpath "$(command -v node)")}"
 DEST="${TAPE_APP_DEST:-$HOME/Applications}"
 BUNDLE="$APP_DIR/dist/Tape.app"

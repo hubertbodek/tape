@@ -5,6 +5,7 @@ import ScreenCaptureKit
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var item: NSStatusItem!
     private let daemon = Daemon()
+    private lazy var window = MainWindow(daemonBase: daemon.base)
     private let recorder = Recorder()
     private var hotkey: Hotkey?
     private var current: CreatedRecording?
@@ -34,6 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
         render()
+        window.onToggleRecording = { [weak self] in self?.toggle() }
+        MainMenu.install(window: window)
         hotkey = Hotkey.defaultToggle { [weak self] in self?.toggle() }
         recorder.onStreamError = { [weak self] error in
             DispatchQueue.main.async { self?.fail("Capture stopped: \(error.localizedDescription)") }
@@ -186,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let mi = NSMenuItem(title: title, action: #selector(openRecent(_:)), keyEquivalent: "")
                 mi.representedObject = r.link
                 mi.target = self
-                mi.toolTip = "Open; ⌥-click copies the link"
+                mi.toolTip = "Open in the Tape window; ⌥-click copies the link"
                 menu.addItem(mi)
             }
         }
@@ -249,13 +252,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if NSEvent.modifierFlags.contains(.option) {
             copy(link)
             flash("Link copied")
-        } else if let url = URL(string: link) {
-            NSWorkspace.shared.open(url)
+        } else if let path = URL(string: link)?.path {
+            openWindow(path: path)
         }
     }
 
     @objc private func openLibrary() {
-        NSWorkspace.shared.open(daemon.base.appendingPathComponent("/"))
+        openWindow(path: "/")
+    }
+
+    private func openWindow(path: String) {
+        Task { @MainActor in
+            daemonError = await daemon.ensureRunning()
+            window.show(path: path)
+        }
     }
 
     private func copy(_ text: String) {

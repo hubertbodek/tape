@@ -1,0 +1,6 @@
+{
+  "name": "@tape/extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chromium MV3 extension that streams network and console events to the daemon. Loaded unpacked; no build step."
+}
