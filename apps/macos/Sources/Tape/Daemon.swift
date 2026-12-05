@@ -72,8 +72,21 @@ final class Daemon {
         }
     }
 
+    private var starting: Task<String?, Never>?
+
     /// Ensures a daemon is answering. Returns an error message for the menu if it cannot.
-    func ensureRunning() async -> String? {
+    /// Callers that overlap (launch, a tape:// link, the menu) share one start, so two daemons never
+    /// race for the port or for the extension copy.
+    @MainActor func ensureRunning() async -> String? {
+        if let starting { return await starting.value }
+        let task = Task { await self.startIfNeeded() }
+        starting = task
+        let result = await task.value
+        starting = nil
+        return result
+    }
+
+    private func startIfNeeded() async -> String? {
         if await health() != nil { return nil }
         guard let launch = Launch.pick(
             info: Bundle.main.infoDictionary ?? [:],

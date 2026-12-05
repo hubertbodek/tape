@@ -59,7 +59,9 @@ if [[ "$MODE" == dev ]]; then
 else
   [[ "$(uname -m)" == arm64 ]] || { echo "error: the release build ships arm64 Node; build it on Apple silicon" >&2; exit 1; }
   [[ -d "$REPO/node_modules/esbuild" ]] || { echo "error: run npm ci in $REPO first" >&2; exit 1; }
-  [[ "$DEST" != "${HOME:a}/Applications" ]] || { echo "error: $DEST holds the installed dev Tape.app; pick another folder" >&2; exit 1; }
+  # Only dev builds have TapeRoot: never replace one, wherever it is installed.
+  ! /usr/libexec/PlistBuddy -c 'Print :TapeRoot' "$DEST/Tape.app/Contents/Info.plist" >/dev/null 2>&1 ||
+    { echo "error: $DEST/Tape.app is a dev build (the installed Tape?); pick another folder" >&2; exit 1; }
 fi
 
 IDENTITY="${TAPE_SIGN_IDENTITY:-}"
@@ -107,8 +109,8 @@ if [[ "$MODE" == release ]]; then
   cp "$STAGE/node/LICENSE" "$RES/licenses/node-LICENSE"
 
   node "$REPO/apps/daemon/scripts/bundle.ts" "$RES/daemon"
-  (cd "$REPO" && npm run build -w @tape/ui --silent >/dev/null)
-  ditto "$REPO/apps/ui/dist" "$RES/ui"
+  # Straight into the bundle: the checkout's apps/ui/dist may be what the running Tape serves.
+  (cd "$REPO" && npm run build -w @tape/ui --silent -- --outDir "$RES/ui" --emptyOutDir >/dev/null)
   # The same files the daemon fingerprints and syncs (apps/daemon/src/core/checkout.ts): no dotfiles, no stamp.
   rsync -a --exclude '.*' --exclude '/version.json' "$REPO/apps/extension/" "$RES/extension/"
 

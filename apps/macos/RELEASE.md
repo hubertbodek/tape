@@ -16,7 +16,7 @@ Tape.app/Contents/
     licenses/node-LICENSE   Node's LICENSE
     daemon/main.mjs         the daemon, bundled with its dependencies (esbuild)
     daemon/mcp.mjs          the stdio MCP server, bundled the same way
-    ui/                     apps/ui/dist (index.html, assets/)
+    ui/                     the built apps/ui (index.html, assets/), built straight into the bundle
     extension/              apps/extension without dotfiles or version.json
 ```
 
