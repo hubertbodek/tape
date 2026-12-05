@@ -8,7 +8,8 @@
 - Console: every level, uncaught errors (`origin: "exception"`) and unhandled rejections, with stacks.
 - Clicks with a CSS selector (prefers `data-testid`) and label; typed values on change; password and card fields masked (`••••••••`).
 - Navigations (including reloads).
-- Capture scope: `activeTab` (default, follows the tab in front) or `allTabs`; stored as `meta.captureScope`; the browser named in `meta.sources`.
+- Tab switches: a `tab` event (URL, title) each time another tab comes to the front, and one with `initial: true` for the tab in front at start.
+- Capture scope: `activeTab` (default, follows the tab in front) or `allTabs`; stored as `meta.captureScope`; the browser named in `meta.sources` by the app that owns the extension's socket (Helium, Arc…), not only by the brand the extension reports.
 - Passive until the daemon says a recording runs; tabs opened before the extension loaded get the hook injected on start.
 
 ## How to get to it (user POV)
@@ -26,9 +27,9 @@ node .agents/skills/verify-tape/scripts/journey.ts "$RUN" --no-speech   # captur
 - Extension: copied to `$RUN/extension`, `47823` rewritten to the run port in `sw.js` and `popup.js`, loaded with `--disable-extensions-except=<dir> --load-extension=<dir>` into `chromium.launchPersistentContext("$RUN/chromium-profile", { channel: "chromium" })`. `channel: "chromium"` is what makes extensions work headless.
 - Connected when `GET /api/health` → `extensions: [{ name: "Chromium 159", … }]`.
 - Start: `POST /api/recordings {"captureScope":"activeTab"}`; the extension gets `{type:"start"}` over `ws://127.0.0.1:<port>/ext`.
-- Page actions: `page.reload()`, `page.fill("input[name=email]", …)`, `page.fill("input[name=pw]", …)`, `page.click("#save")`.
+- Page actions: `page.reload()`, `page.fill("input[name=email]", …)`, `page.fill("input[name=pw]", …)`, `page.click("#save")`, then `other.bringToFront()` and back (a second tab opened before start).
 - Read back: `GET /api/recordings/<id>/events` (indexed, windowed) or `$TAPE_HOME/recordings/<id>/events.jsonl` (raw).
-- Checks in `summary.json`: one POST `/api/save` with 500 and both bodies, `authorization: [redacted]`, XHR body, document 200, navigation, 404 image, console.error, exception, click selector `button[data-testid="save-button"]`, email typed, password masked, no `secret-token` / `hunter22` anywhere in `events.jsonl`.
+- Checks in `summary.json`: one POST `/api/save` with 500 and both bodies, `authorization: [redacted]`, XHR body, document 200, navigation, 404 image, console.error, exception, click selector `button[data-testid="save-button"]`, email typed, password masked, tab events (start tab, switch to the other tab and back), browser named by its app, no `secret-token` / `hunter22` anywhere in `events.jsonl`.
 - More cases (all-tabs vs active-tab switching, tabs opened before the extension): `apps/daemon/test/e2e/extension.e2e.test.ts`, run with `npm run test:e2e`.
 
 ## Gotchas
@@ -38,4 +39,4 @@ node .agents/skills/verify-tape/scripts/journey.ts "$RUN" --no-speech   # captur
 - With `activeTab`, only the tab in front is captured: `bringToFront()` before acting, and a background tab's requests are correctly absent.
 - The WebSocket upgrade accepts only `chrome-extension://` origins (or none); a page cannot pose as the extension.
 - Requests to the daemon itself are filtered out by the extension (`sw.js`), by port; rewriting the port keeps that filter correct.
-- The extension's service worker sleeps; the daemon pings every 20 s. After a daemon restart the extension reconnects within ~30 s; wait on `/api/health`, not a fixed sleep.
+- The extension's service worker sleeps; the daemon pings every 20 s. After a daemon restart the extension retries with backoff (0.5 s up to 10 s) and reconnects within seconds; a worker that slept meanwhile comes back on its 30 s alarm. Wait on `/api/health`, not a fixed sleep.

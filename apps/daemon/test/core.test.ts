@@ -204,6 +204,44 @@ describe("sanitizeEvents", () => {
     expect(con.kind === "console" && con.level).toBe("log");
     expect(con.kind === "console" && con.message).toBe('{"a":1}');
   });
+
+  it("keeps tab switches with their URL and title", () => {
+    const [tab, first] = sanitizeEvents([
+      { kind: "tab", t: 5, tabId: 3, url: "https://erli.pl/produkt/1", title: "Mini komputer", initial: "yes", extra: 1 },
+      { kind: "tab", t: 6, tabId: 4, url: "https://x.com", initial: true },
+    ]);
+    expect(tab).toEqual({
+      kind: "tab",
+      t: 5,
+      tabId: 3,
+      url: "https://erli.pl/produkt/1",
+      title: "Mini komputer",
+      initial: undefined,
+      sourceId: undefined,
+      pageUrl: undefined,
+    });
+    expect(first).toMatchObject({ kind: "tab", url: "https://x.com", initial: true });
+  });
+});
+
+describe("tab events", () => {
+  const tabs = indexEvents(
+    [
+      { kind: "tab", t: START + 100, tabId: 1, url: "https://x.com/theo", title: "Theo", initial: true },
+      { kind: "tab", t: START + 2000, tabId: 2, url: "https://erli.pl/produkt/1", title: "Mini komputer" },
+    ],
+    meta,
+  );
+
+  it("reads as where the user was and where they went", () => {
+    expect(renderEvent(tabs[0]!)).toBe('[0:00 #0] On tab "Theo" (https://x.com/theo)');
+    expect(renderEvent(tabs[1]!)).toBe('[0:02 #1] Switched to tab "Mini komputer" (https://erli.pl/produkt/1)');
+  });
+
+  it("counts as a user action and shows in the timeline", () => {
+    expect(filterEvents(tabs, { types: ["user"] })).toHaveLength(2);
+    expect(buildTimeline(meta, tabs, null).join("\n")).toContain('Switched to tab "Mini komputer"');
+  });
 });
 
 describe("RecordingStore", () => {

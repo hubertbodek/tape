@@ -323,6 +323,8 @@ function kindLabel(e: Row): string {
       return e.level;
     case "navigation":
       return "nav";
+    case "tab":
+      return "tab";
     default:
       return e.kind;
   }
@@ -352,6 +354,14 @@ function Summary({ e }: { e: Row }) {
       return <>{e.message.slice(0, 400)}</>;
     case "navigation":
       return <span className="type-code">{e.url}</span>;
+    case "tab":
+      return (
+        <>
+          {e.initial ? "On " : "Switched to "}
+          {e.title ? `“${e.title}” ` : ""}
+          <span className="type-code text-muted-foreground">{shortUrl(e.url)}</span>
+        </>
+      );
     case "click":
       return (
         <>
