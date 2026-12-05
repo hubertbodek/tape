@@ -35,7 +35,7 @@ Tape.app/Contents/
 ## What the bundled daemon does differently
 
 - `/api/health` has no `checkout`, so the menu shows no "Running <branch>" row.
-- On start it copies `Resources/extension` to `<TAPE_HOME>/extension` (`~/Library/Application Support/Tape/extension`, the folder the browser loads unpacked) when that copy's `version.json` has a different hash. The extension then reloads itself on the daemon's next hello, so an app update updates the extension.
+- Once it holds the port, it copies `Resources/extension` to `<TAPE_HOME>/extension` (`~/Library/Application Support/Tape/extension`, the folder the browser loads unpacked) when that copy's `version.json` has a different hash. The extension then reloads itself on the daemon's next hello, so an app update updates the extension.
 - "Connect agent" registers `Resources/bin/node Resources/daemon/mcp.mjs`. That path changes when the app moves; #18 replaces it with a stable launcher.
 
 ## For the next sub-issues
@@ -43,8 +43,11 @@ Tape.app/Contents/
 - **#16 (ffmpeg, ffprobe, whisper-cli)**: put them in `Resources/bin/`. The release daemon already gets `Resources/bin` first on PATH, and `findTool` (`apps/daemon/src/core/media.ts`) searches PATH before Homebrew.
 - **#18 (MCP launcher)**: the MCP server is `Resources/daemon/mcp.mjs`, run by `Resources/bin/node`. `MCP_ENTRY` in `layout.ts` and `DEFAULT_ENTRY` in `apps/daemon/src/daemon/agents.ts` choose what gets registered.
 - **#19 (release workflow)**: run `build.sh --release <dir>`, then package `<dir>/Tape.app`. Version, DMG and the CI signing identity are not set here.
+- **Known gaps**: the app uses any daemon already answering on :47823, so after an update a previous version's daemon that outlived its app (crash, force quit) keeps running until it stops, and the extension is not updated until then. `bin/node` sits in `Resources`, as #15 asked; Apple expects helper executables in `Contents/MacOS` or `Contents/Helpers`, so check that before notarization (#20). Whether a downloaded (quarantined) app may run `bin/node` after **Open Anyway** is untested.
 
 ## Verifying a release build
+
+`build.sh --release` checks the signature (`codesign --verify --strict --deep`) and unregisters the copy from Launch Services, since it has the installed app's bundle ID and `tape://` scheme.
 
 Do not launch the release app on a Mac where Tape already runs: it uses port 47823 and the default library. Run its daemon isolated with the verify-tape skill instead:
 

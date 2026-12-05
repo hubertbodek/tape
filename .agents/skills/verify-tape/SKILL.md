@@ -90,10 +90,10 @@ Report the run dir, `N/N checks passed`, and the evidence paths. Name anything t
 
 ```sh
 $S/cleanup.sh "$RUN"               # stop this run's daemon, keep everything
-$S/cleanup.sh "$RUN" --purge-data  # also delete home, fake-home, chromium-profile, extension, media
+$S/cleanup.sh "$RUN" --purge-data  # also delete home, fake-home, chromium-profile, extension, media, app
 ```
 
-Kills only `TAPE_DAEMON_PID`, and only after confirming it is `daemon/main.ts` listening on the run's port; closes leftover Chromium for this run's profile. `$RUN/evidence`, `run.env` and `daemon.log` always survive. Confirm afterwards: the run's port is free, the user's :47823 listener has the same pid as before.
+Kills only `TAPE_DAEMON_PID`, and only after confirming it is `daemon/main.ts` (or the run's app copy's `daemon/main.mjs`) listening on the run's port; unregisters the run's app copy from Launch Services; closes leftover Chromium for this run's profile. `$RUN/evidence`, `run.env` and `daemon.log` always survive. Confirm afterwards: the run's port is free, the user's :47823 listener has the same pid as before.
 
 ## Helpers
 
@@ -113,5 +113,5 @@ These need a person at the Mac. Ask for them explicitly and list them as unverif
 
 1. **Tape.app capture**: `npm run tape:use` (this _replaces_ the user's running Tape with this checkout, so only with the user's go-ahead), then record with ⌃⌥⌘R. Permissions survive rebuilds (local signing identity, `apps/macos/signing.sh`); macOS asks only on the first build with it. Verifies: display under the pointer, mic audio, video timing (`startedAtMs` from the first frame), link copied on stop, menu (**Capture Active Tab Only**, recent recordings), `tape://` URLs, the WKWebView window and its native bridge (record button, pasteboard copy).
 2. **Extension in the user's browser**: loaded once, unpacked, from `~/Library/Application Support/Tape/extension`, which `tape:use` syncs from the checkout; it reloads itself within 30 s of the switch. It talks to :47823 only, so this exercises the user's real daemon and library; the popup should read "Connected to Tape on this Mac".
-3. **Release Tape.app on a Mac without the repo**: copy a release build to a fresh user account (no Homebrew Node, no checkout), open it via **Open Anyway**, record with ⌃⌥⌘R, open the library. The isolated run above covers the daemon, extension, MCP and viewer from the bundle, but not the app starting it, capture or the menu.
+3. **Release Tape.app on a Mac without the repo**: copy a release build to a fresh user account (no Homebrew Node, no checkout), open it via **Open Anyway**, record with ⌃⌥⌘R, open the library. If the menu says the daemon did not start, read `~/Library/Logs/Tape/daemon.log` (a quarantined `bin/node` would show here). The isolated run above covers the daemon, extension, MCP and viewer from the bundle, but not the app starting it, capture or the menu.
 4. **Connect agent → Add** against a real agent config: the isolated daemon writes only into `$RUN/fake-home`; registering with the user's real Claude Code / Cursor / etc. is the user's call.

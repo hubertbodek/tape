@@ -122,7 +122,9 @@ fi
 DAEMON_PID="$(lsof -tiTCP:$PORT -sTCP:LISTEN 2>/dev/null | head -1 || true)"
 if [[ -n "$DAEMON_PID" ]]; then
   CMD="$(ps -o command= -p "$DAEMON_PID")"
-  [[ "$CMD" == *daemon/main.ts* ]] || die "port $PORT is held by something else: $CMD"
+  # A checkout's daemon, or a release Tape.app's bundled one (it can outlive its app).
+  [[ "$CMD" == *daemon/main.ts* || "$CMD" == */Tape.app/Contents/Resources/bin/node\ */Tape.app/Contents/Resources/daemon/main.mjs ]] ||
+    die "port $PORT is held by something else: $CMD"
   note "daemon $DAEMON_PID  ${CMD#* }"
   KILL=("$DAEMON_PID")
   # `npm run dev` runs it under `node --watch`, which would start it again on the next file change.

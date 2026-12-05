@@ -155,8 +155,13 @@ try {
       JSON.stringify({ cmd, checkout: health.checkout }),
     );
     const synced = join(env.TAPE_HOME!, "extension");
-    const stamp = JSON.parse(await readFile(join(synced, "version.json"), "utf8")) as { hash?: string };
     const bundled = extensionHash(join(RES, "extension"));
+    // The daemon copies it right after it starts listening, so it may land just after the ready signal.
+    let stamp: { hash?: string } = {};
+    for (let end = Date.now() + 5000; Date.now() < end; await sleep(100)) {
+      stamp = JSON.parse(await readFile(join(synced, "version.json"), "utf8").catch(() => "{}"));
+      if (stamp.hash === bundled) break;
+    }
     check(
       "the bundled daemon replaced the older extension copy: stamp = /api/health extension = bundle's hash, old files gone",
       stamp.hash === bundled && health.extension === bundled && extensionHash(synced) === bundled && !existsSync(join(synced, "old.js")),

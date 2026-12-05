@@ -29,7 +29,7 @@ NODE_SHA256=4826b81554389e505b393282725544a0dbf3604701d6a1f3701810632200c017
 if [[ "$MODE" == release ]]; then
   SRC="$HERE"
   REPO="$(cd "$HERE/../.." && pwd)"
-  DEST="${1:-$REPO/dist}"
+  DEST="${${1:-$REPO/dist}:a}" # absolute: the build changes directory before writing it
 else
   SRC="$(cd "${1:-$HERE}" && pwd)"
   NODE="${TAPE_NODE:-$(realpath "$(command -v node)")}"
@@ -91,8 +91,12 @@ if [[ "$MODE" == release ]]; then
   if [[ ! -f "$CACHE/$NODE_TAR" || "$(shasum -a 256 "$CACHE/$NODE_TAR" | cut -d' ' -f1)" != "$NODE_SHA256" ]]; then
     LISTED="$(curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt" | awk -v f="$NODE_TAR" '$2 == f { print $1 }')"
     [[ "$LISTED" == "$NODE_SHA256" ]] || { echo "error: nodejs.org lists ${LISTED:-no checksum} for $NODE_TAR, not the pinned $NODE_SHA256" >&2; exit 1; }
+    # Checked before it replaces the cached copy, which another build may be reading.
     curl -fsSL -o "$STAGE/$NODE_TAR" "https://nodejs.org/dist/v$NODE_VERSION/$NODE_TAR"
-    mv "$STAGE/$NODE_TAR" "$CACHE/$NODE_TAR"
+    GOT="$(shasum -a 256 "$STAGE/$NODE_TAR" | cut -d' ' -f1)"
+    [[ "$GOT" == "$NODE_SHA256" ]] || { echo "error: downloaded $NODE_TAR has checksum $GOT, expected $NODE_SHA256" >&2; exit 1; }
+    cp "$STAGE/$NODE_TAR" "$CACHE/$NODE_TAR.$$"
+    mv -f "$CACHE/$NODE_TAR.$$" "$CACHE/$NODE_TAR"
   fi
   GOT="$(shasum -a 256 "$CACHE/$NODE_TAR" | cut -d' ' -f1)"
   [[ "$GOT" == "$NODE_SHA256" ]] || { echo "error: $CACHE/$NODE_TAR has checksum $GOT, expected $NODE_SHA256" >&2; exit 1; }
@@ -143,6 +147,9 @@ mkdir -p "$DEST"
 rm -rf "$DEST/Tape.app"
 ditto "$BUNDLE" "$DEST/Tape.app"
 if [[ "$MODE" == release ]]; then
+  codesign --verify --strict --deep "$DEST/Tape.app"
+  # Same bundle ID and URL scheme as the installed app: keep this copy from answering tape:// links.
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$DEST/Tape.app" 2>/dev/null || true
   echo "Built $DEST/Tape.app (release, node v$NODE_VERSION, signed: ${IDENTITY:0:8})"
 else
   echo "Installed $DEST/Tape.app (build $BUILD_HASH, node: $NODE, repo: $LINK, signed: ${IDENTITY:0:8})"
