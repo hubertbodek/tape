@@ -208,16 +208,18 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
    * One pass at a time.
    */
   function transcribeWaiting() {
-    sweep = sweep.then(async () => {
-      if (!existsSync(models.path("whisper"))) return;
-      for (const meta of await store.list()) {
-        if (meta.transcript?.status !== "waiting" || meta.id === activeId) continue;
-        const job = processRecording(store, meta.id, processOpts());
-        processing.set(meta.id, job);
-        await job;
-      }
-    });
-    sweep.catch((err: Error) => log(`transcribing waiting recordings: ${err.message}`));
+    sweep = sweep
+      .then(async () => {
+        if (!existsSync(models.path("whisper"))) return;
+        for (const meta of await store.list()) {
+          if (meta.transcript?.status !== "waiting" || meta.id === activeId) continue;
+          const job = processRecording(store, meta.id, processOpts());
+          processing.set(meta.id, job);
+          // One recording deleted mid-pass must not stop the others, or the next pass.
+          await job.catch((err: Error) => log(`transcribing ${meta.id}: ${err.message}`));
+        }
+      })
+      .catch((err: Error) => log(`transcribing waiting recordings: ${err.message}`));
   }
 
   function startDownload() {
@@ -315,7 +317,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     log(`recording ${id} stopped, processing`);
     const job = new Promise<void>((r) => setTimeout(r, flushMs)).then(() => processRecording(store, id, processOpts()));
     processing.set(id, job);
-    job.then((m) => log(`recording ${id} ${m.status}${m.error ? `: ${m.error}` : ""} (transcript ${m.transcript?.status})`));
+    job.then((m) => {
+      log(`recording ${id} ${m.status}${m.error ? `: ${m.error}` : ""} (transcript ${m.transcript?.status})`);
+      // The model may have landed while this one was processing, after the download's own pass listed recordings.
+      if (m.transcript?.status === "waiting") transcribeWaiting();
+    });
     return meta;
   }
 
@@ -360,7 +366,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       }
       if (path === "/api/models/download" && method === "DELETE") {
         await models.pause();
-        await sweep.catch(() => {});
+        await sweep;
         return json(res, 200, await models.states());
       }
       if (path === "/api/agents" && method === "GET") {
@@ -560,7 +566,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     close: async () => {
       clearInterval(heartbeat);
       await models.pause();
-      await sweep.catch(() => {});
+      await sweep;
       for (const c of clients) c.ws.terminate();
       for (const r of sseClients) r.end();
       wss.close();

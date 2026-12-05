@@ -212,10 +212,10 @@ export function createModels(opts: ModelsOptions) {
   return {
     specs,
     states,
-    /** The file transcription should read for `id`: the downloaded one, else one found elsewhere. */
+    /** The file transcription should read for `id`: the one in use (an explicit override first), else the download target. */
     path(id: ModelId): string {
       const s = specs.find((x) => x.id === id)!;
-      return existsSync(dest(s)) ? dest(s) : (inUse(id) ?? dest(s));
+      return inUse(id) ?? dest(s);
     },
     downloading: () => job !== null,
     /** Downloads every missing model, one after another; resumes partial files. Returns at once. */
