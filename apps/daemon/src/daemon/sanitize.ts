@@ -2,7 +2,7 @@ import type { CapturedEvent } from "../core/types.ts";
 
 const MAX_BODY = 256 * 1024;
 const MAX_TEXT = 16 * 1024;
-const KINDS = new Set(["network", "console", "navigation", "click", "input"]);
+const KINDS = new Set(["network", "console", "navigation", "tab", "click", "input"]);
 const LEVELS = new Set(["error", "warn", "info", "log", "debug"]);
 const SECRET_HEADERS = /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-csrf-token|x-xsrf-token)$/i;
 
@@ -73,6 +73,9 @@ export function sanitizeEvents(raw: unknown[], sourceId?: string): CapturedEvent
         break;
       case "navigation":
         out.push({ ...base, kind: "navigation", url: str(e.url, 4000) ?? "", transition: str(e.transition, 64) });
+        break;
+      case "tab":
+        out.push({ ...base, kind: "tab", url: str(e.url, 4000) ?? "", title: str(e.title, 300), initial: e.initial === true || undefined });
         break;
       case "click":
         out.push({
