@@ -1,7 +1,7 @@
 // Calls one Tasma MCP tool over stdio, like an agent would.
 //   node scripts/mcp-call.ts get_recording '{"recording":"http://localhost:47823/r/<id>"}' [imageDir]
 // Images are written to imageDir (default: current dir) and printed as paths.
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -17,6 +17,7 @@ const res = (await client.callTool({ name: tool, arguments: JSON.parse(json) }))
   content: Array<{ type: string; text?: string; data?: string }>;
   isError?: boolean;
 };
+mkdirSync(imageDir, { recursive: true });
 let n = 0;
 for (const c of res.content) {
   if (c.type === "text") console.log(c.text);
