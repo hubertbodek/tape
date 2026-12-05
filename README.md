@@ -46,12 +46,12 @@ open ~/Applications/Tape.app
 
 1. First recording: allow **Microphone** and **Screen & System Audio Recording** for Tape, then quit and reopen it. The app is signed ad hoc, so every `npm run app:build` makes macOS ask again.
 2. Browser: `chrome://extensions` → Developer mode → **Load unpacked** → `apps/extension/`. Works in any Chromium browser (Helium, Chrome, Arc, Brave).
-3. Agents: register the MCP server, e.g. for Claude Code
+3. Agents: menu bar → **Connect Agent…** (or `open tape://connect`). Pick Claude Code, Claude Desktop, Codex, Cursor or VS Code and press **Add**; Tape registers its MCP server through the agent's CLI or config file. Each agent also shows the manual command or JSON. By hand, for Claude Code:
    `claude mcp add -s user tape -- node "$PWD/apps/daemon/src/mcp/main.ts"` (run from the repo root)
 
 ## Recording
 
-- **⌃⌥⌘R** starts and stops, or the menu bar icon, or `open tape://start` / `tape://stop`.
+- **⌃⌥⌘R** starts and stops, or the menu bar icon, or `open tape://start` / `tape://stop`. `tape://library` and `tape://connect` open the window.
 - It records the display under the mouse pointer, with the microphone.
 - Menu setting **Capture Active Tab Only** (on by default): network and console come only from the browser tab in front, following you when you switch tabs; other tabs' events never leave the browser. Turn it off to capture every open tab. Each recording notes which one it used.
 - On stop, the link (`http://localhost:47823/r/<id>`) is copied to the clipboard. Paste it to the agent.

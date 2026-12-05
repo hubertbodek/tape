@@ -9,6 +9,7 @@ import { extractFrame, type FrameSize } from "../core/media.ts";
 import { processRecording, type ProcessOptions } from "../core/process.ts";
 import { recordingLink, RecordingStore } from "../core/store.ts";
 import type { CapturedEvent, CaptureScope, CaptureSource, RecordingMeta } from "../core/types.ts";
+import { createAgents, type AgentOptions } from "./agents.ts";
 import { sanitizeEvents } from "./sanitize.ts";
 
 /** The built React UI (apps/ui/dist). TAPE_UI_DIR overrides it. */
@@ -28,6 +29,8 @@ export interface DaemonOptions {
   /** How long to wait after stop for the extension's last batch before processing. */
   flushMs?: number;
   log?: (msg: string) => void;
+  /** Where agent configs live and how their CLIs run (tests point these at a temp home). */
+  agents?: AgentOptions;
 }
 
 interface ExtensionClient {
@@ -120,6 +123,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const store = opts.store ?? new RecordingStore();
   const log = opts.log ?? ((m: string) => console.log(`[tape] ${m}`));
   const flushMs = opts.flushMs ?? 1500;
+  const agents = createAgents(opts.agents);
   await mkdir(store.root, { recursive: true });
 
   const clients = new Set<ExtensionClient>();
@@ -222,6 +226,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         req.on("close", () => sseClients.delete(res));
         return;
       }
+      if (path === "/api/agents" && method === "GET") {
+        return json(res, 200, { server: agents.server, agents: await agents.list() });
+      }
+      const agentMatch = path.match(/^\/api\/agents\/([a-z-]+)\/install$/);
+      if (agentMatch && method === "POST") {
+        const status = await agents.install(agentMatch[1]!);
+        log(`registered the MCP server with ${status.name}`);
+        return json(res, 200, status);
+      }
       if (path === "/api/recordings" && method === "GET") {
         const all = await store.list();
         return json(res, 200, all.map((m) => ({ ...m, link: recordingLink(m.id, `http://localhost:${port}`) })));
@@ -283,7 +296,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       }
 
       // UI: a single-page app; the client routes / and /r/<id>.
-      if (path === "/" || path === "/index.html" || /^\/r\/[a-z0-9]+\/?$/.test(path)) {
+      if (path === "/" || path === "/index.html" || path === "/connect" || /^\/r\/[a-z0-9]+\/?$/.test(path)) {
         const index = join(UI_DIR, "index.html");
         if (existsSync(index)) return sendFile(req, res, index);
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });

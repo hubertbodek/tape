@@ -3,10 +3,11 @@ import { api, useRecordingStream, type Recording } from "../api.ts";
 import { clock, when } from "../format.ts";
 import { Header, RecordButton, useHealth } from "../Header.tsx";
 import { native } from "../native.ts";
-import { Link } from "../router.tsx";
+import { Link, navigate } from "../router.tsx";
+import { ConnectAgent } from "./ConnectAgent.tsx";
 import { useToast } from "../toast.tsx";
 
-export function Library() {
+export function Library({ connect = false }: { connect?: boolean }) {
   const [list, setList] = useState<Recording[] | null>(null);
   const health = useHealth();
   const load = useCallback(() => {
@@ -24,6 +25,7 @@ export function Library() {
       <Header>
         <span className="spacer" />
         <span className="muted">{health && (browsers.length ? `Browser: ${browsers.map((e) => e.name).join(", ")}` : "No browser extension connected")}</span>
+        <button onClick={() => navigate("/connect")}>Connect agent</button>
         <RecordButton health={health} />
       </Header>
       <main className="library">
@@ -34,6 +36,7 @@ export function Library() {
           {list?.map((r) => <Card key={r.id} r={r} />)}
         </div>
       </main>
+      {connect && <ConnectAgent onClose={() => navigate("/")} />}
     </>
   );
 }

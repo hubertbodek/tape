@@ -52,12 +52,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         daemon.stopChild()
     }
 
-    /// tape://start, tape://stop, tape://toggle — for Raycast, scripts and tests.
+    /// tape://start, tape://stop, tape://toggle, tape://library, tape://connect — for Raycast, scripts and tests.
     @objc func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
         guard let s = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: s) else { return }
         switch url.host {
         case "start": if current == nil { toggle() }
         case "stop": if current != nil { toggle() }
+        case "library": openWindow(path: "/")
+        case "connect": openWindow(path: "/connect")
         default: toggle()
         }
     }
@@ -196,6 +198,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let lib = NSMenuItem(title: "Open Library", action: #selector(openLibrary), keyEquivalent: "l")
         lib.target = self
         menu.addItem(lib)
+        let connect = NSMenuItem(title: "Connect Agent…", action: #selector(openConnect), keyEquivalent: "")
+        connect.target = self
+        connect.toolTip = "Add Tape's MCP server to Claude Code, Codex, Cursor and others"
+        menu.addItem(connect)
         menu.addItem(.separator())
 
         if let daemonError {
@@ -259,6 +265,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openLibrary() {
         openWindow(path: "/")
+    }
+
+    @objc private func openConnect() {
+        openWindow(path: "/connect")
     }
 
     private func openWindow(path: String) {

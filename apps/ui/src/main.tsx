@@ -11,7 +11,7 @@ function App() {
   const route = useRoute();
   switch (route.name) {
     case "library":
-      return <Library />;
+      return <Library connect={!!route.connect} />;
     case "recording":
       return <Recording key={route.id} id={route.id} />;
     case "notFound":
