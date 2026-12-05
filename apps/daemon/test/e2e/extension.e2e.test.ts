@@ -178,15 +178,16 @@ it("captures a tab whose page was loaded before the extension could hook it", as
   // (after it on CI). Take it out so only the recording start can hook the page.
   const sw = (await readFile(join(ext, "sw.js"), "utf8")).replaceAll("47823", String(daemon.port));
   const installInjection = 'await chrome.storage.local.remove("recording");\n  await injectOpenTabs();\n';
-  expect(sw).toContain(installInjection);
+  expect(sw.split(installInjection)).toHaveLength(2); // exactly once: setRecording's injection must stay
   await writeFile(join(ext, "sw.js"), sw.replace(installInjection, 'await chrome.storage.local.remove("recording");\n'));
+  // Counted before launch: the new worker may connect before launchPersistentContext returns.
+  const before = daemon.extensions().length;
   const ctx = await chromium.launchPersistentContext(await mkdtemp(join(tmpdir(), "tape-profile2-")), {
     channel: "chromium",
     headless: true,
     args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
   });
   try {
-    const before = daemon.extensions().length;
     const page = await ctx.newPage();
     await page.goto(siteUrl);
     expect(await page.evaluate(() => "__tapeHooked" in window)).toBe(false);
