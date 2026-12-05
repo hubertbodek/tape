@@ -371,6 +371,23 @@ try {
   check("library lists the recording", listedInLibrary && (await card.count()) === 1);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "library.png") });
 
+  // 11. The narrowest phone width: nothing may push the page sideways or clip a card.
+  await viewer.setViewportSize({ width: 320, height: 700 });
+  await card.waitFor({ timeout: 10_000 });
+  // The card must stay inside main's padding, not just inside the viewport: a 300px card in a 280px column clips its border.
+  const fit = await card.evaluate((a) => {
+    const main = document.querySelector("main")!;
+    const column = main.getBoundingClientRect().right - parseFloat(getComputedStyle(main).paddingRight);
+    return { cardRight: a.closest("[data-slot=card]")!.getBoundingClientRect().right, column };
+  });
+  check("library card fits a 320px viewport", fit.cardRight <= fit.column, JSON.stringify(fit));
+  await viewer.screenshot({ path: join(EVIDENCE, "ui", "library-320.png"), fullPage: true });
+  await viewer.goto(`http://localhost:${PORT}/r/${created.id}`);
+  await viewer.locator("[data-event]").first().waitFor({ timeout: 10_000 });
+  const sideways = await viewer.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  check("viewer /r/<id> has no horizontal overflow at 320px", sideways <= 0, `${sideways}px wider than the viewport`);
+  await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-320.png"), fullPage: true });
+
   await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${link}\n`);
 } catch (err) {
   check("journey ran without throwing", false, (err as Error).stack ?? err);
