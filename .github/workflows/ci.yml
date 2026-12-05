@@ -10,9 +10,10 @@ permissions:
   contents: read
 
 # Stacked branches get rebased and force-pushed; drop the superseded run of the same PR.
+# Pushes to main all run to the end, so every main commit gets a result and saves caches.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -25,6 +26,8 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -44,13 +47,14 @@ jobs:
         id: versions
         run: |
           echo "playwright=$(node -p 'require("playwright/package.json").version')" >> "$GITHUB_OUTPUT"
-          echo "swift=$(swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          echo "swift=$({ swift --version; xcodebuild -version; } 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
 
+      # Only the SDK module cache: a fresh checkout gives every source a new mtime, so swiftc
+      # recompiles the package's own files whatever else is restored. The package has no dependencies.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: apps/macos/.build
-          key: swiftpm-${{ runner.os }}-${{ steps.versions.outputs.swift }}-${{ hashFiles('apps/macos/Package.swift', 'apps/macos/Sources/**', 'apps/macos/Tests/**') }}
-          restore-keys: swiftpm-${{ runner.os }}-${{ steps.versions.outputs.swift }}-
+          path: apps/macos/.build/*/debug/ModuleCache
+          key: swiftpm-modulecache-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.swift }}
 
       - run: npm run typecheck
 
@@ -61,7 +65,8 @@ jobs:
           path: ~/Library/Caches/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.versions.outputs.playwright }}
 
-      # A no-op when the cache already holds this version's Chromium.
-      - run: npx playwright install chromium
+      # A no-op when the cache already holds this version's Chromium. The tests use
+      # `channel: "chromium"` (the full browser), so the headless shell is skipped.
+      - run: npx playwright install chromium --no-shell
 
       - run: npm run test:e2e
