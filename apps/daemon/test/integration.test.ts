@@ -254,8 +254,7 @@ describe("daemon", () => {
   });
 
   /** Status of a plain HTTP request or a WebSocket upgrade (101 when it went through). */
-  function status(port: number, path: string, headers: Record<string, string>, method = "GET"): Promise<number> {
-    const upgrade = path === "/ext";
+  function status(port: number, path: string, headers: Record<string, string>, method = "GET", upgrade = path === "/ext"): Promise<number> {
     const ws = {
       connection: "Upgrade",
       upgrade: "websocket",
@@ -280,6 +279,8 @@ describe("daemon", () => {
   it("refuses requests addressed to another host name (DNS rebinding)", async () => {
     const p = daemon.port;
     expect(await status(p, "/api/recordings", { host: `evil.example:${p}` })).toBe(403);
+    expect(await status(p, "/api/recordings", { host: `evil.example:${p}` }, "HEAD")).toBe(403);
+    expect(await status(p, "/other", { host: `evil.example:${p}` }, "GET", true)).toBe(403);
     expect(await status(p, "/ext", { host: `evil.example:${p}` })).toBe(403);
     expect(await status(p, "/ext", { host: `evil.example:${p}`, origin: `chrome-extension://${EXTENSION_IDS[0]}` })).toBe(403);
     expect(await status(p, "/api/recordings", { host: `localhost:${p}` })).toBe(200);

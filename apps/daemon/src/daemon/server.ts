@@ -121,7 +121,7 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, file: string,
  * apps/extension/manifest.json, so every unpacked copy of it gets this ID. TAPE_EXTENSION_IDS
  * (comma-separated) adds more, e.g. a copy loaded without that key.
  */
-export const EXTENSION_IDS = ["eadginnlmnbjmbijlfekmiejefbhecfa"];
+export const EXTENSION_IDS: readonly string[] = ["eadginnlmnbjmbijlfekmiejefbhecfa"];
 
 function extensionOrigins(): Set<string> {
   const extra = (process.env.TAPE_EXTENSION_IDS ?? "").split(",").map((id) => id.trim());
@@ -251,11 +251,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   }
 
   const server = createHttpServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", "http://localhost");
-    const path = url.pathname;
+    if (!trustedHost(req, port)) return json(res, 403, { error: "forbidden host" });
     const method = req.method ?? "GET";
+    let path = req.url ?? "/";
     try {
-      if (!trustedHost(req, port)) return json(res, 403, { error: "forbidden host" });
+      const url = new URL(req.url ?? "/", "http://localhost");
+      path = url.pathname;
       if (method !== "GET" && method !== "HEAD" && !trustedOrigin(req, port, extensions))
         return json(res, 403, { error: "forbidden origin" });
 
@@ -371,15 +372,22 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   });
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
+  const refusedOrigins = new Set<string>();
   server.on("upgrade", (req, socket, head) => {
-    if (req.url !== "/ext") {
-      socket.destroy();
-      return;
-    }
+    // Node drops its own error handler on upgrade; a client that hangs up mid-reply must not crash us.
+    socket.on("error", () => socket.destroy());
     // Only our extension (or a client without an Origin, like tests) may open the socket.
     const origin = req.headers.origin;
     if (!trustedHost(req, port) || (origin && !extensions.has(origin))) {
+      if (origin && !refusedOrigins.has(origin)) {
+        refusedOrigins.add(origin);
+        log(`refused a socket from ${origin} (host ${req.headers.host}); only Tape's extension may connect, see TAPE_EXTENSION_IDS`);
+      }
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
+    if (req.url !== "/ext") {
+      socket.destroy();
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
