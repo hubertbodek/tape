@@ -61,7 +61,7 @@ final class Daemon {
         let path: String
 
         static func pick(info: [String: Any], resources: String?, exists: (String) -> Bool) -> Launch? {
-            let brew = "/opt/homebrew/bin:/usr/local/bin"
+            let brew = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
             if let node = info["TapeNode"] as? String, let root = info["TapeRoot"] as? String {
                 return Launch(node: node, script: "\(root)/apps/daemon/src/daemon/main.ts", directory: root, root: root, path: brew)
             }

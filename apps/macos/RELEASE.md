@@ -28,14 +28,14 @@ Tape.app/Contents/
 
 `Daemon.Launch.pick` in `Sources/Tape/Daemon.swift`:
 
-1. `TapeNode` and `TapeRoot` in `Info.plist` (dev build): `<TapeNode> <TapeRoot>/apps/daemon/src/daemon/main.ts`, cwd `TapeRoot`, `TAPE_ROOT=<TapeRoot>`, PATH prefixed with `/opt/homebrew/bin:/usr/local/bin`.
-2. Otherwise, when `Resources/bin/node` and `Resources/daemon/main.mjs` exist (release build): `Resources/bin/node Resources/daemon/main.mjs`, cwd `Resources`, no `TAPE_ROOT`, PATH prefixed with `Resources/bin:/opt/homebrew/bin:/usr/local/bin`.
+1. `TapeNode` and `TapeRoot` in `Info.plist` (dev build): `<TapeNode> <TapeRoot>/apps/daemon/src/daemon/main.ts`, cwd `TapeRoot`, `TAPE_ROOT=<TapeRoot>`, PATH prefixed with `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`.
+2. Otherwise, when `Resources/bin/node` and `Resources/daemon/main.mjs` exist (release build): `Resources/bin/node Resources/daemon/main.mjs`, cwd `Resources`, no `TAPE_ROOT`, PATH prefixed with `Resources/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`.
 3. Otherwise the menu shows an error.
 
 ## What the bundled daemon does differently
 
 - `/api/health` has no `checkout`, so the menu shows no "Running <branch>" row.
-- Once it holds the port, it copies `Resources/extension` to `<TAPE_HOME>/extension` (`~/Library/Application Support/Tape/extension`, the folder the browser loads unpacked) when that copy's `version.json` has a different hash. The extension then reloads itself on the daemon's next hello, so an app update updates the extension.
+- Before it listens, when the port is free, it copies `Resources/extension` to `<TAPE_HOME>/extension` (`~/Library/Application Support/Tape/extension`, the folder the browser loads unpacked) when that copy's `version.json` has a different hash. The extension then reloads itself on the daemon's next hello, so an app update updates the extension.
 - "Connect agent" registers `Resources/bin/node Resources/daemon/mcp.mjs`. That path changes when the app moves; #18 replaces it with a stable launcher.
 
 ## For the next sub-issues

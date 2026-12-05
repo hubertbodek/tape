@@ -11,7 +11,7 @@ final class DaemonLaunchTests: XCTestCase {
         XCTAssertEqual(launch?.script, "/Users/me/Tape/checkout/apps/daemon/src/daemon/main.ts")
         XCTAssertEqual(launch?.directory, "/Users/me/Tape/checkout")
         XCTAssertEqual(launch?.root, "/Users/me/Tape/checkout")
-        XCTAssertEqual(launch?.path, "/opt/homebrew/bin:/usr/local/bin")
+        XCTAssertEqual(launch?.path, "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
     }
 
     func testReleaseBuildRunsTheBundle() {
