@@ -173,7 +173,7 @@ final class Daemon {
     /// The daemon's part of Copy Diagnostics, already redacted; nil when it does not answer.
     func diagnostics() async -> String? {
         var req = URLRequest(url: base.appendingPathComponent("api/diagnostics"))
-        req.timeoutInterval = 10 // it waits up to 3 s for the agents' CLIs
+        req.timeoutInterval = 10
         guard let (data, response) = try? await session.data(for: req),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return String(data: data, encoding: .utf8)

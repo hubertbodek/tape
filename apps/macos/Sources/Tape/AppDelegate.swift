@@ -255,12 +255,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lastError = message
     }
 
-    private func flash(_ text: String) {
+    private var flashGeneration = 0
+
+    /// Shows `text` next to the icon for `seconds`; a later flash replaces it, and only the latest one clears.
+    private func flash(_ text: String, seconds: Double = 2) {
         flashText = text
+        flashGeneration += 1
+        let generation = flashGeneration
         item.button?.title = " \(text)"
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-            self?.flashText = nil
-            self?.render()
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self, self.flashGeneration == generation else { return }
+            self.flashText = nil
+            self.render()
         }
     }
 
@@ -301,7 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func copyDiagnostics() {
-        flash("Collecting…") // up to ~15 s when the daemon has to start first
+        flash("Collecting…", seconds: 20) // up to ~15 s when the daemon has to start first; replaced when done
         Task { @MainActor in
             copy(await diagnosticsText())
             flash("Diagnostics copied")

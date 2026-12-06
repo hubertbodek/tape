@@ -53,10 +53,10 @@ export function redact(text: string, home: string = homedir()): string {
   out = out.replace(/[A-Za-z0-9+_=-]{32,}/g, (m) => (/[A-Z]/.test(m) && /[a-z]/.test(m) && /[0-9]/.test(m) ? R : m));
   out = out.replace(/(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<email>");
   // Last, what lies under a home: it names the user's own files; only Tape's own folders stay. Folder names may hold
-  // spaces and brackets, so the path runs to a quote, colon, comma, the end of the line, a space before the next path, or
-  // a closing bracket that ends the text around it. Placeholders the rules above left inside it go with it.
+  // spaces and brackets, so the path goes on through a space or a ")" while the next word still has a "/" in it; it stops
+  // at a quote, colon, comma or the end of the line, and the error text after it stays. Placeholders inside it go with it.
   out = out.replace(
-    /(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[/\r\n"'`<>:;,)]|$))(?:[^ \t\r\n"'`<>:;,)]|<(?:redacted|email|user)>|[ \t]+(?![/~])|\)(?![ \t]*(?:[\r\n.,;:]|$)))+/gm,
+    /(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[/ \t\r\n"'`<>:;,).]|$))(?:[^ \t\r\n"'`<>:;,)]|<(?:redacted|email|user)>|[ \t](?=[^ \t\r\n"'`<>:;,]{0,255}\/)|\)(?=[ \t]?[^ \t\r\n"'`<>:;,]{0,255}\/))+/gm,
     "$1/<path>",
   );
   return out;

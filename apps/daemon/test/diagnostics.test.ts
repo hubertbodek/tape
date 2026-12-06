@@ -83,7 +83,7 @@ describe("redact", () => {
 
   it("redacts a home outside /Users (a test's fake HOME) and one with regex characters", () => {
     expect(redact("log at /tmp/run (1)/fake-home/Library/Logs/Tape", "/tmp/run (1)/fake-home")).toBe("log at ~/Library/Logs/Tape");
-    expect(redact("a /tmp/a.b/x b /tmp/aXb/x", "/tmp/a.b")).toBe("a ~/<path> /tmp/aXb/x");
+    expect(redact("a /tmp/a.b/x b /tmp/aXb/x", "/tmp/a.b")).toBe("a ~/<path> b /tmp/aXb/x");
   });
 });
 

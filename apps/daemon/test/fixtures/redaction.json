@@ -14,7 +14,7 @@
     {
       "name": "a longer name that starts with the user's",
       "input": "open /Users/janet/notes.txt and /Users/jane-doe/x",
-      "expected": "open /Users/<user>/<path> /Users/<user>/<path>"
+      "expected": "open /Users/<user>/<path> and /Users/<user>/<path>"
     },
     {
       "name": "another user's home and URL-encoded homes",
@@ -89,7 +89,7 @@
     {
       "name": "paths with brackets, a hex folder, and a secret after a path",
       "input": "open ~/Documents/Report (Legal)/Private Client/a.txt failed\nsee (/Users/jane/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b/client-x.txt).\n/Users/jane/x Cookie: sid=abc\n/Users/jane/y password=hunter2",
-      "expected": "open ~/<path>\nsee (~/<path>).\n~/<path>: <redacted>\n~/<path>"
+      "expected": "open ~/<path> failed\nsee (~/<path>).\n~/<path> Cookie: <redacted>\n~/<path> password=<redacted>"
     },
     {
       "name": "an unterminated quoted secret and odd whitespace",
@@ -100,6 +100,11 @@
       "name": "a URL-encoded home path whole",
       "input": "GET /open?x=1 path%2FUsers%2Fjane%2FPrivate%20Client%2Fa.txt done",
       "expected": "GET /open?x=<redacted> path%2FUsers%2F<path> done"
+    },
+    {
+      "name": "the error text after a path stays",
+      "input": "ffmpeg -i /Users/jane/Movies/in.mov -y out.mp4 exited 1\nTape at /Users/jane/Applications/Tape.app is too old\ndata: ~/Library/Application Support/Tape (12 recordings)\n(see ~/x) next",
+      "expected": "ffmpeg -i ~/<path> -y out.mp4 exited 1\nTape at ~/Applications/Tape.app is too old\ndata: ~/Library/Application Support/Tape (12 recordings)\n(see ~/<path>) next"
     },
     {
       "name": "what a bug report needs stays",

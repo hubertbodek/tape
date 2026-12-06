@@ -107,7 +107,7 @@ enum Diagnostics {
         out = replace(out, #"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#, "<email>")
         out = replace(
             out,
-            #"(~|/Users/<user>)/(?!(?:Library/(?:Application Support|Logs|Caches)/Tape|Applications/Tape\.app)(?=[/\r\n"'`<>:;,)]|$))(?:[^ \t\r\n"'`<>:;,)]|<(?:redacted|email|user)>|[ \t]+(?![/~])|\)(?![ \t]*(?:[\r\n.,;:]|$)))+"#,
+            #"(~|/Users/<user>)/(?!(?:Library/(?:Application Support|Logs|Caches)/Tape|Applications/Tape\.app)(?=[/ \t\r\n"'`<>:;,).]|$))(?:[^ \t\r\n"'`<>:;,)]|<(?:redacted|email|user)>|[ \t](?=[^ \t\r\n"'`<>:;,]{0,255}/)|\)(?=[ \t]?[^ \t\r\n"'`<>:;,]{0,255}/))+"#,
             "$1/<path>",
             options: [.anchorsMatchLines]
         )

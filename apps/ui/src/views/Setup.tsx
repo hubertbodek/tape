@@ -221,15 +221,15 @@ export function Setup({ doctor }: { doctor: boolean }) {
   );
 }
 
-/**
- * Copies the block a bug report needs. In the window the app builds it, exactly like the menu's Copy Diagnostics;
- * in a browser (or an app without that query) it is the daemon's part under a line saying so.
- */
 /** The daemon's part, under a line saying the app's part (version, macOS, permissions) is missing. */
 async function fromDaemon(why: string): Promise<string> {
   return `Tape diagnostics, ${new Date().toISOString()}\n\nApp: not checked (${why})\n\n${await api.diagnostics()}\n`;
 }
 
+/**
+ * Copies the block a bug report needs. In the window the app builds it, exactly like the menu's Copy Diagnostics;
+ * in a browser (or an app without that query) it is the daemon's part under a line saying so.
+ */
 function CopyDiagnostics() {
   const [busy, setBusy] = useState(false);
   async function copy() {
