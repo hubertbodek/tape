@@ -1057,11 +1057,15 @@ try {
     TAPE_PORT: String(storePort),
     TAPE_URL: `http://localhost:${storePort}`,
     TAPE_CHROME_WEB_STORE_ID: STORE_ID,
-    PATH: RES ? `${RES}/bin:/usr/bin:/bin:/usr/sbin:/sbin` : `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`,
+    PATH: RES ? `${HELPERS}:/usr/bin:/bin:/usr/sbin:/sbin` : `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`,
   };
   const storeLog = (await import("node:fs")).createWriteStream(join(storeDir, "daemon.log"));
   storeDaemonProc = RES
-    ? spawn(join(RES, "bin", "node"), [join(RES, "daemon", "main.mjs")], { cwd: RES, env: storeEnv, stdio: ["ignore", "pipe", "pipe"] })
+    ? spawn("/usr/bin/sandbox-exec", ["-f", SANDBOX, join(HELPERS, "node"), join(RES, "daemon", "main.mjs")], {
+        cwd: RES,
+        env: storeEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+      })
     : spawn(process.execPath, [join(REPO, "apps", "daemon", "src", "daemon", "main.ts")], {
         env: storeEnv,
         stdio: ["ignore", "pipe", "pipe"],
