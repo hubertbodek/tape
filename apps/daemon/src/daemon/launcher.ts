@@ -3,7 +3,7 @@
 // daemon rewrites the script on every start (and before Connect Agent… registers it).
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { MCP_ENTRY, RELEASE } from "../core/layout.ts";
 import { tapeHome } from "../core/store.ts";
 
@@ -25,7 +25,8 @@ export interface LauncherTarget {
  */
 export const ownsLauncher = RELEASE || !!process.env.TAPE_ROOT || !!process.env.TAPE_HOME;
 
-export const launcherPath = (home = tapeHome()) => join(home, "bin", "tape-mcp");
+/** Absolute, so agents started from any directory find it (TAPE_HOME may be relative). */
+export const launcherPath = (home = tapeHome()) => resolve(home, "bin", "tape-mcp");
 
 /**
  * What this daemon's launcher runs: in the release app its bundled Node and daemon/mcp.mjs; from a
@@ -36,6 +37,7 @@ export function defaultLauncher(): LauncherTarget {
   const root = process.env.TAPE_ROOT;
   const env: Record<string, string> = {};
   for (const k of ["TAPE_HOME", "TAPE_PORT", "TAPE_URL"]) if (process.env[k]) env[k] = process.env[k]!;
+  if (env.TAPE_HOME) env.TAPE_HOME = resolve(env.TAPE_HOME);
   return {
     path: launcherPath(),
     node: process.execPath,

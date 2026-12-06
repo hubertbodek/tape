@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { existsSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { syncExtensionIfChanged } from "../core/checkout.ts";
@@ -41,9 +42,10 @@ const daemon = await startDaemon({ port }).catch((err: NodeJS.ErrnoException) =>
 });
 
 // Once it holds the port, the daemon points the MCP launcher agents register (launcher.ts) at its
-// own MCP server, wherever the app moved, when it owns the launcher (see ownsLauncher).
-if (ownsLauncher) {
-  const launcher = defaultLauncher();
+// own MCP server, wherever the app moved, when it owns the launcher (see ownsLauncher); any other
+// daemon only creates it when there is none, so the manual steps never name a missing file.
+const launcher = defaultLauncher();
+if (ownsLauncher || !existsSync(launcher.path)) {
   try {
     if (await writeLauncher(launcher)) console.log(`[tape] MCP launcher ${launcher.path} → ${launcher.entry}`);
   } catch (err) {

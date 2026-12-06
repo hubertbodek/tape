@@ -73,7 +73,7 @@ Agents run `~/Library/Application Support/Tape/bin/tape-mcp`, a shell script tha
 
 - Agents run it as `/bin/sh <launcher>`: the path has a space, and Cursor splits a command without args on spaces.
 - The daemon rewrites it as soon as it holds the port, so moving or replacing Tape.app and opening it again repoints every agent without registering again. Connect Agent… → **Add** also writes it before it registers the path.
-- A checkout daemon started by hand (no `TAPE_ROOT` from the app, no `TAPE_HOME` of its own) leaves an existing launcher alone, at start and on **Add**, so agents never end up on a stray worktree.
+- A checkout daemon started by hand (no `TAPE_ROOT` from the app, no `TAPE_HOME` of its own) leaves an existing launcher alone (it only creates a missing one), at start and on **Add**, so agents never end up on a stray worktree.
 - A daemon with its own `TAPE_HOME`, `TAPE_PORT` or `TAPE_URL` writes them into the launcher as defaults, so the MCP server reads that library; an agent's own values win.
 - Connect Agent… shows a registration of anything else (an older Tape's Node and `mcp.mjs` or `main.ts`) as stale and offers **Update**.
 - Until the moved app is opened once, the launcher still points at the old location and tells the agent to open Tape.app. If a daemon from the old location still holds :47823 (crash, force quit; see Known gaps), the moved app reuses it and the launcher is repaired only once that daemon stops.
