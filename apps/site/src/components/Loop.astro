@@ -197,7 +197,10 @@ const LANES: { name: string; lane?: Lane }[] = [
         if (!el.getAnimations().length) return;
         const now = getComputedStyle(el);
         el.style.opacity = now.opacity;
-        el.style.transform = now.transform;
+        // The playhead's offset is kept as a share of the track, so a resize while paused keeps it on the track.
+        el.style.transform = el.classList.contains("head")
+          ? `translateX(${(new DOMMatrix(now.transform).m41 / el.offsetWidth) * 100}%)`
+          : now.transform;
       });
     const thaw = () =>
       moving.forEach((el) => {
@@ -257,6 +260,8 @@ const LANES: { name: string; lane?: Lane }[] = [
 
     tabs.forEach((tab, i) =>
       tab.addEventListener("click", () => {
+        // A visitor who picks a step is looking at the loop, even before the stage reaches the start line.
+        onScreen = true;
         paused = false;
         toggle.textContent = "Pause";
         go(i);
@@ -392,7 +397,7 @@ const LANES: { name: string; lane?: Lane }[] = [
     transition: color 200ms ease;
   }
   .tab[data-state="active"] .tab-n {
-    color: var(--record);
+    color: var(--night-destructive);
   }
   .tab[data-state="active"] .tab-label,
   .tab:hover .tab-n {
@@ -405,12 +410,12 @@ const LANES: { name: string; lane?: Lane }[] = [
     margin-top: 40px;
     max-width: 820px;
     min-height: 76px;
+    font-size: clamp(20px, 2.4vw, 28px);
+    line-height: 1.35;
   }
   .caption {
     grid-area: 1 / 1;
     margin: 0;
-    font-size: clamp(20px, 2.4vw, 28px);
-    line-height: 1.35;
     letter-spacing: -0.015em;
     color: var(--night-ink);
   }
@@ -685,6 +690,10 @@ const LANES: { name: string; lane?: Lane }[] = [
   }
 
   @media (max-width: 720px) {
+    /* Four lines: the longest caption wraps to four in the fallback font and three in Geist, so the swap moves nothing. */
+    .captions {
+      min-height: 5.4em;
+    }
     .labels {
       font-size: 10px;
     }

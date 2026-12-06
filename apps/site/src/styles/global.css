@@ -16,6 +16,7 @@
   --night-ink: #f2f2f2;
   --night-ink-2: #c9c9c9;
   --night-ink-3: #9a9a9a;
+  --night-destructive: #ff6b5e;
 
   --sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
   --mono: var(--font-geist-mono), ui-monospace, Menlo, monospace;

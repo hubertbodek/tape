@@ -18,8 +18,8 @@ bad() { echo "FAIL  $*"; fail=1; }
 
 v="$(node -v 2>/dev/null || true)"
 if [[ -z "$v" ]]; then bad "node not found"; else
-  node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=18)?0:1)' \
-    && ok "node $v (>=22.18, runs .ts directly)" || bad "node $v is older than 22.18"
+  node -e 'const [a,b,c]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&(b>23||(b===23&&c>=4)))?0:1)' \
+    && ok "node $v (>=22.23.4, runs .ts directly)" || bad "node $v is older than 22.23.4"
 fi
 for t in ffmpeg ffprobe; do
   p="$(command -v $t || ls /opt/homebrew/bin/$t 2>/dev/null || true)"
