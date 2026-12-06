@@ -33,6 +33,12 @@ function run(cmd, cmdArgs, cwd) {
   return execFileSync(cmd, cmdArgs, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 }).trim();
 }
 
+// `{owner}` and `{repo}` are filled in by gh from the checkout's repository.
+function graphql(cwd, query, branch) {
+  const vars = ["-F", "owner={owner}", "-F", "name={repo}", ...(branch === undefined ? [] : ["-f", `branch=${branch}`])];
+  return JSON.parse(run("gh", ["api", "graphql", ...vars, "-f", `query=${query}`], cwd)).data.repository;
+}
+
 // Issue numbers the PR claims to work on. Only the title scope and branch name
 // count; a body that merely mentions "#12" does not mean the PR resolves #12.
 export function claimedIssues({ title = "", headRefName = "" }) {
@@ -83,32 +89,43 @@ function main() {
   if (input.stop_hook_active) return; // already sent back once this turn; don't loop
   const cwd = input.cwd || process.cwd();
 
-  let prNumber = option("--pr");
-  if (!prNumber) {
-    const branch = run("git", ["branch", "--show-current"], cwd);
-    if (!branch || branch === "main" || branch === "master") return;
-    prNumber = JSON.parse(run("gh", ["pr", "view", "--json", "number,state"], cwd)).number;
-  }
+  // One GitHub round trip on the common path: the open PR for this branch, its
+  // linked issues with their status, and any issue the branch name claims.
+  const prNumber = option("--pr");
+  const branch = prNumber ? "" : run("git", ["branch", "--show-current"], cwd);
+  if (!prNumber && (!branch || branch === "main" || branch === "master")) return;
 
-  const pr = JSON.parse(
-    run("gh", ["pr", "view", String(prNumber), "--json", "number,title,state,isDraft,headRefName,closingIssuesReferences"], cwd),
+  const issueField = (n) => `i${n}: issueOrPullRequest(number: ${n}) { __typename ... on Issue { state status { name } } }`;
+  const prFields = `number title state isDraft headRefName
+    closingIssuesReferences(first: 20) { nodes { number state status { name } } }`;
+  const selectPr = prNumber
+    ? `pullRequest(number: ${Number(prNumber)}) { ${prFields} }`
+    : `pullRequests(headRefName: $branch, states: OPEN, first: 1) { nodes { ${prFields} } }`;
+  const repo = graphql(
+    cwd,
+    `query($owner: String!, $name: String!${prNumber ? "" : ", $branch: String!"}) {
+      repository(owner: $owner, name: $name) { ${selectPr} ${claimedIssues({ headRefName: branch }).map(issueField).join(" ")} }
+    }`,
+    prNumber ? undefined : branch,
   );
-  if (pr.state !== "OPEN") return;
 
-  const numbers = [...new Set([...claimedIssues(pr), ...pr.closingIssuesReferences.map((i) => i.number)])];
-  if (numbers.length === 0) return;
-
-  const fields = numbers
-    .map((n) => `i${n}: issueOrPullRequest(number: ${n}) { __typename ... on Issue { state status { name } } }`)
-    .join("\n");
-  const { owner, name } = JSON.parse(run("gh", ["repo", "view", "--json", "owner,name"], cwd));
-  const query = `query { repository(owner: "${owner.login}", name: "${name}") { ${fields} } }`;
-  const repo = JSON.parse(run("gh", ["api", "graphql", "-f", `query=${query}`], cwd)).data.repository;
+  const pr = prNumber ? repo.pullRequest : repo.pullRequests.nodes[0];
+  if (!pr || pr.state !== "OPEN") return;
+  pr.closingIssuesReferences = pr.closingIssuesReferences.nodes;
 
   const issues = {};
-  for (const n of numbers) {
-    const node = repo[`i${n}`];
-    if (node) issues[n] = { kind: node.__typename, state: node.state, status: node.status?.name };
+  const remember = (n, node) => node && (issues[n] = { kind: node.__typename ?? "Issue", state: node.state, status: node.status?.name });
+  for (const node of pr.closingIssuesReferences) remember(node.number, node);
+  for (const key of Object.keys(repo)) if (/^i\d+$/.test(key)) remember(Number(key.slice(1)), repo[key]);
+
+  // A second round trip only when the title names an issue we haven't seen yet.
+  const unseen = claimedIssues(pr).filter((n) => !(n in issues));
+  if (unseen.length > 0) {
+    const more = graphql(
+      cwd,
+      `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${unseen.map(issueField).join(" ")} } }`,
+    );
+    for (const n of unseen) remember(n, more[`i${n}`]);
   }
 
   const problems = findProblems(pr, issues);
