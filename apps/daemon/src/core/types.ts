@@ -169,6 +169,8 @@ export interface SetupReport {
     connected: CaptureSource[];
     /** The folder to load unpacked in the browser; null when the daemon has no extension to copy there. */
     folder: string | null;
+    /** Chrome Web Store listing URL once published (#22); null while unpacked loading is the default. */
+    storeUrl: string | null;
   };
   /** Command-line tools processing needs; path null when not found. */
   tools: { name: string; path: string | null }[];

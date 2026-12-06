@@ -11,6 +11,7 @@
 - Tab switches: a `tab` event (URL, title) each time another tab comes to the front, and one with `initial: true` for the tab in front at start.
 - Capture scope: `activeTab` (default, follows the tab in front) or `allTabs`; stored as `meta.captureScope`; the browser named in `meta.sources` by the app that owns the extension's socket (Helium, Arc…), not only by the brand the extension reports.
 - Passive until the daemon says a recording runs; tabs opened before the extension loaded get the hook injected on start.
+- Unpacked copies stamped with `version.json` self-reload once when the daemon's hash differs; Chrome Web Store copies (manifest carries `update_url`) never self-reload.
 
 ## How to get to it (user POV)
 
@@ -37,6 +38,6 @@ node .agents/skills/verify-tape/scripts/journey.ts "$RUN" --no-speech   # captur
 - The extension hard-codes `127.0.0.1:47823`. An unrewritten copy talks to the user's real daemon and writes into their library.
 - Events are kept only inside the recording window ± 1.5 s, and after processing the window is `startedAtMs + video duration`. A video shorter than the interaction silently drops the late events; a page loaded before start is not in the recording (that is why the journey reloads after starting).
 - With `activeTab`, only the tab in front is captured: `bringToFront()` before acting, and a background tab's requests are correctly absent.
-- The WebSocket upgrade accepts only the pinned extension origin `chrome-extension://eadginnlmnbjmbijlfekmiejefbhecfa` (or none); a page or a Web Store extension cannot pose as Tape (an unpacked copy of the key gets the same ID, so this pins an ID, not an author). Chrome derives that ID from the `key` in `manifest.json`, so a copied folder keeps it; a copy without the key needs `TAPE_EXTENSION_IDS=<its id>` on the daemon.
+- The WebSocket upgrade accepts only the pinned extension IDs in `apps/daemon/src/core/extension.ts` (`eadginnlmnbjmbijlfekmiejefbhecfa` for unpacked copies, plus `CHROME_WEB_STORE_ID` once published, plus `TAPE_CHROME_WEB_STORE_ID` / `TAPE_EXTENSION_IDS` from the environment) or clients without an Origin; a page or foreign extension gets 403. Chrome derives the unpacked ID from the `key` in `manifest.json`, so a copied folder keeps it; `scripts/pack-extension.mts` strips `key` for the Chrome Web Store zip.
 - Requests to the daemon itself are filtered out by the extension (`sw.js`), by port; rewriting the port keeps that filter correct.
 - The extension's service worker sleeps; the daemon pings every 20 s. After a daemon restart the extension retries with backoff (0.5 s up to 10 s) and reconnects within seconds; a worker that slept meanwhile comes back on its 30 s alarm. Wait on `/api/health`, not a fixed sleep.

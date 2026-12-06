@@ -9,6 +9,7 @@ import { createModels, type ModelsOptions, type ModelState } from "../core/model
 import { diagnosticsText, logFile, readTail } from "../core/diagnostics.ts";
 import { processRecording, type ProcessOptions } from "../core/process.ts";
 import { checkoutInfo, extensionHash, type CheckoutInfo } from "../core/checkout.ts";
+import { allowedExtensionOrigins, chromeWebStoreUrl, EXTENSION_IDS, resolveChromeWebStoreId } from "../core/extension.ts";
 import pkg from "../../package.json" with { type: "json" };
 import { RELEASE, UI_DIR as BUILT_UI_DIR } from "../core/layout.ts";
 import { recordingLink, RecordingStore } from "../core/store.ts";
@@ -130,17 +131,7 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, file: string,
   createReadStream(file).pipe(res);
 }
 
-/**
- * Extensions allowed to connect. Chrome derives the first from the `key` in
- * apps/extension/manifest.json, so every unpacked copy of it gets this ID. TAPE_EXTENSION_IDS
- * (comma-separated) adds more, e.g. a copy loaded without that key.
- */
-export const EXTENSION_IDS: readonly string[] = ["eadginnlmnbjmbijlfekmiejefbhecfa"];
-
-function extensionOrigins(): Set<string> {
-  const extra = (process.env.TAPE_EXTENSION_IDS ?? "").split(",").map((id) => id.trim());
-  return new Set([...EXTENSION_IDS, ...extra].filter(Boolean).map((id) => `chrome-extension://${id}`));
-}
+export { EXTENSION_IDS };
 
 /**
  * A page that rebinds its own hostname to 127.0.0.1 becomes same-origin with the daemon; its
@@ -165,7 +156,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const flushMs = opts.flushMs ?? 1500;
   const agents = createAgents(opts.agents);
   const checkout = opts.checkout ?? (RELEASE ? undefined : checkoutInfo());
-  const extensions = extensionOrigins();
+  const extensions = allowedExtensionOrigins();
+  const extensionStoreUrl = chromeWebStoreUrl(resolveChromeWebStoreId());
   let extension = opts.extensionHash;
   if (extension === undefined) {
     try {
@@ -267,6 +259,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       extension: {
         connected: [...clients].map((c) => c.source).filter((s): s is CaptureSource => !!s),
         folder: existsSync(extensionFolder) ? extensionFolder : null,
+        storeUrl: extensionStoreUrl,
       },
       tools: [tool("ffmpeg", "TAPE_FFMPEG"), tool("ffprobe", "TAPE_FFPROBE"), tool("whisper-cli", "TAPE_WHISPER")],
       daemon: { url: `http://localhost:${port}`, home, checkout },

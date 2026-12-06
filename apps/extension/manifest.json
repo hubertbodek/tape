@@ -3,9 +3,10 @@
   "name": "Tape Capture",
   "version": "0.1.0",
   "description": "Sends this browser's network requests, console output and clicks to the Tape recorder on this Mac while it records.",
+  "homepage_url": "https://github.com/hubertbodek/tape",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtvv5L9SanZtw4dpKZ1ixGJG/+nfpxKl+5s1ROMV76R8aHxdd0y7rMtD/12/8aqwS0j6e/Cd4UAqsQlASAO0BTO7op1bYbiJD0WKA8o5+LKjv6Rxo9p1VLqzeZMN/vzbSjAGcRO+H0Xq65peDCy46Kz846+dgki9omj/WXJy+zxYqMuBWwIgwGJ1B2LzQLN+3dwGOrbLFm4CLXBA1EM+3Jlx6Q3DSQF25ZJte3OLCcDN6tFcD/XEmTR74UmwL1rFs+SZr4FLnPWSSR/nfp/RvnLy20u3AqWv9v8GSWdNspqz0KcEc3CijQfjLfer5q8ifG+Xz2PxuLgrf5sCveMIywwIDAQAB",
   "minimum_chrome_version": "116",
-  "permissions": ["storage", "webNavigation", "webRequest", "tabs", "alarms", "scripting"],
+  "permissions": ["storage", "webNavigation", "webRequest", "alarms", "scripting"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "sw.js" },
   "content_scripts": [

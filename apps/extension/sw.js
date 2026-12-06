@@ -13,16 +13,24 @@ let sent = 0;
 let counts = { network: 0, console: 0, click: 0 }; // per kind, for the popup's counters
 const requestStarts = new Map();
 
-// `npm run tape:use` copies this folder to one place the browser loads it from and stamps the copy
-// with version.json. When the daemon runs a checkout whose extension differs from what this worker
-// started with, reload once to pick up the copied files. Without a stamp (loaded straight from a
-// checkout, or in tests) nothing reloads.
-const OWN_VERSION = fetch(chrome.runtime.getURL("version.json"))
-  .then((r) => (r.ok ? r.json() : null))
-  .then((v) => (v && v.hash) || null)
-  .catch(() => null);
+// Chrome Web Store builds receive an update_url from the store and auto-update through the browser.
+// They must never reload themselves against the daemon's bundled unpacked copy.
+const IS_STORE_INSTALL = Boolean(chrome.runtime.getManifest().update_url);
+
+// `npm run tape:use` (and the release daemon) copy this folder to one place the browser loads it
+// from and stamp the copy with version.json. When the daemon runs a checkout whose extension
+// differs from what this worker started with, reload once to pick up the copied files. Without a
+// stamp (loaded straight from a checkout, in tests, or installed from the Chrome Web Store) nothing
+// reloads.
+const OWN_VERSION = IS_STORE_INSTALL
+  ? Promise.resolve(null)
+  : fetch(chrome.runtime.getURL("version.json"))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((v) => (v && v.hash) || null)
+      .catch(() => null);
 
 async function reloadIfStale(daemonVersion, recordingId) {
+  if (IS_STORE_INSTALL) return false;
   const own = await OWN_VERSION;
   if (!daemonVersion || !own || own === daemonVersion || recordingId) return false;
   const pair = `${own}>${daemonVersion}`;
