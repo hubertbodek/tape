@@ -1,7 +1,7 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkoutInfo, EXTENSION_DIR, extensionHash, REPO_ROOT, syncExtension } from "../src/core/checkout.ts";
+import { checkoutInfo, EXTENSION_DIR, extensionHash, REPO_ROOT, syncExtension, syncExtensionIfChanged } from "../src/core/checkout.ts";
 import { tempHome } from "./helpers.ts";
 
 describe("extension sync", () => {
@@ -31,6 +31,22 @@ describe("extension sync", () => {
     expect(second).not.toBe(first);
     expect((await readdir(dest)).sort()).toEqual(["icons", "sw.js", "version.json"]);
     expect(await readFile(join(dest, "sw.js"), "utf8")).toBe("two");
+  });
+
+  it("syncExtensionIfChanged copies only when the stamp differs", async () => {
+    const home = await tempHome();
+    const src = join(home, "src");
+    const dest = join(home, "dest");
+    await mkdir(src, { recursive: true });
+    await writeFile(join(src, "sw.js"), "one");
+    expect((await syncExtensionIfChanged(src, dest)).copied).toBe(true);
+    await writeFile(join(dest, "kept.js"), "a file a matching copy keeps");
+    expect(await syncExtensionIfChanged(src, dest)).toEqual({ hash: extensionHash(src), copied: false });
+    expect(await readdir(dest)).toContain("kept.js");
+
+    await writeFile(join(src, "sw.js"), "two");
+    expect((await syncExtensionIfChanged(src, dest)).copied).toBe(true);
+    expect((await readdir(dest)).sort()).toEqual(["sw.js", "version.json"]);
   });
 });
 

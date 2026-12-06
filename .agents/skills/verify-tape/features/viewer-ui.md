@@ -35,7 +35,7 @@ Selectors (from `apps/ui/src`):
 | Title            | `getByRole("textbox", { name: "Recording title" })`                                                                 |
 | Video            | `video` (seek with `currentTime`)                                                                                   |
 
-`journey.ts` checks: rows render on `/r/<id>`, a network row with "500" exists and expands, each page opens exactly one `/api/stream` request, a `PATCH` rename shows up in the open viewer (field and tab title) and library without a reload, a rename typed in the viewer saves to the daemon and stays in the field, the library lists exactly one card for the recording, and at 320px the card stays inside its column and `/r/<id>` has no horizontal overflow. Screenshots: `$RUN/evidence/ui/recording.png`, `library.png`, `recording-320.png`, `library-320.png`.
+`journey.ts` checks: rows render on `/r/<id>`, a network row with "500" exists and expands, each page opens exactly one `/api/stream` request (every hook shares the one `useDaemonStream` opens; see `apps/ui/src/queries.ts`), a `PATCH` rename shows up in the open viewer (field and tab title) and library without a reload, a rename typed in the viewer saves to the daemon and stays in the field, the library lists exactly one card for the recording, and at 320px the card stays inside its column and `/r/<id>` has no horizontal overflow. Screenshots: `$RUN/evidence/ui/recording.png`, `library.png`, `recording-320.png`, `library-320.png`.
 
 ## Worst-case data on the dev server
 

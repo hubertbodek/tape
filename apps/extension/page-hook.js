@@ -64,6 +64,7 @@
   const origFetch = window.fetch;
   if (origFetch) {
     window.fetch = function tapeFetch(input, init) {
+      if (!enabled) return origFetch.apply(this, arguments);
       const t = Date.now();
       const t0 = performance.now();
       const requestId = `f${t}-${++seq}`;
@@ -149,48 +150,52 @@
       return origSetHeader.apply(this, arguments);
     };
     XHR.send = function (body) {
-      const info = this.__tape;
+      const info = enabled ? this.__tape : null;
       if (info) {
         info.t = Date.now();
         info.t0 = performance.now();
         info.body = bodyToString(body);
         const xhr = this;
-        this.addEventListener("loadend", () => {
-          if (!enabled) return;
-          const responseHeaders = {};
-          try {
-            for (const line of xhr.getAllResponseHeaders().trim().split(/\r?\n/)) {
-              const i = line.indexOf(":");
-              if (i > 0) responseHeaders[line.slice(0, i).trim().toLowerCase()] = line.slice(i + 1).trim();
-            }
-          } catch {}
-          const mimeType = responseHeaders["content-type"] || "";
-          let responseBody;
-          try {
-            if (xhr.responseType === "" || xhr.responseType === "text") responseBody = xhr.responseText;
-            else if (xhr.responseType === "json") responseBody = JSON.stringify(xhr.response);
-            else responseBody = `[${xhr.responseType} response]`;
-          } catch {}
-          const truncated = responseBody && responseBody.length > MAX_BODY;
-          emit({
-            kind: "network",
-            t: info.t,
-            requestId: `x${info.t}-${++seq}`,
-            method: info.method,
-            url: info.url,
-            resourceType: "xhr",
-            status: xhr.status,
-            statusText: xhr.statusText,
-            durationMs: performance.now() - info.t0,
-            error: xhr.status === 0 ? "network error or aborted" : undefined,
-            requestHeaders: info.headers,
-            requestBody: info.body,
-            responseHeaders,
-            responseBody: responseBody && responseBody.slice(0, MAX_BODY),
-            responseBodyTruncated: truncated || undefined,
-            mimeType,
-          });
-        });
+        this.addEventListener(
+          "loadend",
+          () => {
+            if (!enabled || xhr.__tape !== info) return;
+            const responseHeaders = {};
+            try {
+              for (const line of xhr.getAllResponseHeaders().trim().split(/\r?\n/)) {
+                const i = line.indexOf(":");
+                if (i > 0) responseHeaders[line.slice(0, i).trim().toLowerCase()] = line.slice(i + 1).trim();
+              }
+            } catch {}
+            const mimeType = responseHeaders["content-type"] || "";
+            let responseBody;
+            try {
+              if (xhr.responseType === "" || xhr.responseType === "text") responseBody = xhr.responseText;
+              else if (xhr.responseType === "json") responseBody = JSON.stringify(xhr.response);
+              else responseBody = `[${xhr.responseType} response]`;
+            } catch {}
+            const truncated = responseBody && responseBody.length > MAX_BODY;
+            emit({
+              kind: "network",
+              t: info.t,
+              requestId: `x${info.t}-${++seq}`,
+              method: info.method,
+              url: info.url,
+              resourceType: "xhr",
+              status: xhr.status,
+              statusText: xhr.statusText,
+              durationMs: performance.now() - info.t0,
+              error: xhr.status === 0 ? "network error or aborted" : undefined,
+              requestHeaders: info.headers,
+              requestBody: info.body,
+              responseHeaders,
+              responseBody: responseBody && responseBody.slice(0, MAX_BODY),
+              responseBodyTruncated: truncated || undefined,
+              mimeType,
+            });
+          },
+          { once: true },
+        );
       }
       return origSend.apply(this, arguments);
     };

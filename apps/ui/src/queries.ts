@@ -3,7 +3,7 @@
 // only what is on screen. A refetch cancels the one it replaces, so an older response cannot overwrite a newer one.
 import { QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { api, fixtureMode, type Health, type Recording, type RecordingMeta } from "./api.ts";
+import { api, fixtureMode, type Health, type ModelState, type Recording, type RecordingMeta, type SetupReport } from "./api.ts";
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -24,6 +24,7 @@ export const keys = {
   events: (id: string) => ["recording", id, "events"] as const,
   transcript: (id: string) => ["recording", id, "transcript"] as const,
   agents: ["agents"] as const,
+  setup: ["setup"] as const,
 };
 
 // Events and transcripts reach 100k rows. Structural sharing would deep-compare them on every refetch,
@@ -37,7 +38,11 @@ const healthQuery = queryOptions({
   refetchInterval: 10_000,
 });
 
-const recordingQuery = (id: string) => queryOptions({ queryKey: keys.recording(id), queryFn: ({ signal }) => api.recording(id, signal) });
+const recordingQuery = (id: string) =>
+  queryOptions({
+    queryKey: keys.recording(id),
+    queryFn: ({ signal }) => api.recording(id, signal),
+  });
 
 /** Daemon health: which browsers are connected and whether a recording runs. Null while unknown or unreachable. */
 export function useHealth(): Health | null {
@@ -47,7 +52,10 @@ export function useHealth(): Health | null {
 
 /** All recordings, newest first. Null while loading; empty when the daemon could not list them. */
 export function useRecordings(): Recording[] | null {
-  const q = useQuery({ queryKey: keys.recordings, queryFn: ({ signal }) => api.recordings(signal) });
+  const q = useQuery({
+    queryKey: keys.recordings,
+    queryFn: ({ signal }) => api.recordings(signal),
+  });
   return q.data ?? (q.isError ? [] : null);
 }
 
@@ -57,16 +65,53 @@ export function useRecording(id: string | null) {
 }
 
 export function useEvents(id: string) {
-  return useQuery({ queryKey: keys.events(id), queryFn: ({ signal }) => api.events(id, signal), ...bulk });
+  return useQuery({
+    queryKey: keys.events(id),
+    queryFn: ({ signal }) => api.events(id, signal),
+    ...bulk,
+  });
 }
 
 export function useTranscript(id: string) {
-  return useQuery({ queryKey: keys.transcript(id), queryFn: ({ signal }) => api.transcript(id, signal), ...bulk });
+  return useQuery({
+    queryKey: keys.transcript(id),
+    queryFn: ({ signal }) => api.transcript(id, signal),
+    ...bulk,
+  });
 }
 
 /** Agent connections can change outside Tape (a config edited by hand), so each open shows the cache and rechecks. */
 export function useAgents() {
-  return useQuery({ queryKey: keys.agents, queryFn: ({ signal }) => api.agents(signal), staleTime: 0 });
+  return useQuery({
+    queryKey: keys.agents,
+    queryFn: ({ signal }) => api.agents(signal),
+    staleTime: 0,
+  });
+}
+
+/**
+ * The daemon's setup report: models, extension, tools. Model progress arrives on the stream; pass `poll` where the
+ * rest (a browser connecting, a tool installed) should also show while the page is open.
+ */
+export function useSetupReport({ poll = false } = {}) {
+  return useQuery({
+    queryKey: keys.setup,
+    queryFn: ({ signal }) => api.setup(signal),
+    refetchInterval: poll ? 2000 : false,
+  });
+}
+
+/** Starts or pauses the model download; the daemon answers with the model states, which go straight into the report. */
+export function useModelDownload() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (action: "download" | "pause") => (action === "download" ? api.downloadModels() : api.pauseModels()),
+    onSuccess: (models) => setModels(qc, models),
+  });
+}
+
+function setModels(qc: QueryClient, models: ModelState[]) {
+  qc.setQueryData<SetupReport>(keys.setup, (r) => r && { ...r, models });
 }
 
 /** Renames a recording. The new title shows at once and rolls back if the daemon refuses it. */
@@ -99,6 +144,8 @@ const STREAM: Record<string, (data: unknown, qc: QueryClient) => void> = {
     void qc.invalidateQueries({ queryKey: keys.recording(meta.id) });
     void qc.invalidateQueries({ queryKey: keys.health });
   },
+  // Model download progress, pushed while a download runs.
+  models: (data, qc) => setModels(qc, data as ModelState[]),
 };
 
 /**

@@ -1,8 +1,8 @@
 // Typed access to the daemon's HTTP API. Shapes come from the daemon package, so the two cannot drift.
 // Components read through the hooks in queries.ts, not through `api` directly.
-import type { AgentStatus, IndexedEvent, RecordingMeta, TranscriptSegment } from "@tape/daemon/types";
+import type { AgentStatus, IndexedEvent, ModelState, RecordingMeta, SetupReport, TranscriptSegment } from "@tape/daemon/types";
 
-export type { AgentStatus, IndexedEvent, RecordingMeta, TranscriptSegment };
+export type { AgentStatus, IndexedEvent, ModelState, RecordingMeta, SetupReport, TranscriptSegment };
 export type Recording = RecordingMeta & { link: string };
 
 export interface Health {
@@ -40,6 +40,15 @@ const daemonApi = {
       body: JSON.stringify({ title }),
     }),
   agents: (signal?: AbortSignal) => get<AgentList>("/api/agents", { signal }),
+  setup: (signal?: AbortSignal) => get<SetupReport>("/api/setup", { signal }),
+  /** The daemon's part of Copy Diagnostics, redacted, as plain text. */
+  diagnostics: async () => {
+    const res = await fetch("/api/diagnostics");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.text();
+  },
+  downloadModels: () => get<ModelState[]>("/api/models/download", { method: "POST" }),
+  pauseModels: () => get<ModelState[]>("/api/models/download", { method: "DELETE" }),
   installAgent: (id: string) => get<AgentStatus>(`/api/agents/${id}/install`, { method: "POST" }),
   videoUrl: (id: string) => `/api/recordings/${id}/video`,
   posterUrl: (id: string) => `/api/recordings/${id}/poster.jpg`,

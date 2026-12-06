@@ -9,6 +9,7 @@ import { queryClient, useDaemonStream } from "./queries.ts";
 import { useRoute } from "./router.tsx";
 import { Library } from "./views/Library.tsx";
 import { Recording } from "./views/Recording.tsx";
+import { Setup } from "./views/Setup.tsx";
 
 const DataToggle = import.meta.env.DEV ? (await import("./dev/DataToggle.tsx")).DataToggle : null;
 
@@ -20,6 +21,8 @@ function App() {
       return <Library connect={!!route.connect} />;
     case "recording":
       return <Recording key={route.id} id={route.id} />;
+    case "setup":
+      return <Setup doctor={route.doctor} />;
     case "notFound":
       return (
         <>
