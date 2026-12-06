@@ -15,7 +15,7 @@ import { api, useRecordingStream, type IndexedEvent, type Recording as Meta, typ
 import { clock, count } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { native } from "../native.ts";
-import { Transport, usePlayer, usePlayerKeys } from "./Player.tsx";
+import { noFocusOnPress, Transport, usePlayer, usePlayerKeys } from "./Player.tsx";
 import { TapeStrip } from "./TapeStrip.tsx";
 
 type Tab = "timeline" | "network" | "console" | "transcript";
@@ -126,7 +126,7 @@ export function Recording({ id }: { id: string }) {
     },
     [seekTo, durationMs],
   );
-  usePlayerKeys(playable, player, seekBy, seekTo, durationMs);
+  usePlayerKeys(playable, player, seekBy);
 
   const seek = useCallback((e: Row) => {
     if (video.current) video.current.currentTime = Math.max(0, e.ms / 1000 - 0.3);
@@ -364,7 +364,9 @@ const EventRow = memo(function EventRow({ e, now, open, onSeek }: { e: Row; now:
     >
       <Item
         size="xs"
-        render={<button type="button" aria-expanded={canOpen(e) ? open : undefined} onClick={() => onSeek(e)} />}
+        render={
+          <button type="button" aria-expanded={canOpen(e) ? open : undefined} onMouseDown={noFocusOnPress} onClick={() => onSeek(e)} />
+        }
         className="grid grid-cols-[52px_62px_minmax(0,1fr)] items-baseline gap-1.5 border-0 px-2.5 py-1.5 text-left hover:bg-muted"
       >
         <span className="type-tag text-muted-foreground" title={e.index != null ? `#${e.index}` : undefined}>

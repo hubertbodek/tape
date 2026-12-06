@@ -469,21 +469,36 @@ try {
     ps.focus === "Tape position" && near(stripStep, 5),
     JSON.stringify({ stripStep, focus: ps.focus }),
   );
+  await strip.focus(); // Home is the TapeStrip's own key
+  const home = (await key("Home")).t;
   await blur();
-  const steps = { home: (await key("Home")).t, right: (await key("ArrowRight")).t, l: (await key("l")).t, j: (await key("j")).t };
+  const steps = { home, right: (await key("ArrowRight")).t, l: (await key("l")).t, j: (await key("j")).t };
   check(
-    "player: Home, → (5 s), L and J (10 s) seek",
+    "player: Home on the TapeStrip, then → (5 s), L and J (10 s) seek",
     steps.home === 0 && near(steps.right, 5) && near(steps.l, 15) && near(steps.j, 5),
     JSON.stringify({ ...steps, duration: ps.duration }),
   );
-  // Clicking an event row seeks there and leaves focus on the row; the arrows must still step.
+  // Clicking an event row seeks there and takes no focus (as in WebKit): the arrows step and Space plays.
   const row = viewer.locator("[data-event='tab']", { hasText: "Switched to" }).first().locator("button");
   await row.click();
   await viewer.waitForTimeout(250);
   const rowT = (await state()).t;
   const rowStep = (await key("ArrowRight")).t - rowT;
-  check("player: → steps 5 s after clicking an event row", near(rowStep, 5), rowStep);
-  await row.click(); // collapse it again
+  const rowSpace = !(await key("Space")).paused;
+  await key("k");
+  check("player: → and Space work right after clicking an event row", near(rowStep, 5) && rowSpace, JSON.stringify({ rowStep, rowSpace }));
+  // Clicking a transport button while editing the title still saves the title and hands the keys back to the player.
+  await viewer.getByRole("textbox", { name: "Recording title" }).click();
+  await viewer.keyboard.type("Player check");
+  await viewer.getByRole("button", { name: "Play", exact: true }).click();
+  await viewer.waitForTimeout(500);
+  const savedTitle = (await api<{ title?: string }>(`/api/recordings/${created.id}`)).title;
+  const titleSpace = (await key("Space")).paused;
+  check(
+    "player: clicking Play while editing the title saves it, then Space pauses",
+    savedTitle === "Player check" && titleSpace,
+    JSON.stringify({ savedTitle, titleSpace }),
+  );
   // The volume slider keeps focus after a click, and the player's letter keys must still work.
   const volume = viewer.getByRole("slider", { name: "Volume" });
   if (await volume.isEnabled()) await volume.focus();
@@ -516,7 +531,7 @@ try {
     for (let i = 0; i < 3; i++) await viewer.keyboard.press("Backspace");
     check(
       `player: shortcuts are ignored while the ${name} has focus`,
-      after.paused === before.paused && after.muted === before.muted && typed.endsWith("km "),
+      after.paused === before.paused && after.muted === before.muted && typed.includes("km "),
       JSON.stringify({ before, after, typed }),
     );
   }

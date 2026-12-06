@@ -1,6 +1,6 @@
 // The viewer's own player controls on a bare <video>: play/pause, time, speed, mute and volume, full screen.
 // The TapeStrip is the only scrubber. Keyboard shortcuts work across the whole viewer except while typing.
-import { useCallback, useEffect, useRef, useState, type ReactElement, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactElement, type RefObject } from "react";
 import { MaximizeIcon, MinimizeIcon, PauseIcon, PlayIcon, Volume2Icon, VolumeXIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -8,6 +8,15 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { clock } from "../format.ts";
 
 const RATES = [1, 1.5, 2] as const;
+
+/**
+ * For buttons clicked between shortcuts: the press takes no focus, as WebKit already does, so Space plays instead of
+ * pressing the last button clicked. Whatever had focus still loses it, so an edited title saves.
+ */
+export function noFocusOnPress(e: MouseEvent) {
+  e.preventDefault();
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+}
 
 export type Player = ReturnType<typeof usePlayer>;
 
@@ -81,22 +90,22 @@ export function usePlayer(video: RefObject<HTMLVideoElement | null>, stage: RefO
 }
 
 /**
- * Space/K, ←/→ (5 s), J/L (10 s), Home/End, M, F, and < / > for speed. Ignored while typing (title, filter), with a
+ * Space/K, ←/→ (5 s), J/L (10 s), M, F, and < / > for speed. Ignored while typing (title, filter), with a
  * modifier held (⌘L, ⌃F…), and for keys the focused control already handled, such as the TapeStrip's arrows.
  */
-export function usePlayerKeys(enabled: boolean, player: Player, seekBy: (ms: number) => void, seekTo: (ms: number) => void, endMs: number) {
+export function usePlayerKeys(enabled: boolean, player: Player, seekBy: (ms: number) => void) {
   // The latest handlers, so the listener is added once rather than on every timeupdate render.
-  const latest = useRef({ player, seekBy, seekTo, endMs });
-  latest.current = { player, seekBy, seekTo, endMs };
+  const latest = useRef({ player, seekBy });
+  latest.current = { player, seekBy };
   useEffect(() => {
     if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {
-      const { player, seekBy, seekTo, endMs } = latest.current;
+      const { player, seekBy } = latest.current;
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target instanceof HTMLElement ? e.target : null;
       if (t && (t.isContentEditable || t.closest("textarea, select, input:not([type=range], [type=checkbox], [type=radio])"))) return;
-      // Space keeps its meaning on a focused button, link or tab (the transport's buttons never take focus on click),
-      // and the arrows, Home and End on the volume slider.
+      // Space keeps its meaning on a button, link or tab focused from the keyboard (see noFocusOnPress for clicks),
+      // and the arrows on the volume slider.
       const control = t?.closest("button, a[href], [role=tab], [role=menuitem]");
       const run: Record<string, () => void> = {
         k: player.toggle,
@@ -108,11 +117,10 @@ export function usePlayerKeys(enabled: boolean, player: Player, seekBy: (ms: num
         ">": () => player.stepRate(1),
       };
       if (!control) run[" "] = player.toggle;
-      if (!t?.closest("input")) {
+      // Shift+arrows extend a text selection.
+      if (!t?.closest("input") && !e.shiftKey) {
         run.ArrowLeft = () => seekBy(-5000);
         run.ArrowRight = () => seekBy(5000);
-        run.Home = () => seekTo(0);
-        run.End = () => seekTo(endMs);
       }
       const name = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       const action = run[name];
@@ -140,8 +148,7 @@ function Control({
 }) {
   return (
     <Tooltip>
-      {/* No focus on click, as in WebKit: otherwise Space would press the last button clicked instead of playing. */}
-      <TooltipTrigger render={children} onMouseDown={(e) => e.preventDefault()} />
+      <TooltipTrigger render={children} onMouseDown={noFocusOnPress} />
       {/* In full screen only the stage is drawn, so the tooltip has to live inside it. */}
       <TooltipContent container={container}>
         {label}
