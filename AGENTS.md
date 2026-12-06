@@ -23,6 +23,16 @@ Docs-only and test-only changes need step 1 only.
   - `one-way-door` — `Merge Danger` includes a decision that is hard or costly to reverse after release.
   - `needs-action` — shipping or closing the issue requires a manual step outside the repo (store upload, GitHub settings, release publish).
 
+## Issues and PRs
+
+GitHub issues here carry a status: Backlog, Todo, In progress, In review, Done. When your work comes from an issue `#N`, keep its status in step with the work:
+
+1. When you start: `node scripts/issue-status.mjs N "In progress"`.
+2. When you open the PR: besides the `(#N)` title scope, write `Closes #N` in the PR description. Only that line links the PR to the issue; the number in the title does not. Then set the status to `"In review"`, or leave it at `"In progress"` while the PR is a draft.
+3. When the PR merges, GitHub closes the issue. You don't need to do anything.
+
+A PR with no issue skips all three steps. A stop hook (`scripts/issue-sync-hook.mjs`, set up in `.claude/settings.json` and `.codex/hooks.json`) checks the current branch's open PR at the end of each turn and sends you back with the exact fix.
+
 ## The user's Tape
 
 The user runs one Tape (`~/Applications/Tape.app`, daemon on :47823) for all worktrees. `npm run tape:use` and `npm run app:build` stop it and start it from your checkout, so run them only when the user asks (they then need `-- --yes`). Prove changes with the `verify-tape` skill, which never touches it.
