@@ -1,8 +1,8 @@
 // Typed access to the daemon's HTTP API. Shapes come from the daemon package, so the two cannot drift.
 import { useEffect, useRef } from "react";
-import type { AgentStatus, IndexedEvent, RecordingMeta, TranscriptSegment } from "@tape/daemon/types";
+import type { AgentStatus, IndexedEvent, RecordingMeta, TitleStatus, TranscriptSegment } from "@tape/daemon/types";
 
-export type { AgentStatus, IndexedEvent, RecordingMeta, TranscriptSegment };
+export type { AgentStatus, IndexedEvent, RecordingMeta, TitleStatus, TranscriptSegment };
 export type Recording = RecordingMeta & { link: string };
 
 export interface Health {
@@ -36,6 +36,13 @@ const daemonApi = {
     fetch(`/api/recordings/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) }),
   agents: () => get<AgentList>("/api/agents"),
   installAgent: (id: string) => get<AgentStatus>(`/api/agents/${id}/install`, { method: "POST" }),
+  titles: () => get<TitleStatus>("/api/titles"),
+  pullTitleModel: (model?: string) =>
+    get<TitleStatus>("/api/titles/pull", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(model ? { model } : {}),
+    }),
   videoUrl: (id: string) => `/api/recordings/${id}/video`,
   posterUrl: (id: string) => `/api/recordings/${id}/poster.jpg`,
 };
@@ -53,6 +60,18 @@ export function useRecordingStream(onRecording: (meta: RecordingMeta) => void) {
     if (fixtureMode) return;
     const es = new EventSource("/api/stream");
     es.addEventListener("recording", (e) => handler.current(JSON.parse((e as MessageEvent).data)));
+    return () => es.close();
+  }, []);
+}
+
+/** Calls `onTitles` whenever local title model status or download progress updates. */
+export function useTitleStream(onTitles: (status: TitleStatus) => void) {
+  const handler = useRef(onTitles);
+  handler.current = onTitles;
+  useEffect(() => {
+    if (fixtureMode) return;
+    const es = new EventSource("/api/stream");
+    es.addEventListener("titles", (e) => handler.current(JSON.parse((e as MessageEvent).data)));
     return () => es.close();
   }, []);
 }

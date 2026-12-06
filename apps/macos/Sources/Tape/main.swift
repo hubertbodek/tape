@@ -1,5 +1,9 @@
 import AppKit
 
+if CommandLine.arguments.contains("--generate-title") {
+    TitleGenerator.runCLI()
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

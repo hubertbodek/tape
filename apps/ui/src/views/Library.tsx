@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { CopyIcon, PlugIcon } from "lucide-react";
+import { CopyIcon, PlugIcon, SparklesIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,8 +14,9 @@ import { Header, RecordButton, useHealth } from "../Header.tsx";
 import { native } from "../native.ts";
 import { Link, navigate } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
+import { LocalTitles } from "./LocalTitles.tsx";
 
-export function Library({ connect = false }: { connect?: boolean }) {
+export function Library({ connect = false, titles = false }: { connect?: boolean; titles?: boolean }) {
   const [list, setList] = useState<Recording[] | null>(null);
   const health = useHealth();
   const load = useCallback(() => {
@@ -38,6 +39,10 @@ export function Library({ connect = false }: { connect?: boolean }) {
             {browserLine}
           </span>
         )}
+        <Button variant="outline" aria-label="Local AI titles" onClick={() => navigate("/titles")}>
+          <SparklesIcon data-icon="inline-start" className="max-sm:m-0" />
+          <span className="max-sm:hidden">Titles</span>
+        </Button>
         <Button variant="outline" onClick={() => navigate("/connect")}>
           <PlugIcon data-icon="inline-start" />
           Connect agent
@@ -75,6 +80,7 @@ export function Library({ connect = false }: { connect?: boolean }) {
         )}
       </main>
       <ConnectAgent open={connect} onClose={() => navigate("/")} />
+      <LocalTitles open={titles} onClose={() => navigate("/")} />
     </>
   );
 }

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { extractFrame, probe } from "./media.ts";
 import type { RecordingStore } from "./store.ts";
+import { generateTitle, type TitleOptions } from "./title.ts";
 import { transcribe, writeTranscript } from "./transcribe.ts";
 import type { RecordingMeta } from "./types.ts";
 
@@ -9,6 +10,8 @@ export interface ProcessOptions {
   /** Skip whisper (tests, or when the user turned it off). */
   transcribe?: boolean;
   language?: string;
+  /** Local auto-title options (Apple FoundationModels → local Ollama → deterministic). */
+  title?: TitleOptions;
   onStatus?: (meta: RecordingMeta) => void;
 }
 
@@ -63,7 +66,19 @@ export async function processRecording(store: RecordingStore, id: string, opts: 
       }
     }
 
+    let generatedTitle: string | undefined;
+    if (!meta.title) {
+      try {
+        const [events, transcript] = await Promise.all([store.readEvents(id, meta), store.readTranscript(id)]);
+        const generated = await generateTitle({ transcript, language: meta.transcript?.language, events }, opts.title);
+        generatedTitle = generated?.title;
+      } catch {
+        // Title generation is best-effort and must never fail a recording.
+      }
+    }
+
     meta = await store.updateMeta(id, (m) => {
+      if (generatedTitle && !m.title) m.title = generatedTitle;
       m.status = "ready";
       delete m.error;
     });

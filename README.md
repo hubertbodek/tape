@@ -33,7 +33,7 @@ An npm workspaces monorepo run with [Turborepo](https://turborepo.com).
 | `apps/extension` | Chromium MV3 extension, loaded unpacked. No build step.                                                                                                                                                                                                          |
 | `assets/brand`   | The mark and logo. `swift assets/brand/render-icons.swift` renders the app icon and the extension icons from the mark's geometry.                                                                                                                                |
 
-Nothing leaves the machine: transcription is whisper.cpp with `large-v3-turbo`, frames come from ffmpeg.
+Nothing leaves the machine: transcription is whisper.cpp with `large-v3-turbo`, frames come from ffmpeg, and recording titles are generated locally (Apple FoundationModels on macOS 26+, else a local loopback Ollama model if running, else a deterministic fallback from the voiceover or active tab).
 
 ## Setup
 
@@ -135,7 +135,7 @@ Web Inspector for the window: Safari → Develop → _your Mac_ → Tape.
 
 The page reaches the app through `window.webkit.messageHandlers.tape` (`apps/ui/src/native.ts`, `apps/macos/Sources/Tape/MainWindow.swift`): start/stop recording and copying to the pasteboard. Everything else goes through the daemon's HTTP API, like in a browser.
 
-Environment: `TAPE_HOME` (data root), `TAPE_PORT` (default 47823), `TAPE_URL` (link base), `TAPE_LANGUAGE` (default `auto`), `TAPE_WHISPER_MODEL`, `TAPE_VAD_MODEL`.
+Environment: `TAPE_HOME` (data root), `TAPE_PORT` (default 47823), `TAPE_URL` (link base), `TAPE_LANGUAGE` (default `auto`), `TAPE_WHISPER_MODEL`, `TAPE_VAD_MODEL`, `TAPE_AUTO_TITLE` (`0` to disable), `TAPE_OLLAMA_URL` (loopback only, default `http://127.0.0.1:11434`), `TAPE_OLLAMA_MODEL`, `TAPE_TITLE_HELPER`.
 
 ## Later
 

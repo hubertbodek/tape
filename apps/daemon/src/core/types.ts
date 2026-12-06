@@ -138,3 +138,35 @@ export interface AgentStatus {
   afterInstall?: string;
   manual: { kind: "command" | "json"; text: string; file?: string };
 }
+
+export type TitleEngine = "apple" | "ollama" | "deterministic" | "disabled";
+
+export interface TitlePullProgress {
+  model: string;
+  status: string;
+  completed?: number;
+  total?: number;
+  error?: string;
+}
+
+export interface TitleStatus {
+  active: TitleEngine;
+  model?: string;
+  apple: {
+    supported: boolean;
+    available: boolean;
+  };
+  ollama: {
+    url: string;
+    installed: boolean;
+    running: boolean;
+    models: string[];
+    recommendedModel: string;
+    recommendedSize: string;
+    pulling?: TitlePullProgress | null;
+  };
+  setup: {
+    command: string;
+    agentPrompt: string;
+  };
+}

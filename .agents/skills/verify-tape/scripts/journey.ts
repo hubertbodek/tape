@@ -225,6 +225,11 @@ try {
     if (meta.status === "ready" || meta.status === "failed") break;
   }
   check("recording reaches status 'ready'", meta.status === "ready", JSON.stringify({ status: meta.status, error: meta.error }));
+  check(
+    "meta.title is generated automatically",
+    typeof meta.title === "string" && meta.title.trim().length > 0,
+    JSON.stringify(meta.title),
+  );
   check("meta.captureScope is activeTab", meta.captureScope === "activeTab", meta.captureScope);
   check("meta.sources names the browser", Array.isArray(meta.sources) && meta.sources.length > 0, JSON.stringify(meta.sources));
   if (speech)
@@ -345,6 +350,11 @@ try {
   );
   const overview = await call("get_recording", { recording: link });
   check(
+    "MCP get_recording header includes the generated title",
+    typeof meta.title === "string" && overview.text.includes(`# Recording ${created.id}: ${meta.title}`),
+    overview.text.split("\n")[0],
+  );
+  check(
     "MCP get_recording timeline has the 500 and the click",
     overview.text.includes("500") && overview.text.includes("Save changes") && !overview.res.isError,
     overview.text,
@@ -400,7 +410,34 @@ try {
     () => false,
   );
   check("library lists the recording", listedInLibrary && (await card.count()) === 1);
+  const cardTitle = listedInLibrary ? ((await card.textContent()) ?? "").trim() : "";
+  check(
+    "library card shows the generated title instead of 'Untitled recording'",
+    typeof meta.title === "string" && cardTitle === meta.title && cardTitle !== "Untitled recording",
+    JSON.stringify({ cardTitle, metaTitle: meta.title }),
+  );
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "library.png") });
+
+  // Local AI titles dialog: status, privacy note, and agent setup prompt (plus 1-click pull when Ollama runs).
+  const titlesBtn = viewer.getByRole("button", { name: /titles/i });
+  await titlesBtn.click();
+  const titlesDialog = viewer.getByRole("dialog", { name: "Local AI titles" });
+  const dialogLoaded = await titlesDialog
+    .getByText(/public weights only/i)
+    .waitFor({ timeout: 5_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  const dialogText = dialogLoaded ? ((await titlesDialog.textContent()) ?? "") : ((await titlesDialog.textContent().catch(() => "")) ?? "");
+  check(
+    "Local AI titles dialog shows engine status and privacy guarantee",
+    dialogLoaded && dialogText.includes("public weights only") && /Apple FoundationModels|Local Ollama|Basic fallback/.test(dialogText),
+    dialogText.slice(0, 240),
+  );
+  await viewer.screenshot({ path: join(EVIDENCE, "ui", "titles.png") });
+  await titlesDialog.getByRole("button", { name: "Done" }).click();
+  await titlesDialog.waitFor({ state: "hidden", timeout: 5_000 });
 
   // 11. The narrowest phone width: nothing may push the page sideways or clip a card.
   await viewer.setViewportSize({ width: 320, height: 700 });
