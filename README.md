@@ -60,7 +60,7 @@ npm run tape:use        # builds the UI and ~/Applications/Tape.app, then starts
 1. First recording: allow **Microphone** and **Screen & System Audio Recording** for Tape, then quit and reopen it. The app is signed with a local certificate (`apps/macos/signing.sh`), so later builds keep these permissions.
 2. Browser: `chrome://extensions` → Developer mode → **Load unpacked** → `~/Library/Application Support/Tape/extension` (press ⌘⇧G in the dialog to paste the path). `tape:use` keeps that folder in sync with the running checkout. Works in any Chromium browser (Helium, Chrome, Arc, Brave). The daemon accepts only this extension's ID (`eadginnlmnbjmbijlfekmiejefbhecfa`, fixed by the `key` in its manifest); if the popup stays disconnected after an update, remove the extension and load it unpacked again. A copy with another ID needs `TAPE_EXTENSION_IDS=<id>` in the daemon's environment.
 3. Agents: menu bar → **Connect Agent…** (or `open tape://connect`). Pick Claude Code, Claude Desktop, Codex, Cursor or VS Code and press **Add**; Tape registers its MCP server through the agent's CLI or config file. Each agent also shows the manual command or JSON. By hand, for Claude Code:
-   `claude mcp add -s user tape -- node ~/Library/Application\ Support/Tape/checkout/apps/daemon/src/mcp/main.ts` (the link `tape:use` keeps pointed at the live checkout)
+   `claude mcp add -s user tape -- /bin/sh ~/Library/Application\ Support/Tape/bin/tape-mcp` (a launcher Tape rewrites on every start to run its current MCP server, so it survives moving or updating the app)
 
 ## Recording
 

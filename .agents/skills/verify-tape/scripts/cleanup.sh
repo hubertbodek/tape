@@ -11,31 +11,19 @@
 set -euo pipefail
 RUN="${1:?usage: cleanup.sh <run-dir> [--purge-data]}"
 RUN="$(cd "$RUN" && pwd)"
+# shellcheck source=lib.sh
+source "$(dirname "$0")/lib.sh"
+stop_run_daemon "$RUN" || true
 # shellcheck disable=SC1091
 source "$RUN/run.env"
-
-pid="${TAPE_DAEMON_PID:-}"
-if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-  cmd="$(ps -o command= -p "$pid" || true)"
-  listens="$(lsof -nP -a -p "$pid" -iTCP:"$TAPE_PORT" -sTCP:LISTEN 2>/dev/null || true)"
-  if [[ ("$cmd" == *"daemon/main.ts"* || "$cmd" == "$RUN/app/"*"daemon/main.mjs"*) && -n "$listens" && "$TAPE_PORT" != "47823" ]]; then
-    kill -TERM "$pid"
-    for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-    kill -0 "$pid" 2>/dev/null && kill -KILL "$pid"
-    echo "stopped daemon $pid on :$TAPE_PORT"
-  else
-    echo "pid $pid is not this run's daemon ($cmd); left alone" >&2
-  fi
-else
-  echo "daemon already stopped"
-fi
 
 # Chromium launched by journey.ts closes with it; this catches a crashed run's leftovers, scoped to this run's profile.
 pkill -f -- "--user-data-dir=$RUN/chromium-profile" 2>/dev/null && echo "closed leftover Chromium for this run" || true
 
 # The run's copy of a release app must not end up answering tape:// links.
-if [[ -d "$RUN/app/Tape.app" ]]; then
-  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$RUN/app/Tape.app" 2>/dev/null || true
+# move-app.sh may have moved it; run.env holds where it is now.
+if [[ -n "${TAPE_VERIFY_APP:-}" && -d "$TAPE_VERIFY_APP" ]]; then
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$TAPE_VERIFY_APP" 2>/dev/null || true
 fi
 
 if [[ "${2:-}" == "--purge-data" ]]; then

@@ -61,6 +61,16 @@ function check(name: string, ok: boolean, detail?: unknown) {
   checks.push({ name, ok, detail: detail === undefined ? undefined : String(detail).slice(0, 400) });
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok || detail === undefined ? "" : `  — ${String(detail).slice(0, 200)}`}`);
 }
+/** The MCP launcher agents register, and the `exec` line it runs now. */
+const LAUNCHER = join(env.TAPE_HOME!, "bin", "tape-mcp");
+const launcherRuns = async () => (await readFile(LAUNCHER, "utf8").catch(() => "")).match(/^exec (.*)$/m)?.[1] ?? "";
+/** The daemon writes the launcher right after it listens; give it a moment to show `want`. */
+async function launcherRunsSoon(want: string) {
+  for (let end = Date.now() + 3000; (await launcherRuns()) !== want && Date.now() < end; await sleep(100));
+  return launcherRuns();
+}
+// Node reports its own path resolved ($TMPDIR is under the /var → /private/var link).
+const bundledMcp = (res: string) => `'${realpathSync(res)}/bin/node' '${realpathSync(res)}/daemon/mcp.mjs' "$@"`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Status of a raw request to the daemon with exactly these headers; 101 when a WebSocket upgrade went through. */
 function rawStatus(path: string, headers: Record<string, string>): Promise<number> {
@@ -168,12 +178,12 @@ try {
       JSON.stringify({ stamp: stamp.hash, health: health.extension, bundled, copy: extensionHash(synced) }),
     );
     const { server } = await api<{ server: { command: string; args: string[] } }>("/api/agents");
-    // Node reports its own path resolved ($TMPDIR is under the /var → /private/var link).
-    const real = realpathSync(RES);
     check(
-      "Connect agent registers the bundled Node with daemon/mcp.mjs",
-      server.command === `${real}/bin/node` && JSON.stringify(server.args) === JSON.stringify([`${real}/daemon/mcp.mjs`]),
-      JSON.stringify(server),
+      "Connect agent registers /bin/sh <TAPE_HOME>/bin/tape-mcp, a launcher that execs the bundled Node with daemon/mcp.mjs",
+      server.command === "/bin/sh" &&
+        JSON.stringify(server.args) === JSON.stringify([LAUNCHER]) &&
+        (await launcherRunsSoon(bundledMcp(RES))) === bundledMcp(RES),
+      JSON.stringify({ server, launcher: await launcherRuns() }),
     );
     const tools = ["ffmpeg", "ffprobe", "whisper-cli"].map((t) => {
       const path = join(RES, "bin", t);
@@ -538,6 +548,55 @@ try {
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-320.png"), fullPage: true });
 
   await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${link}\n`);
+
+  // 11. Against a release app: Connect Agent → Add, then the person moves Tape.app to another folder
+  //     and opens it. The agent's registration must keep working without registering again.
+  if (RES) {
+    const install = await api<{ connection: string }>("/api/agents/cursor/install", { method: "POST" });
+    const cursorFile = join(runDir, "fake-home", ".cursor", "mcp.json");
+    const registered = await readFile(cursorFile, "utf8");
+    const before = (JSON.parse(registered) as { mcpServers: { tape: { command: string; args: string[] } } }).mcpServers.tape;
+    check(
+      "Connect agent → Add writes the launcher into the agent's config (Cursor, in the run's fake HOME)",
+      install.connection === "connected" && before.command === "/bin/sh" && JSON.stringify(before.args) === JSON.stringify([LAUNCHER]),
+      JSON.stringify({ install: install.connection, registered: before }),
+    );
+
+    const moved = execFileSync(join(import.meta.dirname, "move-app.sh"), [runDir], { encoding: "utf8" }).trim();
+    const movedRes = join(moved, "Contents", "Resources");
+    const cmd = execFileSync("ps", ["-o", "command=", "-p", (await readFile(join(runDir, "daemon.pid"), "utf8")).trim()], {
+      encoding: "utf8",
+    }).trim();
+    check(
+      "after moving Tape.app and starting it again, the daemon runs from the new folder and the launcher execs it",
+      cmd === `${movedRes}/bin/node ${movedRes}/daemon/main.mjs` &&
+        !existsSync(RES) &&
+        (await launcherRunsSoon(bundledMcp(movedRes))) === bundledMcp(movedRes),
+      JSON.stringify({ cmd, oldGone: !existsSync(RES), launcher: await launcherRuns() }),
+    );
+    const agents = await api<{ agents: { id: string; connection: string }[] }>("/api/agents");
+    check(
+      "the agent's registration is untouched and still shows as connected after the move",
+      (await readFile(cursorFile, "utf8")) === registered && agents.agents.find((a) => a.id === "cursor")?.connection === "connected",
+      JSON.stringify(agents.agents.find((a) => a.id === "cursor")),
+    );
+
+    // The agent spawns exactly what it has registered, with its own environment: no TAPE_* (the
+    // launcher supplies this run's library), no checkout on PATH, Homebrew hidden (step 9's sandbox).
+    const agent = new Client({ name: "verify-tape-moved", version: "1" });
+    await agent.connect(
+      new StdioClientTransport({
+        command: "/usr/bin/sandbox-exec",
+        args: ["-f", SANDBOX, before.command, ...before.args],
+        env: { HOME: join(runDir, "fake-home"), PATH: "/usr/bin:/bin" },
+      }),
+    );
+    const res = (await agent.callTool({ name: "list_recordings", arguments: {} })) as { content: Array<{ type: string; text?: string }> };
+    const text = res.content.map((c) => c.text ?? "").join("\n");
+    await writeFile(join(EVIDENCE, "mcp", "list_recordings-after-move.txt"), text + "\n");
+    await agent.close();
+    check("the registered MCP command still works after the move: list_recordings has the recording", text.includes(created.id), text);
+  }
 } catch (err) {
   check("journey ran without throwing", false, (err as Error).stack ?? err);
 } finally {

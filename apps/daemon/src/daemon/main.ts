@@ -1,9 +1,11 @@
 #!/usr/bin/env node
+import { existsSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { syncExtensionIfChanged } from "../core/checkout.ts";
 import { EXTENSION_DIR, RELEASE } from "../core/layout.ts";
 import { DEFAULT_PORT, tapeHome } from "../core/store.ts";
+import { defaultLauncher, ownsLauncher, writeLauncher } from "./launcher.ts";
 import { startDaemon } from "./server.ts";
 
 const port = Number(process.env.TAPE_PORT ?? DEFAULT_PORT);
@@ -38,6 +40,18 @@ const daemon = await startDaemon({ port }).catch((err: NodeJS.ErrnoException) =>
   }
   throw err;
 });
+
+// Once it holds the port, the daemon points the MCP launcher agents register (launcher.ts) at its
+// own MCP server, wherever the app moved, when it owns the launcher (see ownsLauncher); any other
+// daemon only creates it when there is none, so the manual steps never name a missing file.
+const launcher = defaultLauncher();
+if (ownsLauncher || !existsSync(launcher.path)) {
+  try {
+    if (await writeLauncher(launcher)) console.log(`[tape] MCP launcher ${launcher.path} → ${launcher.entry}`);
+  } catch (err) {
+    console.error(`[tape] could not write the MCP launcher ${launcher.path}: ${(err as Error).message}`);
+  }
+}
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
