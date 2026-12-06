@@ -74,7 +74,7 @@ npm run tape:use        # builds the UI and ~/Applications/Tape.app, then starts
 
 | Tool              | What it returns                                                                                                                                                    |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `get_recording`   | Start here. One timeline of voiceover, navigations, clicks, typing, API calls and console errors as `[M:SS #index]`.                                               |
+| `get_recording`   | Start here. One timeline of voiceover, navigations, tab switches, clicks, typing, API calls and console errors as `[M:SS #index]`.                                 |
 | `get_frames`      | JPEG frames: `overview` grid, `at` timestamps, or `window`. `size` small/medium/large/full; `region` crops to zoom into part of the screen; `saveTo` writes files. |
 | `get_transcript`  | Voiceover as WebVTT, plain text or JSON segments.                                                                                                                  |
 | `get_network`     | Requests with bodies and headers. Filters: `statusCode` (`4xx`, `failed`), `method`, `host`, `contentType`, `index`, `fromMs`/`toMs`.                              |

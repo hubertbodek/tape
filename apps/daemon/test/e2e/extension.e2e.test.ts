@@ -11,6 +11,7 @@ import { chromium, type BrowserContext } from "playwright";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { RecordingStore } from "../../src/core/store.ts";
 import type { CapturedEvent } from "../../src/core/types.ts";
+import { appNameFromPath } from "../../src/daemon/peer.ts";
 import { startDaemon, type Daemon } from "../../src/daemon/server.ts";
 import { createServer as createMcp } from "../../src/mcp/server.ts";
 import { silentVideo, tempHome } from "../helpers.ts";
@@ -258,7 +259,14 @@ it("with the active-tab setting, keeps only the tab in front", async () => {
   });
   const meta = await daemon.processed(created.id);
   expect(meta.captureScope).toBe("activeTab");
-  const urls = (await daemon.store.readEvents(created.id)).flatMap((e) => (e.kind === "network" ? [new URL(e.url).search] : []));
+  const events = await daemon.store.readEvents(created.id);
+  // The timeline says which tab the user started on and where they switched to.
+  const tabs = events.flatMap((e) => (e.kind === "tab" ? [{ search: new URL(e.url).search, initial: !!e.initial }] : []));
+  expect(tabs).toEqual([
+    { search: "?tab=front", initial: true },
+    { search: "?tab=back", initial: false },
+  ]);
+  const urls = events.flatMap((e) => (e.kind === "network" ? [new URL(e.url).search] : []));
   expect(urls).toContain("?from=front");
   expect(urls).toContain("?from=back-after-switch");
   expect(urls).not.toContain("?from=back");
@@ -266,3 +274,23 @@ it("with the active-tab setting, keeps only the tab in front", async () => {
   await front.close();
   await back.close();
 }, 60_000);
+
+it("names the browser by the app it runs as, not only by what the extension reports", async () => {
+  // Playwright's Chromium reports the "Chromium" brand; its app bundle is named otherwise.
+  const app = appNameFromPath(chromium.executablePath());
+  expect(app).toBeTruthy();
+  expect(daemon.extensions()[0]!.name).toMatch(new RegExp(`^${app} \\d+$`));
+});
+
+it("reconnects within seconds when the daemon restarts", async () => {
+  const { port, store } = daemon;
+  await daemon.close();
+  await new Promise((r) => setTimeout(r, 300));
+  daemon = await startDaemon({ store, port, process: { transcribe: false }, flushMs: 800, log: () => {} });
+  const started = Date.now();
+  while (daemon.extensions().length === 0) {
+    // The extension's alarm alone would take up to 30 s.
+    if (Date.now() - started > 5000) throw new Error("extension did not reconnect within 5 s");
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}, 30_000);
