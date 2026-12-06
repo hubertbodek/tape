@@ -185,9 +185,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const clients = new Set<ExtensionClient>();
   const sseClients = new Set<ServerResponse>();
   let activeId: string | null = null;
-  /** A start between its check and activeId (store.create awaits), and an accepted shutdown. */
+  /** A start between its check and activeId (store.create awaits); `closing` above also refuses new ones. */
   let starting = false;
-  let closing = false;
   let activeStartedAt = 0;
   let activeScope: CaptureScope = "activeTab";
   const knownSources = new Map<string, Set<string>>(); // recording -> source ids written to meta

@@ -94,11 +94,11 @@ final class Daemon {
 
     /// Whether this app replaces the running daemon instead of using it: a bundled daemon (no
     /// checkout) of another Tape version, as an update leaves behind when the old app could not stop
-    /// it (crash, force quit, or a slow exit). A dev build never replaces a daemon, and nobody
-    /// replaces one that is recording.
+    /// it (crash, force quit, or a slow exit). A dev build never replaces a daemon. One that is
+    /// recording is replaced once it stops (replace and the daemon itself refuse until then).
     static func outdated(_ health: Health, launch: Launch?, appVersion: String?) -> Bool {
         guard let launch, launch.root == nil else { return false }
-        return health.checkout == nil && health.recording == nil && health.version != appVersion
+        return health.checkout == nil && health.version != appVersion
     }
 
     private var starting: Task<String?, Never>?
@@ -126,7 +126,8 @@ final class Daemon {
                 mayReplace = false
                 return nil
             }
-            // On failure the menu shows why, and the next call (menu, recording) tries again.
+            // On failure (or while it records) the menu shows why, and the next call (menu, recording) tries again.
+            if running.recording != nil { return Self.recordingMessage(version: running.version) }
             if let err = await replace(version: running.version) { return err }
         }
         mayReplace = false
@@ -172,7 +173,7 @@ final class Daemon {
         do {
             let _: [String: AnyDecodable] = try await post("api/shutdown", body: [:])
         } catch let error as NSError where error.code == 409 {
-            return "\(name.prefix(1).uppercased() + name.dropFirst()) is recording; Tape switches to its own daemon once it stops"
+            return Self.recordingMessage(version: version)
         } catch let error as NSError where error.code == 404 {
             return "Quit \(name) (node in Activity Monitor), then reopen Tape"
         } catch {
@@ -183,6 +184,10 @@ final class Daemon {
             if await health() == nil { return nil }
         }
         return "Could not stop \(name): it keeps answering; quit it and reopen Tape"
+    }
+
+    private static func recordingMessage(version: String?) -> String {
+        "\(version.map { "Tape \($0)'s daemon" } ?? "An older Tape's daemon") is recording; Tape switches to its own daemon once it stops (or quit it: node in Activity Monitor)"
     }
 
     func stopChild() {

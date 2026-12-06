@@ -40,10 +40,12 @@ final class Updates: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate
         guard Config.make(info: info) != nil else { return nil }
         var checkNow: () -> Void = {}
         self.isRecording = isRecording
-        gate = UpdateGate(isRecording: isRecording, checkNow: { checkNow() })
+        var canCheck: () -> Bool = { false }
+        gate = UpdateGate(isRecording: isRecording, canCheck: { canCheck() }, checkNow: { checkNow() })
         super.init()
         controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
         checkNow = { [weak self] in self?.controller.updater.checkForUpdatesInBackground() }
+        canCheck = { [weak self] in self?.controller.updater.canCheckForUpdates ?? false }
         Self.schedule(controller.updater)
         controller.startUpdater()
     }
@@ -67,7 +69,8 @@ final class Updates: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate
     }
 
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
-        gate.updateCycleEnded()
+        // Next turn: Sparkle clears its session flag after this call on some paths.
+        DispatchQueue.main.async { [weak self] in self?.gate.updateCycleEnded() }
     }
 
     // MARK: SPUStandardUserDriverDelegate (gentle reminders: Tape lives in the menu bar, so an alert
@@ -111,13 +114,16 @@ extension SPUUpdater: UpdateSchedule {}
 /// of the recording, and no recording starts once it is under way.
 final class UpdateGate {
     private let isRecording: () -> Bool
+    private let canCheck: () -> Bool
     private let checkNow: () -> Void
     private var pendingRelaunch: (() -> Void)?
     private var checkSkipped = false
     /// Set once Sparkle may relaunch: Tape is about to quit into the new version.
     private(set) var relaunching = false
 
-    init(isRecording: @escaping () -> Bool, checkNow: @escaping () -> Void) {
+    /// `canCheck`: Sparkle has no session in progress (it ignores a check requested during one).
+    init(isRecording: @escaping () -> Bool, canCheck: @escaping () -> Bool, checkNow: @escaping () -> Void) {
+        self.canCheck = canCheck
         self.isRecording = isRecording
         self.checkNow = checkNow
     }
@@ -145,6 +151,7 @@ final class UpdateGate {
     func updateCycleEnded() {
         relaunching = false
         pendingRelaunch = nil
+        runSkippedCheck()
     }
 
     /// Called whenever a recording ended or failed to start.
@@ -155,9 +162,15 @@ final class UpdateGate {
             checkSkipped = false
             relaunching = true
             relaunch()
-        } else if checkSkipped {
-            checkSkipped = false
-            checkNow()
+        } else {
+            runSkippedCheck()
         }
+    }
+
+    /// A check refused during a recording runs once the recording and Sparkle's session have ended.
+    private func runSkippedCheck() {
+        guard checkSkipped, !isRecording(), canCheck() else { return }
+        checkSkipped = false
+        checkNow()
     }
 }

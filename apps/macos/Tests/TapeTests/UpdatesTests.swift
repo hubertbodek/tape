@@ -4,7 +4,8 @@ import XCTest
 final class UpdateGateTests: XCTestCase {
     var recording = false
     var checks = 0
-    lazy var gate = UpdateGate(isRecording: { self.recording }, checkNow: { self.checks += 1 })
+    var sparkleIdle = true
+    lazy var gate = UpdateGate(isRecording: { self.recording }, canCheck: { self.sparkleIdle }, checkNow: { self.checks += 1 })
 
     func testChecksWhenIdle() {
         XCTAssertTrue(gate.mayCheck())
@@ -22,6 +23,30 @@ final class UpdateGateTests: XCTestCase {
         XCTAssertEqual(checks, 1)
         gate.recordingEnded()
         XCTAssertEqual(checks, 1, "the skipped check runs once")
+    }
+
+    func testSkippedCheckWaitsForSparklesSessionToEnd() {
+        recording = true
+        XCTAssertFalse(gate.mayCheck())
+        sparkleIdle = false // Sparkle is still winding down the refused check
+        recording = false
+        gate.recordingEnded()
+        XCTAssertEqual(checks, 0)
+        sparkleIdle = true
+        gate.updateCycleEnded()
+        XCTAssertEqual(checks, 1)
+        gate.updateCycleEnded()
+        XCTAssertEqual(checks, 1)
+    }
+
+    func testCycleEndDuringTheRecordingWaitsForItsEnd() {
+        recording = true
+        XCTAssertFalse(gate.mayCheck())
+        gate.updateCycleEnded() // the refused check's own cycle ends while recording
+        XCTAssertEqual(checks, 0)
+        recording = false
+        gate.recordingEnded()
+        XCTAssertEqual(checks, 1)
     }
 
     func testRelaunchWhenIdleIsNotPostponed() {

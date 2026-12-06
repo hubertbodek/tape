@@ -54,7 +54,8 @@ final class OutdatedDaemonTests: XCTestCase {
         XCTAssertFalse(Daemon.outdated(health(version: "0.1.0"), launch: nil, appVersion: "0.2.0"))
     }
 
-    func testNeverStopsARecording() {
-        XCTAssertFalse(Daemon.outdated(health(version: "0.1.0", recording: "abc"), launch: bundled, appVersion: "0.2.0"))
+    func testARecordingDaemonIsStillOutdated() {
+        // So the handoff stays pending until it stops (startIfNeeded reports it instead of replacing).
+        XCTAssertTrue(Daemon.outdated(health(version: "0.1.0", recording: "abc"), launch: bundled, appVersion: "0.2.0"))
     }
 }
