@@ -568,10 +568,15 @@ try {
   check(
     "open library shows the processed recording (poster, duration, no status badge) without a reload",
     liveReady && watchLoads === 1,
-    JSON.stringify({ loads: watchLoads, card: await watchCard.textContent().catch(() => null) }),
+    JSON.stringify({
+      loads: watchLoads,
+      card: await watchCard.textContent().catch(() => null),
+    }),
   );
   check("open library kept one /api/stream through record, stop and processing", watchStreams === 1, `${watchStreams} stream requests`);
-  await watch.screenshot({ path: join(EVIDENCE, "ui", "library-live-ready.png") });
+  await watch.screenshot({
+    path: join(EVIDENCE, "ui", "library-live-ready.png"),
+  });
   await watchBrowser.close();
   let processingAfterReady = (await api<{ processing?: number }>("/api/health")).processing;
   for (let end = Date.now() + 5000; processingAfterReady !== 0 && Date.now() < end; await sleep(200))
@@ -949,11 +954,168 @@ try {
     path: join(EVIDENCE, "ui", "recording-320.png"),
     fullPage: true,
   });
+  // A browser tab has its own Back and Forward; the header shows them only in the Tape window.
+  check(
+    "header has no Back/Forward buttons in a browser tab",
+    (await viewer.getByRole("button", { name: /^(Back|Forward)$/ }).count()) === 0,
+  );
 
-  // 10c. A cold load on Slow 4G (DevTools' preset), cache disabled: each page must hold still while its data,
+  // 10c. Back and Forward in the Tape window's header. The page talks to a stand-in for the Swift bridge that
+  //      does what MainWindow.swift does: answers the "history" query and, on every change of canGoBack /
+  //      canGoForward (KVO there, the Navigation API here), dispatches `tape:history`. The app opens /setup and
+  //      /doctor (menu, tape://) with a full load, so the journey does too; in-page links push onto the same history.
+  //      Clicking through the real window, ⌘[ / ⌘] and the swipe are a human step.
+  function windowBridge() {
+    const w = window as unknown as Record<string, unknown>;
+    const n = w.navigation as EventTarget & {
+      canGoBack: boolean;
+      canGoForward: boolean;
+    };
+    const state = () => ({
+      canGoBack: n.canGoBack,
+      canGoForward: n.canGoForward,
+    });
+    w.tapeNative = Object.freeze({ version: "journey" });
+    w.webkit = {
+      messageHandlers: {
+        tape: { postMessage: () => {} },
+        tapeQuery: {
+          postMessage: async (q: { type: string }) =>
+            q.type === "history" ? state() : q.type === "permissions" ? { microphone: "granted", screen: "granted" } : null,
+        },
+      },
+    };
+    n.addEventListener("currententrychange", () => window.dispatchEvent(new CustomEvent("tape:history", { detail: state() })));
+  }
+  const nav = await context.newPage();
+  await nav.setViewportSize({ width: 1280, height: 360 });
+  await nav.addInitScript(windowBridge);
+  const navBack = nav.getByRole("button", { name: "Back", exact: true });
+  const navForward = nav.getByRole("button", { name: "Forward", exact: true });
+  const navHeading = () =>
+    nav
+      .locator("h1")
+      .first()
+      .textContent({ timeout: 2_000 })
+      .catch(() => null);
+  const navState = async () => ({
+    path: new URL(nav.url()).pathname,
+    heading: (await navHeading())?.trim() ?? null,
+    back: await navBack.isEnabled({ timeout: 2_000 }).catch(() => null),
+    forward: await navForward.isEnabled({ timeout: 2_000 }).catch(() => null),
+    scrollY: await nav.evaluate(() => Math.round(window.scrollY)),
+  });
+  type NavState = Awaited<ReturnType<typeof navState>>;
+  const navSettles = async (ok: (s: NavState) => boolean) => {
+    let s = await navState();
+    for (const end = Date.now() + 5_000; !ok(s) && Date.now() < end; s = await navState()) await sleep(100);
+    return s;
+  };
+  await nav.goto(`http://localhost:${PORT}/`);
+  const navCard = nav.locator(`a[href="/r/${created.id}"]`);
+  await navCard.waitFor({ timeout: 10_000 });
+  const atStart = await navSettles((s) => s.back === false && s.forward === false);
+  // Scrolled down the library, so going back has a position to return to.
+  const listY = await nav.evaluate(() => {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    return Math.round(window.scrollY);
+  });
+  await navCard.click();
+  await nav.locator("[data-event]").first().waitFor({ timeout: 10_000 });
+  const onRecording = await navSettles((s) => s.back === true && s.forward === false);
+  await nav.screenshot({
+    path: join(EVIDENCE, "ui", "header-back-forward.png"),
+    clip: { x: 0, y: 0, width: 1280, height: 120 },
+  });
+  if (onRecording.back) await navBack.click();
+  const backInLibrary = await navSettles((s) => s.path === "/" && s.forward === true && s.scrollY === listY);
+  const libraryShown = await nav.getByRole("heading", { name: "Recordings" }).isVisible();
+  if (backInLibrary.forward) await navForward.click();
+  const forwardAgain = await navSettles((s) => s.path === `/r/${created.id}` && s.back === true && s.forward === false);
+  check(
+    "window header: Back/Forward follow the app's history state, Back returns to the library at its scroll position, Forward to the recording",
+    atStart.back === false &&
+      atStart.forward === false &&
+      listY > 0 &&
+      onRecording.path === `/r/${created.id}` &&
+      onRecording.back === true &&
+      onRecording.forward === false &&
+      backInLibrary.path === "/" &&
+      libraryShown &&
+      backInLibrary.back === false &&
+      backInLibrary.forward === true &&
+      backInLibrary.scrollY === listY &&
+      forwardAgain.path === `/r/${created.id}` &&
+      forwardAgain.back === true &&
+      forwardAgain.forward === false,
+    JSON.stringify({
+      atStart,
+      listY,
+      onRecording,
+      backInLibrary,
+      libraryShown,
+      forwardAgain,
+    }),
+  );
+
+  // Recording → /setup (full load) → Library (in-page) → /doctor (full load), then Back to the recording and
+  // Forward to /doctor again. Each stop must show its page (the router's store follows popstate) and the right buttons.
+  const SETUP = "Set up Tape";
+  const DOCTOR = "Doctor";
+  const at = (path: string, heading: string | null, back: boolean, forward: boolean) => (s: NavState) =>
+    s.path === path && (heading === null || s.heading === heading) && s.back === back && s.forward === forward;
+  const recPath = `/r/${created.id}`;
+  const trail: { step: string; ok: boolean; state: NavState }[] = [];
+  const stop = async (step: string, ok: (s: NavState) => boolean) => {
+    const state = await navSettles(ok);
+    trail.push({ step, ok: ok(state), state });
+  };
+  await nav.goto(`http://localhost:${PORT}/setup`);
+  await stop("open /setup", at("/setup", SETUP, true, false));
+  await nav.getByRole("button", { name: "Library", exact: true }).click();
+  await stop("Library from /setup", at("/", "Recordings", true, false));
+  await nav.goto(`http://localhost:${PORT}/doctor`);
+  await stop("open /doctor", at("/doctor", DOCTOR, true, false));
+  for (const [step, ok] of [
+    ["Back to the library", at("/", "Recordings", true, true)],
+    ["Back to /setup", at("/setup", SETUP, true, true)],
+  ] as const) {
+    await navBack.click({ timeout: 2_000 }).catch(() => {}); // a missing button fails the stop below
+    await stop(step, ok);
+  }
+  await navBack.click({ timeout: 2_000 }).catch(() => {}); // a missing button fails the stop below
+  await nav
+    .locator("[data-event]")
+    .first()
+    .waitFor({ timeout: 10_000 })
+    .catch(() => {});
+  const recState = await navSettles((s) => s.path === recPath && s.back === true && s.forward === true);
+  const recRows = await nav.locator("[data-event]").count();
+  trail.push({
+    step: "Back to the recording",
+    ok: recState.path === recPath && recState.back === true && recState.forward === true && recRows > 0,
+    state: recState,
+  });
+  for (const [step, ok] of [
+    ["Forward to /setup", at("/setup", SETUP, true, true)],
+    ["Forward to the library", at("/", "Recordings", true, true)],
+    ["Forward to /doctor", at("/doctor", DOCTOR, true, false)],
+  ] as const) {
+    await navForward.click({ timeout: 2_000 }).catch(() => {}); // a missing button fails the stop below
+    await stop(step, ok);
+  }
+  check(
+    "window header: Back/Forward walk library → recording → /setup → library → /doctor and back, each page rendered",
+    trail.length === 9 && trail.every((t) => t.ok),
+    JSON.stringify(trail),
+  );
+  await nav.close();
+
+  // 10d. A cold load on Slow 4G (DevTools' preset), cache disabled: each page must hold still while its data,
   //      fonts and video arrive. Sums the Layout Instability API's layout-shift entries, as CLS does.
-  const coldLoadCls = async (path: string, ready: string, base = `http://localhost:${PORT}`, width = 1440) => {
+  const coldLoadCls = async (path: string, ready: string, base = `http://localhost:${PORT}`, width = 1440, init?: () => void) => {
     const slow = await context.newPage();
+    if (init) await slow.addInitScript(init);
     await slow.setViewportSize({ width, height: 900 });
     const cdp = await context.newCDPSession(slow);
     await cdp.send("Network.enable");
@@ -998,14 +1160,24 @@ try {
   };
   // The viewer may shift by a sliver when the video is not 16:10 (the placeholder's shape before meta arrives);
   // pages without media hold still.
-  const clsCheck = async (name: string, path: string, ready: string, max: number, base?: string, width?: number) => {
-    const { cls, shifts } = await coldLoadCls(path, ready, base, width);
+  const clsCheck = async (name: string, path: string, ready: string, max: number, base?: string, width?: number, init?: () => void) => {
+    const { cls, shifts } = await coldLoadCls(path, ready, base, width, init);
     check(`${name} loads on Slow 4G with CLS < ${max}`, cls < max, `CLS ${cls.toFixed(4)}${shifts.length ? `; ${shifts.join("; ")}` : ""}`);
   };
   await clsCheck("viewer /r/<id>", `/r/${created.id}`, "[data-event]", 0.05);
   await clsCheck("library /", "/", `a[href="/r/${created.id}"]`, 0.01);
   await clsCheck("setup /setup", "/setup", "[data-model='whisper']", 0.01);
   await clsCheck("doctor /doctor", "/doctor", "[data-testid='setup-extension'][data-done='true']", 0.01);
+  // In the Tape window the header also holds Back/Forward and Record; their slots are there from the first paint.
+  await clsCheck(
+    "library / in the Tape window (bridge stand-in)",
+    "/",
+    `a[href="/r/${created.id}"]`,
+    0.01,
+    undefined,
+    undefined,
+    windowBridge,
+  );
 
   // 11. First run on a fresh Mac: a second isolated daemon with an empty TAPE_HOME and HOME, its model
   //     URLs pointed at a local fixture (never the 1.6 GB download). The setup screen downloads through
@@ -1287,7 +1459,17 @@ try {
   await exited;
   const earlyMetaPath = join(freshDir, "home", "recordings", early.id, "meta.json");
   const restartTitle = `Changed while the daemon was down ${early.id}`;
-  await writeFile(earlyMetaPath, JSON.stringify({ ...JSON.parse(await readFile(earlyMetaPath, "utf8")), title: restartTitle }, null, 2));
+  await writeFile(
+    earlyMetaPath,
+    JSON.stringify(
+      {
+        ...JSON.parse(await readFile(earlyMetaPath, "utf8")),
+        title: restartTitle,
+      },
+      null,
+      2,
+    ),
+  );
   await sleep(1500);
   await startFresh();
   const caughtUp = await restartCard
@@ -1300,13 +1482,20 @@ try {
   check(
     "after a daemon restart the open library reconnects and shows what changed meanwhile, without a reload",
     caughtUp && restartLoads.length === 0,
-    JSON.stringify({ loads: restartLoads, card: await restartCard.textContent().catch(() => null) }),
+    JSON.stringify({
+      loads: restartLoads,
+      card: await restartCard.textContent().catch(() => null),
+    }),
   );
   // And the reconnected stream carries live updates again.
   const afterRestart = `Renamed after the restart ${early.id}`;
   await api(
     `/api/recordings/${early.id}`,
-    { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: afterRestart }) },
+    {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: afterRestart }),
+    },
     FRESH,
   );
   const liveAfterRestart = await restartCard
@@ -1321,7 +1510,9 @@ try {
     liveAfterRestart,
     await restartCard.textContent().catch(() => null),
   );
-  await restartTab.screenshot({ path: join(EVIDENCE, "ui", "library-after-restart.png") });
+  await restartTab.screenshot({
+    path: join(EVIDENCE, "ui", "library-after-restart.png"),
+  });
   await restartTab.close();
 
   // 12. Permissions as the Tape window reports them. The page talks to a stand-in for the Swift bridge;

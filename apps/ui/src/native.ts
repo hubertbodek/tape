@@ -1,6 +1,7 @@
 // Bridge to the Tape macOS app. Inside the Tape window, the Swift side injects `window.tapeNative` and
 // listens on `window.webkit.messageHandlers.tape`. In a plain browser neither exists and the UI hides
 // what only the app can do.
+import { useSyncExternalStore } from "react";
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
@@ -25,7 +26,15 @@ export type NativeQuery =
   /** The Copy Diagnostics block as the menu item builds it: the app's part, then the daemon's. */
   | { type: "diagnostics" }
   /** Quits and reopens Tape, which macOS needs before a new screen recording permission applies. */
-  | { type: "relaunch" };
+  | { type: "relaunch" }
+  /** Whether the window can go back or forward now (NativeHistory). */
+  | { type: "history" };
+
+/** What the window's history allows, from WKWebView's canGoBack / canGoForward. */
+export type NativeHistory = { canGoBack: boolean; canGoForward: boolean };
+
+/** The app dispatches this on `window`, with a NativeHistory as `detail`, whenever canGoBack or canGoForward changes. */
+export const HISTORY_EVENT = "tape:history";
 
 interface TapeNativeInfo {
   version: string;
@@ -70,6 +79,7 @@ export const native = {
   reveal: (path: string) => query<null>({ type: "reveal", path }),
   relaunch: () => query<null>({ type: "relaunch" }),
   diagnostics: () => query<string>({ type: "diagnostics" }),
+  history: () => query<NativeHistory>({ type: "history" }),
   toggleRecording: () => post({ type: "toggleRecording" }),
   titlebar: (height: number, controls: Rect[]) => post({ type: "titlebar", height, controls }),
 
@@ -78,3 +88,38 @@ export const native = {
     if (!post({ type: "copy", text })) await navigator.clipboard.writeText(text);
   },
 };
+
+// The window's history state, shared by every header (each page renders its own) so Back and Forward do not
+// blink while a page mounts. Null outside the Tape window and in an app build that does not report it.
+let historyState: NativeHistory | null = null;
+const historyListeners = new Set<() => void>();
+
+function setHistory(next: NativeHistory | null) {
+  historyState = next;
+  for (const listener of historyListeners) listener();
+}
+
+if (canQueryNative()) {
+  let reported = false;
+  historyState = { canGoBack: false, canGoForward: false };
+  window.addEventListener(HISTORY_EVENT, (e) => {
+    const d = (e as CustomEvent<Partial<NativeHistory> | null>).detail;
+    reported = true;
+    setHistory({ canGoBack: !!d?.canGoBack, canGoForward: !!d?.canGoForward });
+  });
+  // The first answer; an event that arrived meanwhile is newer.
+  native.history().then(
+    (h) => !reported && setHistory(h ? { canGoBack: !!h.canGoBack, canGoForward: !!h.canGoForward } : null),
+    () => setHistory(null),
+  );
+}
+
+export function useNativeHistory(): NativeHistory | null {
+  return useSyncExternalStore(
+    (listener) => {
+      historyListeners.add(listener);
+      return () => historyListeners.delete(listener);
+    },
+    () => historyState,
+  );
+}

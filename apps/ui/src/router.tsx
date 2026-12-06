@@ -26,10 +26,59 @@ function keepDevQuery(to: string): string {
   return data ? `${to}?data=${encodeURIComponent(data)}` : to;
 }
 
+// Scroll positions per history entry, so Back returns to where the page was. The browser's own restoration
+// scrolls before the page has rendered and loaded its list, so it is off. Each entry carries a key in its state,
+// stamped when the page leaves it: stamping on load would be a navigation of its own (replaceState).
+type EntryState = { key?: string } | null;
+const scrollByEntry = new Map<string, number>();
+const newKey = () => Math.random().toString(36).slice(2, 10);
+const stateKey = () => (history.state as EntryState)?.key ?? null;
+history.scrollRestoration = "manual";
+let currentEntry = stateKey();
+function keepScroll() {
+  if (!currentEntry) {
+    currentEntry = newKey();
+    history.replaceState({ ...(history.state as EntryState), key: currentEntry }, "");
+  }
+  scrollByEntry.set(currentEntry, window.scrollY);
+}
+const STOP_ON = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+let stopRestoring = () => {};
+
+/** Scrolls to y once the page is tall enough (its list may still be loading); gives up after 3 s or on user input. */
+function restoreScroll(y: number) {
+  stopRestoring();
+  const until = performance.now() + 3000;
+  let frame = 0;
+  const stop = () => {
+    cancelAnimationFrame(frame);
+    for (const type of STOP_ON) window.removeEventListener(type, stop);
+  };
+  stopRestoring = stop;
+  for (const type of STOP_ON) window.addEventListener(type, stop, { passive: true });
+  const step = () => {
+    window.scrollTo(0, y);
+    if (Math.abs(window.scrollY - y) < 1 || performance.now() > until) return stop();
+    frame = requestAnimationFrame(step);
+  };
+  frame = requestAnimationFrame(step);
+}
+
+// Registered before any useRoute listener, so the page leaving is still on screen when its position is kept.
+// An entry left without a key (only one never left through navigate) keeps no position.
+window.addEventListener("popstate", () => {
+  if (currentEntry) scrollByEntry.set(currentEntry, window.scrollY);
+  currentEntry = stateKey();
+  restoreScroll((currentEntry && scrollByEntry.get(currentEntry)) || 0);
+});
+
 export function navigate(to: string) {
   to = keepDevQuery(to);
   if (to === location.pathname + location.search) return;
-  history.pushState(null, "", to);
+  keepScroll();
+  currentEntry = newKey();
+  stopRestoring();
+  history.pushState({ key: currentEntry }, "", to);
   window.dispatchEvent(new Event(NAV_EVENT));
   window.scrollTo(0, 0);
 }

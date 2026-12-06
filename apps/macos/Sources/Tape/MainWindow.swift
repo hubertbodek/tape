@@ -15,6 +15,7 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     private var window: NSWindow?
     private var webView: WKWebView?
     private var titleObservation: NSKeyValueObservation?
+    private var historyObservations: [NSKeyValueObservation] = []
     private var dragView: TitlebarDragView?
 
     init(daemonBase: URL) {
@@ -101,10 +102,26 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         titleObservation = webView.observe(\.title, options: [.new]) { [weak window] view, _ in
             if let title = view.title, !title.isEmpty { window?.title = title }
         }
+        // The header's Back and Forward follow these, whichever way the history moved (button, ⌘[ / ⌘], swipe).
+        historyObservations = [
+            webView.observe(\.canGoBack) { [weak self] _, _ in self?.reportHistory() },
+            webView.observe(\.canGoForward) { [weak self] _, _ in self?.reportHistory() },
+        ]
         self.window = window
         self.webView = webView
         self.dragView = dragView
         return (window, webView)
+    }
+
+    private var historyState: [String: Bool] {
+        ["canGoBack": webView?.canGoBack ?? false, "canGoForward": webView?.canGoForward ?? false]
+    }
+
+    /// Tells the page what the window's history allows (HISTORY_EVENT in apps/ui/src/native.ts).
+    private func reportHistory() {
+        guard let webView, let url = webView.url, isUI(url) else { return }
+        let detail = "{ canGoBack: \(webView.canGoBack), canGoForward: \(webView.canGoForward) }"
+        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tape:history', { detail: \(detail) }))")
     }
 
     // MARK: NSWindowDelegate
@@ -205,6 +222,8 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             replyHandler(nil, nil)
         case "diagnostics":
             Task { @MainActor in replyHandler(await self.diagnostics(), nil) }
+        case "history":
+            replyHandler(historyState, nil)
         case "relaunch":
             replyHandler(nil, nil)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { Permissions.relaunch() }
