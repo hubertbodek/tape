@@ -737,7 +737,9 @@ try {
           w.__cls += e.value;
           const nodes = e.sources.map((s) => {
             const el = s.node as Element | undefined;
-            return el?.tagName ? `${el.tagName.toLowerCase()}${el.getAttribute("data-slot") ? `[${el.getAttribute("data-slot")}]` : ""}` : "?";
+            return el?.tagName
+              ? `${el.tagName.toLowerCase()}${el.getAttribute("data-slot") ? `[${el.getAttribute("data-slot")}]` : ""}`
+              : "?";
           });
           w.__shifts.push(`${e.value.toFixed(4)} ${nodes.join(",")}`);
         }
