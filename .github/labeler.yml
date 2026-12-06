@@ -1,0 +1,46 @@
+ui:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "apps/ui/**"
+
+daemon:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "apps/daemon/**"
+
+macos:
+  - changed-files:
+      - all-globs-to-any-file:
+          - "apps/macos/**"
+          - "!apps/macos/**/*.md"
+
+extension:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "apps/extension/**"
+          - "assets/chrome-web-store/**"
+          - "scripts/pack-extension.mts"
+
+ci:
+  - changed-files:
+      - any-glob-to-any-file:
+          - ".github/**"
+      - all-globs-to-any-file:
+          - "scripts/**"
+          - "!scripts/pack-extension.mts"
+      - any-glob-to-all-files:
+          - ".agents/**"
+
+docs:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "AGENTS.md"
+          - "CLAUDE.md"
+          - "CONTRIBUTING.md"
+          - "SECURITY.md"
+          - "PRIVACY.md"
+          - "CODE_OF_CONDUCT.md"
+          - "THIRD_PARTY_NOTICES.md"
+          - "docs/**"
+      - any-glob-to-all-files:
+          - "**/*.md"
