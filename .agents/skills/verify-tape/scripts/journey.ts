@@ -258,6 +258,13 @@ try {
   for (let end = Date.now() + 15_000; health.extensions.length === 0 && Date.now() < end; await sleep(200))
     health = await api("/api/health");
   check("extension connects to the isolated daemon (GET /api/health lists it)", health.extensions.length > 0, JSON.stringify(health));
+  // Playwright's Chromium reports the "Chromium" brand; the daemon names it by its app bundle.
+  const appName = chromium.executablePath().match(/\/([^/]+)\.app\//)?.[1];
+  check(
+    "browser named by its app, not only by the brand it reports",
+    !!appName && new RegExp(`^${appName} \\d+$`).test(health.extensions[0]?.name ?? ""),
+    JSON.stringify({ appName, extensions: health.extensions }),
+  );
 
   // After an update the release app replaces a bundled daemon of another version (Daemon.outdated).
   const daemonVersion = JSON.parse(await readFile(join(REPO, "apps/daemon/package.json"), "utf8")).version;
@@ -364,6 +371,9 @@ try {
   );
 
   // 3. The user has the page open, then starts recording (Daemon.swift create(activeTabOnly: true)).
+  //    A second tab is open too; the user switches to it and back during the recording.
+  const other = await context.newPage();
+  await other.goto(`${SITE}/?tab=other`);
   const page = await context.newPage();
   await page.goto(SITE);
   await page.bringToFront();
@@ -388,6 +398,10 @@ try {
   await page.fill("input[name=pw]", "hunter22");
   await page.click("#save");
   await page.waitForTimeout(1500);
+  await other.bringToFront();
+  await other.waitForTimeout(500);
+  await page.bringToFront();
+  await page.waitForTimeout(500);
   await page.screenshot({ path: join(EVIDENCE, "ui", "test-page-during-recording.png") });
 
   // 5. Stand-in for ScreenCaptureKit + mic: a video covering the whole window, with a voiceover.
@@ -543,6 +557,17 @@ try {
   );
   const pw = events.find((e) => e.kind === "input" && String(e.selector).includes("pw"));
   check("password masked", !!pw && pw.value !== "hunter22" && /^•+$/.test(pw.value), JSON.stringify(pw));
+  const tabs = events.filter((e) => e.kind === "tab").map((e) => ({ url: e.url, initial: !!e.initial }));
+  check(
+    "tab events: started on the test page, switched to the other tab and back",
+    JSON.stringify(tabs) ===
+      JSON.stringify([
+        { url: `${SITE}/`, initial: true },
+        { url: `${SITE}/?tab=other`, initial: false },
+        { url: `${SITE}/`, initial: false },
+      ]),
+    JSON.stringify(tabs),
+  );
   check("no secret leaked into events.jsonl", !(await readFile(join(dir, "events.jsonl"), "utf8")).match(/secret-token|hunter22/));
 
   // 9. An agent reads it over stdio MCP, isolated to this run's library. Against a release app it
@@ -606,6 +631,11 @@ try {
     overview.text.includes("500") && overview.text.includes("Save changes") && !overview.res.isError,
     overview.text,
   );
+  check(
+    "MCP get_recording timeline has the tab switch",
+    overview.text.includes(`Switched to tab "Settings" (${SITE}/?tab=other)`),
+    overview.text,
+  );
   const net = await call("get_network", { recording: created.id, statusCode: ["5xx"] });
   check(
     "MCP get_network 5xx returns POST /api/save → 500 with body",
@@ -641,6 +671,7 @@ try {
   check("viewer /r/<id> renders event rows", rows > 0, rows);
   const failedRow = viewer.locator("[data-event='network']", { hasText: "500" }).first();
   check("viewer shows the 500 request", (await failedRow.count()) > 0);
+  check("viewer shows the tab switch", (await viewer.locator("[data-event='tab']", { hasText: "Switched to" }).count()) > 0);
   if (await failedRow.count()) await failedRow.locator("button").first().click();
   await viewer.waitForTimeout(500);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording.png") });
@@ -660,6 +691,23 @@ try {
   await viewer.waitForTimeout(500);
   check("library opens one /api/stream connection", streams.length === 1, streams.length);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "library.png") });
+
+  // 10b. The narrowest phone width: nothing may push the page sideways or clip a card.
+  await viewer.setViewportSize({ width: 320, height: 700 });
+  await card.waitFor({ timeout: 10_000 });
+  // The card must stay inside main's padding, not just inside the viewport: a 300px card in a 280px column clips its border.
+  const fit = await card.evaluate((a) => {
+    const main = document.querySelector("main")!;
+    const column = main.getBoundingClientRect().right - parseFloat(getComputedStyle(main).paddingRight);
+    return { cardRight: a.closest("[data-slot=card]")!.getBoundingClientRect().right, column };
+  });
+  check("library card fits a 320px viewport", fit.cardRight <= fit.column, JSON.stringify(fit));
+  await viewer.screenshot({ path: join(EVIDENCE, "ui", "library-320.png"), fullPage: true });
+  await viewer.goto(`http://localhost:${PORT}/r/${created.id}`);
+  await viewer.locator("[data-event]").first().waitFor({ timeout: 10_000 });
+  const sideways = await viewer.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  check("viewer /r/<id> has no horizontal overflow at 320px", sideways <= 0, `${sideways}px wider than the viewport`);
+  await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-320.png"), fullPage: true });
 
   // 11. First run on a fresh Mac: a second isolated daemon with an empty TAPE_HOME and HOME, its model
   //     URLs pointed at a local fixture (never the 1.6 GB download). The setup screen downloads through

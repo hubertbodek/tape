@@ -7,6 +7,7 @@ let ws = null;
 let connecting = false;
 let recording = null; // { id, startedAtMs, scope: "activeTab" | "allTabs" }
 let activeTabId = null; // the tab in front of the most recently focused browser window
+let reportedTabId = null; // the tab the last "tab" event named, so each switch is reported once
 let buffer = [];
 let sent = 0;
 let counts = { network: 0, console: 0, click: 0 }; // per kind, for the popup's counters
@@ -82,14 +83,35 @@ async function injectOpenTabs() {
   );
 }
 
-async function refreshActiveTab(windowId) {
+// While recording, a "tab" event marks each tab the user brings to the front, so the timeline shows
+// where they went; `initial` names the tab in front when the recording started.
+function noteActiveTab(tab, initial = false) {
+  activeTabId = tab.id;
+  if (!recording || tab.id === reportedTabId) return;
+  reportedTabId = tab.id;
+  push({
+    kind: "tab",
+    t: Date.now(),
+    tabId: tab.id,
+    url: tab.url || tab.pendingUrl || "",
+    title: tab.title || undefined,
+    initial: initial || undefined,
+  });
+}
+
+async function refreshActiveTab(windowId, initial = false) {
   try {
     const query = windowId !== undefined ? { active: true, windowId } : { active: true, lastFocusedWindow: true };
     const [tab] = await chrome.tabs.query(query);
-    if (tab && tab.id !== undefined) activeTabId = tab.id;
+    if (tab && tab.id !== undefined) noteActiveTab(tab, initial);
   } catch {}
 }
-chrome.tabs.onActivated.addListener(({ tabId }) => (activeTabId = tabId));
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  activeTabId = tabId;
+  try {
+    noteActiveTab(await chrome.tabs.get(tabId));
+  } catch {}
+});
 chrome.windows.onFocusChanged.addListener((windowId) => {
   // WINDOW_ID_NONE means another app took focus; keep the last browser tab.
   if (windowId !== chrome.windows.WINDOW_ID_NONE) refreshActiveTab(windowId);
@@ -97,7 +119,8 @@ chrome.windows.onFocusChanged.addListener((windowId) => {
 
 /** With scope "activeTab", only events from the tab in front are kept; the rest never leave the browser. */
 function inScope(event) {
-  if (!recording || recording.scope === "allTabs") return true;
+  // A tab event is about the tab that just came to the front, even if the user has moved on since.
+  if (!recording || recording.scope === "allTabs" || event.kind === "tab") return true;
   return event.tabId === undefined || event.tabId === activeTabId;
 }
 
@@ -111,7 +134,8 @@ async function setRecording(r) {
     if (starting) {
       sent = 0;
       counts = { network: 0, console: 0, click: 0 };
-      await refreshActiveTab();
+      reportedTabId = null;
+      await refreshActiveTab(undefined, true);
     }
     await chrome.storage.local.set({ recording: r });
     if (starting) await injectOpenTabs();
@@ -128,6 +152,22 @@ async function setRecording(r) {
   }
 }
 
+// After the daemon goes away (Tape quit or restarted), retry quickly with backoff while this worker
+// is awake, so a recording started right after Tape reopens has the browser. The alarm below covers
+// a worker that slept in between.
+const RETRY_MIN_MS = 500;
+const RETRY_MAX_MS = 10_000;
+let retryDelay = RETRY_MIN_MS;
+let retryTimer = null;
+function scheduleReconnect() {
+  if (retryTimer) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    connect();
+  }, retryDelay);
+  retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS);
+}
+
 function connect() {
   if (ws || connecting) return;
   connecting = true;
@@ -136,11 +176,13 @@ function connect() {
     socket = new WebSocket(DAEMON);
   } catch {
     connecting = false;
+    scheduleReconnect();
     return;
   }
   socket.onopen = async () => {
     connecting = false;
     ws = socket;
+    retryDelay = RETRY_MIN_MS;
     socket.send(JSON.stringify({ type: "hello", source: await sourceInfo() }));
     chrome.storage.local.set({ connected: true });
   };
@@ -169,6 +211,7 @@ function connect() {
     chrome.storage.local.set({ connected: false });
     // Without the daemon nobody would receive the events; stop capturing in pages.
     if (recording) setRecording(null);
+    scheduleReconnect();
   };
   socket.onerror = () => socket.close();
 }

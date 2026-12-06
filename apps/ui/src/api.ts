@@ -26,7 +26,7 @@ async function get<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-export const api = {
+const daemonApi = {
   health: () => get<Health>("/api/health"),
   recordings: () => get<Recording[]>("/api/recordings"),
   recording: (id: string) => get<Recording>(`/api/recordings/${id}`),
@@ -49,6 +49,11 @@ export const api = {
   posterUrl: (id: string) => `/api/recordings/${id}/poster.jpg`,
 };
 
+// On the dev server, `?data=<name>` swaps the daemon for a fixture (src/dev). The branch is dropped from production builds.
+const dev = import.meta.env.DEV ? (await import("./dev/data.ts")).withFixtures(daemonApi) : null;
+export const api: typeof daemonApi = dev?.api ?? daemonApi;
+const fixtureMode = !!dev?.dataset;
+
 /** What each named event on /api/stream carries. */
 interface StreamEvents {
   recording: RecordingMeta;
@@ -62,6 +67,7 @@ const listeners = new Map<keyof StreamEvents, Set<(data: unknown) => void>>(STRE
 let stream: EventSource | null = null;
 
 function subscribe<K extends keyof StreamEvents>(event: K, listener: (data: StreamEvents[K]) => void): () => void {
+  if (fixtureMode) return () => {};
   if (!stream) {
     stream = new EventSource("/api/stream");
     for (const name of STREAM_EVENTS) {
