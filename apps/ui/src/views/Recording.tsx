@@ -1,12 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { LinkIcon, SearchIcon } from "lucide-react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { LinkIcon, SearchIcon, XIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Item } from "@/components/ui/item";
+import { Kbd } from "@/components/ui/kbd";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
@@ -15,8 +15,22 @@ import { api, useRecordingStream, type IndexedEvent, type Recording as Meta, typ
 import { clock, count } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { native } from "../native.ts";
-import { noFocusOnPress, Transport, usePlayer, usePlayerKeys } from "./Player.tsx";
-import { TapeStrip } from "./TapeStrip.tsx";
+import {
+  noFocusOnPress,
+  RATES,
+  ShortcutSheet,
+  Tip,
+  Transport,
+  useHud,
+  useIdle,
+  usePlayer,
+  useView,
+  useViewerKeys,
+  type KeyMap,
+} from "./Player.tsx";
+import { TapeDock } from "./TapeDock.tsx";
+import { isApi, TapeStrip } from "./TapeStrip.tsx";
+import "./viewer.css";
 
 type Tab = "timeline" | "network" | "console" | "transcript";
 type SayRow = { kind: "say"; ms: number; end: number; text: string; index?: undefined };
@@ -29,8 +43,8 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "transcript", label: "Transcript" },
 ];
 
-const isApi = (e: IndexedEvent) => e.kind === "network" && ["fetch", "xhr", "document", "websocket"].includes(e.resourceType);
 const failed = (e: Row) => e.kind === "network" && (!!e.error || e.status === 0 || (e.status ?? 0) >= 400);
+const isError = (e: Row) => e.kind === "console" && e.level === "error";
 const keyOf = (e: Row) => (e.kind === "say" ? `s${e.ms}` : `e${e.index}`);
 const canOpen = (e: Row) => e.kind === "network" || e.kind === "console" || e.kind === "click" || e.kind === "input";
 
@@ -47,16 +61,17 @@ function rowsFor(tab: Tab, events: IndexedEvent[], transcript: TranscriptSegment
 
 export function Recording({ id }: { id: string }) {
   const video = useRef<HTMLVideoElement>(null);
-  const stage = useRef<HTMLDivElement>(null);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [events, setEvents] = useState<IndexedEvent[]>([]);
   const [transcript, setTranscript] = useState<TranscriptSegment[]>([]);
   const [tab, setTab] = useState<Tab>("timeline");
   const [needle, setNeedle] = useState("");
+  const [failedOnly, setFailedOnly] = useState(false);
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [nowMs, setNowMs] = useState(0);
   const [videoMs, setVideoMs] = useState(0);
+  const [sheet, setSheet] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -89,11 +104,17 @@ export function Recording({ id }: { id: string }) {
     }),
     [events, transcript],
   );
+  const stats = useMemo(
+    () => ({ events: counts.timeline, failed: events.filter(failed).length, errors: events.filter(isError).length }),
+    [counts.timeline, events],
+  );
 
   const rows = useMemo(() => {
     const q = needle.trim().toLowerCase();
-    return rowsFor(tab, events, transcript).filter((e) => !q || JSON.stringify(e).toLowerCase().includes(q));
-  }, [tab, events, transcript, needle]);
+    return rowsFor(tab, events, transcript).filter(
+      (e) => (!q || JSON.stringify(e).toLowerCase().includes(q)) && (!failedOnly || failed(e) || isError(e)),
+    );
+  }, [tab, events, transcript, needle, failedOnly]);
 
   // One "current" event: the last one at or before the playhead. Voiceover rows light up while spoken.
   const currentKey = useMemo(() => {
@@ -116,19 +137,77 @@ export function Recording({ id }: { id: string }) {
       events.reduce((m, e) => Math.max(m, e.ms), 0),
       transcript.reduce((m, s) => Math.max(m, s.endMs), 0),
     );
-  // While processing, meta has no duration yet; the video's own keeps the whole clip reachable from the TapeStrip.
+  // While processing, meta has no duration yet; the video's own keeps the whole clip reachable from the tape.
   const durationMs = meta?.durationMs ?? (videoMs || lastMs());
-  const player = usePlayer(video, stage);
-  const seekBy = useCallback(
-    (by: number) => {
-      const v = video.current;
-      if (!v) return;
-      const end = Number.isFinite(v.duration) ? v.duration * 1000 : durationMs;
-      seekTo(Math.min(end, Math.max(0, v.currentTime * 1000 + by)));
+  const player = usePlayer(video);
+  const view = useView();
+  const idle = useIdle(view.mode === "full" && !player.paused);
+  const [hud, showHud] = useHud();
+  const hasAudio = meta?.video?.hasAudio !== false;
+  const endMs = () => {
+    const v = video.current;
+    return v && Number.isFinite(v.duration) ? v.duration * 1000 : durationMs;
+  };
+  const seekBy = (by: number) => {
+    const v = video.current;
+    if (v) seekTo(Math.min(endMs(), Math.max(0, v.currentTime * 1000 + by)));
+  };
+  const playState = () => (video.current?.paused ? "Paused" : "Play");
+  const keys: KeyMap = {
+    " ": () => (player.toggle(), playState()),
+    k: () => (player.toggle(), playState()),
+    ArrowLeft: () => (seekBy(-5000), "− 5 s"),
+    ArrowRight: () => (seekBy(5000), "+ 5 s"),
+    j: () => (seekBy(-10_000), "− 10 s"),
+    l: () => (seekBy(10_000), "+ 10 s"),
+    Home: () => seekTo(0),
+    End: () => seekTo(endMs()),
+    m: () => {
+      if (!hasAudio) return "No audio";
+      player.toggleMute();
+      return video.current?.muted ? "Muted" : "Sound on";
     },
-    [seekTo, durationMs],
-  );
-  usePlayerKeys(playable, player, seekBy);
+    ArrowUp: () => volumeBy(0.1),
+    ArrowDown: () => volumeBy(-0.1),
+    "<": () => rateBy(-1),
+    ",": () => rateBy(-1),
+    ">": () => rateBy(1),
+    ".": () => rateBy(1),
+    c: () => (view.toggleCaptions(), view.captions ? "Captions off" : "Captions on"),
+    t: view.toggleTheater,
+    f: view.toggleFull,
+    p: view.togglePanel,
+    e: view.toggleTape,
+    "-": () => view.setZoom((z) => z / 1.4),
+    "+": () => view.setZoom((z) => z * 1.4),
+    "=": () => view.setZoom((z) => z * 1.4),
+    "0": () => view.setZoom(1),
+    "?": () => setSheet((s) => !s),
+    Escape: () => {
+      if (view.mode === "full") view.toggleFull();
+    },
+  };
+  function volumeBy(by: number) {
+    const v = video.current;
+    if (!v || !hasAudio) return "No audio";
+    player.changeVolume((v.muted ? 0 : v.volume) + by);
+    return `Volume ${Math.round(v.volume * 100)}%`;
+  }
+  function rateBy(by: -1 | 1) {
+    player.stepRate(by);
+    return `${video.current?.playbackRate ?? RATES[0]}×`;
+  }
+  useViewerKeys(playable, keys, showHud);
+
+  // While playing, keep the current row in view in the side panel (its own scroll, never the page).
+  useEffect(() => {
+    if (player.paused || !currentKey) return;
+    const row = document.querySelector<HTMLElement>(`.v-panel [data-key="${currentKey}"]`);
+    const box = row?.closest<HTMLElement>("[data-slot=tabs-content]");
+    if (!row || !box) return;
+    const top = row.offsetTop - box.offsetTop;
+    if (top < box.scrollTop + 20 || top > box.scrollTop + box.clientHeight - 80) box.scrollTop = Math.max(0, top - box.clientHeight * 0.3);
+  }, [currentKey, player.paused]);
 
   const seek = useCallback((e: Row) => {
     if (video.current) video.current.currentTime = Math.max(0, e.ms / 1000 - 0.3);
@@ -156,100 +235,135 @@ export function Recording({ id }: { id: string }) {
     );
   }
 
+  const title = meta?.title || "Untitled recording";
+  const ratio = meta?.video?.width && meta.video.height ? meta.video.width / meta.video.height : 16 / 9;
+  const tape = playable ? view.tape : "tracks";
+  // Over the picture in full screen the controls use the dark tokens, whatever the theme.
+  const floating = view.mode === "full" && tape !== "expanded";
+  const copyLink = async () => {
+    if (!meta) return;
+    await native.copy(meta.link);
+    toast.success("Link copied");
+  };
   return (
-    <div className="flex h-svh flex-col max-[900px]:h-auto">
-      <Header>
-        <span className="min-w-0 truncate type-code text-muted-foreground">{id}</span>
-        <span className="flex-1" />
-        {meta && meta.status !== "ready" && (
-          <Badge variant={meta.status === "processing" ? "warning" : meta.status === "recording" ? "record" : "destructive"}>
-            {meta.status}
-          </Badge>
-        )}
-        <Button
-          disabled={!meta}
-          onMouseDown={noFocusOnPress}
-          onClick={async () => {
-            if (!meta) return;
-            await native.copy(meta.link);
-            toast.success("Link copied");
-          }}
-        >
-          <LinkIcon data-icon="inline-start" />
-          <span>
-            Copy link<span className="max-sm:hidden"> for agent</span>
-          </span>
-        </Button>
-      </Header>
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_460px] max-[900px]:grid-cols-1">
-        <section className="flex flex-col gap-3 overflow-auto px-5 py-4.5">
-          {meta && (
-            <div className="flex flex-col gap-1">
+    <div
+      className="viewer"
+      data-mode={view.mode}
+      data-panel={view.panel ? 1 : 0}
+      data-tape={tape}
+      data-idle={idle || undefined}
+      style={{ "--ratio": ratio } as CSSProperties}
+    >
+      <div className="v-hdr">
+        <Header>
+          {view.mode === "theater" && meta ? (
+            <span className="flex min-w-0 items-baseline gap-3">
+              <b className="truncate type-heading">{title}</b>
+              <Facts meta={meta} short className="flex-nowrap overflow-hidden max-lg:hidden" />
+            </span>
+          ) : (
+            <span className="min-w-0 truncate type-code text-muted-foreground">{id}</span>
+          )}
+          <span className="flex-1" />
+          {meta && meta.status !== "ready" && (
+            <Badge variant={meta.status === "processing" ? "warning" : meta.status === "recording" ? "record" : "destructive"}>
+              {meta.status}
+            </Badge>
+          )}
+          <Button disabled={!meta} onMouseDown={noFocusOnPress} onClick={copyLink}>
+            <LinkIcon data-icon="inline-start" />
+            <span>
+              Copy link<span className="max-sm:hidden"> for agent</span>
+            </span>
+          </Button>
+        </Header>
+      </div>
+
+      <div className="v-title flex flex-col gap-3">
+        {meta && (
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <div className="min-w-0 flex-[1_1_16rem]">
               <TitleInput meta={meta} onSaved={() => toast.success("Title saved")} />
-              <Facts meta={meta} />
+            </div>
+            <Facts meta={meta} className="ml-auto" />
+          </div>
+        )}
+        {meta?.status === "failed" && (
+          <Alert variant="destructive">
+            <AlertTitle>This recording failed</AlertTitle>
+            <AlertDescription className="wrap-anywhere">{meta.error || "The daemon did not record a reason."}</AlertDescription>
+          </Alert>
+        )}
+        {meta?.transcript?.status === "failed" && meta.transcript.error && (
+          <Alert>
+            <AlertTitle>Transcription failed</AlertTitle>
+            <AlertDescription className="wrap-anywhere">{meta.transcript.error}</AlertDescription>
+          </Alert>
+        )}
+        {meta?.status === "recording" && (
+          <div className="flex min-h-48 items-center justify-center border border-dashed p-6 text-center type-body-sm text-muted-foreground">
+            Recording in progress. The video appears here when it stops.
+          </div>
+        )}
+      </div>
+
+      {playable && (
+        <section className="v-stage" aria-label="Recording" onClick={(e) => !(e.target as Element).closest(".v-topbar") && player.toggle()}>
+          <div className="v-video">
+            <video
+              ref={video}
+              preload="metadata"
+              playsInline
+              src={api.videoUrl(id)}
+              poster={api.posterUrl(id)}
+              onTimeUpdate={(e) => setNowMs(e.currentTarget.currentTime * 1000)}
+              onDurationChange={(e) => Number.isFinite(e.currentTarget.duration) && setVideoMs(e.currentTarget.duration * 1000)}
+              {...player.videoProps}
+            />
+            {view.captions && spoken && (
+              <div className="v-caption dark" data-slot="caption">
+                <span className="type-tag text-record">Voice</span>
+                <span className="type-body">“{spoken.text}”</span>
+              </div>
+            )}
+          </div>
+          <div className="v-topbar dark">
+            <b className="truncate type-heading">{title}</b>
+            {meta && <Facts meta={meta} short className="flex-nowrap overflow-hidden max-md:hidden" />}
+            <span className="flex-1" />
+            <button
+              type="button"
+              className="inline-flex shrink-0 items-center gap-2 type-tag text-muted-foreground hover:text-foreground"
+              onMouseDown={noFocusOnPress}
+              onClick={view.toggleFull}
+            >
+              Exit full screen <Kbd>Esc</Kbd>
+            </button>
+          </div>
+          {hud && (
+            <div className="v-hud dark type-counter" role="status" data-slot="hud">
+              {hud}
             </div>
           )}
-          {meta?.status === "failed" && (
-            <Alert variant="destructive">
-              <AlertTitle>This recording failed</AlertTitle>
-              <AlertDescription className="wrap-anywhere">{meta.error || "The daemon did not record a reason."}</AlertDescription>
-            </Alert>
-          )}
-          {meta?.transcript?.status === "failed" && meta.transcript.error && (
-            <Alert>
-              <AlertTitle>Transcription failed</AlertTitle>
-              <AlertDescription className="wrap-anywhere">{meta.transcript.error}</AlertDescription>
-            </Alert>
-          )}
-          {meta?.status === "recording" ? (
-            <div className="flex min-h-48 items-center justify-center border border-dashed p-6 text-center type-body-sm text-muted-foreground">
-              Recording in progress. The video appears here when it stops.
-            </div>
-          ) : meta?.status === "failed" ? null : (
-            // The stage is what goes full screen: the video with its controls and the tape.
-            <div ref={stage} className={cn("flex flex-col gap-3", player.fullscreen && "bg-background p-3")}>
-              <video
-                ref={video}
-                preload="metadata"
-                playsInline
-                className={cn(
-                  "min-h-48 w-full cursor-pointer bg-black",
-                  player.fullscreen ? "min-h-0 flex-1" : "max-h-[calc(100svh-370px)]",
-                )}
-                src={playable ? api.videoUrl(id) : undefined}
-                poster={playable ? api.posterUrl(id) : undefined}
-                onClick={player.toggle}
-                onTimeUpdate={(e) => setNowMs(e.currentTarget.currentTime * 1000)}
-                onDurationChange={(e) => Number.isFinite(e.currentTarget.duration) && setVideoMs(e.currentTarget.duration * 1000)}
-                {...player.videoProps}
-              />
-              {playable && (
-                <>
-                  <Transport
-                    player={player}
-                    nowMs={nowMs}
-                    durationMs={durationMs}
-                    hasAudio={meta.video?.hasAudio !== false}
-                    stage={stage}
-                  />
-                  <TapeStrip durationMs={durationMs} events={events} transcript={transcript} nowMs={nowMs} onSeek={seekTo} />
-                </>
-              )}
-            </div>
-          )}
-          <Card size="sm">
-            <CardContent className="flex min-h-6 flex-col gap-0.5">
-              <span className="type-label text-muted-foreground">Voiceover</span>
-              <span className={cn("type-body", !spoken && "text-muted-foreground")}>{spoken ? spoken.text : "—"}</span>
-            </CardContent>
-          </Card>
         </section>
-        <aside className="flex min-h-0 flex-col border-l bg-card max-[900px]:h-[70vh] max-[900px]:border-t max-[900px]:border-l-0">
-          <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-h-0 flex-1 gap-0">
+      )}
+
+      {playable && (
+        <div className={cn("v-ctl", floating && "dark")}>
+          <Transport player={player} view={view} nowMs={nowMs} durationMs={durationMs} hasAudio={hasAudio} stats={stats} />
+          {tape !== "expanded" && (
+            <TapeStrip variant={tape} durationMs={durationMs} events={events} transcript={transcript} nowMs={nowMs} onSeek={seekTo} />
+          )}
+        </div>
+      )}
+
+      <aside className="v-panel" aria-label="Events panel">
+        <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-h-0 flex-1 gap-0">
+          <div className="flex h-10 shrink-0 items-center border-b pr-1.5">
             <TabsList
               variant="line"
               aria-label="Events"
-              className="h-10! w-full shrink-0 justify-start overflow-x-auto overflow-y-hidden border-b px-2.5 [scrollbar-width:none]"
+              className="h-10! min-w-0 flex-1 justify-start overflow-x-auto overflow-y-hidden px-2.5 [scrollbar-width:none]"
             >
               {TABS.map((t) => (
                 <TabsTrigger key={t.id} value={t.id} className="flex-none">
@@ -258,41 +372,77 @@ export function Recording({ id }: { id: string }) {
                 </TabsTrigger>
               ))}
             </TabsList>
-            <div className="border-b p-2.5">
-              <InputGroup>
-                <InputGroupInput
-                  aria-label="Filter events"
-                  placeholder="Filter…"
-                  value={needle}
-                  onChange={(e) => setNeedle(e.target.value)}
-                />
-                <InputGroupAddon>
-                  <SearchIcon />
-                </InputGroupAddon>
-              </InputGroup>
-            </div>
-            {TABS.map((t) => (
-              <TabsContent key={t.id} value={t.id} className="min-h-0 overflow-auto">
-                {t.id === tab && rows.length === 0 && (
-                  <Empty>
-                    <EmptyHeader>
-                      <EmptyDescription className="wrap-anywhere">
-                        {needle.trim() ? `No ${t.label.toLowerCase()} events match “${needle.trim()}”.` : "Nothing here."}
-                      </EmptyDescription>
-                    </EmptyHeader>
-                  </Empty>
-                )}
-                {t.id === tab &&
-                  rows.map((e) => {
-                    const key = keyOf(e);
-                    const now = e.kind === "say" ? nowMs >= e.ms && nowMs < e.end : key === currentKey;
-                    return <EventRow key={key} e={e} now={now} open={open.has(key)} onSeek={seek} />;
-                  })}
-              </TabsContent>
-            ))}
-          </Tabs>
-        </aside>
-      </div>
+            {playable && (
+              <Tip label="Hide side panel" keys={["P"]}>
+                <Button variant="ghost" size="icon-sm" aria-label="Hide side panel" onClick={view.togglePanel}>
+                  <XIcon />
+                </Button>
+              </Tip>
+            )}
+          </div>
+          <div className="flex gap-2 border-b p-2.5">
+            <InputGroup className="min-w-0 flex-1">
+              <InputGroupInput
+                aria-label="Filter events"
+                placeholder="Filter…"
+                value={needle}
+                onChange={(e) => setNeedle(e.target.value)}
+              />
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+            </InputGroup>
+            {(stats.failed > 0 || stats.errors > 0) && (
+              <Button
+                variant="outline"
+                aria-pressed={failedOnly}
+                className="type-tag text-destructive hover:text-destructive aria-pressed:border-destructive aria-pressed:bg-destructive/15"
+                onMouseDown={noFocusOnPress}
+                onClick={() => setFailedOnly((f) => !f)}
+              >
+                Failed {count(stats.failed + stats.errors)}
+              </Button>
+            )}
+          </div>
+          {TABS.map((t) => (
+            <TabsContent key={t.id} value={t.id} className="min-h-0 overflow-auto">
+              {t.id === tab && rows.length === 0 && (
+                <Empty>
+                  <EmptyHeader>
+                    <EmptyDescription className="wrap-anywhere">
+                      {needle.trim() || failedOnly
+                        ? `No ${failedOnly ? "failed " : ""}${t.label.toLowerCase()} events${needle.trim() ? ` match “${needle.trim()}”` : ""}.`
+                        : "Nothing here."}
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              )}
+              {t.id === tab &&
+                rows.map((e) => {
+                  const key = keyOf(e);
+                  const now = e.kind === "say" ? nowMs >= e.ms && nowMs < e.end : key === currentKey;
+                  return <EventRow key={key} e={e} now={now} open={open.has(key)} onSeek={seek} />;
+                })}
+            </TabsContent>
+          ))}
+        </Tabs>
+      </aside>
+
+      {playable && tape === "expanded" && (
+        <TapeDock
+          durationMs={durationMs}
+          events={events}
+          transcript={transcript}
+          nowMs={nowMs}
+          playing={!player.paused}
+          zoom={view.zoom}
+          stats={stats}
+          onZoom={view.setZoom}
+          onSeek={seekTo}
+          onCollapse={view.toggleTape}
+        />
+      )}
+      <ShortcutSheet open={sheet} onOpenChange={setSheet} />
     </div>
   );
 }
@@ -331,18 +481,22 @@ function TitleInput({ meta, onSaved }: { meta: Meta; onSaved: () => void }) {
   );
 }
 
-function Facts({ meta }: { meta: Meta }) {
-  const f: string[] = [new Date(meta.createdAt).toLocaleString()];
+function Facts({ meta, short, className }: { meta: Meta; short?: boolean; className?: string }) {
+  const f: string[] = [new Date(meta.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })];
   if (meta.durationMs != null) f.push(clock(meta.durationMs));
   if (meta.video?.width) f.push(`${meta.video.width}×${meta.video.height}`);
-  f.push(meta.video?.hasAudio ? "microphone" : "no audio");
-  if (meta.transcript?.status)
-    f.push(`transcript: ${meta.transcript.status}${meta.transcript.language ? ` (${meta.transcript.language})` : ""}`);
-  if (meta.sources?.length) f.push(`browser: ${meta.sources.map((s) => s.name).join(", ")}`);
+  f.push(meta.video?.hasAudio ? "mic" : "no audio");
+  const tr = meta.transcript;
+  if (tr?.status === "done" && tr.language) f.push(tr.language);
+  else if (tr?.status) f.push(`transcript ${tr.status}`);
+  if (!short && meta.sources?.length) f.push(meta.sources.map((s) => s.name).join(", "));
   return (
-    <div className="flex flex-wrap gap-x-4 gap-y-1.5 type-body-sm text-muted-foreground">
-      {f.map((x) => (
-        <span key={x}>{x}</span>
+    <div className={cn("flex flex-wrap gap-x-2 gap-y-1 type-tag text-muted-foreground", className)} data-slot="facts">
+      {f.map((x, i) => (
+        <span key={x} className="max-w-full truncate">
+          {i > 0 && <span className="mr-2">·</span>}
+          {x}
+        </span>
       ))}
     </div>
   );
@@ -361,6 +515,7 @@ const EventRow = memo(function EventRow({ e, now, open, onSeek }: { e: Row; now:
     // content-visibility skips layout and paint for rows off screen: a long recording has thousands of them.
     <div
       data-event={e.kind}
+      data-key={keyOf(e)}
       className={cn(
         "border-b [contain-intrinsic-size:auto_31px] [content-visibility:auto]",
         now && "bg-record/10 shadow-[inset_2px_0_0_var(--record)]",

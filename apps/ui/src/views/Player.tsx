@@ -1,13 +1,40 @@
-// The viewer's own player controls on a bare <video>: play/pause, time, speed, mute and volume, full screen.
-// The TapeStrip is the only scrubber. Keyboard shortcuts work across the whole viewer except while typing.
-import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactElement, type RefObject } from "react";
-import { MaximizeIcon, MinimizeIcon, PauseIcon, PlayIcon, Volume2Icon, VolumeXIcon } from "lucide-react";
+// The viewer's player: state mirrored from a bare <video>, the view modes around it (default, theater, full screen,
+// side panel, tape size, captions), the keyboard map, the transport bar and the shortcut sheet.
+// Design: docs/design/viewer-player on t3/design-player-view-modes (issue #9).
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactElement, type ReactNode, type RefObject } from "react";
+import {
+  CaptionsIcon,
+  MaximizeIcon,
+  MenuIcon,
+  MinimizeIcon,
+  MinusIcon,
+  PanelRightIcon,
+  PauseIcon,
+  PlayIcon,
+  RectangleHorizontalIcon,
+  Rows3Icon,
+  Volume2Icon,
+  VolumeXIcon,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
+import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { clock } from "../format.ts";
+import { cn } from "@/lib/utils";
+import { clock, count } from "../format.ts";
 
-const RATES = [1, 1.5, 2] as const;
+export const RATES = [1, 1.5, 2] as const;
+export const ZOOM_MAX = 12;
 
 /**
  * For buttons clicked between shortcuts: the press takes no focus, as WebKit already does, so Space plays instead of
@@ -18,21 +45,16 @@ export function noFocusOnPress(e: MouseEvent) {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 }
 
+// ---------- player ----------
+
 export type Player = ReturnType<typeof usePlayer>;
 
 /** Player state mirrored from the video's own events, so it stays right whatever changed it. */
-export function usePlayer(video: RefObject<HTMLVideoElement | null>, stage: RefObject<HTMLElement | null>) {
+export function usePlayer(video: RefObject<HTMLVideoElement | null>) {
   const [paused, setPaused] = useState(true);
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(1);
   const [rate, setRate] = useState(1);
-  const [fullscreen, setFullscreen] = useState(false);
-
-  useEffect(() => {
-    const sync = () => setFullscreen(!!document.fullscreenElement && document.fullscreenElement === stage.current);
-    document.addEventListener("fullscreenchange", sync);
-    return () => document.removeEventListener("fullscreenchange", sync);
-  }, [stage]);
 
   const videoProps = {
     onPlay: () => setPaused(false),
@@ -61,96 +83,301 @@ export function usePlayer(video: RefObject<HTMLVideoElement | null>, stage: RefO
     (to: number) => {
       const v = video.current;
       if (!v) return;
-      v.volume = Math.min(1, Math.max(0, to));
+      v.volume = Math.min(1, Math.max(0, Math.round(to * 100) / 100));
       v.muted = v.volume === 0;
     },
     [video],
   );
-  /** One step through 1×, 1.5×, 2×: `by` is +1 or -1, or 0 to cycle (the button). */
+  const changeRate = useCallback(
+    (to: number) => {
+      if (video.current) video.current.playbackRate = to;
+    },
+    [video],
+  );
+  /** One step along 1×, 1.5×, 2×, read from the element: a second key press can land before ratechange renders. */
   const stepRate = useCallback(
-    (by: -1 | 0 | 1) => {
+    (by: -1 | 1) => {
       const v = video.current;
       if (!v) return;
-      // From the element, not state: a second key press can land before the ratechange event has rendered.
       const at = Math.max(
         0,
         RATES.findIndex((r) => r === v.playbackRate),
       );
-      const next = by === 0 ? (at + 1) % RATES.length : Math.min(RATES.length - 1, Math.max(0, at + by));
-      v.playbackRate = RATES[next]!;
+      v.playbackRate = RATES[Math.min(RATES.length - 1, Math.max(0, at + by))]!;
     },
     [video],
   );
-  const toggleFullscreen = useCallback(() => {
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    else stage.current?.requestFullscreen().catch(() => {});
-  }, [stage]);
 
-  return { paused, muted, volume, rate, fullscreen, videoProps, toggle, toggleMute, changeVolume, stepRate, toggleFullscreen };
+  return { paused, muted, volume, rate, videoProps, toggle, toggleMute, changeVolume, changeRate, stepRate };
 }
 
+// ---------- view modes ----------
+
+export type Mode = "default" | "theater" | "full";
+export type TapeSize = "bar" | "tracks" | "expanded";
+type Collapsed = Exclude<TapeSize, "expanded">;
+type Prefs = {
+  panel: Record<Mode, boolean>;
+  tape: Record<Mode, TapeSize>;
+  /** The size E returns to when it collapses the expanded tape. */
+  lastTape: Record<Mode, Collapsed>;
+  captions: boolean;
+  zoom: number;
+};
+
+const PREFS: Prefs = {
+  panel: { default: true, theater: false, full: false },
+  tape: { default: "tracks", theater: "tracks", full: "bar" },
+  lastTape: { default: "tracks", theater: "tracks", full: "bar" },
+  captions: true,
+  zoom: 1,
+};
+const PREFS_KEY = "tape.viewer";
+const MODES: Mode[] = ["default", "theater", "full"];
+const SIZES: TapeSize[] = ["bar", "tracks", "expanded"];
+
+/** Stored prefs, field by field: anything missing or malformed falls back to the default. */
+function loadPrefs(): Prefs {
+  let raw: Partial<Prefs> = {};
+  try {
+    raw = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") ?? {};
+  } catch {}
+  const per = <T,>(key: "panel" | "tape" | "lastTape", ok: (v: unknown) => v is T) =>
+    Object.fromEntries(MODES.map((m) => [m, ok(raw[key]?.[m]) ? raw[key]![m] : PREFS[key][m]])) as Record<Mode, T>;
+  return {
+    panel: per("panel", (v): v is boolean => typeof v === "boolean"),
+    tape: per("tape", (v): v is TapeSize => SIZES.includes(v as TapeSize)),
+    lastTape: per("lastTape", (v): v is Collapsed => v === "bar" || v === "tracks"),
+    captions: typeof raw.captions === "boolean" ? raw.captions : PREFS.captions,
+    zoom: typeof raw.zoom === "number" && raw.zoom >= 1 && raw.zoom <= ZOOM_MAX ? raw.zoom : PREFS.zoom,
+  };
+}
+
+export type View = ReturnType<typeof useView>;
+
 /**
- * Space/K, ←/→ (5 s), J/L (10 s), M, F, and < / > for speed. Ignored while typing (title, filter), with a
- * modifier held (⌘L, ⌃F…), and for keys the focused control already handled, such as the TapeStrip's arrows.
+ * The mode, and the side panel and tape size of each mode, which it remembers separately. Full screen is the whole
+ * page in the browser's full screen; leaving it (Esc, the button, the system) returns to the mode it came from.
  */
-export function usePlayerKeys(enabled: boolean, player: Player, seekBy: (ms: number) => void) {
-  // The latest handlers, so the listener is added once rather than on every timeupdate render.
-  const latest = useRef({ player, seekBy });
-  latest.current = { player, seekBy };
+export function useView() {
+  const [mode, setModeState] = useState<Mode>("default");
+  const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
+  const current = useRef(mode);
+  current.current = mode;
+  const back = useRef<Mode>("default");
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    } catch {}
+  }, [prefs]);
+  useEffect(() => {
+    const sync = () => {
+      if (!document.fullscreenElement && current.current === "full") setModeState(back.current);
+    };
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
+  // Leaving the viewer in full screen leaves full screen too.
+  useEffect(
+    () => () => {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    },
+    [],
+  );
+
+  // requestFullscreen runs inside the click or key press: WebKit refuses it outside a user gesture.
+  const setMode = useCallback((to: Mode) => {
+    const from = current.current;
+    if (to === from) return;
+    if (to === "full") {
+      back.current = from;
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    current.current = to;
+    setModeState(to);
+  }, []);
+  const toggleFull = useCallback(() => setMode(current.current === "full" ? back.current : "full"), [setMode]);
+  const toggleTheater = useCallback(() => setMode(current.current === "theater" ? "default" : "theater"), [setMode]);
+  const togglePanel = useCallback(() => {
+    const m = current.current;
+    setPrefs((p) => ({ ...p, panel: { ...p.panel, [m]: !p.panel[m] } }));
+  }, []);
+  const setTape = useCallback((size: TapeSize) => {
+    const m = current.current;
+    setPrefs((p) => ({
+      ...p,
+      tape: { ...p.tape, [m]: size },
+      lastTape: size === "expanded" ? p.lastTape : { ...p.lastTape, [m]: size },
+    }));
+  }, []);
+  const toggleTape = useCallback(() => {
+    const m = current.current;
+    setPrefs((p) => ({ ...p, tape: { ...p.tape, [m]: p.tape[m] === "expanded" ? p.lastTape[m] : "expanded" } }));
+  }, []);
+  const toggleCaptions = useCallback(() => setPrefs((p) => ({ ...p, captions: !p.captions })), []);
+  const setZoom = useCallback(
+    (z: number | ((z: number) => number)) =>
+      setPrefs((p) => ({ ...p, zoom: Math.min(ZOOM_MAX, Math.max(1, typeof z === "function" ? z(p.zoom) : z)) })),
+    [],
+  );
+
+  return {
+    mode,
+    panel: prefs.panel[mode],
+    tape: prefs.tape[mode],
+    captions: prefs.captions,
+    zoom: prefs.zoom,
+    setMode,
+    toggleFull,
+    toggleTheater,
+    togglePanel,
+    setTape,
+    toggleTape,
+    toggleCaptions,
+    setZoom,
+  };
+}
+
+/** True once the pointer has rested for 2.6 s while `active` (full screen, playing), so the controls can hide. */
+export function useIdle(active: boolean) {
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    setIdle(false);
+    if (!active) return;
+    let t = setTimeout(() => setIdle(true), 2600);
+    const wake = () => {
+      setIdle(false);
+      clearTimeout(t);
+      t = setTimeout(() => setIdle(true), 2600);
+    };
+    window.addEventListener("pointermove", wake);
+    window.addEventListener("pointerdown", wake);
+    window.addEventListener("keydown", wake);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("pointermove", wake);
+      window.removeEventListener("pointerdown", wake);
+      window.removeEventListener("keydown", wake);
+    };
+  }, [active]);
+  return idle;
+}
+
+/** A short notice over the picture ("+ 5 s", "Muted", "1.5×") that fades after 0.7 s. */
+export function useHud() {
+  const [hud, setHud] = useState<{ text: string; n: number } | null>(null);
+  useEffect(() => {
+    if (!hud) return;
+    const t = setTimeout(() => setHud(null), 700);
+    return () => clearTimeout(t);
+  }, [hud]);
+  const show = useCallback((text: string) => setHud((h) => ({ text, n: (h?.n ?? 0) + 1 })), []);
+  return [hud?.text ?? null, show] as const;
+}
+
+// ---------- keyboard ----------
+
+/** What a key does; a returned string is shown in the HUD. */
+export type KeyMap = Record<string, () => string | void>;
+/** Keys a held press repeats. Toggles never repeat: a held F would flip full screen at key-repeat speed. */
+const REPEATS = new Set(["j", "l", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "-", "+", "="]);
+const MOVES = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
+
+/**
+ * One window listener for the viewer's shortcuts. Skipped while typing (title, filter), with ⌘/⌃/⌥ held, inside an
+ * open menu or dialog (except ? and Esc), and for keys the focused control already handled (the TapeStrip's arrows,
+ * the tabs). Space keeps its meaning on a control focused from the keyboard; arrows on sliders and with Shift.
+ */
+export function useViewerKeys(enabled: boolean, keys: KeyMap, onHud: (text: string) => void) {
+  const latest = useRef({ keys, onHud });
+  latest.current = { keys, onHud };
   useEffect(() => {
     if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {
-      const { player, seekBy } = latest.current;
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
-      const t = e.target instanceof HTMLElement ? e.target : null;
-      if (t && (t.isContentEditable || t.closest("textarea, select, input:not([type=range], [type=checkbox], [type=radio])"))) return;
-      // Space keeps its meaning on a button, link or tab focused from the keyboard (see noFocusOnPress for clicks),
-      // and the arrows on the volume slider.
-      const control = t?.closest("button, a[href], [role=tab], [role=menuitem]");
-      const run: Record<string, () => void> = {
-        k: player.toggle,
-        j: () => seekBy(-10_000),
-        l: () => seekBy(10_000),
-        m: player.toggleMute,
-        f: player.toggleFullscreen,
-        "<": () => player.stepRate(-1),
-        ">": () => player.stepRate(1),
-      };
-      if (!control) run[" "] = player.toggle;
-      // Shift+arrows extend a text selection.
-      if (!t?.closest("input") && !e.shiftKey) {
-        run.ArrowLeft = () => seekBy(-5000);
-        run.ArrowRight = () => seekBy(5000);
-      }
       const name = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-      const action = run[name];
+      const t = e.target instanceof HTMLElement ? e.target : null;
+      if (t?.isContentEditable || t?.closest("textarea, select, input:not([type=range], [type=checkbox], [type=radio])")) return;
+      if (t?.closest("[role=menu], [role=dialog]") && name !== "?" && name !== "Escape") return;
+      if (name === " " && t?.closest("button, a[href], [role=tab], [role=menuitem], [role=radio]")) return;
+      if (MOVES.has(name) && (e.shiftKey || t?.closest("input, [role=slider]"))) return;
+      const action = latest.current.keys[name];
       if (!action) return;
       e.preventDefault();
-      // Holding a key repeats a seek, never a toggle: a held F would flip full screen at key-repeat speed.
-      if (e.repeat && !["j", "l", "ArrowLeft", "ArrowRight"].includes(name)) return;
-      action();
+      if (e.repeat && !REPEATS.has(name)) return;
+      const text = action();
+      if (text) latest.current.onHud(text);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [enabled]);
 }
 
-function Control({
-  label,
-  keys,
-  container,
-  children,
-}: {
-  label: string;
-  keys: string[];
-  container: Element | null;
-  children: ReactElement;
-}) {
+export const SHORTCUTS: [string, [string, string[]][]][] = [
+  [
+    "Playback",
+    [
+      ["Play / pause", ["Space", "K"]],
+      ["Back / forward 5 s", ["←", "→"]],
+      ["Back / forward 10 s", ["J", "L"]],
+      ["Start / end", ["Home", "End"]],
+      ["Slower / faster", ["<", ">"]],
+      ["Mute", ["M"]],
+      ["Volume", ["↑", "↓"]],
+      ["Captions", ["C"]],
+    ],
+  ],
+  [
+    "View",
+    [
+      ["Theater", ["T"]],
+      ["Full screen", ["F"]],
+      ["Side panel", ["P"]],
+      ["Expand tape", ["E"]],
+      ["Zoom tape", ["−", "+", "0"]],
+      ["Leave full screen", ["Esc"]],
+    ],
+  ],
+];
+
+export function ShortcutSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="gap-3 sm:max-w-[560px]">
+        <DialogHeader>
+          <DialogTitle>Keyboard</DialogTitle>
+        </DialogHeader>
+        {SHORTCUTS.map(([group, rows]) => (
+          <section key={group} className="flex flex-col">
+            <h3 className="mb-1.5 type-label text-muted-foreground">{group}</h3>
+            <dl className="grid grid-cols-2 gap-x-7 max-sm:grid-cols-1">
+              {rows.map(([label, ks]) => (
+                <div key={label} className="flex items-center justify-between gap-3 border-t py-1.5">
+                  <dt className="type-body-sm">{label}</dt>
+                  <dd className="flex gap-1">
+                    {ks.map((k) => (
+                      <Kbd key={k}>{k}</Kbd>
+                    ))}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ---------- transport ----------
+
+/** A control with its name and shortcut in a tooltip. */
+export function Tip({ label, keys = [], children }: { label: string; keys?: string[]; children: ReactElement }) {
   return (
     <Tooltip>
       <TooltipTrigger render={children} onMouseDown={noFocusOnPress} />
-      {/* In full screen only the stage is drawn, so the tooltip has to live inside it. */}
-      <TooltipContent container={container}>
+      <TooltipContent>
         {label}
         {keys.map((k) => (
           <Kbd key={k}>{k}</Kbd>
@@ -160,71 +387,187 @@ function Control({
   );
 }
 
+const KEY_BUTTON =
+  "text-muted-foreground hover:text-foreground aria-checked:bg-muted aria-checked:text-foreground aria-pressed:bg-muted aria-pressed:text-foreground";
+
+export type Stats = { events: number; failed: number; errors: number };
+
+export function StatLine({ stats, className }: { stats: Stats; className?: string }) {
+  return (
+    <span className={cn("flex gap-3.5 type-tag whitespace-nowrap", className)}>
+      <span className="text-muted-foreground">{count(stats.events)} events</span>
+      {stats.failed > 0 && <span className="text-destructive">{count(stats.failed)} failed</span>}
+      {stats.errors > 0 && <span className="text-destructive">{count(stats.errors)} errors</span>}
+    </span>
+  );
+}
+
+const SIZE_BUTTONS: { size: TapeSize; label: string; keys: string[]; icon: ReactNode }[] = [
+  { size: "bar", label: "Tape: bar", keys: [], icon: <MinusIcon /> },
+  { size: "tracks", label: "Tape: tracks", keys: [], icon: <MenuIcon /> },
+  { size: "expanded", label: "Tape: expanded", keys: ["E"], icon: <Rows3Icon /> },
+];
+
 export function Transport({
   player,
+  view,
   nowMs,
   durationMs,
   hasAudio,
-  stage,
+  stats,
 }: {
   player: Player;
+  view: View;
   nowMs: number;
   durationMs: number;
   hasAudio: boolean;
-  stage: RefObject<HTMLElement | null>;
+  stats: Stats;
 }) {
-  const { paused, muted, volume, rate, fullscreen } = player;
-  const container = fullscreen ? stage.current : null;
-  const silent = muted || volume === 0;
+  const { paused, muted, volume, rate } = player;
+  const silent = muted || volume === 0 || !hasAudio;
+  const full = view.mode === "full";
   return (
-    <div className="flex items-center gap-1" data-slot="transport">
-      <Control label={paused ? "Play" : "Pause"} keys={["K"]} container={container}>
-        <Button size="icon-sm" aria-label={paused ? "Play" : "Pause"} onClick={player.toggle}>
+    <div className="v-transport" data-slot="transport">
+      <Tip label={paused ? "Play" : "Pause"} keys={["Space"]}>
+        <Button size="icon" aria-label={paused ? "Play" : "Pause"} onClick={player.toggle}>
           {paused ? <PlayIcon className="fill-current" /> : <PauseIcon className="fill-current" />}
         </Button>
-      </Control>
-      <span className="ml-2 type-code whitespace-nowrap tabular-nums" data-slot="time">
-        {clock(nowMs)} <span className="text-muted-foreground">/ {clock(durationMs)}</span>
+      </Tip>
+      <span className="mr-1.5 ml-3.5 type-counter whitespace-nowrap" data-slot="time">
+        <b className="font-medium">{clock(nowMs)}</b>
+        <span className="mx-1 text-muted-foreground">/</span>
+        <span className="text-muted-foreground">{clock(durationMs)}</span>
       </span>
       <span className="flex-1" />
-      <Control label="Speed" keys={["<", ">"]} container={container}>
+      <StatLine stats={stats} className="v-stats mr-3" />
+      <Tip label={view.captions ? "Hide captions" : "Show captions"} keys={["C"]}>
         <Button
           variant="ghost"
-          size="sm"
-          aria-label={`Playback speed ${rate}×`}
-          className="min-w-10 type-code"
-          onClick={() => player.stepRate(0)}
+          size="icon"
+          aria-label="Captions"
+          aria-pressed={view.captions}
+          className={KEY_BUTTON}
+          onClick={view.toggleCaptions}
+        >
+          <CaptionsIcon />
+        </Button>
+      </Tip>
+      <SpeedMenu rate={rate} onRate={player.changeRate} />
+      <Tip label={!hasAudio ? "No audio" : silent ? "Unmute" : "Mute"} keys={hasAudio ? ["M"] : []}>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={silent ? "Unmute" : "Mute"}
+          aria-disabled={!hasAudio || undefined}
+          className={cn(KEY_BUTTON, !hasAudio && "opacity-50")}
+          onClick={() => hasAudio && player.toggleMute()}
+        >
+          {silent ? <VolumeXIcon /> : <Volume2Icon />}
+        </Button>
+      </Tip>
+      <Slider
+        aria-label="Volume"
+        className="v-volume mr-2 ml-0.5 shrink-0 data-horizontal:w-14"
+        min={0}
+        max={100}
+        step={5}
+        disabled={!hasAudio}
+        value={[silent ? 0 : Math.round(volume * 100)]}
+        onValueChange={(v) => player.changeVolume((Array.isArray(v) ? v[0]! : v) / 100)}
+      />
+      <span className="mx-1.5 h-5 w-px shrink-0 bg-border" />
+      <div role="radiogroup" aria-label="Tape size" className="flex gap-0.5">
+        {SIZE_BUTTONS.map((b) => (
+          <Tip key={b.size} label={b.label} keys={b.keys}>
+            <Button
+              variant="ghost"
+              size="icon"
+              role="radio"
+              aria-label={b.label}
+              aria-checked={view.tape === b.size}
+              className={KEY_BUTTON}
+              onClick={() => view.setTape(b.size)}
+            >
+              {b.icon}
+            </Button>
+          </Tip>
+        ))}
+      </div>
+      <span className="mx-1.5 h-5 w-px shrink-0 bg-border" />
+      <Tip label={view.panel ? "Hide side panel" : "Show side panel"} keys={["P"]}>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Side panel"
+          aria-pressed={view.panel}
+          className={KEY_BUTTON}
+          onClick={view.togglePanel}
+        >
+          <PanelRightIcon />
+        </Button>
+      </Tip>
+      {!full && (
+        <Tip label="Theater mode" keys={["T"]}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Theater mode"
+            aria-pressed={view.mode === "theater"}
+            className={KEY_BUTTON}
+            onClick={view.toggleTheater}
+          >
+            <RectangleHorizontalIcon />
+          </Button>
+        </Tip>
+      )}
+      <Tip label={full ? "Exit full screen" : "Full screen"} keys={["F"]}>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={full ? "Exit full screen" : "Full screen"}
+          aria-pressed={full}
+          className={KEY_BUTTON}
+          onClick={view.toggleFull}
+        >
+          {full ? <MinimizeIcon /> : <MaximizeIcon />}
+        </Button>
+      </Tip>
+    </div>
+  );
+}
+
+function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => void }) {
+  return (
+    <DropdownMenu>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <DropdownMenuTrigger
+              render={
+                <Button variant="ghost" size="sm" aria-label={`Playback speed ${rate}×`} className={cn(KEY_BUTTON, "h-8 px-2 type-tag")} />
+              }
+            />
+          }
         >
           {rate}×
-        </Button>
-      </Control>
-      <Control label={hasAudio ? (silent ? "Unmute" : "Mute") : "No audio"} keys={hasAudio ? ["M"] : []} container={container}>
-        <Button variant="ghost" size="icon-sm" aria-label={silent ? "Unmute" : "Mute"} disabled={!hasAudio} onClick={player.toggleMute}>
-          {silent || !hasAudio ? <VolumeXIcon /> : <Volume2Icon />}
-        </Button>
-      </Control>
-      <input
-        type="range"
-        aria-label="Volume"
-        min={0}
-        max={1}
-        step={0.05}
-        disabled={!hasAudio}
-        value={silent ? 0 : volume}
-        onChange={(e) => player.changeVolume(Number(e.target.value))}
-        className="mr-1 h-1 w-20 cursor-pointer accent-foreground disabled:cursor-default disabled:opacity-50 max-sm:hidden"
-      />
-      <Control label={fullscreen ? "Exit full screen" : "Full screen"} keys={["F"]} container={container}>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={fullscreen ? "Exit full screen" : "Full screen"}
-          disabled={!document.fullscreenEnabled}
-          onClick={player.toggleFullscreen}
-        >
-          {fullscreen ? <MinimizeIcon /> : <MaximizeIcon />}
-        </Button>
-      </Control>
-    </div>
+        </TooltipTrigger>
+        <TooltipContent>
+          Playback speed<Kbd>&lt;</Kbd>
+          <Kbd>&gt;</Kbd>
+        </TooltipContent>
+      </Tooltip>
+      <DropdownMenuContent side="top" align="end" className="w-36">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel className="type-label">Speed</DropdownMenuLabel>
+          <DropdownMenuRadioGroup value={String(rate)} onValueChange={(v) => onRate(Number(v))}>
+            {RATES.map((r) => (
+              <DropdownMenuRadioItem key={r} value={String(r)} closeOnSelect className="type-code">
+                {r}×
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

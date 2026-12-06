@@ -411,6 +411,7 @@ try {
       t: v.currentTime,
       duration: v.duration,
       muted: v.muted,
+      volume: v.volume,
       rate: v.playbackRate,
       fullscreen: !!document.fullscreenElement?.contains(v),
       time: document.querySelector("[data-slot=time]")?.textContent ?? null,
@@ -431,16 +432,19 @@ try {
   const pauseButton = await viewer.getByRole("button", { name: "Pause", exact: true }).count();
   check("player: the Play button plays the video", !ps.paused && ps.t > 0 && pauseButton === 1, JSON.stringify({ ...ps, pauseButton }));
   // No blur: right after a click on a transport button, Space must still play and pause, not press that button again.
+  const captions = viewer.getByRole("button", { name: "Captions", exact: true });
   const spacePaused = (await key("Space")).paused;
-  await viewer.getByRole("button", { name: /^Playback speed/ }).click();
-  const afterSpeed = await key("Space");
+  await captions.click();
+  const captionsOff = (await captions.getAttribute("aria-pressed")) === "false";
+  const afterClick = await key("Space");
   const kPaused = (await key("k")).paused;
   const kPlayed = !(await key("k")).paused;
   await key("k");
+  await captions.click();
   check(
     "player: Space and K play and pause, also right after clicking a transport button",
-    spacePaused && !afterSpeed.paused && afterSpeed.rate === 1.5 && kPaused && kPlayed,
-    JSON.stringify({ spacePaused, afterSpeed, kPaused, kPlayed }),
+    spacePaused && captionsOff && !afterClick.paused && kPaused && kPlayed,
+    JSON.stringify({ spacePaused, captionsOff, afterClick, kPaused, kPlayed }),
   );
   await vid.click();
   await viewer.waitForTimeout(250);
@@ -469,13 +473,17 @@ try {
     ps.focus === "Tape position" && near(stripStep, 5),
     JSON.stringify({ stripStep, focus: ps.focus }),
   );
-  await strip.focus(); // Home is the TapeStrip's own key
-  const home = (await key("Home")).t;
   await blur();
-  const steps = { home, right: (await key("ArrowRight")).t, l: (await key("l")).t, j: (await key("j")).t };
+  const steps = {
+    end: (await key("End")).t,
+    home: (await key("Home")).t,
+    right: (await key("ArrowRight")).t,
+    l: (await key("l")).t,
+    j: (await key("j")).t,
+  };
   check(
-    "player: Home on the TapeStrip, then → (5 s), L and J (10 s) seek",
-    steps.home === 0 && near(steps.right, 5) && near(steps.l, 15) && near(steps.j, 5),
+    "player: End and Home jump to the ends, → steps 5 s, L and J 10 s",
+    Math.abs(steps.end - ps.duration) < 0.5 && steps.home === 0 && near(steps.right, 5) && near(steps.l, 15) && near(steps.j, 5),
     JSON.stringify({ ...steps, duration: ps.duration }),
   );
   // Clicking an event row seeks there and takes no focus (as in WebKit): the arrows step and Space plays.
@@ -512,17 +520,30 @@ try {
   const mOff = !(await key("m")).muted;
   check("player: M mutes and unmutes", mOn && mOff, JSON.stringify({ mOn, mOff, slider: await volume.isEnabled() }));
   await blur();
-  const speedUp = (await key(">")).rate;
+  if (speech) {
+    const vol = { down: (await key("ArrowDown")).volume, up: (await key("ArrowUp")).volume };
+    check("player: ↓ and ↑ change the volume by 10%", near(vol.down, 0.9) && near(vol.up, 1), JSON.stringify(vol));
+  }
+  const speedUp = [(await key(">")).rate, (await key(">")).rate];
   const speedDown = (await key("<")).rate;
-  const speedClick = await viewer
-    .getByRole("button", { name: /^Playback speed/ })
-    .click()
-    .then(state);
+  await viewer.getByRole("button", { name: /^Playback speed/ }).click();
+  await viewer.getByRole("menuitemradio", { name: "2×" }).click();
+  await viewer.waitForTimeout(250);
+  const speedMenu = await state();
+  const menuClosed = await viewer
+    .getByRole("menu")
+    .waitFor({ state: "hidden", timeout: 2000 })
+    .then(
+      () => true,
+      () => false,
+    );
   check(
-    "player: < > and the speed button step through 1×, 1.5×, 2×",
-    speedUp === 2 && speedDown === 1.5 && speedClick.rate === 2,
-    JSON.stringify({ speedUp, speedDown, speedClick: speedClick.rate }),
+    "player: < > and the speed menu set 1×, 1.5×, 2×",
+    speedUp.join() === "1.5,2" && speedDown === 1.5 && speedMenu.rate === 2 && menuClosed,
+    JSON.stringify({ speedUp, speedDown, speedMenu: speedMenu.rate, menuClosed }),
   );
+  await viewer.getByRole("button", { name: /^Playback speed/ }).click();
+  await viewer.getByRole("menuitemradio", { name: "1×" }).click();
   for (const [name, box] of [
     ["filter", viewer.getByRole("textbox", { name: "Filter events" })],
     ["title", viewer.getByRole("textbox", { name: "Recording title" })],
@@ -541,10 +562,120 @@ try {
     );
   }
   await blur();
-  const fsOn = (await key("f")).fullscreen;
-  if (fsOn) await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-fullscreen.png") });
-  const fsOff = !(await key("f")).fullscreen;
-  check("player: F enters and leaves full screen", fsOn && fsOff, JSON.stringify({ fsOn, fsOff }));
+
+  // View modes (design in issue #9): theater, side panel, tape sizes, captions, full screen. Each mode keeps its own panel.
+  const layout = () =>
+    viewer.evaluate(() => {
+      const root = document.querySelector<HTMLElement>(".viewer")!;
+      const shown = (sel: string) => (document.querySelector(sel)?.getClientRects().length ?? 0) > 0;
+      return {
+        mode: root.dataset.mode,
+        tape: root.dataset.tape,
+        idle: "idle" in root.dataset,
+        panel: shown(".v-panel"),
+        strip: shown(".v-tape") ? document.querySelector(".v-tape")!.getAttribute("data-variant") : null,
+        dock: shown(".v-dock"),
+        range: document.querySelector("[data-slot=dock-range]")?.textContent ?? null,
+        titleInHeader: !!document.querySelector(".v-hdr")?.textContent?.includes("Player check"),
+        caption: !!document.querySelector("[data-slot=caption]"),
+        full: !!document.fullscreenElement,
+      };
+    });
+  const view = async (k: string) => {
+    await viewer.keyboard.press(k);
+    await viewer.waitForTimeout(300);
+    return layout();
+  };
+  const theater = await view("t");
+  if (theater.mode === "theater") await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-theater.png") });
+  const fromTheater = await view("t");
+  check(
+    "view: T switches to theater (title in the header, side panel closed) and back",
+    theater.mode === "theater" && theater.titleInHeader && !theater.panel && fromTheater.mode === "default" && fromTheater.panel,
+    JSON.stringify({ theater, fromTheater }),
+  );
+  const panelSteps = [await view("p"), await view("t"), await view("p"), await view("t")];
+  const panelBack = await view("p");
+  check(
+    "view: P toggles the side panel, and each mode remembers its own",
+    panelSteps.map((s) => `${s.mode}:${s.panel}`).join() === "default:false,theater:false,theater:true,default:false" && panelBack.panel,
+    JSON.stringify(panelSteps.map((s) => [s.mode, s.panel])),
+  );
+  await viewer.getByRole("radio", { name: "Tape: bar" }).click();
+  await viewer.waitForTimeout(250);
+  const bar = await layout();
+  await viewer.getByRole("radio", { name: "Tape: tracks" }).click();
+  await viewer.waitForTimeout(250);
+  const tracks = await layout();
+  check(
+    "view: the tape size buttons switch the TapeStrip between bar and tracks",
+    bar.tape === "bar" && bar.strip === "bar" && tracks.tape === "tracks" && tracks.strip === "tracks",
+    JSON.stringify({ bar, tracks }),
+  );
+  const expanded = await view("e");
+  const zoomed = await view("=");
+  const fitted = await view("0");
+  check(
+    "view: E opens the expanded tape; + zooms in and 0 fits the whole recording",
+    expanded.dock && expanded.strip === null && !!zoomed.range?.includes(" of ") && fitted.range === expanded.range,
+    JSON.stringify({ expanded, zoomed: zoomed.range, fit: fitted.range }),
+  );
+  const canvas = (await viewer.locator("[data-slot=dock-canvas]").boundingBox())!;
+  await viewer.mouse.click(canvas.x + canvas.width * 0.75, canvas.y + canvas.height - 10);
+  await viewer.waitForTimeout(250);
+  const dockSeek = (await state()).t;
+  await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-expanded.png") });
+  const collapsed = await view("e");
+  check(
+    "view: clicking the expanded tape seeks; E collapses it again",
+    Math.abs(dockSeek - ps.duration * 0.75) < 0.5 && !collapsed.dock && collapsed.strip === "tracks",
+    JSON.stringify({ dockSeek, expected: ps.duration * 0.75, collapsed }),
+  );
+  if (speech) {
+    // The voiceover is spoken around 0:01–0:03 of the test clip.
+    await vid.evaluate((v: HTMLVideoElement) => (v.currentTime = 2.5));
+    await viewer.waitForTimeout(300);
+    const cap = { on: (await layout()).caption, off: (await view("c")).caption, back: (await view("c")).caption };
+    check("view: the voiceover caption shows on the picture and C hides it", cap.on && !cap.off && cap.back, JSON.stringify(cap));
+  }
+  await view("?");
+  const sheet = await viewer.getByRole("dialog", { name: "Keyboard" }).isVisible();
+  await view("Escape");
+  const sheetClosed = (await viewer.getByRole("dialog").count()) === 0;
+  check("view: ? opens the shortcut sheet and Esc closes it", sheet && sheetClosed, JSON.stringify({ sheet, sheetClosed }));
+  const failedChip = viewer.getByRole("button", { name: /^Failed \d+$/ });
+  const failedN = Number((await failedChip.textContent())?.match(/\d+/)?.[0]);
+  const allRows = await viewer.locator("[data-event]").count();
+  await failedChip.click();
+  const failedRows = await viewer.locator("[data-event]").count();
+  await failedChip.click();
+  const rowsBack = await viewer.locator("[data-event]").count();
+  check(
+    "view: the Failed chip shows only failed requests and errors",
+    failedRows === failedN && failedN > 0 && rowsBack === allRows,
+    JSON.stringify({ failedN, failedRows, allRows, rowsBack }),
+  );
+
+  // Full screen: the whole viewer, the controls float over the picture and hide after 2.6 s idle while playing.
+  await key("Home");
+  const fsOn = await view("f");
+  await key("Space");
+  await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-fullscreen.png") });
+  await viewer.waitForTimeout(3200);
+  const idle = (await layout()).idle;
+  await viewer.mouse.move(400, 300);
+  await viewer.mouse.move(420, 320);
+  await viewer.waitForTimeout(200);
+  const awake = !(await layout()).idle;
+  await key("k");
+  const fsOff = await view("Escape");
+  check(
+    "view: F enters full screen, the controls hide when idle and come back on mouse move, Esc leaves",
+    fsOn.full && fsOn.mode === "full" && idle && awake && !fsOff.full && fsOff.mode === "default",
+    JSON.stringify({ fsOn, idle, awake, fsOff }),
+  );
+  const fsKey = [(await view("f")).full, (await view("f")).full];
+  check("player: F enters and leaves full screen", fsKey.join() === "true,false", JSON.stringify(fsKey));
   await viewer.getByRole("button", { name: "Full screen", exact: true }).hover();
   await viewer.waitForTimeout(300);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-player.png") });

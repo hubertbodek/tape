@@ -1,5 +1,7 @@
-// The tape strip: the whole recording on one ruler, one track per source, with the playhead in lamp red.
-// The time readout lives in the player's transport bar. Clicking or dragging seeks the video; the arrow keys step five seconds.
+// The compact tape: the whole recording on one ruler, and the viewer's only scrubber besides the expanded dock.
+// "tracks" has one row per source (voice, clicks, network, console); "bar" is one line with clicks, failures and
+// warnings over a progress fill. The playhead is lamp red and carries the time. Clicking or dragging seeks;
+// hovering shows the time and the nearest event; the arrow keys step five seconds, Home and End jump to the ends.
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { cn } from "@/lib/utils";
 import type { IndexedEvent, TranscriptSegment } from "../api.ts";
@@ -7,28 +9,38 @@ import { clock } from "../format.ts";
 
 const TRACKS = ["voice", "clicks", "network", "console"] as const;
 type Track = (typeof TRACKS)[number];
-type Mark = { ms: number; endMs?: number; tone: "fg" | "muted" | "bad" | "warn"; title: string };
+export type Tone = "fg" | "hollow" | "muted" | "bad" | "warn";
+/** One event on the tape. `kind` and `text` feed the hover tip. */
+export type Mark = { ms: number; endMs?: number; tone: Tone; kind: string; text: string };
 
 const STEPS_S = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
 /** Room one ruler label needs ("1:30:00" in type-tag plus its padding), so labels never run into each other. */
 const LABEL_PX = 64;
 const pct = (ms: number, total: number) => `${Math.min(100, Math.max(0, (ms / total) * 100))}%`;
 
-function marksFor(events: IndexedEvent[], transcript: TranscriptSegment[]): Record<Track, Mark[]> {
+export const isApi = (e: IndexedEvent) => e.kind === "network" && ["fetch", "xhr", "document", "websocket"].includes(e.resourceType);
+export const isFailed = (e: IndexedEvent) => e.kind === "network" && (!!e.error || e.status === 0 || (e.status ?? 0) >= 400);
+
+export function marksFor(events: IndexedEvent[], transcript: TranscriptSegment[]): Record<Track, Mark[]> {
   const out: Record<Track, Mark[]> = { voice: [], clicks: [], network: [], console: [] };
-  for (const s of transcript) out.voice.push({ ms: s.startMs, endMs: s.endMs, tone: "fg", title: s.text });
+  for (const s of transcript) out.voice.push({ ms: s.startMs, endMs: s.endMs, tone: "fg", kind: "voice", text: `“${s.text}”` });
   for (const e of events) {
-    if (e.kind === "click") out.clicks.push({ ms: e.ms, tone: "fg", title: `click ${e.text || e.selector}` });
-    else if (e.kind === "input") out.clicks.push({ ms: e.ms, tone: "muted", title: `input ${e.selector}` });
-    else if (e.kind === "tab" && !e.initial) out.clicks.push({ ms: e.ms, tone: "muted", title: `tab ${e.title || e.url}` });
+    if (e.kind === "click")
+      out.clicks.push({ ms: e.ms, tone: "fg", kind: "click", text: e.text ? `“${e.text}” ${e.selector}` : e.selector });
+    else if (e.kind === "input") out.clicks.push({ ms: e.ms, tone: "hollow", kind: "input", text: `${e.value} → ${e.selector}` });
+    else if (e.kind === "tab" && !e.initial) out.clicks.push({ ms: e.ms, tone: "muted", kind: "tab", text: e.title || e.url });
     else if (e.kind === "network") {
-      const bad = !!e.error || e.status === 0 || (e.status ?? 0) >= 400;
-      const api = ["fetch", "xhr", "document", "websocket"].includes(e.resourceType);
-      if (bad || api)
-        out.network.push({ ms: e.ms, tone: bad ? "bad" : "muted", title: `${e.error ?? e.status ?? "…"} ${e.method} ${e.url}` });
+      const bad = isFailed(e);
+      if (bad || isApi(e))
+        out.network.push({
+          ms: e.ms,
+          tone: bad ? "bad" : "muted",
+          kind: e.resourceType,
+          text: `${e.error ?? e.status ?? "…"} ${e.method} ${e.url}`,
+        });
     } else if (e.kind === "console") {
       const tone = e.level === "error" ? "bad" : e.level === "warn" ? "warn" : "muted";
-      out.console.push({ ms: e.ms, tone, title: `${e.level} ${e.message.slice(0, 120)}` });
+      out.console.push({ ms: e.ms, tone, kind: e.level, text: e.message.slice(0, 200) });
     }
   }
   // Failures last, so a red tick is never hidden under a grey one at the same spot.
@@ -36,43 +48,99 @@ function marksFor(events: IndexedEvent[], transcript: TranscriptSegment[]): Reco
   return out;
 }
 
-const TONE = {
-  fg: "bg-foreground",
-  muted: "bg-muted-foreground/55",
-  bad: "bg-destructive",
-  warn: "bg-warning",
-} as const;
+const TONE_TEXT: Record<Tone, string> = {
+  fg: "text-foreground",
+  hollow: "text-muted-foreground",
+  muted: "text-muted-foreground",
+  bad: "text-destructive",
+  warn: "text-warning",
+};
+
+function TrackMark({ m, total }: { m: Mark; total: number }) {
+  const left = pct(m.ms, total);
+  if (m.endMs != null)
+    return (
+      <span className="absolute top-2 h-2.5 bg-foreground/80" style={{ left, width: `max(2px, ${((m.endMs - m.ms) / total) * 100}%)` }} />
+    );
+  switch (m.tone) {
+    case "fg":
+      return <span className="absolute top-[9px] -ml-1 size-2 rounded-full bg-foreground" style={{ left }} />;
+    case "hollow":
+      return <span className="absolute top-[9px] -ml-1 size-2 rounded-full border-[1.5px] border-muted-foreground" style={{ left }} />;
+    case "bad":
+      return <span className="absolute top-[5px] -ml-px h-4 w-1 bg-destructive" style={{ left }} />;
+    case "warn":
+      return <span className="absolute top-[7px] -ml-px h-3 w-1 bg-warning" style={{ left }} />;
+    default:
+      return <span className="absolute top-[7px] h-3 w-0.5 bg-muted-foreground/70" style={{ left }} />;
+  }
+}
 
 const Tracks = memo(function Tracks({ marks, total }: { marks: Record<Track, Mark[]>; total: number }) {
   return (
     <>
       {TRACKS.map((t) => (
-        <div key={t} className="relative h-5 border-t border-border/70">
-          {marks[t].map((m, i) =>
-            m.endMs != null ? (
-              <span
-                key={i}
-                title={m.title}
-                className="absolute top-1.5 h-2 min-w-0.5 bg-foreground/35"
-                style={{ left: pct(m.ms, total), width: `max(2px, ${((m.endMs - m.ms) / total) * 100}%)` }}
-              />
-            ) : (
-              <span key={i} title={m.title} className={cn("absolute top-1 h-3 w-0.5", TONE[m.tone])} style={{ left: pct(m.ms, total) }} />
-            ),
-          )}
+        <div key={t} className="relative h-[26px] border-t border-border/70">
+          {marks[t].map((m, i) => (
+            <TrackMark key={i} m={m} total={total} />
+          ))}
         </div>
       ))}
     </>
   );
 });
 
+/** The bar keeps what matters at a glance: clicks, failures and warnings, with the voice as a thin line under them. */
+const BarMarks = memo(function BarMarks({ marks, total }: { marks: Record<Track, Mark[]>; total: number }) {
+  return (
+    <>
+      {marks.voice.map((m, i) => (
+        <span
+          key={`v${i}`}
+          className="absolute bottom-0 h-[3px] bg-foreground/60"
+          style={{ left: pct(m.ms, total), width: `max(2px, ${(((m.endMs ?? m.ms) - m.ms) / total) * 100}%)` }}
+        />
+      ))}
+      {[...marks.clicks, ...marks.network, ...marks.console]
+        .filter((m) => m.tone === "fg" || m.tone === "bad" || m.tone === "warn")
+        .map((m, i) => (
+          <span
+            key={i}
+            className={cn(
+              "absolute inset-y-0 -ml-px",
+              m.tone === "fg" ? "w-0.5 bg-foreground" : m.tone === "bad" ? "w-[3px] bg-destructive" : "w-[3px] bg-warning",
+            )}
+            style={{ left: pct(m.ms, total) }}
+          />
+        ))}
+    </>
+  );
+});
+
+/** The event nearest to `ms` within `tolerance`, failures first; voice is the fallback while someone speaks. */
+function nearest(marks: Record<Track, Mark[]>, ms: number, tolerance: number): Mark | null {
+  let best: Mark | null = null;
+  let gap = tolerance;
+  for (const t of ["clicks", "network", "console"] as const)
+    for (const m of marks[t]) {
+      const d = Math.abs(m.ms - ms);
+      if (d < gap || (d <= tolerance && best && m.tone === "bad" && best.tone !== "bad")) {
+        gap = d;
+        best = m;
+      }
+    }
+  return best ?? marks.voice.find((m) => ms >= m.ms && ms <= (m.endMs ?? m.ms)) ?? null;
+}
+
 export function TapeStrip({
+  variant,
   durationMs,
   events,
   transcript,
   nowMs,
   onSeek,
 }: {
+  variant: "tracks" | "bar";
   durationMs: number;
   events: IndexedEvent[];
   transcript: TranscriptSegment[];
@@ -83,6 +151,7 @@ export function TapeStrip({
   const total = Math.max(1000, durationMs);
   const marks = useMemo(() => marksFor(events, transcript), [events, transcript]);
   const [width, setWidth] = useState(0);
+  const [hover, setHover] = useState<{ x: number; top: number; clientX: number; ms: number } | null>(null);
   useEffect(() => {
     const el = area.current;
     if (!el) return;
@@ -94,41 +163,54 @@ export function TapeStrip({
   const step = (STEPS_S.find((s) => total / 1000 / s <= maxLabels) ?? 14_400) * 1000;
   const ticks = useMemo(() => {
     const out: number[] = [];
-    for (let t = 0; t < total; t += step) out.push(t);
+    for (let t = step; t < total; t += step) out.push(t);
     return out;
   }, [total, step]);
 
-  function seekAt(clientX: number) {
+  const msAt = (clientX: number) => {
     const r = area.current?.getBoundingClientRect();
-    if (!r || r.width === 0) return;
-    onSeek(Math.round(Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * total));
-  }
+    if (!r || r.width === 0) return null;
+    return Math.round(Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * total);
+  };
   function down(e: PointerEvent<HTMLDivElement>) {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    seekAt(e.clientX);
+    const ms = msAt(e.clientX);
+    if (ms != null) onSeek(ms);
   }
   function move(e: PointerEvent<HTMLDivElement>) {
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) seekAt(e.clientX);
+    const ms = msAt(e.clientX);
+    if (ms == null) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) onSeek(ms);
+    const r = e.currentTarget.getBoundingClientRect();
+    setHover({ x: e.clientX - r.left, top: r.top, clientX: e.clientX, ms });
   }
   function key(e: KeyboardEvent<HTMLDivElement>) {
     const to =
       e.key === "ArrowLeft" ? nowMs - 5000 : e.key === "ArrowRight" ? nowMs + 5000 : e.key === "Home" ? 0 : e.key === "End" ? total : null;
-    if (to == null) return;
+    if (to == null || e.shiftKey) return;
     e.preventDefault();
     onSeek(Math.min(total, Math.max(0, to)));
   }
 
+  const near = hover && nearest(marks, hover.ms, (total / Math.max(1, width)) * 5);
+  const bar = variant === "bar";
+  const flip = nowMs / total > 0.94;
   return (
-    <div className="grid grid-cols-[76px_minmax(0,1fr)] border bg-card select-none">
-      <div className="flex flex-col border-r">
-        <div className="h-5" />
-        {TRACKS.map((t) => (
-          <div key={t} className="flex h-5 items-center border-t border-border/70 px-2 type-tag text-muted-foreground">
-            {t}
-          </div>
-        ))}
-      </div>
+    <div
+      className={cn("v-tape grid select-none", bar ? "grid-cols-1" : "grid-cols-[76px_minmax(0,1fr)] border bg-card")}
+      data-variant={variant}
+    >
+      {!bar && (
+        <div className="flex flex-col border-r" aria-hidden="true">
+          <div className="h-6" />
+          {TRACKS.map((t) => (
+            <div key={t} className="flex h-[26px] items-center border-t border-border/70 px-2.5 type-tag text-muted-foreground">
+              {t}
+            </div>
+          ))}
+        </div>
+      )}
       <div
         ref={area}
         role="slider"
@@ -140,25 +222,63 @@ export function TapeStrip({
         aria-valuetext={clock(nowMs)}
         onPointerDown={down}
         onPointerMove={move}
+        onPointerLeave={() => setHover(null)}
         onKeyDown={key}
-        className="relative cursor-pointer overflow-hidden outline-none focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:ring-inset"
+        className={cn(
+          "relative cursor-pointer touch-none outline-none focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:ring-inset",
+          bar ? "h-4 bg-foreground/15" : "overflow-hidden",
+        )}
       >
-        <div className="relative h-5">
-          {ticks.map((t) => (
+        {bar ? (
+          <>
+            <div className="pointer-events-none absolute inset-y-0 left-0 bg-foreground/25" style={{ width: pct(nowMs, total) }} />
+            <BarMarks marks={marks} total={total} />
+          </>
+        ) : (
+          <>
+            <div className="relative h-6">
+              {ticks.map((t) => (
+                <span
+                  key={t}
+                  className="absolute inset-y-0 border-l border-border pl-1.5 type-tag leading-6 text-muted-foreground"
+                  style={{ left: pct(t, total) }}
+                >
+                  {(1 - t / total) * (width || 1000) >= LABEL_PX ? clock(t) : ""}
+                </span>
+              ))}
+            </div>
+            <Tracks marks={marks} total={total} />
+          </>
+        )}
+        {hover && <div className="pointer-events-none absolute inset-y-0 w-px bg-foreground/45" style={{ left: hover.x }} />}
+        <div
+          className={cn("pointer-events-none absolute z-[2] bg-record", bar ? "-inset-y-[5px] w-0.5" : "inset-y-0 w-px")}
+          style={{ left: pct(nowMs, total) }}
+        >
+          {!bar && (
             <span
-              key={t}
-              className="absolute inset-y-0 border-l border-border pl-1 type-tag leading-5 text-muted-foreground"
-              style={{ left: pct(t, total) }}
+              className={cn(
+                "absolute top-1 bg-record px-1.5 type-tag whitespace-nowrap text-record-foreground",
+                flip ? "right-0" : "left-0",
+              )}
+              data-slot="playhead-time"
             >
-              {t > 0 && (1 - t / total) * (width || 1000) >= LABEL_PX ? clock(t) : ""}
+              {clock(nowMs)}
             </span>
-          ))}
-        </div>
-        <Tracks marks={marks} total={total} />
-        <div className="pointer-events-none absolute inset-y-0 w-px bg-record" style={{ left: pct(nowMs, total) }}>
-          <span className="absolute top-0 -left-[3px] size-[7px] bg-record" />
+          )}
         </div>
       </div>
+      {hover && (
+        <div
+          role="tooltip"
+          className="pointer-events-none fixed z-40 flex max-w-[420px] -translate-x-1/2 -translate-y-full items-baseline gap-2.5 overflow-hidden border bg-popover px-2 py-1.5 whitespace-nowrap text-popover-foreground"
+          style={{ left: Math.min(window.innerWidth - 120, Math.max(120, hover.clientX)), top: hover.top - 8 }}
+        >
+          <span className="type-tag">{clock(hover.ms)}</span>
+          {near && near.kind !== "voice" && <span className={cn("type-tag", TONE_TEXT[near.tone])}>{near.kind}</span>}
+          {near && <span className={cn("truncate type-body-sm", near.kind === "voice" && "italic")}>{near.text}</span>}
+        </div>
+      )}
     </div>
   );
 }
