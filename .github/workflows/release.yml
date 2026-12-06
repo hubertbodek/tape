@@ -20,7 +20,7 @@ jobs:
   build:
     name: build, sign and pack the DMG
     runs-on: macos-15
-    # A cold cache builds ffmpeg and whisper-cli from source (media-tools.sh).
+    # Every run builds ffmpeg and whisper-cli from source (media-tools.sh).
     timeout-minutes: 45
     env:
       # SHA-1 of the release certificate (secrets TAPE_SIGNING_P12 / TAPE_SIGNING_P12_PASSWORD).
@@ -60,26 +60,17 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      # media-tools.sh keys its build on the SDK, clang and cmake too; so does the cache, or a runner
-      # image update would restore a build the script no longer uses and rebuild on every run.
-      - name: Read the toolchain
-        id: toolchain
-        run: |
-          SDK="$(xcrun --sdk macosx --show-sdk-version)"
-          CC="$(clang --version | head -1)"
-          CMAKE="$(cmake --version | head -1)"
-          [[ -n "$SDK" && -n "$CC" && -n "$CMAKE" ]] || { echo "::error::could not read the SDK, clang or cmake version"; exit 1; }
-          echo "hash=$(printf '%s\n' "$SDK" "$CC" "$CMAKE" | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-
-      # What build.sh --release downloads and builds: Node, and ffmpeg, ffprobe and whisper-cli with
-      # their source tarballs (media-tools.sh). Both scripts check every download against its pinned
-      # checksum, and media-tools.sh checks the built tools, cached or not. A tag sees only its own
-      # caches and main's, so a "Run workflow" on main after a pin changes fills it for later tags.
-      # No restore-keys: an older cache would carry every superseded download along.
+      # Only downloads that are checked against a pinned SHA-256 on every use: the Node tarball and the
+      # media tools' source tarballs. ffmpeg, ffprobe and whisper-cli are compiled on every run, because
+      # this job signs them and nothing could tell a tampered cached binary from a good one. A tag sees
+      # only its own caches and main's. No restore-keys: an older cache would carry every superseded
+      # download along.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/Library/Caches/Tape
-          key: release-downloads-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('apps/macos/**/*.sh') }}
+          path: |
+            ~/Library/Caches/Tape/node
+            ~/Library/Caches/Tape/media-tools/src
+          key: release-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/macos/build.sh', 'apps/macos/media-tools.sh') }}
 
       # A keychain of its own, on the search list so codesign finds the identity by its SHA-1. The key
       # is imported non-extractable (-x): the build runs npm packages while the keychain is unlocked.

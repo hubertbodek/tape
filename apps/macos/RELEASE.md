@@ -109,7 +109,7 @@ The root `package.json` holds Tape's version. `npm run version:set -- <x.y.z>` w
 
 1. Checks that the tag is `v` + the version in every file and that `CHANGELOG.md` has a `## [<version>]` section.
 2. Runs `build.sh --release` with the release identity, checks the designated requirements of the app and of `bin/ffmpeg`, `bin/ffprobe` and `bin/whisper-cli`, packs `Tape-<version>.dmg` (Tape.app and a link to /Applications), adds the FFmpeg source tarball the tools were built from (LGPL; the app's `licenses/ffmpeg-NOTICE.txt` points to it) and `SHA256SUMS`, and uploads them as a workflow artifact.
-   - Cache: `~/Library/Caches/Tape` (Node, the media tools and their sources), keyed on the SDK, clang and cmake versions and `apps/macos/**/*.sh`. A cold build compiles ffmpeg and whisper-cli on the runner with its preinstalled cmake (about 5 minutes for the build job, against about 1.5 warm). A runner image with a new Xcode or cmake starts cold, so a tag often builds the tools afresh.
+   - Cache: only the checksum-pinned downloads, `~/Library/Caches/Tape/node` and `~/Library/Caches/Tape/media-tools/src`, keyed on `build.sh` and `media-tools.sh`. The workflow never restores compiled media tools: the job signs them, and a cached binary cannot be checked against a pin, so every run compiles ffmpeg and whisper-cli on the runner with its preinstalled cmake (about 5 minutes for the build job).
 3. Creates a **draft** GitHub Release for the tag with the DMG, the FFmpeg source, `SHA256SUMS` and the changelog section as notes. Re-running the workflow refreshes the same draft; a published release is never touched.
 
 To release:
