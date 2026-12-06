@@ -15,6 +15,13 @@ export function when(iso: string): string {
   return d.toLocaleString(undefined, { year, month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
+/** "December 13", with the year when it is not this year. */
+export function day(iso: string): string {
+  const d = new Date(iso);
+  const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return d.toLocaleDateString(undefined, { year, month: "long", day: "numeric" });
+}
+
 const number = new Intl.NumberFormat();
 /** Counts with the user's thousands separator: 1,218. */
 export const count = (n: number): string => number.format(n);
