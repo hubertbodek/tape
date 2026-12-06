@@ -72,7 +72,7 @@ final class Daemon {
     }
 
     /// How the app starts the daemon: from a checkout in dev builds (TapeNode + TapeRoot in Info.plist,
-    /// written by build.sh), from Contents/Resources in release builds (apps/macos/RELEASE.md).
+    /// written by build.sh), from Contents/Helpers and Contents/Resources in release builds.
     struct Launch: Equatable {
         let node: String
         let script: String
@@ -88,9 +88,10 @@ final class Daemon {
                 return Launch(node: node, script: "\(root)/apps/daemon/src/daemon/main.ts", directory: root, root: root, path: brew)
             }
             guard let res = resources else { return nil }
-            let node = "\(res)/bin/node", script = "\(res)/daemon/main.mjs"
+            let helpers = URL(fileURLWithPath: res).deletingLastPathComponent().appendingPathComponent("Helpers").path
+            let node = "\(helpers)/node", script = "\(res)/daemon/main.mjs"
             guard exists(node), exists(script) else { return nil }
-            return Launch(node: node, script: script, directory: res, root: nil, path: "\(res)/bin:" + brew)
+            return Launch(node: node, script: script, directory: res, root: nil, path: "\(helpers):" + brew)
         }
     }
 

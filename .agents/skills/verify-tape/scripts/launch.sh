@@ -50,7 +50,7 @@ VAD="${TAPE_VAD_MODEL:-$REAL_HOME_DATA/models/ggml-silero-v5.1.2.bin}"
 
 APP=""
 if [[ -n "${TAPE_VERIFY_APP:-}" ]]; then
-  [[ -x "$TAPE_VERIFY_APP/Contents/Resources/bin/node" && -f "$TAPE_VERIFY_APP/Contents/Resources/daemon/main.mjs" ]] ||
+  [[ -x "$TAPE_VERIFY_APP/Contents/Helpers/node" && -f "$TAPE_VERIFY_APP/Contents/Resources/daemon/main.mjs" ]] ||
     { echo "refusing: $TAPE_VERIFY_APP is not a release Tape.app (apps/macos/build.sh --release)" >&2; exit 2; }
   APP="$RUN/app/Tape.app"
   mkdir -p "$RUN/app"

@@ -15,12 +15,13 @@ final class DaemonLaunchTests: XCTestCase {
     }
 
     func testReleaseBuildRunsTheBundle() {
-        let launch = Daemon.Launch.pick(info: [:], resources: res, exists: { _ in true })
-        XCTAssertEqual(launch?.node, "\(res)/bin/node")
+        let helpers = "/Applications/Tape.app/Contents/Helpers"
+        let launch = Daemon.Launch.pick(info: [:], resources: res, exists: { ["\(helpers)/node", "\(res)/daemon/main.mjs"].contains($0) })
+        XCTAssertEqual(launch?.node, "\(helpers)/node")
         XCTAssertEqual(launch?.script, "\(res)/daemon/main.mjs")
         XCTAssertEqual(launch?.directory, res)
         XCTAssertNil(launch?.root)
-        XCTAssertEqual(launch?.path.hasPrefix("\(res)/bin:"), true)
+        XCTAssertEqual(launch?.path.hasPrefix("\(helpers):"), true)
     }
 
     func testNothingToRunWithoutCheckoutOrBundle() {

@@ -80,6 +80,37 @@ if [[ -z "$IDENTITY" ]]; then
   [[ -n "$IDENTITY" ]] || { echo "warning: no local signing identity; signing ad hoc (macOS will ask for permissions again)" >&2; IDENTITY="-"; }
 fi
 
+SIGN_FLAGS=()
+APP_ENTITLEMENTS=()
+NODE_ENTITLEMENTS=()
+if [[ "$MODE" == release ]]; then
+  # Accept a certificate name or SHA-1, just as codesign does. Only a valid Developer ID
+  # Application identity can request a secure timestamp. The local override exercises hardening
+  # without Apple credentials.
+  IDENTITIES="$(security find-identity -v -p codesigning)"
+  if print -r -- "$IDENTITIES" | awk -v identity="$IDENTITY" '
+      /"Developer ID Application: / {
+        name = $0
+        sub(/^[^"]*"/, "", name)
+        sub(/".*$/, "", name)
+        if (toupper($2) == toupper(identity) || name == identity) found = 1
+      }
+      END { exit !found }
+    '; then
+    SIGN_FLAGS=(--options runtime --timestamp)
+  elif [[ "${TAPE_HARDENED_RUNTIME:-}" == 1 ]]; then
+    SIGN_FLAGS=(--options runtime --timestamp=none)
+  fi
+  if (( ${#SIGN_FLAGS} )); then
+    APP_ENTITLEMENTS=(--entitlements "$HERE/Tape.entitlements")
+    NODE_ENTITLEMENTS=(--entitlements "$HERE/Node.entitlements")
+  fi
+fi
+
+sign() {
+  codesign --force --sign "$IDENTITY" "${SIGN_FLAGS[@]}" "$@"
+}
+
 cd "$SRC"
 swift build -c release
 BIN_DIR="$(swift build -c release --show-bin-path)"
@@ -99,15 +130,15 @@ ditto "$BIN_DIR/Sparkle.framework" "$BUNDLE/Contents/Frameworks/Sparkle.framewor
 SPARKLE="$BUNDLE/Contents/Frameworks/Sparkle.framework"
 rm -rf "$SPARKLE/Versions/B/XPCServices" "$SPARKLE/XPCServices"
 # Autoupdate's ad hoc identifier carries a hash; Sparkle's own builds name it like this.
-codesign --force --sign "$IDENTITY" --identifier org.sparkle-project.Sparkle.Autoupdate "$SPARKLE/Versions/B/Autoupdate"
-codesign --force --sign "$IDENTITY" "$SPARKLE/Versions/B/Updater.app"
-codesign --force --sign "$IDENTITY" "$SPARKLE"
+sign --identifier org.sparkle-project.Sparkle.Autoupdate "$SPARKLE/Versions/B/Autoupdate"
+sign "$SPARKLE/Versions/B/Updater.app"
+sign "$SPARKLE"
 # Rendered by assets/brand/render-icons.swift.
 cp "$SRC/Resources/AppIcon.icns" "$RES/AppIcon.icns"
 
 if [[ "$MODE" == release ]]; then
   # Node: the official build, checked against the pinned checksum and nodejs.org's SHASUMS256.txt.
-  # Only the binary and its license ship; it keeps the Node.js project's own signature.
+  # Only the binary and its license ship. Self-signed releases keep Node's upstream signature.
   NODE_TAR="node-v$NODE_VERSION-darwin-arm64.tar.xz"
   CACHE="${TAPE_NODE_CACHE:-$HOME/Library/Caches/Tape/node}"
   mkdir -p "$CACHE"
@@ -123,17 +154,21 @@ if [[ "$MODE" == release ]]; then
   fi
   GOT="$(shasum -a 256 "$CACHE/$NODE_TAR" | cut -d' ' -f1)"
   [[ "$GOT" == "$NODE_SHA256" ]] || { echo "error: $CACHE/$NODE_TAR has checksum $GOT, expected $NODE_SHA256" >&2; exit 1; }
-  mkdir -p "$STAGE/node" "$RES/bin" "$RES/licenses"
+  HELPERS="$BUNDLE/Contents/Helpers"
+  mkdir -p "$STAGE/node" "$HELPERS" "$RES/licenses"
   tar -xJf "$CACHE/$NODE_TAR" -C "$STAGE/node" --strip-components 1 "node-v$NODE_VERSION-darwin-arm64/bin/node" "node-v$NODE_VERSION-darwin-arm64/LICENSE"
-  cp "$STAGE/node/bin/node" "$RES/bin/node"
+  cp "$STAGE/node/bin/node" "$HELPERS/node"
+  if (( ${#NODE_ENTITLEMENTS} )); then
+    sign --identifier app.tape.recorder.node "${NODE_ENTITLEMENTS[@]}" "$HELPERS/node"
+  fi
   cp "$STAGE/node/LICENSE" "$RES/licenses/node-LICENSE"
 
   # ffmpeg, ffprobe and whisper-cli: built from pinned sources by media-tools.sh (cached after the
   # first build), signed with the app's identity. The daemon prefers them to anything on PATH.
   MEDIA="$("$HERE/media-tools.sh")"
   for t in ffmpeg ffprobe whisper-cli; do
-    cp "$MEDIA/bin/$t" "$RES/bin/$t"
-    codesign --force --sign "$IDENTITY" --identifier "app.tape.recorder.$t" "$RES/bin/$t"
+    cp "$MEDIA/bin/$t" "$HELPERS/$t"
+    sign --identifier "app.tape.recorder.$t" "$HELPERS/$t"
   done
   cp "$MEDIA"/licenses/* "$RES/licenses/"
   # MIT and the OFL ask for their notices to travel with every copy: the npm packages bundled into
@@ -185,7 +220,7 @@ $SPARKLE_KEYS
 </plist>
 PLIST
 
-codesign --force --sign "$IDENTITY" --identifier app.tape.recorder "$BUNDLE"
+sign --identifier app.tape.recorder "${APP_ENTITLEMENTS[@]}" "$BUNDLE"
 
 mkdir -p "$DEST"
 rm -rf "$DEST/Tape.app"

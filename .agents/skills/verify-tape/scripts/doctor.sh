@@ -52,10 +52,10 @@ if [[ $# -ge 1 ]]; then
     if kill -0 "$TAPE_DAEMON_PID" 2>/dev/null; then ok "isolated daemon pid $TAPE_DAEMON_PID alive"; else bad "isolated daemon pid $TAPE_DAEMON_PID not running"; fi
     if [[ -n "${TAPE_VERIFY_APP:-}" ]]; then
       cmd="$(ps -o command= -p "$TAPE_DAEMON_PID" 2>/dev/null || true)"
-      [[ "$cmd" == "$TAPE_VERIFY_APP/Contents/Resources/bin/node $TAPE_VERIFY_APP/Contents/Resources/daemon/main.mjs" ]] &&
+      [[ "$cmd" == "$TAPE_VERIFY_APP/Contents/Helpers/node $TAPE_VERIFY_APP/Contents/Resources/daemon/main.mjs" ]] &&
         ok "daemon runs the release app's bundled Node and daemon ($TAPE_VERIFY_APP)" || bad "daemon is not the release app's: $cmd"
       for t in ffmpeg ffprobe whisper-cli; do
-        [[ -x "$TAPE_VERIFY_APP/Contents/Resources/bin/$t" ]] && ok "release app ships bin/$t" || bad "release app has no bin/$t"
+        [[ -x "$TAPE_VERIFY_APP/Contents/Helpers/$t" ]] && ok "release app ships Helpers/$t" || bad "release app has no Helpers/$t"
       done
     fi
     h="$(curl -fsS "http://127.0.0.1:$TAPE_PORT/api/health" 2>/dev/null || true)"
