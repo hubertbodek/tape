@@ -48,7 +48,7 @@
     },
     {
       "name": "well-known token shapes",
-      "input": "keys sk-ant-api03-AAAAAAAAAAAAAAAAAAAA ghp_0123456789abcdefghijABCDEFGHIJ xoxb-1234-5678-abcdefgh AKIAIOSFODNN7EXAMPLE AIzaSyA-1234567890abcdefghijklmnopqrstu",
+      "input": "keys sk-ant-api03-AAAAAAAAAAAAAAAAAAAA ghp_0123456789abcdefghijABCDEFGHIJ xoxb-1234-5678-abcdefgh AKIAIOSFODNN7EXAMPLE AIzaSyA-1234567890abcdefghijklmnopqrst",
       "expected": "keys <redacted> <redacted> <redacted> <redacted> <redacted>"
     },
     {
