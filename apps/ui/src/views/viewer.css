@@ -94,7 +94,6 @@
   padding: 7px 12px;
   z-index: 2;
   pointer-events: none;
-  transition: bottom 0.18s;
 }
 .v-hud {
   position: absolute;
@@ -117,7 +116,6 @@
   gap: 14px;
   color: var(--foreground);
   background: linear-gradient(to bottom, rgb(0 0 0 / 0.92), rgb(0 0 0 / 0.7) 40%, transparent);
-  transition: opacity 0.18s;
 }
 .viewer[data-mode="full"] .v-topbar {
   display: flex;
@@ -208,7 +206,6 @@
   padding: 56px 20px 12px;
   color: var(--foreground);
   background: linear-gradient(to top, rgb(0 0 0 / 0.9), rgb(0 0 0 / 0.62) 52%, transparent);
-  transition: opacity 0.18s;
 }
 .viewer[data-mode="full"]:not([data-tape="expanded"]) .v-transport {
   height: 44px;
@@ -218,13 +215,24 @@
     height: auto;
   }
 }
+/* The caption rides above the floating controls. A transform, so it never re-lays out the stage. */
 .viewer[data-mode="full"]:not([data-tape="expanded"]):not([data-idle]) .v-caption {
-  bottom: max(16px, calc(var(--ovh) - (100svh - 100cqh) / 2));
+  translate: 0 calc(-1 * max(0px, var(--ovh) - (100svh - 100cqh) / 2 - 16px));
 }
+/* Only hiding animates: it is the viewer acting on its own. A key or the pointer brings everything back at once. */
 .viewer[data-idle][data-mode="full"]:not([data-tape="expanded"]) > .v-ctl,
 .viewer[data-idle] .v-topbar {
   opacity: 0;
   pointer-events: none;
+  transition: opacity 200ms var(--ease-out);
+}
+.viewer[data-idle] .v-caption {
+  transition: translate 200ms var(--ease-in-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .viewer[data-idle] .v-caption {
+    transition: none;
+  }
 }
 /* Over the picture only: the panel and the expanded tape stay usable. */
 .viewer[data-idle][data-mode="full"] :is(.v-stage, .v-stage video) {
@@ -240,6 +248,17 @@
   flex-direction: column;
   border-left: 1px solid var(--border);
   background: var(--card);
+}
+
+/* Tabs that don't fit scroll sideways; the edge with more behind it fades out. */
+.v-panel [data-more-end] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+}
+.v-panel [data-more-start] {
+  mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent);
+}
+.v-panel [data-more-start][data-more-end] {
+  mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
 }
 
 /* ---------- narrow windows: one column, the page scrolls ---------- */
@@ -263,7 +282,7 @@
     background: var(--background); /* the dark token: .v-ctl carries .dark here, whatever the page theme */
   }
   .viewer[data-mode="full"]:not([data-tape="expanded"]):not([data-idle]) .v-caption {
-    bottom: 16px;
+    translate: none;
   }
   .viewer > .v-stage {
     aspect-ratio: var(--ratio);

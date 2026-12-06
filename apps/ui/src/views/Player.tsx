@@ -41,7 +41,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { clock, count } from "../format.ts";
+import { clock, count, durationClock } from "../format.ts";
 
 export const RATES = [1, 1.5, 2] as const;
 export const ZOOM_MAX = 12;
@@ -365,7 +365,11 @@ export const SHORTCUTS: [string, [string, string[]][]][] = [
 export function ShortcutSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-3 sm:max-w-[560px]">
+      <DialogContent
+        // Opened and closed from the keyboard (?), so it appears and goes at once.
+        className="gap-3 data-closed:animate-none! data-open:animate-none! sm:max-w-[560px]"
+        overlayClassName="data-closed:animate-none! data-open:animate-none!"
+      >
         <DialogHeader>
           <DialogTitle>Keyboard</DialogTitle>
         </DialogHeader>
@@ -396,7 +400,7 @@ export function ShortcutSheet({ open, onOpenChange }: { open: boolean; onOpenCha
 /** A control with its name and shortcut in a tooltip. */
 export function Tip({ label, keys = [], children }: { label: string; keys?: string[]; children: ReactElement }) {
   return (
-    <Tooltip>
+    <Tooltip delay={400}>
       <TooltipTrigger render={children} onMouseDown={noFocusOnPress} />
       <TooltipContent>
         {label}
@@ -457,7 +461,7 @@ export function Transport({
       <span className="mr-1.5 ml-3.5 type-counter whitespace-nowrap" data-slot="time">
         <b className="font-medium">{clock(nowMs)}</b>
         <span className="mx-1 text-muted-foreground">/</span>
-        <span className="text-muted-foreground">{clock(durationMs)}</span>
+        <span className="text-muted-foreground">{durationClock(durationMs)}</span>
       </span>
       <span className="flex-1" />
       <StatLine stats={stats} className="v-stats mr-3" />
@@ -560,7 +564,7 @@ export function Transport({
 
 function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => void }) {
   // After a pick with the mouse or touch, the focus the menu hands back (to its button, or the next control when it
-  // can't) is dropped at once, so Space plays instead of pressing that button, even while the menu animates out. A press
+  // can't) is dropped at once, so Space plays instead of pressing that button. A press
   // of the user's own in the meantime ends this: focus they move (the volume slider) stays. A click outside the menu
   // returns no focus, and closing from the keyboard returns it to the button as usual.
   const stopDropping = useRef<(() => void) | null>(null);
@@ -586,13 +590,17 @@ function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => v
         dropFocus();
       }}
       onOpenChangeComplete={(open) => {
-        if (open || !stopDropping.current) return;
-        dropFocus();
-        stopDropping.current();
-        stopDropping.current = null;
+        const stop = stopDropping.current;
+        if (open || !stop) return;
+        // The menu closes without an exit animation, so this runs before focus comes back: stop a frame later.
+        requestAnimationFrame(() => {
+          if (stopDropping.current !== stop) return;
+          dropFocus();
+          stop();
+        });
       }}
     >
-      <Tooltip>
+      <Tooltip delay={400}>
         <TooltipTrigger
           render={
             <DropdownMenuTrigger
@@ -609,7 +617,12 @@ function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => v
           <Kbd>&gt;</Kbd>
         </TooltipContent>
       </Tooltip>
-      <DropdownMenuContent side="top" align="end" className="w-36">
+      <DropdownMenuContent
+        side="top"
+        align="end"
+        // A pick closes it at once: the speed already changed, and an exit animation would only hold focus in the menu.
+        className="w-36 duration-150 ease-(--ease-out) data-closed:animate-none!"
+      >
         <DropdownMenuGroup>
           <DropdownMenuLabel className="type-label">Speed</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={String(rate)} onValueChange={(v) => onRate(Number(v))}>

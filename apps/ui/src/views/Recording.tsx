@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { api, useRecordingStream, type IndexedEvent, type Recording as Meta, type TranscriptSegment } from "../api.ts";
-import { clock, count } from "../format.ts";
+import { clock, count, durationClock } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { native } from "../native.ts";
 import {
@@ -61,6 +61,8 @@ function rowsFor(tab: Tab, events: IndexedEvent[], transcript: TranscriptSegment
 
 export function Recording({ id }: { id: string }) {
   const video = useRef<HTMLVideoElement>(null);
+  const tabList = useRef<HTMLDivElement>(null);
+  useScrollEdges(tabList);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [events, setEvents] = useState<IndexedEvent[]>([]);
@@ -125,6 +127,7 @@ export function Recording({ id }: { id: string }) {
   }, [rows, nowMs]);
   const spoken = transcript.find((s) => nowMs >= s.startMs && nowMs <= s.endMs);
 
+  const readNow = useCallback(() => (video.current?.currentTime ?? 0) * 1000, []);
   const seekTo = useCallback((ms: number) => {
     if (video.current) video.current.currentTime = ms / 1000;
     setNowMs(ms);
@@ -265,7 +268,7 @@ export function Recording({ id }: { id: string }) {
           {view.mode === "theater" && meta ? (
             <span className="flex min-w-0 items-baseline gap-3">
               <b className="truncate type-heading">{title}</b>
-              <Facts meta={meta} short className="flex-nowrap overflow-hidden max-lg:hidden" />
+              <Facts meta={meta} short className="max-lg:hidden" />
             </span>
           ) : (
             <span className="min-w-0 truncate type-code text-muted-foreground">{id}</span>
@@ -335,7 +338,7 @@ export function Recording({ id }: { id: string }) {
           </div>
           <div className="v-topbar dark">
             <b className="truncate type-heading">{title}</b>
-            {meta && <Facts meta={meta} short className="flex-nowrap overflow-hidden max-md:hidden" />}
+            {meta && <Facts meta={meta} short className="max-md:hidden" />}
             <span className="flex-1" />
             <button
               type="button"
@@ -358,7 +361,16 @@ export function Recording({ id }: { id: string }) {
         <div className={cn("v-ctl", floating && "dark")}>
           <Transport player={player} view={view} nowMs={nowMs} durationMs={durationMs} hasAudio={hasAudio} stats={stats} />
           {tape !== "expanded" && (
-            <TapeStrip variant={tape} durationMs={durationMs} events={events} transcript={transcript} nowMs={nowMs} onSeek={seekTo} />
+            <TapeStrip
+              variant={tape}
+              durationMs={durationMs}
+              events={events}
+              transcript={transcript}
+              nowMs={nowMs}
+              playing={!player.paused}
+              readNow={readNow}
+              onSeek={seekTo}
+            />
           )}
         </div>
       )}
@@ -367,6 +379,7 @@ export function Recording({ id }: { id: string }) {
         <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-h-0 flex-1 gap-0">
           <div className="flex h-10 shrink-0 items-center border-b pr-1.5">
             <TabsList
+              ref={tabList}
               variant="line"
               aria-label="Events"
               className="h-10! min-w-0 flex-1 justify-start overflow-x-auto overflow-y-hidden px-2.5 [scrollbar-width:none]"
@@ -441,6 +454,7 @@ export function Recording({ id }: { id: string }) {
           transcript={transcript}
           nowMs={nowMs}
           playing={!player.paused}
+          readNow={readNow}
           zoom={view.zoom}
           stats={stats}
           onZoom={view.setZoom}
@@ -487,9 +501,30 @@ function TitleInput({ meta, onSaved }: { meta: Meta; onSaved: () => void }) {
   );
 }
 
+/** Marks a sideways scroller with `data-more-start` / `data-more-end` while there is more to scroll to, so CSS can fade that edge. */
+function useScrollEdges(ref: { current: HTMLElement | null }) {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => {
+      el.toggleAttribute("data-more-start", el.scrollLeft > 1);
+      el.toggleAttribute("data-more-end", el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+    };
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    for (const child of el.children) ro.observe(child);
+    el.addEventListener("scroll", update, { passive: true });
+    update();
+    return () => {
+      ro.disconnect();
+      el.removeEventListener("scroll", update);
+    };
+  }, [ref]);
+}
+
 function Facts({ meta, short, className }: { meta: Meta; short?: boolean; className?: string }) {
   const f: string[] = [new Date(meta.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })];
-  if (meta.durationMs != null) f.push(clock(meta.durationMs));
+  if (meta.durationMs != null) f.push(durationClock(meta.durationMs));
   if (meta.video?.width) f.push(`${meta.video.width}×${meta.video.height}`);
   f.push(meta.video?.hasAudio ? "mic" : "no audio");
   const tr = meta.transcript;
@@ -497,9 +532,17 @@ function Facts({ meta, short, className }: { meta: Meta; short?: boolean; classN
   else if (tr?.status) f.push(`transcript ${tr.status}`);
   if (!short && meta.sources?.length) f.push(meta.sources.map((s) => s.name).join(", "));
   return (
-    <div className={cn("flex flex-wrap gap-x-2 gap-y-1 type-tag text-muted-foreground", className)} data-slot="facts">
+    <div
+      className={cn(
+        "flex flex-wrap gap-x-2 gap-y-1 type-tag text-muted-foreground",
+        // One line next to a title: up to half the width, and a fact that doesn't fit drops whole onto a hidden second line.
+        short ? "h-[1lh] max-w-1/2 shrink-0 overflow-hidden" : "min-w-0 max-w-full",
+        className,
+      )}
+      data-slot="facts"
+    >
       {f.map((x, i) => (
-        <span key={x} className="max-w-full truncate">
+        <span key={x} className={short ? "whitespace-nowrap" : "min-w-0 wrap-anywhere"}>
           {i > 0 && <span className="mr-2">·</span>}
           {x}
         </span>

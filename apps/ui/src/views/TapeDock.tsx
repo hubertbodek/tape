@@ -11,6 +11,7 @@ import type { IndexedEvent, TranscriptSegment } from "../api.ts";
 import { clock } from "../format.ts";
 import { StatLine, Tip, ZOOM_MAX, type Stats } from "./Player.tsx";
 import { isApi, isFailed } from "./TapeStrip.tsx";
+import { usePlayhead } from "./usePlayhead.ts";
 
 const LANES = [
   { id: "voice", h: 40, n: 1 },
@@ -167,6 +168,7 @@ export function TapeDock({
   transcript,
   nowMs,
   playing,
+  readNow,
   zoom,
   stats,
   onZoom,
@@ -178,6 +180,8 @@ export function TapeDock({
   transcript: TranscriptSegment[];
   nowMs: number;
   playing: boolean;
+  /** The video's current time, read every frame while it plays. */
+  readNow: () => number;
   zoom: number;
   stats: Stats;
   onZoom: (z: number | ((z: number) => number)) => void;
@@ -193,6 +197,17 @@ export function TapeDock({
   const pps = viewW ? (viewW / (total / 1000)) * zoom : 0;
   const canvasW = Math.round((pps * total) / 1000);
   const X = (ms: number) => (ms / 1000) * pps;
+  // The playheads move by transform: --x (px) on the canvas, --p (0–1) on the minimap.
+  usePlayhead(
+    (ms) => {
+      const p = Math.min(1, Math.max(0, ms / total));
+      canvas.current?.style.setProperty("--x", `${Math.round(p * canvasW)}px`);
+      mini.current?.style.setProperty("--p", String(p));
+    },
+    nowMs,
+    playing,
+    readNow,
+  );
 
   useEffect(() => {
     const el = scroller.current;
@@ -398,7 +413,9 @@ export function TapeDock({
                 style={{ left: `${(scrollX / canvasW) * 100}%`, width: `${Math.min(100, (viewW / canvasW) * 100)}%` }}
               />
             )}
-            <div className="absolute inset-y-0 w-px bg-record" style={{ left: `${Math.min(100, (nowMs / total) * 100)}%` }} />
+            <div className="absolute inset-y-0 left-0 w-[calc(100%-1px)]" style={{ transform: "translateX(calc(var(--p, 0) * 100%))" }}>
+              <div className="absolute inset-y-0 left-0 w-px bg-record" />
+            </div>
           </div>
           <div
             ref={scroller}
@@ -455,7 +472,10 @@ export function TapeDock({
                   <Lane items={lanes.console} h={LANES[3].h} from={from} to={to} />
                 </>
               )}
-              <div className="pointer-events-none absolute inset-y-0 z-[2] w-px bg-record" style={{ left: Math.round(x) }}>
+              <div
+                className="pointer-events-none absolute inset-y-0 left-0 z-[2] w-px bg-record"
+                style={{ transform: "translateX(var(--x, 0))" }}
+              >
                 <span
                   className={cn(
                     "absolute top-1 bg-record px-1.5 type-tag whitespace-nowrap text-record-foreground",

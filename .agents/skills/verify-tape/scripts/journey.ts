@@ -431,6 +431,21 @@ try {
   ps = await state();
   const pauseButton = await viewer.getByRole("button", { name: "Pause", exact: true }).count();
   check("player: the Play button plays the video", !ps.paused && ps.t > 0 && pauseButton === 1, JSON.stringify({ ...ps, pauseButton }));
+  // While playing, the playhead moves every frame, not only on each timeupdate (about 4 a second).
+  const heads = await viewer.evaluate(
+    () =>
+      new Promise<number[]>((done) => {
+        const head = document.querySelector("[data-slot=playhead-time]")!.parentElement!;
+        const xs: number[] = [];
+        const tick = () => {
+          xs.push(head.getBoundingClientRect().left);
+          if (xs.length < 12) requestAnimationFrame(tick);
+          else done(xs);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+  check("player: the playhead moves every frame while playing", new Set(heads).size >= 8, JSON.stringify(heads));
   // No blur: right after a click on a transport button, Space must still play and pause, not press that button again.
   const captions = viewer.getByRole("button", { name: "Captions", exact: true });
   const spacePaused = (await key("Space")).paused;
@@ -549,6 +564,33 @@ try {
   const pickSpace = { played: !(await key("Space")).paused, menu: await viewer.getByRole("menu").count() };
   await key("k");
   check("player: Space plays right after picking a speed in the menu", pickSpace.played && pickSpace.menu === 0, JSON.stringify(pickSpace));
+  // A pick closes the menu at once: two frames later it is gone, with no exit animation.
+  await viewer.getByRole("button", { name: /^Playback speed/ }).click();
+  await viewer.getByRole("menuitemradio", { name: "1.5×" }).click();
+  const menuAfterPick = await viewer.evaluate(
+    () =>
+      new Promise<number>((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => done(document.querySelectorAll("[role=menu]").length))),
+      ),
+  );
+  await key("<");
+  check("player: the speed menu closes at once after a pick", menuAfterPick === 0, JSON.stringify({ menuAfterPick }));
+  // The first tooltip waits for the pointer to rest; it does not flash open as the pointer passes.
+  const tipShown = () =>
+    viewer.evaluate(() =>
+      [...document.querySelectorAll("[data-slot=tooltip-content]")].some(
+        (t) => t.getClientRects().length > 0 && getComputedStyle(t).visibility !== "hidden",
+      ),
+    );
+  await viewer.mouse.move(0, 0);
+  await viewer.waitForTimeout(600);
+  await viewer.getByRole("button", { name: /^(Mute|Unmute)$/ }).hover();
+  await viewer.waitForTimeout(150);
+  const tipEarly = await tipShown();
+  await viewer.waitForTimeout(600);
+  const tipLate = await tipShown();
+  await viewer.mouse.move(0, 0);
+  check("player: a tooltip opens after the pointer rests, not at once", !tipEarly && tipLate, JSON.stringify({ tipEarly, tipLate }));
   // A control the user clicks right after a pick keeps its focus: arrows on the volume slider change the volume, not the time.
   if (speech) {
     await viewer.getByRole("button", { name: /^Playback speed/ }).click();
@@ -703,11 +745,49 @@ try {
     await viewer.waitForTimeout(300);
     const cap = { on: (await layout()).caption, off: (await view("c")).caption, back: (await view("c")).caption };
     check("view: the voiceover caption shows on the picture and C hides it", cap.on && !cap.off && cap.back, JSON.stringify(cap));
+    // Switching the tape size in full screen re-lays out the caption at once, with no slide.
+    await view("f");
+    await viewer.keyboard.press("e");
+    const capAnims = await viewer.evaluate(
+      () =>
+        new Promise<number>((done) =>
+          requestAnimationFrame(() => done(document.querySelector("[data-slot=caption]")?.getAnimations().length ?? -1)),
+        ),
+    );
+    await viewer.waitForTimeout(300);
+    await view("e");
+    await view("f");
+    check("view: E in full screen moves the caption without animating it", capAnims === 0, JSON.stringify({ capAnims }));
   }
-  await view("?");
+  // The sheet is a keyboard toggle: it appears and goes at once, with no fade or zoom.
+  const sheetAnims = () =>
+    viewer.evaluate(
+      () =>
+        new Promise<number>((done) =>
+          requestAnimationFrame(() =>
+            done(
+              document
+                .getAnimations()
+                .filter(
+                  (a) => a instanceof CSSAnimation && (a.effect as KeyframeEffect).target?.closest("[role=dialog], [data-slot^=dialog]"),
+                ).length,
+            ),
+          ),
+        ),
+    );
+  await viewer.keyboard.press("?");
+  const sheetIn = await sheetAnims();
+  await viewer.waitForTimeout(300);
   const sheet = await viewer.getByRole("dialog", { name: "Keyboard" }).isVisible();
-  await view("Escape");
+  await viewer.keyboard.press("Escape");
+  const sheetOut = await sheetAnims();
+  await viewer.waitForTimeout(300);
   const sheetClosed = (await viewer.getByRole("dialog").count()) === 0;
+  check(
+    "view: the shortcut sheet opens and closes without animation",
+    sheetIn === 0 && sheetOut === 0,
+    JSON.stringify({ sheetIn, sheetOut }),
+  );
   check("view: ? opens the shortcut sheet and Esc closes it", sheet && sheetClosed, JSON.stringify({ sheet, sheetClosed }));
   const failedChip = viewer.getByRole("button", { name: /^Failed \d+$/ });
   const failedN = Number((await failedChip.textContent())?.match(/\d+/)?.[0]);
@@ -741,6 +821,18 @@ try {
   const moved = await controls();
   const idle = rested.idle && rested.opacity === "0" && rested.cursor === "none";
   const awake = !moved.idle && moved.opacity === "1" && moved.cursor !== "none";
+  // A key brings the controls back at once: the next frame is fully opaque, with no fade in.
+  await viewer.waitForTimeout(3200);
+  const restedAgain = await controls();
+  await viewer.keyboard.press("ArrowRight");
+  const keyWake = await viewer.evaluate(
+    () => new Promise<string>((done) => requestAnimationFrame(() => done(getComputedStyle(document.querySelector(".v-ctl")!).opacity))),
+  );
+  check(
+    "view: a key in full screen brings idle controls back at once",
+    restedAgain.idle && keyWake === "1",
+    JSON.stringify({ restedAgain, keyWake }),
+  );
   await key("k");
   const fsOff = await view("Escape");
   check(
@@ -760,6 +852,28 @@ try {
     "view: full screen with the expanded tape keeps the controls on the theme background",
     workspace.full && workspace.dock && !/^rgba?\(0, 0, 0(, 1)?\)$/.test(ctlBackground) && ctlBackground !== "rgba(0, 0, 0, 0)",
     JSON.stringify({ ctlBackground, full: workspace.full, dock: workspace.dock }),
+  );
+  // A long title: the full-screen top bar truncates the title and shows each fact whole or not at all, never cut.
+  const titleBox = viewer.getByRole("textbox", { name: "Recording title" });
+  await titleBox.fill(`Player check: ${"checkout fails after applying the discount code on the storefront, ".repeat(3)}`);
+  await blur();
+  await viewer.waitForTimeout(300);
+  await view("f");
+  await viewer.mouse.move(400, 300);
+  await viewer.waitForTimeout(300);
+  const facts = await viewer.evaluate(() => {
+    const box = document.querySelector(".v-topbar [data-slot=facts]")!.getBoundingClientRect();
+    return [...document.querySelectorAll(".v-topbar [data-slot=facts] > span")].map((f) => {
+      const r = f.getBoundingClientRect();
+      const shown = r.top < box.bottom;
+      return { text: f.textContent, shown, cut: shown && (f.scrollWidth > f.clientWidth + 1 || r.right > box.right + 1) };
+    });
+  });
+  await view("f");
+  check(
+    "view: a long title in the full-screen top bar never cuts a fact",
+    facts.some((f) => f.shown) && facts.every((f) => !f.cut),
+    JSON.stringify(facts),
   );
   await viewer.getByRole("button", { name: "Full screen", exact: true }).hover();
   await viewer.waitForTimeout(300);
@@ -793,6 +907,14 @@ try {
   await viewer.locator("[data-event]").first().waitFor({ timeout: 10_000 });
   const sideways = await viewer.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   check("viewer /r/<id> has no horizontal overflow at 320px", sideways <= 0, `${sideways}px wider than the viewport`);
+  const tabFade = await viewer
+    .locator("[data-slot=tabs-list]")
+    .first()
+    .evaluate((t) => ({
+      overflows: t.scrollWidth > t.clientWidth,
+      faded: t.hasAttribute("data-more-end") && getComputedStyle(t).maskImage !== "none",
+    }));
+  check("viewer at 320px fades the edge of side panel tabs that scroll", !tabFade.overflows || tabFade.faded, JSON.stringify(tabFade));
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-320.png"), fullPage: true });
 
   await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${link}\n`);

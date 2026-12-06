@@ -6,6 +6,7 @@ import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type Po
 import { cn } from "@/lib/utils";
 import type { IndexedEvent, TranscriptSegment } from "../api.ts";
 import { clock } from "../format.ts";
+import { usePlayhead } from "./usePlayhead.ts";
 
 const TRACKS = ["voice", "clicks", "network", "console"] as const;
 type Track = (typeof TRACKS)[number];
@@ -17,6 +18,9 @@ const STEPS_S = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
 /** Room one ruler label needs ("1:30:00" in type-tag plus its padding), so labels never run into each other. */
 const LABEL_PX = 64;
 const pct = (ms: number, total: number) => `${Math.min(100, Math.max(0, (ms / total) * 100))}%`;
+/** A span's width, cut at the end of the recording: a voice segment can end after the video does. */
+const span = (ms: number, endMs: number, total: number) =>
+  `max(2px, ${(Math.max(0, Math.min(endMs, total) - Math.min(ms, total)) / total) * 100}%)`;
 
 export const isApi = (e: IndexedEvent) => e.kind === "network" && ["fetch", "xhr", "document", "websocket"].includes(e.resourceType);
 export const isFailed = (e: IndexedEvent) => e.kind === "network" && (!!e.error || e.status === 0 || (e.status ?? 0) >= 400);
@@ -59,9 +63,7 @@ const TONE_TEXT: Record<Tone, string> = {
 function TrackMark({ m, total }: { m: Mark; total: number }) {
   const left = pct(m.ms, total);
   if (m.endMs != null)
-    return (
-      <span className="absolute top-2 h-2.5 bg-foreground/80" style={{ left, width: `max(2px, ${((m.endMs - m.ms) / total) * 100}%)` }} />
-    );
+    return <span className="absolute top-2 h-2.5 bg-foreground/80" style={{ left, width: span(m.ms, m.endMs, total) }} />;
   switch (m.tone) {
     case "fg":
       return <span className="absolute top-[9px] -ml-1 size-2 rounded-full bg-foreground" style={{ left }} />;
@@ -98,7 +100,7 @@ const BarMarks = memo(function BarMarks({ marks, total }: { marks: Record<Track,
         <span
           key={`v${i}`}
           className="absolute bottom-0 h-[3px] bg-foreground/60"
-          style={{ left: pct(m.ms, total), width: `max(2px, ${(((m.endMs ?? m.ms) - m.ms) / total) * 100}%)` }}
+          style={{ left: pct(m.ms, total), width: span(m.ms, m.endMs ?? m.ms, total) }}
         />
       ))}
       {[...marks.clicks, ...marks.network, ...marks.console]
@@ -138,6 +140,8 @@ export function TapeStrip({
   events,
   transcript,
   nowMs,
+  playing,
+  readNow,
   onSeek,
 }: {
   variant: "tracks" | "bar";
@@ -145,10 +149,15 @@ export function TapeStrip({
   events: IndexedEvent[];
   transcript: TranscriptSegment[];
   nowMs: number;
+  playing: boolean;
+  /** The video's current time, read every frame while it plays. */
+  readNow: () => number;
   onSeek: (ms: number) => void;
 }) {
   const area = useRef<HTMLDivElement>(null);
   const total = Math.max(1000, durationMs);
+  // The playhead and the fill read --p (0–1) through transforms.
+  usePlayhead((ms) => area.current?.style.setProperty("--p", String(Math.min(1, Math.max(0, ms / total)))), nowMs, playing, readNow);
   const marks = useMemo(() => marksFor(events, transcript), [events, transcript]);
   const [width, setWidth] = useState(0);
   const [hover, setHover] = useState<{ x: number; top: number; clientX: number; ms: number } | null>(null);
@@ -226,12 +235,15 @@ export function TapeStrip({
         onKeyDown={key}
         className={cn(
           "relative cursor-pointer touch-none outline-none focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:ring-inset",
-          bar ? "h-4 bg-foreground/15" : "overflow-hidden",
+          bar ? "h-4 overflow-x-clip bg-foreground/15" : "overflow-hidden",
         )}
       >
         {bar ? (
           <>
-            <div className="pointer-events-none absolute inset-y-0 left-0 bg-foreground/25" style={{ width: pct(nowMs, total) }} />
+            <div
+              className="pointer-events-none absolute inset-0 origin-left bg-foreground/25"
+              style={{ transform: "scaleX(var(--p, 0))" }}
+            />
             <BarMarks marks={marks} total={total} />
           </>
         ) : (
@@ -251,21 +263,27 @@ export function TapeStrip({
           </>
         )}
         {hover && <div className="pointer-events-none absolute inset-y-0 w-px bg-foreground/45" style={{ left: hover.x }} />}
+        {/* A track as wide as the strip less the playhead, slid by --p, so the playhead stays inside at both ends. */}
         <div
-          className={cn("pointer-events-none absolute z-[2] bg-record", bar ? "-inset-y-[5px] w-0.5" : "inset-y-0 w-px")}
-          style={{ left: pct(nowMs, total) }}
-        >
-          {!bar && (
-            <span
-              className={cn(
-                "absolute top-1 bg-record px-1.5 type-tag whitespace-nowrap text-record-foreground",
-                flip ? "right-0" : "left-0",
-              )}
-              data-slot="playhead-time"
-            >
-              {clock(nowMs)}
-            </span>
+          className={cn(
+            "pointer-events-none absolute left-0 z-[2]",
+            bar ? "-inset-y-[5px] w-[calc(100%-2px)]" : "inset-y-0 w-[calc(100%-1px)]",
           )}
+          style={{ transform: "translateX(calc(var(--p, 0) * 100%))" }}
+        >
+          <div className={cn("absolute inset-y-0 left-0 bg-record", bar ? "w-0.5" : "w-px")}>
+            {!bar && (
+              <span
+                className={cn(
+                  "absolute top-1 bg-record px-1.5 type-tag whitespace-nowrap text-record-foreground",
+                  flip ? "right-0" : "left-0",
+                )}
+                data-slot="playhead-time"
+              >
+                {clock(nowMs)}
+              </span>
+            )}
+          </div>
         </div>
       </div>
       {hover && (
