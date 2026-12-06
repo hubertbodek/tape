@@ -45,7 +45,7 @@ WHISPER_FLAGS=(
   -DWHISPER_BUILD_IS_DEV=OFF -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF
   -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_BLAS=ON -DGGML_ACCELERATE=ON
   -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF -DWHISPER_COREML=OFF
-  -DWHISPER_COMMON_FFMPEG=OFF -DGGML_LLAMAFILE=OFF
+  -DWHISPER_COMMON_FFMPEG=OFF -DGGML_LLAMAFILE=OFF "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local"
 )
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -55,26 +55,36 @@ LICENSES=(ffmpeg-COPYING.LGPLv2.1 ffmpeg-LICENSE.md ffmpeg-NOTICE.txt whisper.cp
 
 [[ "$(uname -m)" == arm64 ]] || { echo "error: the media tools are built for arm64; build them on Apple silicon" >&2; exit 1; }
 CMAKE="$(command -v cmake)" || { echo "error: cmake is missing (brew install cmake)" >&2; exit 1; }
+# Builds, and the toolchain probes below, see only system tools (and cmake, by its path) and none of
+# the caller's environment: no Homebrew pkg-config, libraries, compilers, SDKROOT or flags.
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+CLEAN=(env -i HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" PATH="$PATH")
+# The recipe and the toolchain that builds it: a new Xcode, SDK or cmake builds afresh too.
 OUT="$CACHE/$({
   cat "$HERE/media-tools.sh"
-  xcrun --show-sdk-version
-  clang --version | head -1
+  "${CLEAN[@]}" xcrun --show-sdk-version
+  "${CLEAN[@]}" clang --version | head -1
   "$CMAKE" --version | head -1
 } | shasum -a 256 | cut -c1-16)"
 
 # verify <dir>: complete, arm64, system libraries and frameworks only (it must run on a Mac with
 # nothing installed), an LGPL ffmpeg and a whisper-cli with --vad. Run on fresh and cached builds.
+# Every probe's exit status is checked: callers run it in a condition, where set -e does not apply.
 verify() {
-  local f t foreign text
+  local f t libs foreign text
   for f in $LICENSES; do [[ -s "$1/licenses/$f" ]] || { echo "missing licenses/$f"; return 1; }; done
   for t in $TOOLS; do
     [[ -x "$1/bin/$t" && "$(lipo -archs "$1/bin/$t" 2>/dev/null)" == arm64 ]] || { echo "bin/$t is not an arm64 executable"; return 1; }
-    foreign="$(otool -L "$1/bin/$t" | tail -n +2 | awk '{print $1}' | grep -v -E '^(/usr/lib/|/System/Library/)' || true)"
+    libs="$(otool -L "$1/bin/$t")" || { echo "otool -L failed on bin/$t"; return 1; }
+    foreign="$(print -r -- "$libs" | tail -n +2 | awk '{print $1}' | grep -v -E '^(/usr/lib/|/System/Library/)' || true)"
     [[ -z "$foreign" ]] || { echo "$t links non-system libraries: $foreign"; return 1; }
+    text="$(vtool -show-build "$1/bin/$t")" || { echo "vtool failed on bin/$t"; return 1; }
+    [[ "$text" == *"minos $MACOS_MIN"* ]] || { echo "bin/$t does not target macOS $MACOS_MIN"; return 1; }
   done
-  text="$("$1/bin/ffmpeg" -hide_banner -L)"
+  text="$("$1/bin/ffmpeg" -hide_banner -L)" || { echo "ffmpeg -L failed"; return 1; }
   [[ "$text" == *"Lesser General Public License"* && "$text" == *"version 2.1"* ]] || { echo "ffmpeg is not an LGPL 2.1 build"; return 1; }
-  [[ "$("$1/bin/whisper-cli" --help 2>&1)" == *--vad* ]] || { echo "whisper-cli has no --vad"; return 1; }
+  text="$("$1/bin/whisper-cli" --help 2>&1)" || { echo "whisper-cli --help failed"; return 1; }
+  [[ "$text" == *--vad* ]] || { echo "whisper-cli has no --vad"; return 1; }
 }
 
 if [[ -e "$OUT" ]]; then
@@ -89,12 +99,8 @@ fi
 mkdir -p "$CACHE/src"
 WORK="$(mktemp -d "$CACHE/build.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
+trap 'exit 130' INT TERM HUP # zsh skips the EXIT trap when a signal kills it; exiting runs it
 JOBS="$(sysctl -n hw.ncpu)"
-# Builds see only system tools (and cmake, by its path) and none of the caller's compiler settings:
-# no Homebrew pkg-config, libraries, compilers or flags.
-export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-unset CC CXX CFLAGS CXXFLAGS CPPFLAGS LDFLAGS OBJCFLAGS CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH \
-  CMAKE_PREFIX_PATH CMAKE_GENERATOR CMAKE_TOOLCHAIN_FILE PKG_CONFIG_PATH SDKROOT MACOSX_DEPLOYMENT_TARGET
 
 # fetch <url> <sha256> <file>: a private copy in $WORK, checked against the pinned SHA-256. The
 # cache in $CACHE/src only saves the download; a copy enters it only once checked.
@@ -106,7 +112,9 @@ fetch() {
     curl -fsSL -o "$copy" "$url"
     got="$(shasum -a 256 "$copy" | cut -d' ' -f1)"
     [[ "$got" == "$sum" ]] || { echo "error: $url has checksum $got, expected $sum" >&2; exit 1; }
-    cp "$copy" "$file.$$" && mv -f "$file.$$" "$file"
+    # Kept for the release workflow, which attaches the FFmpeg source to each release (RELEASE.md).
+    cp "$copy" "$WORK/$3.cached" || exit 1
+    mv -f "$WORK/$3.cached" "$file" || exit 1
   fi
   print -r -- "$copy"
 }
@@ -115,7 +123,7 @@ fetch() {
 step() {
   local name=$1; shift
   echo "media-tools: $name" >&2
-  "$@" >"$WORK/$name.log" 2>&1 || { tail -40 "$WORK/$name.log" >&2; echo "error: $name failed (log above)" >&2; exit 1; }
+  "${CLEAN[@]}" "$@" >"$WORK/$name.log" 2>&1 || { tail -40 "$WORK/$name.log" >&2; echo "error: $name failed (log above)" >&2; exit 1; }
 }
 
 STAGE="$WORK/out"
@@ -152,6 +160,11 @@ step whisper-build "$CMAKE" --build "$WORK/whisper-build" --config Release -j "$
 cp "$WORK/whisper-build/bin/whisper-cli" "$STAGE/bin/"
 strip -x "$STAGE/bin/whisper-cli"
 cp "$WORK/whisper.cpp-$WHISPER_VERSION/LICENSE" "$STAGE/licenses/whisper.cpp-LICENSE"
+# The embedded Metal kernels carry one notice of their own.
+{
+  print "\nggml/src/ggml-metal/kernels/rope.metal:"
+  grep -h "Quesnelle" "$WORK/whisper.cpp-$WHISPER_VERSION/ggml/src/ggml-metal/kernels/rope.metal" | sed 's|^// *||'
+} >>"$STAGE/licenses/whisper.cpp-LICENSE"
 
 problem="$(verify "$STAGE")" || { echo "error: $problem" >&2; exit 1; }
 # rename(2) publishes the whole folder at once and fails when another build published first; that

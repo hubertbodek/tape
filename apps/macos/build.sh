@@ -64,6 +64,9 @@ else
     { echo "error: $DEST/Tape.app is a dev build (the installed Tape?); pick another folder" >&2; exit 1; }
 fi
 
+# media-tools.sh runs after the cd below: a relative cache folder means one relative to here.
+[[ -z "${TAPE_MEDIA_CACHE:-}" ]] || export TAPE_MEDIA_CACHE="${TAPE_MEDIA_CACHE:a}"
+
 IDENTITY="${TAPE_SIGN_IDENTITY:-}"
 if [[ -z "$IDENTITY" ]]; then
   IDENTITY="$("$HERE/signing.sh" 2>/dev/null || true)"
