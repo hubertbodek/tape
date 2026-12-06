@@ -25,7 +25,6 @@ esac
 # https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt; update both together.
 NODE_VERSION=24.23.0
 NODE_SHA256=4826b81554389e505b393282725544a0dbf3604701d6a1f3701810632200c017
-
 if [[ "$MODE" == release ]]; then
   SRC="$HERE"
   REPO="$(cd "$HERE/../.." && pwd)"
@@ -36,12 +35,15 @@ else
   DEST="${TAPE_APP_DEST:-$HOME/Applications}"
   LINK="${TAPE_ROOT_LINK:-$HOME/Library/Application Support/Tape/checkout}"
 fi
+# Tape's version: the built checkout's root package.json (scripts/version.mts writes it everywhere else).
+VERSION="$(/usr/bin/plutil -extract version raw -o - "$SRC/../../package.json")"
+[[ "$VERSION" =~ '^[0-9]+\.[0-9]+\.[0-9]+$' ]] || { echo "error: package.json version '$VERSION' is not x.y.z" >&2; exit 1; }
 
 fingerprint() {
   {
     (cd "$SRC" && find Sources Resources Package.swift -type f ! -name .DS_Store | LC_ALL=C sort | xargs shasum)
     shasum "$HERE/build.sh" "$HERE/signing.sh" | cut -d' ' -f1
-    print -r -- "$NODE" "$LINK"
+    print -r -- "$NODE" "$LINK" "$VERSION"
   } | shasum | cut -c1-12
 }
 if [[ "$MODE" == hash ]]; then
@@ -144,8 +146,8 @@ cat > "$BUNDLE/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>Tape</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSUIElement</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Tape records your voice so agents can read what you meant.</string>
@@ -165,7 +167,7 @@ if [[ "$MODE" == release ]]; then
   codesign --verify --strict --deep "$DEST/Tape.app"
   # Same bundle ID and URL scheme as the installed app: keep this copy from answering tape:// links.
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$DEST/Tape.app" 2>/dev/null || true
-  echo "Built $DEST/Tape.app (release, node v$NODE_VERSION, signed: ${IDENTITY:0:8})"
+  echo "Built $DEST/Tape.app (release $VERSION, node v$NODE_VERSION, signed: ${IDENTITY:0:8})"
 else
   echo "Installed $DEST/Tape.app (build $BUILD_HASH, node: $NODE, repo: $LINK, signed: ${IDENTITY:0:8})"
 fi

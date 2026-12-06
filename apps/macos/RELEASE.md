@@ -26,7 +26,8 @@ Tape.app/Contents/
 - **Node** is pinned in `build.sh` (`NODE_VERSION`, `NODE_SHA256`). The script downloads the tarball into `~/Library/Caches/Tape/node` and checks it against the pinned SHA-256 and the line in nodejs.org's `SHASUMS256.txt`. To bump Node, change both values together.
 - **Bundles** come from `apps/daemon/scripts/bundle.ts`. It defines `TAPE_RELEASE`, so `apps/daemon/src/core/layout.ts` resolves the UI, extension and MCP server relative to `Resources/` (one level above `daemon/`) instead of the checkout.
 - **Media tools** come from `apps/macos/media-tools.sh` (next section). `build.sh` copies them from its cache.
-- **Signing**: the app is signed with the local identity from `signing.sh`, like the dev build. `bin/node` keeps the Node.js project's Developer ID signature; `bin/ffmpeg`, `bin/ffprobe` and `bin/whisper-cli` are signed with the app's identity (identifiers `app.tape.recorder.<tool>`).
+- **Signing**: a local build is signed with the local identity from `signing.sh`, like the dev build; the release workflow signs with the release identity instead (`TAPE_SIGN_IDENTITY`, see [Signing identity](#signing-identity)). `bin/node` keeps the Node.js project's Developer ID signature; `bin/ffmpeg`, `bin/ffprobe` and `bin/whisper-cli` are signed with the app's identity (identifiers `app.tape.recorder.<tool>`).
+- **Version**: `CFBundleShortVersionString` and `CFBundleVersion` both come from the root `package.json` (see [Version](#version)); `CFBundleVersion` was `1` before. Sparkle (#21) compares `CFBundleVersion`, so it must keep growing.
 
 ## Media tools
 
@@ -80,7 +81,6 @@ Agents run `~/Library/Application Support/Tape/bin/tape-mcp`, a shell script tha
 
 ## For the next sub-issues
 
-- **#19 (release workflow)**: run `build.sh --release <dir>`, then package `<dir>/Tape.app`. Version, DMG and the CI signing identity are not set here. Cache `~/Library/Caches/Tape/media-tools` keyed on `hashFiles('apps/macos/media-tools.sh')` and the runner image to skip the two-minute media build; a cold build needs cmake (preinstalled on GitHub's macos-15 image). **LGPL**: attach the FFmpeg source archive the build used (`~/Library/Caches/Tape/media-tools/src/ffmpeg-9.1.tar.xz`) to every GitHub release that ships the app; `ffmpeg-NOTICE.txt` in the app points there.
 - **Known gaps**: the app uses any daemon already answering on :47823, so after an update a previous version's daemon that outlived its app (crash, force quit) keeps running until it stops, and the extension is not updated until then. `bin/node` sits in `Resources`, as #15 asked; Apple expects helper executables in `Contents/MacOS` or `Contents/Helpers`, so check that before notarization (#20). Whether a downloaded (quarantined) app may run `bin/node` after **Open Anyway** is untested.
 
 ## Verifying a release build
@@ -98,3 +98,43 @@ $S/cleanup.sh "$RUN"
 ```
 
 `launch.sh` copies the app into the run, outside the repo, and starts the bundled Node with a PATH that has no checkout and no Homebrew, inside a `sandbox-exec` profile that cannot read `/opt/homebrew` or `/usr/local`. The journey runs the MCP server in the same sandbox, so poster, frames and transcript can only come from the app's own ffmpeg, ffprobe and whisper-cli. Opening the release app on a fresh user account (recording through ScreenCaptureKit, the menu, the window) is a human step.
+
+## Version
+
+The root `package.json` holds Tape's version. `npm run version:set -- <x.y.z>` writes it into the other `package.json` files, `package-lock.json` and `apps/extension/manifest.json`; `build.sh` reads it for `Info.plist`, the MCP server reads `apps/daemon/package.json`. `npm run version:check` (also in CI) fails when any of them differs. Versions are three numbers: Chrome's manifest takes no pre-release suffix.
+
+## Cutting a release
+
+`.github/workflows/release.yml` runs on a pushed tag `v<version>`:
+
+1. Checks that the tag is `v` + the version in every file and that `CHANGELOG.md` has a `## [<version>]` section.
+2. Runs `build.sh --release` with the release identity, checks the app's designated requirement, packs `Tape-<version>.dmg` (Tape.app and a link to /Applications) and `SHA256SUMS`, and uploads them as a workflow artifact.
+3. Creates a **draft** GitHub Release for the tag with the DMG, `SHA256SUMS` and the changelog section as notes. Re-running the workflow refreshes the same draft; a published release is never touched.
+
+To release:
+
+1. In a PR: `npm run version:set -- 0.2.0` (skip when the version is already the one to release), and in `CHANGELOG.md` rename `## [Unreleased]` to `## [0.2.0] - <date>` above a new empty `## [Unreleased]`.
+2. After it merges, tag the merge commit: `git tag v0.2.0 <commit> && git push origin v0.2.0`.
+3. Check the draft on GitHub Releases and publish it: the release job passed, the DMG and `SHA256SUMS` are both attached, `shasum -a 256 -c SHA256SUMS` passes on the downloaded DMG, and the notes read right.
+
+A wrong tag leaves at most a draft: `gh release delete v0.2.0 --cleanup-tag` removes both. When the version check failed, there is no draft; remove the tag with `git push --delete origin v0.2.0`. Either way, also `git tag -d v0.2.0`, or a later `git push --tags` brings it back.
+
+**Run workflow** on the Actions tab (`workflow_dispatch`) builds the DMG as a workflow artifact without a release, from any branch that has the workflow.
+
+## Signing identity
+
+Releases are signed with one self-signed certificate, **Tape Release Signing** (SHA-1 `FDE0632D94E9954454DCD749F58E9D7D4D592FEC`, valid until 2046). No Apple Developer ID exists yet (#20), so testers allow the app once per version under System Settings → Privacy & Security → **Open Anyway** (README → Install).
+
+macOS ties Microphone and Screen Recording grants to the app's designated requirement, `identifier "app.tape.recorder" and certificate leaf = H"<SHA-1>"`. Every release signed with this certificate keeps the testers' permissions; a new certificate, or a new bundle ID, makes every tester grant them again. The dev build (Tape Local Signing) has the same bundle ID and another certificate, so switching between a dev and a release Tape on one Mac asks for the permissions again.
+
+- GitHub secrets: `TAPE_SIGNING_P12` (the identity as base64 PKCS#12) and `TAPE_SIGNING_P12_PASSWORD`. The workflow imports them into a temporary keychain and fails when the certificate is not the SHA-1 pinned in `release.yml` (`SIGNING_SHA1`).
+- The only other copy is on the maintainer's Mac, outside the repo: `~/Library/Application Support/tape-release-signing/` (`tape-release-signing.p12`, `p12-password`, `certificate.pem`). Never commit it.
+- To restore the secrets from that copy:
+
+  ```sh
+  D="$HOME/Library/Application Support/tape-release-signing"
+  base64 -i "$D/tape-release-signing.p12" | tr -d '\n' | gh secret set TAPE_SIGNING_P12
+  gh secret set TAPE_SIGNING_P12_PASSWORD < "$D/p12-password"
+  ```
+
+- Replacing the certificate (lost or leaked key): generate one like `signing.sh` does, set both secrets, update `SIGNING_SHA1` in `release.yml` and this section, and say in the release notes that testers must grant the permissions again.
