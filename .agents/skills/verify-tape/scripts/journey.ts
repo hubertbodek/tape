@@ -476,7 +476,7 @@ try {
     ]);
     const metal = spawnSync(
       "/usr/bin/sandbox-exec",
-      ["-f", SANDBOX, join(HELPERS, "whisper-cli"), "-m", env.TAPE_WHISPER_MODEL!, "-f", wav, "-l", "en", "-oj", "-of", prefix, "-np"],
+      ["-f", SANDBOX, join(HELPERS, "whisper-cli"), "-m", env.TAPE_WHISPER_MODEL!, "-f", wav, "-l", "en", "-oj", "-of", prefix],
       { encoding: "utf8", timeout: 120_000 },
     );
     await writeFile(
@@ -485,7 +485,7 @@ try {
     );
     check(
       "the bundled whisper-cli transcribes with the Metal backend in the release sandbox",
-      metal.status === 0 && /using Metal backend/i.test(metal.stderr) && existsSync(`${prefix}.json`),
+      metal.status === 0 && /whisper_backend_init_gpu: using MTL\d+ backend/.test(metal.stderr) && existsSync(`${prefix}.json`),
       `exit=${metal.status} signal=${metal.signal} (whisper-metal.log)`,
     );
   }
