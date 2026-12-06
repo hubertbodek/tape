@@ -135,7 +135,7 @@ For security vulnerabilities, follow [SECURITY.md](SECURITY.md) instead of openi
 
 ## Verification and pull requests
 
-CI (`.github/workflows/ci.yml`) runs `npm run format:check`, `npm run version:check`, `npm run notices:check`, `npm run typecheck`, `npm test`, and `npm run test:e2e` on `macos-15`.
+CI (`.github/workflows/ci.yml`) runs `npm run format:check`, `npm run version:check`, `npm run notices:check`, `npm run typecheck`, `npm test`, and `npm run test:e2e` across parallel `ubuntu-latest` (JS/TS static checks and script tests) and `macos-15` (Swift build/tests, daemon tests, and extension e2e) jobs behind the `format, typecheck, test, e2e` gate check.
 
 ### Proof rules (including for coding agents)
 

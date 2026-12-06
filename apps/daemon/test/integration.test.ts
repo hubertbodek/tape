@@ -338,7 +338,13 @@ describe("daemon", () => {
 
   it("shuts down on POST /api/shutdown only when no recording runs, and never for another origin", async () => {
     let calls = 0;
-    const d = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, log: () => {}, onShutdown: () => calls++ });
+    const d = await startDaemon({
+      store: new RecordingStore(await tempHome()),
+      port: 0,
+      flushMs: 50,
+      log: () => {},
+      onShutdown: () => calls++,
+    });
     const post = (path: string, headers: Record<string, string> = {}) =>
       fetch(`${d.url}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: "{}" });
     try {
