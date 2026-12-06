@@ -15,6 +15,7 @@ import { api, useRecordingStream, type IndexedEvent, type Recording as Meta, typ
 import { clock, count } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { native } from "../native.ts";
+import { Transport, usePlayer, usePlayerKeys } from "./Player.tsx";
 import { TapeStrip } from "./TapeStrip.tsx";
 
 type Tab = "timeline" | "network" | "console" | "transcript";
@@ -46,6 +47,7 @@ function rowsFor(tab: Tab, events: IndexedEvent[], transcript: TranscriptSegment
 
 export function Recording({ id }: { id: string }) {
   const video = useRef<HTMLVideoElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [events, setEvents] = useState<IndexedEvent[]>([]);
@@ -106,6 +108,26 @@ export function Recording({ id }: { id: string }) {
     setNowMs(ms);
   }, []);
 
+  const playable = !!meta && (meta.status === "ready" || meta.status === "processing");
+  // Math.max(...events) overflows the call stack past ~100k arguments; a long recording can have that many events.
+  const lastMs = () =>
+    Math.max(
+      events.reduce((m, e) => Math.max(m, e.ms), 0),
+      transcript.reduce((m, s) => Math.max(m, s.endMs), 0),
+    );
+  const durationMs = meta?.durationMs ?? lastMs();
+  const player = usePlayer(video, stage);
+  const seekBy = useCallback(
+    (by: number) => {
+      const v = video.current;
+      if (!v) return;
+      const end = Number.isFinite(v.duration) ? v.duration * 1000 : durationMs;
+      seekTo(Math.min(end, Math.max(0, v.currentTime * 1000 + by)));
+    },
+    [seekTo, durationMs],
+  );
+  usePlayerKeys(playable, player, seekBy, seekTo, durationMs);
+
   const seek = useCallback((e: Row) => {
     if (video.current) video.current.currentTime = Math.max(0, e.ms / 1000 - 0.3);
     if (canOpen(e)) {
@@ -132,13 +154,6 @@ export function Recording({ id }: { id: string }) {
     );
   }
 
-  const playable = meta && (meta.status === "ready" || meta.status === "processing");
-  // Math.max(...events) overflows the call stack past ~100k arguments; a long recording can have that many events.
-  const lastMs = () =>
-    Math.max(
-      events.reduce((m, e) => Math.max(m, e.ms), 0),
-      transcript.reduce((m, s) => Math.max(m, s.endMs), 0),
-    );
   return (
     <div className="flex h-svh flex-col max-[900px]:h-auto">
       <Header>
@@ -188,19 +203,35 @@ export function Recording({ id }: { id: string }) {
               Recording in progress. The video appears here when it stops.
             </div>
           ) : meta?.status === "failed" ? null : (
-            <video
-              ref={video}
-              controls
-              preload="metadata"
-              playsInline
-              className="max-h-[calc(100svh-330px)] min-h-48 w-full bg-black"
-              src={playable ? api.videoUrl(id) : undefined}
-              poster={playable ? api.posterUrl(id) : undefined}
-              onTimeUpdate={(e) => setNowMs(e.currentTarget.currentTime * 1000)}
-            />
-          )}
-          {playable && (
-            <TapeStrip durationMs={meta.durationMs ?? lastMs()} events={events} transcript={transcript} nowMs={nowMs} onSeek={seekTo} />
+            // The stage is what goes full screen: the video with its controls and the tape.
+            <div ref={stage} className={cn("flex flex-col gap-3", player.fullscreen && "bg-background p-3")}>
+              <video
+                ref={video}
+                preload="metadata"
+                playsInline
+                className={cn(
+                  "min-h-48 w-full cursor-pointer bg-black",
+                  player.fullscreen ? "min-h-0 flex-1" : "max-h-[calc(100svh-370px)]",
+                )}
+                src={playable ? api.videoUrl(id) : undefined}
+                poster={playable ? api.posterUrl(id) : undefined}
+                onClick={player.toggle}
+                onTimeUpdate={(e) => setNowMs(e.currentTarget.currentTime * 1000)}
+                {...player.videoProps}
+              />
+              {playable && (
+                <>
+                  <Transport
+                    player={player}
+                    nowMs={nowMs}
+                    durationMs={durationMs}
+                    hasAudio={meta.video?.hasAudio !== false}
+                    stage={stage}
+                  />
+                  <TapeStrip durationMs={durationMs} events={events} transcript={transcript} nowMs={nowMs} onSeek={seekTo} />
+                </>
+              )}
+            </div>
           )}
           <Card size="sm">
             <CardContent className="flex min-h-6 flex-col gap-0.5">

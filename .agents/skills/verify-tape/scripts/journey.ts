@@ -182,7 +182,8 @@ try {
 
   // 5. Stand-in for ScreenCaptureKit + mic: a video covering the whole window, with a voiceover.
   const elapsedMs = Date.now() - created.startedAtMs;
-  const durationS = Math.max(6, Math.ceil(elapsedMs / 1000) + 1);
+  // At least 30 s, so the viewer's 5 s and 10 s seek checks land away from both ends.
+  const durationS = Math.max(30, Math.ceil(elapsedMs / 1000) + 1);
   const media = join(runDir, "media");
   const ff = ["-v", "error", "-y", "-f", "lavfi", "-i", `testsrc2=size=1280x720:rate=30:duration=${durationS}`];
   if (speech) {
@@ -390,6 +391,145 @@ try {
   const failedRow = viewer.locator("[data-event='network']", { hasText: "500" }).first();
   check("viewer shows the 500 request", (await failedRow.count()) > 0);
   check("viewer shows the tab switch", (await viewer.locator("[data-event='tab']", { hasText: "Switched to" }).count()) > 0);
+
+  // The player: no native controls; play/pause by button, click and keys; the TapeStrip is the seek bar.
+  const vid = viewer.locator("video");
+  const loaded = await vid.evaluate(
+    (v: HTMLVideoElement) =>
+      v.readyState >= 1 ||
+      new Promise<boolean>((r) => {
+        v.addEventListener("loadedmetadata", () => r(true), { once: true });
+        v.addEventListener("error", () => r(false), { once: true });
+        setTimeout(() => r(false), 10_000);
+      }),
+  );
+  check("player: the video loads", loaded);
+  const state = () =>
+    vid.evaluate((v: HTMLVideoElement) => ({
+      controls: v.controls,
+      paused: v.paused,
+      t: v.currentTime,
+      duration: v.duration,
+      muted: v.muted,
+      rate: v.playbackRate,
+      fullscreen: !!document.fullscreenElement?.contains(v),
+      time: document.querySelector("[data-slot=time]")?.textContent ?? null,
+      focus: document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName,
+    }));
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.3;
+  const blur = () => viewer.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const key = async (k: string) => {
+    await viewer.keyboard.press(k);
+    await viewer.waitForTimeout(250);
+    return state();
+  };
+  let ps = await state();
+  check("player: the video has no native controls", ps.controls === false && ps.paused, JSON.stringify(ps));
+  await viewer.getByRole("button", { name: "Play", exact: true }).click();
+  await viewer.waitForTimeout(800);
+  ps = await state();
+  const pauseButton = await viewer.getByRole("button", { name: "Pause", exact: true }).count();
+  check("player: the Play button plays the video", !ps.paused && ps.t > 0 && pauseButton === 1, JSON.stringify({ ...ps, pauseButton }));
+  // No blur: right after a click on a transport button, Space must still play and pause, not press that button again.
+  const spacePaused = (await key("Space")).paused;
+  await viewer.getByRole("button", { name: /^Playback speed/ }).click();
+  const afterSpeed = await key("Space");
+  const kPaused = (await key("k")).paused;
+  const kPlayed = !(await key("k")).paused;
+  await key("k");
+  check(
+    "player: Space and K play and pause, also right after clicking a transport button",
+    spacePaused && !afterSpeed.paused && afterSpeed.rate === 1.5 && kPaused && kPlayed,
+    JSON.stringify({ spacePaused, afterSpeed, kPaused, kPlayed }),
+  );
+  await vid.click();
+  await viewer.waitForTimeout(250);
+  const clickPlayed = !(await state()).paused;
+  await vid.click();
+  await viewer.waitForTimeout(250);
+  const clickPaused = (await state()).paused;
+  check("player: clicking the video plays and pauses it", clickPlayed && clickPaused, JSON.stringify({ clickPlayed, clickPaused }));
+
+  const strip = viewer.getByRole("slider", { name: "Tape position" });
+  const box = (await strip.boundingBox())!;
+  const half = Math.max(1000, meta.durationMs) / 2000;
+  await viewer.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await viewer.waitForTimeout(250);
+  ps = await state();
+  const clockOf = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  check(
+    "player: clicking the TapeStrip seeks the video and the time readout",
+    near(ps.t, half) && !!ps.time?.startsWith(clockOf(ps.t)),
+    JSON.stringify({ ...ps, expected: half }),
+  );
+  // Focus is on the strip now: its own arrow handler steps 5 s, and the global one must not step again.
+  const stripStep = (await key("ArrowRight")).t - ps.t;
+  check(
+    "player: → on the focused TapeStrip steps 5 s once",
+    ps.focus === "Tape position" && near(stripStep, 5),
+    JSON.stringify({ stripStep, focus: ps.focus }),
+  );
+  await blur();
+  const steps = { home: (await key("Home")).t, right: (await key("ArrowRight")).t, l: (await key("l")).t, j: (await key("j")).t };
+  check(
+    "player: Home, → (5 s), L and J (10 s) seek",
+    steps.home === 0 && near(steps.right, 5) && near(steps.l, 15) && near(steps.j, 5),
+    JSON.stringify({ ...steps, duration: ps.duration }),
+  );
+  // Clicking an event row seeks there and leaves focus on the row; the arrows must still step.
+  const row = viewer.locator("[data-event='tab']", { hasText: "Switched to" }).first().locator("button");
+  await row.click();
+  await viewer.waitForTimeout(250);
+  const rowT = (await state()).t;
+  const rowStep = (await key("ArrowRight")).t - rowT;
+  check("player: → steps 5 s after clicking an event row", near(rowStep, 5), rowStep);
+  await row.click(); // collapse it again
+  // The volume slider keeps focus after a click, and the player's letter keys must still work.
+  const volume = viewer.getByRole("slider", { name: "Volume" });
+  if (await volume.isEnabled()) await volume.focus();
+  else await blur();
+  const mOn = (await key("m")).muted;
+  const mOff = !(await key("m")).muted;
+  check("player: M mutes and unmutes", mOn && mOff, JSON.stringify({ mOn, mOff, slider: await volume.isEnabled() }));
+  await blur();
+  const speedUp = (await key(">")).rate;
+  const speedDown = (await key("<")).rate;
+  const speedClick = await viewer
+    .getByRole("button", { name: /^Playback speed/ })
+    .click()
+    .then(state);
+  check(
+    "player: < > and the speed button step through 1×, 1.5×, 2×",
+    speedUp === 2 && speedDown === 1.5 && speedClick.rate === 2,
+    JSON.stringify({ speedUp, speedDown, speedClick: speedClick.rate }),
+  );
+  for (const [name, box] of [
+    ["filter", viewer.getByRole("textbox", { name: "Filter events" })],
+    ["title", viewer.getByRole("textbox", { name: "Recording title" })],
+  ] as const) {
+    await box.click();
+    const before = await state();
+    await viewer.keyboard.type("km ");
+    await viewer.waitForTimeout(250);
+    const after = await state();
+    const typed = await box.inputValue();
+    for (let i = 0; i < 3; i++) await viewer.keyboard.press("Backspace");
+    check(
+      `player: shortcuts are ignored while the ${name} has focus`,
+      after.paused === before.paused && after.muted === before.muted && typed.endsWith("km "),
+      JSON.stringify({ before, after, typed }),
+    );
+  }
+  await blur();
+  const fsOn = (await key("f")).fullscreen;
+  if (fsOn) await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-fullscreen.png") });
+  const fsOff = !(await key("f")).fullscreen;
+  check("player: F enters and leaves full screen", fsOn && fsOff, JSON.stringify({ fsOn, fsOff }));
+  await viewer.getByRole("button", { name: "Full screen", exact: true }).hover();
+  await viewer.waitForTimeout(300);
+  await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-player.png") });
+  await viewer.mouse.move(0, 0);
+
   if (await failedRow.count()) await failedRow.locator("button").first().click();
   await viewer.waitForTimeout(500);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording.png") });

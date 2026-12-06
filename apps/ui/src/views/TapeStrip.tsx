@@ -1,5 +1,5 @@
 // The tape strip: the whole recording on one ruler, one track per source, with the playhead in lamp red.
-// The current time sits in the corner above the track names. Clicking or dragging seeks the video; the arrow keys step five seconds.
+// The time readout lives in the player's transport bar. Clicking or dragging seeks the video; the arrow keys step five seconds.
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { cn } from "@/lib/utils";
 import type { IndexedEvent, TranscriptSegment } from "../api.ts";
@@ -122,9 +122,7 @@ export function TapeStrip({
   return (
     <div className="grid grid-cols-[76px_minmax(0,1fr)] border bg-card select-none">
       <div className="flex flex-col border-r">
-        <div className="flex h-5 items-center px-2 type-tag text-foreground" aria-hidden="true">
-          {clock(nowMs)}
-        </div>
+        <div className="h-5" />
         {TRACKS.map((t) => (
           <div key={t} className="flex h-5 items-center border-t border-border/70 px-2 type-tag text-muted-foreground">
             {t}
