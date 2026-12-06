@@ -178,10 +178,10 @@ export function Recording({ id }: { id: string }) {
     f: view.toggleFull,
     p: view.togglePanel,
     e: view.toggleTape,
-    "-": () => view.setZoom((z) => z / 1.4),
-    "+": () => view.setZoom((z) => z * 1.4),
-    "=": () => view.setZoom((z) => z * 1.4),
-    "0": () => view.setZoom(1),
+    "-": () => zoomBy(1 / 1.4),
+    "+": () => zoomBy(1.4),
+    "=": () => zoomBy(1.4),
+    "0": () => zoomBy(0),
     "?": () => setSheet((s) => !s),
     Escape: () => {
       if (view.mode === "full") view.toggleFull();
@@ -190,8 +190,14 @@ export function Recording({ id }: { id: string }) {
   function volumeBy(by: number) {
     const v = video.current;
     if (!v || !hasAudio) return "No audio";
-    player.changeVolume((v.muted ? 0 : v.volume) + by);
+    // From mute, ↓ and ↑ step the remembered level and unmute, as the design's prototype does.
+    player.changeVolume(v.volume + by);
     return `Volume ${Math.round(v.volume * 100)}%`;
+  }
+  /** Zoom keys act on the expanded tape only, so it never opens already zoomed. 0 fits the whole recording. */
+  function zoomBy(by: number) {
+    if (view.tape !== "expanded") return;
+    view.setZoom((z) => (by ? z * by : 1));
   }
   function rateBy(by: -1 | 1) {
     player.stepRate(by);
@@ -249,7 +255,7 @@ export function Recording({ id }: { id: string }) {
     <div
       className="viewer"
       data-mode={view.mode}
-      data-panel={view.panel ? 1 : 0}
+      data-panel={!playable || view.panel ? 1 : 0}
       data-tape={tape}
       data-idle={idle || undefined}
       style={{ "--ratio": ratio } as CSSProperties}

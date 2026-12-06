@@ -1,7 +1,17 @@
 // The viewer's player: state mirrored from a bare <video>, the view modes around it (default, theater, full screen,
 // side panel, tape size, captions), the keyboard map, the transport bar and the shortcut sheet.
 // Design: docs/design/viewer-player on t3/design-player-view-modes (issue #9).
-import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactElement, type ReactNode, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import {
   CaptionsIcon,
   MaximizeIcon,
@@ -174,6 +184,8 @@ export function useView() {
   useEffect(() => {
     const sync = () => {
       if (!document.fullscreenElement && current.current === "full") setModeState(back.current);
+      // A request that resolves after the viewer already left full mode (F or Esc pressed during the animation).
+      if (document.fullscreenElement && current.current !== "full") document.exitFullscreen().catch(() => {});
     };
     document.addEventListener("fullscreenchange", sync);
     return () => document.removeEventListener("fullscreenchange", sync);
@@ -245,11 +257,16 @@ export function useIdle(active: boolean) {
   useEffect(() => {
     setIdle(false);
     if (!active) return;
-    let t = setTimeout(() => setIdle(true), 2600);
+    // The controls stay while the speed menu is open or a control has keyboard focus.
+    const rest = () => {
+      if (document.querySelector(".v-ctl :focus-visible, [role=menu]")) t = setTimeout(rest, 2600);
+      else setIdle(true);
+    };
+    let t = setTimeout(rest, 2600);
     const wake = () => {
       setIdle(false);
       clearTimeout(t);
-      t = setTimeout(() => setIdle(true), 2600);
+      t = setTimeout(rest, 2600);
     };
     window.addEventListener("pointermove", wake);
     window.addEventListener("pointerdown", wake);
@@ -428,7 +445,7 @@ export function Transport({
   const full = view.mode === "full";
   return (
     <div className="v-transport" data-slot="transport">
-      <Tip label={paused ? "Play" : "Pause"} keys={["Space"]}>
+      <Tip label={paused ? "Play" : "Pause"} keys={["Space", "K"]}>
         <Button size="icon" aria-label={paused ? "Play" : "Pause"} onClick={player.toggle}>
           {paused ? <PlayIcon className="fill-current" /> : <PauseIcon className="fill-current" />}
         </Button>
@@ -476,7 +493,7 @@ export function Transport({
         onValueChange={(v) => player.changeVolume((Array.isArray(v) ? v[0]! : v) / 100)}
       />
       <span className="mx-1.5 h-5 w-px shrink-0 bg-border" />
-      <div role="radiogroup" aria-label="Tape size" className="flex gap-0.5">
+      <div role="radiogroup" aria-label="Tape size" className="flex gap-0.5" onKeyDown={radioKeys(view)}>
         {SIZE_BUTTONS.map((b) => (
           <Tip key={b.size} label={b.label} keys={b.keys}>
             <Button
@@ -556,7 +573,8 @@ function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => v
           <Kbd>&gt;</Kbd>
         </TooltipContent>
       </Tooltip>
-      <DropdownMenuContent side="top" align="end" className="w-36">
+      {/* No focus back on the button after a pick: Space must play, not reopen the menu. */}
+      <DropdownMenuContent side="top" align="end" finalFocus="none" className="w-36">
         <DropdownMenuGroup>
           <DropdownMenuLabel className="type-label">Speed</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={String(rate)} onValueChange={(v) => onRate(Number(v))}>
@@ -570,4 +588,17 @@ function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => v
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+/** Arrow keys move between the tape sizes, as in any radio group, instead of seeking the video. */
+function radioKeys(view: View) {
+  return (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const by = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+    if (!by || e.shiftKey) return;
+    e.preventDefault();
+    const sizes = SIZE_BUTTONS.map((b) => b.size);
+    const next = sizes[(sizes.indexOf(view.tape) + by + sizes.length) % sizes.length]!;
+    view.setTape(next);
+    e.currentTarget.querySelectorAll<HTMLElement>("[role=radio]")[sizes.indexOf(next)]?.focus();
+  };
 }

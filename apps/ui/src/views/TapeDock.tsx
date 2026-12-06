@@ -212,12 +212,13 @@ export function TapeDock({
     setScrollX(el.scrollLeft);
   }, [pps, canvasW, viewW]);
 
-  // Follow the playhead while playing.
+  // Keep the playhead in view: while playing, and after a seek from anywhere else (keys, rows, the strip).
   useEffect(() => {
     const el = scroller.current;
-    if (!el || !playing || !pps) return;
+    if (!el || !pps) return;
     const x = (nowMs / 1000) * pps;
-    if (x < el.scrollLeft || x > el.scrollLeft + viewW - 40) el.scrollLeft = Math.min(canvasW - viewW, Math.max(0, x - viewW * 0.2));
+    if (x < el.scrollLeft || x > el.scrollLeft + viewW - (playing ? 40 : 0))
+      el.scrollLeft = Math.min(canvasW - viewW, Math.max(0, x - viewW * 0.2));
   }, [nowMs, playing, pps, viewW, canvasW]);
 
   // The wheel scrolls the tape sideways; with ⌘ or ⌃ held it zooms. Not passive, to keep the page from scrolling.
@@ -277,7 +278,8 @@ export function TapeDock({
               ? "muted"
               : null;
       if (!tone) continue;
-      const at = Math.round((e.ms / total) * 1000);
+      // Events logged after the video's end still belong on the minimap, at its right edge.
+      const at = Math.round(Math.min(1, Math.max(0, e.ms / total)) * 1000);
       const id = `${at}${tone}`;
       if (seen.has(id)) continue;
       seen.add(id);
@@ -365,7 +367,7 @@ export function TapeDock({
         <div className="min-w-0">
           <div
             ref={mini}
-            className="relative h-[22px] cursor-pointer touch-none border-b bg-background"
+            className="relative h-[22px] cursor-pointer touch-none overflow-hidden border-b bg-background"
             aria-hidden="true"
             onPointerDown={(e) => {
               e.currentTarget.setPointerCapture(e.pointerId);

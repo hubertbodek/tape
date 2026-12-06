@@ -219,7 +219,8 @@
   opacity: 0;
   pointer-events: none;
 }
-.viewer[data-idle][data-mode="full"] {
+/* Over the picture only: the panel and the expanded tape stay usable. */
+.viewer[data-idle][data-mode="full"] :is(.v-stage, .v-stage video) {
   cursor: none;
 }
 
@@ -243,6 +244,18 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
     grid-template-areas: "hdr" "title" "stage" "ctl" "dock" "panel";
+    align-content: start;
+  }
+  /* Too narrow to float the wrapped controls over the picture: they sit under it, centred with it. */
+  .viewer[data-mode="full"] {
+    align-content: center;
+  }
+  .viewer[data-mode="full"]:not([data-tape="expanded"]) > .v-ctl {
+    grid-area: ctl;
+    padding-top: 0;
+  }
+  .viewer[data-mode="full"]:not([data-tape="expanded"]):not([data-idle]) .v-caption {
+    bottom: 16px;
   }
   .viewer > .v-stage {
     aspect-ratio: var(--ratio);

@@ -522,7 +522,7 @@ try {
   await blur();
   if (speech) {
     const vol = { down: (await key("ArrowDown")).volume, up: (await key("ArrowUp")).volume };
-    check("player: ↓ and ↑ change the volume by 10%", near(vol.down, 0.9) && near(vol.up, 1), JSON.stringify(vol));
+    check("player: ↓ and ↑ change the volume by 10%", Math.abs(vol.down - 0.9) < 0.01 && Math.abs(vol.up - 1) < 0.01, JSON.stringify(vol));
   }
   const speedUp = [(await key(">")).rate, (await key(">")).rate];
   const speedDown = (await key("<")).rate;
@@ -542,8 +542,13 @@ try {
     speedUp.join() === "1.5,2" && speedDown === 1.5 && speedMenu.rate === 2 && menuClosed,
     JSON.stringify({ speedUp, speedDown, speedMenu: speedMenu.rate, menuClosed }),
   );
+  // Picking a speed with the mouse leaves no focus on the speed button, so Space plays instead of reopening the menu.
   await viewer.getByRole("button", { name: /^Playback speed/ }).click();
   await viewer.getByRole("menuitemradio", { name: "1×" }).click();
+  await viewer.getByRole("menu").waitFor({ state: "hidden", timeout: 2000 });
+  const pickSpace = { played: !(await key("Space")).paused, menu: await viewer.getByRole("menu").count() };
+  await key("k");
+  check("player: Space plays right after picking a speed in the menu", pickSpace.played && pickSpace.menu === 0, JSON.stringify(pickSpace));
   for (const [name, box] of [
     ["filter", viewer.getByRole("textbox", { name: "Filter events" })],
     ["title", viewer.getByRole("textbox", { name: "Recording title" })],
@@ -607,17 +612,41 @@ try {
   await viewer.getByRole("radio", { name: "Tape: tracks" }).click();
   await viewer.waitForTimeout(250);
   const tracks = await layout();
+  // Arrow keys on a focused tape size move the choice, as in any radio group, and do not seek.
+  await viewer.getByRole("radio", { name: "Tape: tracks" }).focus();
+  const beforeArrow = (await state()).t;
+  const arrowed = await view("ArrowLeft");
+  const arrowSeek = (await state()).t - beforeArrow;
+  await view("ArrowRight");
+  await blur();
   check(
-    "view: the tape size buttons switch the TapeStrip between bar and tracks",
-    bar.tape === "bar" && bar.strip === "bar" && tracks.tape === "tracks" && tracks.strip === "tracks",
-    JSON.stringify({ bar, tracks }),
+    "view: the tape size buttons switch the TapeStrip between bar and tracks; arrows move between them",
+    bar.tape === "bar" &&
+      bar.strip === "bar" &&
+      tracks.tape === "tracks" &&
+      tracks.strip === "tracks" &&
+      arrowed.tape === "bar" &&
+      arrowSeek === 0,
+    JSON.stringify({ bar, tracks, arrowed: arrowed.tape, arrowSeek }),
   );
+  // Each mode keeps its own tape size: bar in theater, tracks back in default.
+  await view("t");
+  await viewer.getByRole("radio", { name: "Tape: bar" }).click();
+  const tapeModes = [(await view("t")).tape, (await view("t")).tape];
+  await viewer.getByRole("radio", { name: "Tape: tracks" }).click();
+  await view("t");
+  check("view: each mode remembers its own tape size", tapeModes.join() === "tracks,bar", JSON.stringify(tapeModes));
+  await view("="); // the zoom keys do nothing while the tape is collapsed
   const expanded = await view("e");
   const zoomed = await view("=");
   const fitted = await view("0");
   check(
     "view: E opens the expanded tape; + zooms in and 0 fits the whole recording",
-    expanded.dock && expanded.strip === null && !!zoomed.range?.includes(" of ") && fitted.range === expanded.range,
+    expanded.dock &&
+      expanded.strip === null &&
+      !expanded.range?.includes(" of ") &&
+      !!zoomed.range?.includes(" of ") &&
+      fitted.range === expanded.range,
     JSON.stringify({ expanded, zoomed: zoomed.range, fit: fitted.range }),
   );
   const canvas = (await viewer.locator("[data-slot=dock-canvas]").boundingBox())!;
@@ -662,17 +691,25 @@ try {
   await key("Space");
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-fullscreen.png") });
   await viewer.waitForTimeout(3200);
-  const idle = (await layout()).idle;
+  const controls = () =>
+    viewer.evaluate(() => ({
+      idle: "idle" in document.querySelector<HTMLElement>(".viewer")!.dataset,
+      opacity: getComputedStyle(document.querySelector(".v-ctl")!).opacity,
+      cursor: getComputedStyle(document.querySelector("video")!).cursor,
+    }));
+  const rested = await controls();
   await viewer.mouse.move(400, 300);
   await viewer.mouse.move(420, 320);
-  await viewer.waitForTimeout(200);
-  const awake = !(await layout()).idle;
+  await viewer.waitForTimeout(400);
+  const moved = await controls();
+  const idle = rested.idle && rested.opacity === "0" && rested.cursor === "none";
+  const awake = !moved.idle && moved.opacity === "1" && moved.cursor !== "none";
   await key("k");
   const fsOff = await view("Escape");
   check(
     "view: F enters full screen, the controls hide when idle and come back on mouse move, Esc leaves",
     fsOn.full && fsOn.mode === "full" && idle && awake && !fsOff.full && fsOff.mode === "default",
-    JSON.stringify({ fsOn, idle, awake, fsOff }),
+    JSON.stringify({ fsOn, rested, moved, fsOff }),
   );
   const fsKey = [(await view("f")).full, (await view("f")).full];
   check("player: F enters and leaves full screen", fsKey.join() === "true,false", JSON.stringify(fsKey));
