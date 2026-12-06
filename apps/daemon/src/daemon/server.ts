@@ -215,6 +215,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         for (const meta of await store.list()) {
           if (closing) return;
           if (meta.transcript?.status !== "waiting" || meta.id === activeId) continue;
+          // Its own stop job may still be writing meta.json; let it finish, then look again.
+          await processing.get(meta.id)?.catch(() => {});
+          const now = await store.readMeta(meta.id).catch(() => null);
+          if (now?.transcript?.status !== "waiting") continue;
           const job = processRecording(store, meta.id, processOpts());
           processing.set(meta.id, job);
           // One recording deleted mid-pass must not stop the others, or the next pass.
