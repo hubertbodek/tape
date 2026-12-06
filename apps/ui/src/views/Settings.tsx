@@ -60,7 +60,9 @@ export function Settings() {
     try {
       setSettings(await api.saveSettings({ retentionDays: choice }));
       setDraft(undefined);
-      toast.success(moving && choice !== null ? `Saved. ${plural(moving, "recording")} go to the Trash.` : "Saved");
+      toast.success(
+        moving && choice !== null ? `Saved. ${plural(moving, "recording")} ${moving === 1 ? "goes" : "go"} to the Trash.` : "Saved",
+      );
     } catch (err) {
       toast.error(`Could not save: ${(err as Error).message}`);
     } finally {
