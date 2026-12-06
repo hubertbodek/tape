@@ -293,6 +293,13 @@ const LANES: { name: string; lane?: Lane }[] = [
       { rootMargin: "0px 0px -20% 0px" },
     ).observe(root.querySelector(".stage")!);
 
+    // A step click can start the loop before the stage reaches the start line; it still stops once the section is gone.
+    new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) return;
+      onScreen = false;
+      sync();
+    }).observe(root);
+
     // CSS hides it under reduced motion.
     toggle.hidden = false;
 
