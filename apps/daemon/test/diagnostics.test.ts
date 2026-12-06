@@ -115,6 +115,7 @@ describe("redact", () => {
       "'~/a' b",
       '\\"~/a ',
       "~/a (b, ",
+      "eyJabcdefghi-",
       '"~/a\\" ',
     ]) {
       const line = unit.repeat(Math.ceil((48 * 1024) / unit.length));
