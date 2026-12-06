@@ -1,0 +1,100 @@
+# Privacy policy
+
+This policy applies to the **Tape** macOS app, local daemon, and MCP server, and to the **Tape Capture** browser extension.
+
+## Summary
+
+Tape runs locally on your Mac. Recordings, transcripts, and browser activity stay on your disk. Tape has no user accounts, no telemetry, no analytics, no crash reporting, and no backend servers. Nothing you record is uploaded, shared, or sold by Tape.
+
+## What Tape collects while recording
+
+Tape records only when you explicitly start a recording (via the menu bar, **⌃⌥⌘R**, or `tape://start`) and stops as soon as you stop recording.
+
+### macOS app (`Tape.app`)
+
+- **Screen video.** Captures the display under your mouse pointer (H.264 MP4, up to 30 fps, cursor visible).
+- **Microphone audio.** Captures your microphone when **Record Microphone** is enabled (on by default). Tape does **not** record system audio, even though macOS groups both under the "Screen & System Audio Recording" permission.
+- **Local voice transcription.** Runs `whisper.cpp` locally on your Mac against the recording's audio track to produce `transcript.json` and `transcript.vtt`. Audio never leaves your Mac.
+- **Local recording titles.** After transcription, the daemon titles a recording that has none from the transcript and the page titles, hosts and paths, errors and click labels in its events (never request or response bodies, headers, typed values or URL query strings). It asks Apple FoundationModels on macOS 26+ through `Tape.app`, else a local Ollama on `127.0.0.1`, else builds the title itself. Tape refuses an Ollama address outside loopback. Set `TAPE_AUTO_TITLE=0` to turn it off.
+
+### Browser extension (`Tape Capture`)
+
+When no recording is running, the extension's content scripts stay passive and capture no page data: they do not read request or response bodies. While a recording is running, the extension captures across both top-level pages and iframes (`all_frames: true`):
+
+- **Network requests (`fetch` and `XMLHttpRequest`).** Method, URL, HTTP status, timing, request and response headers, and request/response bodies up to 200,000 characters. For `fetch`, request bodies are read from `init.body` (a body attached only to a `Request` object is omitted), and response bodies are skipped while keeping request metadata for event streams, opaque responses, non-textual MIME types, and responses over ~4 MB (`content-length`). For `XMLHttpRequest`, text and JSON responses are read up to 200,000 characters without the `fetch` MIME or 4 MB `content-length` check (other `responseType` values record `[<type> response]`). `FormData` request bodies record text fields as `key=value` and file inputs as `[file <name>, <size> B]`; `Blob` and `ArrayBuffer` bodies record type and byte size; `ReadableStream` records `[stream]`.
+- **Document loads, failed assets, and XHR metadata (`chrome.webRequest`).** Main-frame and subframe document requests, failed subresource loads (HTTP 4xx/5xx or network errors), and metadata for completed or failed `xmlhttprequest` calls (with response headers on completed responses; aborted and client-blocked subresources are skipped). Both reports can be written to `events.jsonl`; the daemon deduplicates matching method, URL, and start times (within 2 seconds) when reading them. Requests to Tape's own daemon (`127.0.0.1:47823`) are ignored.
+- **Navigations.** Top-level page navigations (`http:`, `https:`, `file:`) and single-page app history updates.
+- **Console output and errors.** `console.error`, `warn`, `info`, `log`, and `debug` messages, uncaught errors, and unhandled promise rejections with stack traces.
+- **User interactions.** Clicks (CSS selector, accessible or visible label up to 120 characters, tag name, coordinates, page URL) and form `change` events (CSS selector, tag name, value up to 2,000 characters, page URL). For clicks on an `<input>` with no `aria-label`, the label falls back to `input.value` (up to 120 characters), except on sensitive inputs (see **Redaction and masking**), whose label falls back to their placeholder and never to their value.
+
+**Active tab scope.** By default (**Capture Active Tab Only**), the extension drops events from background tabs inside the browser so they never leave it. If you turn off **Capture Active Tab Only** in the Tape menu bar, the extension captures events from every open tab during the recording.
+
+**Redaction and masking.** Before writing events to disk, the local daemon redacts `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `x-api-key`, `x-auth-token`, `x-csrf-token`, and `x-xsrf-token` headers (request and response) with `[redacted]`. Inside the browser, Tape treats as sensitive every `<input type="password">` and every `<input>` whose `id`, `name` or `autocomplete` contains `password`, `one-time-code`, `card`, `cc-`, `cvc`, `cvv`, `csc` or `iban`. Their form `change` events record bullets (`•`, one per character, at most 12) instead of the value, and `click` labels never use their value. Other header values, URL query parameters, request/response bodies, console output, non-masked fields, and anything visible on screen are recorded as-is.
+
+## When and where the browser extension sends data
+
+- The extension connects only to the local Tape daemon on your own Mac at `ws://127.0.0.1:47823/ext`.
+- When it connects, it sends a `hello` message containing your browser name/version, extension version and build hash (if stamped), and a randomly generated local UUID (`sourceId`) stored in `chrome.storage.local`.
+- It sends captured page events over that local WebSocket only while the daemon reports an active recording. When recording stops or the WebSocket closes, the service worker immediately stops accepting or forwarding events and discards its unsent buffer (content scripts then turn off via `chrome.storage.onChanged`, and any late message is ignored).
+- The extension makes no requests to any remote server.
+
+## Browser extension permissions
+
+The extension manifest (`apps/extension/manifest.json`) requests these permissions to support local recording:
+
+| Permission        | Why Tape Capture needs it                                                                                                                                                                                                                                                                                               |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage`         | Stores the random local `sourceId`, daemon connection state, active recording state, event count, and reload stamp locally.                                                                                                                                                                                             |
+| `webNavigation`   | Records top-level page navigations and single-page app history changes during an active recording.                                                                                                                                                                                                                      |
+| `webRequest`      | Records document requests, failed asset loads, and XHR metadata and response headers during an active recording.                                                                                                                                                                                                        |
+| `alarms`          | Runs a 30-second timer to reconnect to the local Tape daemon after Tape starts or the service worker wakes.                                                                                                                                                                                                             |
+| `scripting`       | Injects the capture scripts into already-open tabs when a recording starts or the extension is installed.                                                                                                                                                                                                               |
+| `<all_urls>` host | Required because users record arbitrary local dev servers and websites; scripts stay passive until a recording is explicitly run. It also lets the extension see which tab is active (to enforce **Capture Active Tab Only**) and find open tabs when a recording starts, so it does not request the `tabs` permission. |
+
+## Network requests outside your Mac
+
+The installed `Tape.app` makes outbound network requests in two places.
+
+**Speech recognition models.** When you press **Download** in **Set up Tape** / **Doctor…**, Tape downloads the two open-source models from Hugging Face:
+
+- `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin`
+- `https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin`
+
+Both files are checked against pinned SHA-256 hashes before use.
+
+**Local AI title model (optional).** When you press **Download** in **Local AI titles**, Tape asks your local Ollama (`127.0.0.1:11434`) to pull a small model (`qwen2.5:1.5b`). Ollama, not Tape, downloads it from the Ollama registry under Ollama's own terms. Tape itself only talks to Ollama over loopback.
+
+**Update checks.** A `Tape.app` downloaded from GitHub Releases checks for a new version once a day, and when you choose **Check for Updates…**, using the open-source [Sparkle](https://sparkle-project.org) framework. It requests `https://github.com/hubertbodek/tape/releases/latest/download/appcast.xml`, which GitHub redirects to its download servers. The request carries Tape's and Sparkle's version numbers in its `User-Agent` header and nothing about you, your Mac or your recordings: Sparkle's system profile is off. No check runs while you record. When you choose to install an update, Tape downloads the new DMG from the same GitHub release and checks its EdDSA signature before opening it. GitHub sees your IP address for these requests, under [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement). A `Tape.app` built from a source checkout never checks for updates. If you instead install from source with `scripts/install.sh`, that script also downloads the same two models and may contact Homebrew and npm to install prerequisites and dependencies.
+
+### Third-party AI agents (MCP)
+
+Tape's MCP server runs locally over stdio and never pushes recordings on its own. When you paste a recording link into an AI coding agent (such as Claude Code, Claude Desktop, Codex, Cursor, or VS Code), that agent decides which transcript lines, screen frames, network requests, or console logs to read and sends them to its model provider under that provider's privacy policy and terms.
+
+## Data storage, retention, and deletion
+
+Tape keeps all local data on your Mac until you delete it, except recordings, which it clears after 2 weeks by default (see Data retention below):
+
+- Recordings: `~/Library/Application Support/Tape/recordings/<id>/` (`meta.json`, `video.mp4`, `events.jsonl`, `transcript.json`, `transcript.vtt`, `poster.jpg`)
+- Models, synced extension copy, and MCP launcher: `~/Library/Application Support/Tape/{models,extension,bin}`
+- Daemon log: `~/Library/Logs/Tape/daemon.log`
+- Tape settings (data retention): `~/Library/Application Support/Tape/settings.json`
+- App preferences: `~/Library/Preferences/app.tape.recorder.plist` (microphone and active-tab toggles)
+- Extension local state: `chrome.storage.local` in your browser profile
+
+To delete one recording, delete it in the Tape library (with the default data root, Tape moves `recordings/<id>/` to macOS Trash as `~/.Trash/tape-<id>`; with a custom `TAPE_HOME` or if `~/.Trash` is absent, Tape renames it in place to `<id>.deleted-<timestamp>`) or remove its folder directly.
+
+**Data retention.** Tape moves recordings older than 2 weeks to the Trash, the same way Delete does, when it starts and about once a day after that. Age counts from when you made the recording, and a recording that is still recording or processing is never moved. Change the limit to 1 week, 30 days, 90 days or Never under **Settings…** (⌘, in the Tape window, the menu bar, or the gear in the window's header). A library that existed before this setting arrived is left alone for 7 days after the update, and the library shows how many recordings will go and when.
+
+To remove all Tape data from your Mac:
+
+1. Quit Tape.
+2. Delete `/Applications/Tape.app` (or `~/Applications/Tape.app` for dev builds).
+3. Delete `~/Library/Application Support/Tape` (or your custom `TAPE_HOME`) and `~/Library/Logs/Tape`.
+4. Empty macOS Trash if you previously deleted recordings from the Tape library (`~/.Trash/tape-*`).
+5. Clear saved app preferences with `defaults delete app.tape.recorder`.
+6. Remove **Tape Capture** from `chrome://extensions`.
+7. Remove the `tape` MCP server entry from any agents you connected.
+
+## Questions
+
+Open an issue at https://github.com/hubertbodek/tape/issues, or for security concerns follow [SECURITY.md](SECURITY.md).

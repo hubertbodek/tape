@@ -18,6 +18,13 @@ export function when(iso: string): string {
   return d.toLocaleString(undefined, { year, month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
+/** "December 13", with the year when it is not this year. */
+export function day(iso: string): string {
+  const d = new Date(iso);
+  const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return d.toLocaleDateString(undefined, { year, month: "long", day: "numeric" });
+}
+
 const number = new Intl.NumberFormat();
 /** Counts with the user's thousands separator: 1,218. */
 export const count = (n: number): string => number.format(n);
@@ -30,4 +37,12 @@ export function language(code: string | undefined): string {
   } catch {
     return code;
   }
+}
+
+/** 1.6 GB, 885 KB: decimal units, like Finder. */
+export function bytes(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e8 ? 0 : 1)} MB`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)} KB`;
+  return `${n} B`;
 }

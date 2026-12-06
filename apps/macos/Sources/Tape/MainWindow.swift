@@ -6,13 +6,16 @@ import WebKit
 ///
 /// The page talks to the daemon over HTTP like any browser tab. Only what needs the app goes through
 /// `window.webkit.messageHandlers.tape` (see apps/ui/src/native.ts).
-final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     var onToggleRecording: () -> Void = {}
+    /// The Copy Diagnostics block, as the menu item copies it (AppDelegate).
+    var diagnostics: @MainActor () async -> String = { "" }
 
     private let daemonBase: URL
     private var window: NSWindow?
     private var webView: WKWebView?
     private var titleObservation: NSKeyValueObservation?
+    private var historyObservations: [NSKeyValueObservation] = []
     private var dragView: TitlebarDragView?
 
     init(daemonBase: URL) {
@@ -40,6 +43,7 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     }
 
     @objc func reload(_ sender: Any?) { webView?.reload() }
+    @objc func openSettings(_ sender: Any?) { show(path: "/settings") }
     @objc func goBack(_ sender: Any?) { webView?.goBack() }
     @objc func goForward(_ sender: Any?) { webView?.goForward() }
 
@@ -58,6 +62,8 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         config.userContentController.addUserScript(marker)
         // The window lives as long as the app, so the strong reference the controller keeps is fine.
         config.userContentController.add(self, name: "tape")
+        // Questions with an answer (permissions for the setup screen): postMessage resolves with the reply.
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "tapeQuery")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
@@ -98,10 +104,26 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         titleObservation = webView.observe(\.title, options: [.new]) { [weak window] view, _ in
             if let title = view.title, !title.isEmpty { window?.title = title }
         }
+        // The header's Back and Forward follow these, whichever way the history moved (button, ⌘[ / ⌘], swipe).
+        historyObservations = [
+            webView.observe(\.canGoBack) { [weak self] _, _ in self?.reportHistory() },
+            webView.observe(\.canGoForward) { [weak self] _, _ in self?.reportHistory() },
+        ]
         self.window = window
         self.webView = webView
         self.dragView = dragView
         return (window, webView)
+    }
+
+    private var historyState: [String: Bool] {
+        ["canGoBack": webView?.canGoBack ?? false, "canGoForward": webView?.canGoForward ?? false]
+    }
+
+    /// Tells the page what the window's history allows (HISTORY_EVENT in apps/ui/src/native.ts).
+    private func reportHistory() {
+        guard let webView, let url = webView.url, isUI(url) else { return }
+        let detail = "{ canGoBack: \(webView.canGoBack), canGoForward: \(webView.canGoForward) }"
+        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tape:history', { detail: \(detail) }))")
     }
 
     // MARK: NSWindowDelegate
@@ -180,6 +202,38 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         }
     }
 
+    /// `window.webkit.messageHandlers.tapeQuery` (NativeQuery in apps/ui/src/native.ts).
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        let origin = message.frameInfo.securityOrigin
+        guard origin.host == uiBase.host, origin.port == (uiBase.port ?? 0) || uiBase.port == nil,
+              let body = message.body as? [String: Any], let type = body["type"] as? String else {
+            return replyHandler(nil, "refused")
+        }
+        switch type {
+        case "permissions":
+            replyHandler(Permissions.current(), nil)
+        case "requestPermission":
+            let permission = body["permission"] as? String ?? ""
+            Task { @MainActor in replyHandler(await Permissions.request(permission), nil) }
+        case "reveal":
+            guard let path = body["path"] as? String, path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) else {
+                return replyHandler(nil, "no such folder")
+            }
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            replyHandler(nil, nil)
+        case "diagnostics":
+            Task { @MainActor in replyHandler(await self.diagnostics(), nil) }
+        case "history":
+            replyHandler(historyState, nil)
+        case "relaunch":
+            replyHandler(nil, nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { Permissions.relaunch() }
+        default:
+            replyHandler(nil, "unknown query \(type)")
+        }
+    }
+
     private func jsString(_ s: String) -> String {
         let data = try? JSONSerialization.data(withJSONObject: [s])
         let array = data.flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
@@ -241,6 +295,8 @@ enum MainMenu {
 
         let app = NSMenu()
         app.addItem(withTitle: "About Tape", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        app.addItem(withTitle: "Settings…", action: #selector(MainWindow.openSettings(_:)), keyEquivalent: ",").target = window
         app.addItem(.separator())
         app.addItem(withTitle: "Hide Tape", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let others = app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")

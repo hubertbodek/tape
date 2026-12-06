@@ -1,36 +1,35 @@
-import { useCallback, useEffect, useState } from "react";
-import { CopyIcon, PlugIcon } from "lucide-react";
+import { PlugIcon, SparklesIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
-import { toast } from "@/components/ui/toast";
-import { api, useRecordingStream, type Recording } from "../api.ts";
+import { api, type Recording } from "../api.ts";
 import { TapeMark } from "../brand.tsx";
+import { CopyButton } from "../CopyButton.tsx";
 import { clock, language, when } from "../format.ts";
-import { Header, RecordButton, useHealth } from "../Header.tsx";
-import { native } from "../native.ts";
+import { Header, RecordButton } from "../Header.tsx";
+import { useHealth, useRecordings, useSettings, useSetupReport } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
+import { LocalTitles } from "./LocalTitles.tsx";
+import { RetentionNotice } from "./Settings.tsx";
+import { SetupBanner } from "./Setup.tsx";
 
-export function Library({ connect = false }: { connect?: boolean }) {
-  const [list, setList] = useState<Recording[] | null>(null);
+export function Library({ connect = false, titles = false }: { connect?: boolean; titles?: boolean }) {
+  const list = useRecordings();
   const health = useHealth();
-  const load = useCallback(() => {
-    api.recordings().then(setList, () => setList([]));
-  }, []);
-  useEffect(load, [load]);
-  useRecordingStream(load);
-  useEffect(() => {
-    document.title = "Tape";
-  }, []);
+  // The setup banner and the retention notice sit above the list, so it waits for both of their sources.
+  const setupPending = useSetupReport().isPending;
+  const settingsPending = useSettings().isPending;
+  const bannersPending = setupPending || settingsPending;
 
   const browsers = health?.extensions ?? [];
   const browserLine = browsers.length ? `Browser: ${browsers.map((e) => e.name).join(", ")}` : "No browser extension connected";
   return (
     <>
+      <title>Tape</title>
       <Header>
         <span className="flex-1" />
         {health && (
@@ -38,6 +37,10 @@ export function Library({ connect = false }: { connect?: boolean }) {
             {browserLine}
           </span>
         )}
+        <Button variant="outline" aria-label="Local AI titles" onClick={() => navigate("/titles")}>
+          <SparklesIcon data-icon="inline-start" className="max-sm:m-0" />
+          <span className="max-sm:hidden">Titles</span>
+        </Button>
         <Button variant="outline" onClick={() => navigate("/connect")}>
           <PlugIcon data-icon="inline-start" />
           Connect agent
@@ -49,7 +52,11 @@ export function Library({ connect = false }: { connect?: boolean }) {
         <p className="type-body text-muted-foreground">
           Give an agent a link; it reads the video, your voiceover and the browser's network and console over MCP.
         </p>
-        {list && !list.length ? (
+        <SetupBanner />
+        <RetentionNotice />
+        {/* The banners sit above the list, so nothing renders under the heading until /api/setup and /api/settings
+            have answered: skeletons drawn first would be pushed down by a banner. */}
+        {bannersPending ? null : list && !list.length ? (
           <Empty className="mt-6 border bg-card py-16">
             <EmptyHeader>
               <EmptyMedia className="text-[40px] text-foreground">
@@ -75,6 +82,7 @@ export function Library({ connect = false }: { connect?: boolean }) {
         )}
       </main>
       <ConnectAgent open={connect} onClose={() => navigate("/")} />
+      <LocalTitles open={titles} onClose={() => navigate("/")} />
     </>
   );
 }
@@ -119,19 +127,9 @@ function RecordingCard({ r }: { r: Recording }) {
         )}
         <CardAction className="flex items-center gap-2">
           {!ready && <Badge variant={STATUS_VARIANT[r.status]}>{r.status}</Badge>}
-          <Button
-            variant="outline"
-            size="sm"
-            className="relative"
-            aria-label="Copy link for an agent"
-            onClick={async () => {
-              await native.copy(r.link);
-              toast.success("Link copied");
-            }}
-          >
-            <CopyIcon data-icon="inline-start" />
+          <CopyButton text={r.link} variant="outline" size="sm" className="relative" aria-label="Copy link for an agent">
             Copy link
-          </Button>
+          </CopyButton>
         </CardAction>
       </CardHeader>
     </Card>
@@ -142,9 +140,14 @@ function CardSkeleton() {
   return (
     <Card size="sm" className="pt-0">
       <Skeleton className="aspect-video" />
+      {/* Line boxes at the loaded card's heights (title 20px, date 18px), so the grid does not grow when cards arrive. */}
       <CardHeader>
-        <Skeleton className="h-4 w-2/3" />
-        <Skeleton className="h-3 w-1/3" />
+        <div className="flex h-5 items-center">
+          <Skeleton className="h-4 w-2/3" />
+        </div>
+        <div className="flex h-[18px] items-center">
+          <Skeleton className="h-3 w-1/3" />
+        </div>
       </CardHeader>
     </Card>
   );

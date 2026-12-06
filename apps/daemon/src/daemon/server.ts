@@ -3,19 +3,34 @@ import { mkdir, rename, stat } from "node:fs/promises";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, extname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
-import { extractFrame, type FrameSize } from "../core/media.ts";
+import { extractFrame, findTool, type FrameSize } from "../core/media.ts";
+import { createModels, type ModelsOptions, type ModelState } from "../core/models.ts";
+import { diagnosticsText, logFile, readTail } from "../core/diagnostics.ts";
 import { processRecording, type ProcessOptions } from "../core/process.ts";
 import { checkoutInfo, extensionHash, type CheckoutInfo } from "../core/checkout.ts";
+import { allowedExtensionOrigins, chromeWebStoreUrl, EXTENSION_IDS, resolveChromeWebStoreId } from "../core/extension.ts";
+import pkg from "../../package.json" with { type: "json" };
+import { RELEASE, UI_DIR as BUILT_UI_DIR } from "../core/layout.ts";
+import { applyPatch, DAY_MS, expired, loadSettings, retentionActive, saveSettings, settingsView } from "../core/retention.ts";
 import { recordingLink, RecordingStore } from "../core/store.ts";
-import type { CapturedEvent, CaptureScope, CaptureSource, RecordingMeta } from "../core/types.ts";
+import { getTitleStatus, pullOllamaModel, RECOMMENDED_OLLAMA_MODEL } from "../core/title.ts";
+import type {
+  CapturedEvent,
+  CaptureScope,
+  CaptureSource,
+  RecordingMeta,
+  SetupReport,
+  TapeSettings,
+  TitlePullProgress,
+  TitleStatus,
+} from "../core/types.ts";
 import { createAgents, type AgentOptions } from "./agents.ts";
 import { appOwningPort, browserLabel } from "./peer.ts";
 import { sanitizeEvents } from "./sanitize.ts";
 
-/** The built React UI (apps/ui/dist). TAPE_UI_DIR overrides it. */
-const UI_DIR = process.env.TAPE_UI_DIR ?? join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "ui", "dist");
+/** The built React UI (apps/ui/dist, or ui/ in the release bundle). TAPE_UI_DIR overrides it. */
+const UI_DIR = process.env.TAPE_UI_DIR ?? BUILT_UI_DIR;
 
 /** Served in place of the UI when apps/ui has not been built yet. */
 const UI_MISSING = `<!doctype html><meta charset="utf-8"><title>Tape</title>
@@ -33,12 +48,27 @@ export interface DaemonOptions {
   log?: (msg: string) => void;
   /** Where agent configs live and how their CLIs run (tests point these at a temp home). */
   agents?: AgentOptions;
-  /** Reported by /api/health; defaults to this repo's git state. */
+  /** Reported by /api/health; defaults to this repo's git state, and to none in the release bundle. */
   checkout?: CheckoutInfo;
   /** Fingerprint of the extension this checkout ships, sent in the extension's hello. */
   extensionHash?: string;
+  /** Model downloads (tests point them at a temp dir and a local fixture server). Default: <home>/models. */
+  models?: Partial<ModelsOptions>;
+  /** The folder the browser loads the extension from (daemon/main.ts copies it there before listening). Default: <home>/extension. */
+  extensionFolder?: string;
+  /** Called on POST /api/shutdown when no recording runs (main.ts closes the daemon and exits). */
+  onShutdown?: () => void;
   /** Names the app behind an extension connection from its port (tests stub it). Defaults to asking macOS. */
   browserApp?: (remotePort: number) => Promise<string | undefined>;
+  /**
+   * Where deleted and expired recordings go. Default: ~/.Trash, or a `<id>.deleted-<ms>` folder next to the
+   * recording under a TAPE_HOME (an isolated run) or when there is no Trash. Tests point it at a temp folder.
+   */
+  trashDir?: string;
+  /** The clock data retention measures age with (tests move it forward). */
+  now?: () => number;
+  /** How often to check whether a day passed since the last retention pass. Default: hourly. */
+  retentionCheckMs?: number;
 }
 
 interface ExtensionClient {
@@ -58,6 +88,8 @@ export interface Daemon {
   extensions(): CaptureSource[];
   /** Resolves when processing of `id` finished (for tests). */
   processed(id: string): Promise<RecordingMeta>;
+  /** Runs a data retention pass now; resolves with the ids moved to the Trash (for tests). */
+  applyRetention(): Promise<string[]>;
   close(): Promise<void>;
 }
 
@@ -121,11 +153,22 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, file: string,
   createReadStream(file).pipe(res);
 }
 
+export { EXTENSION_IDS };
+
+/**
+ * A page that rebinds its own hostname to 127.0.0.1 becomes same-origin with the daemon; its
+ * requests still carry that hostname in Host, so only our own names are served.
+ */
+function trustedHost(req: IncomingMessage, selfPort: number): boolean {
+  const host = req.headers.host?.toLowerCase();
+  return host === `localhost:${selfPort}` || host === `127.0.0.1:${selfPort}`;
+}
+
 /** Pages on other sites must not be able to start or delete recordings through the browser. */
-function trustedOrigin(req: IncomingMessage, selfPort: number): boolean {
+function trustedOrigin(req: IncomingMessage, selfPort: number, extensions: Set<string>): boolean {
   const origin = req.headers.origin;
   if (!origin) return true; // curl, the macOS app, tests
-  if (origin.startsWith("chrome-extension://")) return true;
+  if (extensions.has(origin)) return true;
   return origin === `http://localhost:${selfPort}` || origin === `http://127.0.0.1:${selfPort}`;
 }
 
@@ -134,7 +177,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const log = opts.log ?? ((m: string) => console.log(`[tape] ${m}`));
   const flushMs = opts.flushMs ?? 1500;
   const agents = createAgents(opts.agents);
-  const checkout = opts.checkout ?? checkoutInfo();
+  const checkout = opts.checkout ?? (RELEASE ? undefined : checkoutInfo());
+  const extensions = allowedExtensionOrigins();
+  const extensionStoreUrl = chromeWebStoreUrl(resolveChromeWebStoreId());
   let extension = opts.extensionHash;
   if (extension === undefined) {
     try {
@@ -144,15 +189,55 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     }
   }
   await mkdir(store.root, { recursive: true });
+  const home = dirname(store.root);
+  const extensionFolder = opts.extensionFolder ?? join(home, "extension");
+  const models = createModels({ dir: join(home, "models"), ...opts.models, onChange: broadcastModels });
+  const processOpts = (): ProcessOptions => ({
+    model: () => models.path("whisper"),
+    vad: () => (existsSync(models.path("vad")) ? models.path("vad") : null),
+    ...opts.process,
+    onStatus: broadcastUi,
+  });
+  let sweep: Promise<void> = Promise.resolve();
+  let closing = false;
+  const now = opts.now ?? Date.now;
+  const trashRoot = opts.trashDir ?? (process.env.TAPE_HOME ? null : join(homedir(), ".Trash"));
+  let settings = await loadSettings(home, async () => (await store.list()).length > 0, now());
+  /** When the last retention pass ran; about once a day after that. */
+  let lastRetention = 0;
 
   const clients = new Set<ExtensionClient>();
   const sseClients = new Set<ServerResponse>();
   let activeId: string | null = null;
+  /** A start between its check and activeId (store.create awaits); `closing` above also refuses new ones. */
+  let starting = false;
   let activeStartedAt = 0;
   let activeScope: CaptureScope = "activeTab";
   const knownSources = new Map<string, Set<string>>(); // recording -> source ids written to meta
   const processing = new Map<string, Promise<RecordingMeta>>();
+  /** Jobs still running (ffprobe, the poster, whisper-cli); /api/health reports how many. */
+  const running = new Set<Promise<RecordingMeta>>();
+  let titlePull: TitlePullProgress | null = null;
+  let titlePullJob: Promise<void> | null = null;
+  /** Recordings with a job running; data retention leaves them alone. */
+  const busy = new Map<string, number>();
   let port = opts.port ?? 0;
+
+  /** Records a processing job for `processed()` and counts it until it settles. */
+  function track(id: string, job: Promise<RecordingMeta>): Promise<RecordingMeta> {
+    processing.set(id, job);
+    running.add(job);
+    busy.set(id, (busy.get(id) ?? 0) + 1);
+    job
+      .finally(() => {
+        running.delete(job);
+        const left = (busy.get(id) ?? 1) - 1;
+        if (left > 0) busy.set(id, left);
+        else busy.delete(id);
+      })
+      .catch(() => {});
+    return job;
+  }
 
   function broadcastExt(msg: unknown) {
     const data = JSON.stringify(msg);
@@ -162,6 +247,138 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   function broadcastUi(meta: RecordingMeta) {
     const data = `event: recording\ndata: ${JSON.stringify(meta)}\n\n`;
     for (const res of sseClients) res.write(data);
+  }
+
+  function broadcastTitles(status: TitleStatus) {
+    const data = `event: titles\ndata: ${JSON.stringify(status)}\n\n`;
+    for (const res of sseClients) res.write(data);
+  }
+
+  function broadcastRemoved(ids: string[]) {
+    const data = `event: removed\ndata: ${JSON.stringify({ ids })}\n\n`;
+    for (const res of sseClients) res.write(data);
+  }
+
+  function broadcastSettings(view: TapeSettings) {
+    const data = `event: settings\ndata: ${JSON.stringify(view)}\n\n`;
+    for (const res of sseClients) res.write(data);
+  }
+
+  function broadcastModels(states: ModelState[]) {
+    const data = `event: models\ndata: ${JSON.stringify(states)}\n\n`;
+    for (const res of sseClients) res.write(data);
+  }
+
+  /**
+   * Recordings stopped before the whisper model was on disk get their transcript once it is: after a download,
+   * and at startup (the model may have come from install.sh, a copy, or a download the daemon quit after).
+   * One pass at a time.
+   */
+  function transcribeWaiting() {
+    sweep = sweep
+      .then(async () => {
+        if (!existsSync(models.path("whisper"))) return;
+        for (const meta of await store.list()) {
+          if (closing) return;
+          if (meta.transcript?.status !== "waiting" || meta.id === activeId) continue;
+          // Its own stop job may still be writing meta.json; let it finish, then look again.
+          await processing.get(meta.id)?.catch(() => {});
+          const now = await store.readMeta(meta.id).catch(() => null);
+          if (now?.transcript?.status !== "waiting") continue;
+          const job = track(meta.id, processRecording(store, meta.id, processOpts()));
+          // One recording deleted mid-pass must not stop the others, or the next pass.
+          await job.catch((err: Error) => log(`transcribing ${meta.id}: ${err.message}`));
+        }
+      })
+      .catch((err: Error) => log(`transcribing waiting recordings: ${err.message}`));
+  }
+
+  /**
+   * Data retention: moves recordings past the limit to the Trash, the way Delete does. Never the running
+   * recording, one that is processing, or anything before an upgraded library's grace period ends. Runs in
+   * the same queue as the waiting-transcript pass, so the two never touch one recording at once.
+   */
+  function applyRetention(): Promise<string[]> {
+    const pass = sweep.then(async () => {
+      const at = now();
+      if (closing || !retentionActive(settings, at)) return [];
+      lastRetention = at;
+      const gone: string[] = [];
+      for (const meta of expired(await store.list(), settings.retentionDays, at)) {
+        if (closing) break;
+        if (meta.id === activeId || busy.has(meta.id)) continue;
+        try {
+          await trash(meta.id);
+          gone.push(meta.id);
+        } catch (err) {
+          log(`retention: could not move ${meta.id} to the Trash: ${(err as Error).message}`);
+        }
+      }
+      if (gone.length) {
+        log(
+          `retention: moved ${gone.length} recording${gone.length === 1 ? "" : "s"} older than ${settings.retentionDays} days to the Trash`,
+        );
+        broadcastRemoved(gone);
+      }
+      return gone;
+    });
+    sweep = pass.then(
+      () => {},
+      (err: Error) => log(`retention: ${err.message}`),
+    );
+    return pass.catch(() => []);
+  }
+
+  async function currentSettings(): Promise<TapeSettings> {
+    return settingsView(settings, await store.list(), now());
+  }
+
+  function startDownload() {
+    if (models.downloading()) return;
+    models
+      .start()
+      .then(transcribeWaiting)
+      .catch((err: Error) => log(`model download: ${err.message}`));
+  }
+
+  /** What the setup screen and the doctor show. Permissions are the app's to report; agents have their own endpoint. */
+  async function setupReport(): Promise<SetupReport> {
+    const tool = (name: string, env: string) => {
+      const p = findTool(name, env);
+      return { name, path: existsSync(p) ? p : null };
+    };
+    return {
+      models: await models.states(),
+      downloading: models.downloading(),
+      extension: {
+        connected: [...clients].map((c) => c.source).filter((s): s is CaptureSource => !!s),
+        folder: existsSync(extensionFolder) ? extensionFolder : null,
+        storeUrl: extensionStoreUrl,
+      },
+      tools: [tool("ffmpeg", "TAPE_FFMPEG"), tool("ffprobe", "TAPE_FFPROBE"), tool("whisper-cli", "TAPE_WHISPER")],
+      daemon: { url: `http://localhost:${port}`, home, checkout },
+    };
+  }
+
+  function health() {
+    return {
+      ok: true,
+      recording: activeId,
+      extensions: [...clients].map((c) => c.source).filter(Boolean),
+      checkout,
+      extension,
+      // The release app replaces a bundled daemon of another version, left from before an update.
+      version: pkg.version,
+      // Stopped recordings still processing. The app holds an update's relaunch until this is 0, so
+      // the bundle never changes under a running ffprobe, ffmpeg or whisper-cli.
+      processing: running.size,
+    };
+  }
+
+  /** Copy Diagnostics: the setup report, health and the log's tail, redacted (core/diagnostics.ts). */
+  async function diagnostics(): Promise<string> {
+    const [setup, log] = await Promise.all([setupReport(), readTail(logFile())]);
+    return diagnosticsText({ health: health(), setup, release: RELEASE, node: process.version, logPath: logFile(), log });
   }
 
   async function addEvents(recordingId: string, raw: unknown[], source?: CaptureSource) {
@@ -181,14 +398,18 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   }
 
   async function startRecording(body: { title?: string; startedAtMs?: number; captureScope?: string }): Promise<RecordingMeta> {
-    if (activeId) throw Object.assign(new Error(`Recording ${activeId} is already running`), { status: 409 });
+    if (closing) throw Object.assign(new Error("Tape's daemon is shutting down"), { status: 503 });
+    if (activeId || starting) throw Object.assign(new Error(`Recording ${activeId ?? ""} is already running`.trim()), { status: 409 });
     const captureScope: CaptureScope = body.captureScope === "allTabs" ? "allTabs" : "activeTab";
-    const meta = await store.create({
-      startedAtMs: body.startedAtMs ?? Date.now(),
-      title: body.title,
-      captureScope,
-      host: { os: `macOS` },
-    });
+    starting = true;
+    const meta = await store
+      .create({
+        startedAtMs: body.startedAtMs ?? Date.now(),
+        title: body.title,
+        captureScope,
+        host: { os: `macOS` },
+      })
+      .finally(() => (starting = false));
     activeId = meta.id;
     activeStartedAt = meta.startedAtMs;
     activeScope = captureScope;
@@ -206,6 +427,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     broadcastExt({ type: "stop", recordingId: id });
     if (body.discard) {
       await trash(id);
+      broadcastRemoved([id]);
       log(`recording ${id} discarded`);
       return { id, startedAtMs: 0, createdAt: "", status: "failed", error: "discarded" };
     }
@@ -217,37 +439,49 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     });
     broadcastUi(meta);
     log(`recording ${id} stopped, processing`);
-    const job = new Promise<void>((r) => setTimeout(r, flushMs)).then(() =>
-      processRecording(store, id, { ...opts.process, onStatus: broadcastUi }),
+    const job = track(
+      id,
+      new Promise<void>((r) => setTimeout(r, flushMs)).then(() => processRecording(store, id, processOpts())),
     );
-    processing.set(id, job);
-    job.then((m) => log(`recording ${id} ${m.status}${m.error ? `: ${m.error}` : ""} (transcript ${m.transcript?.status})`));
+    job.then((m) => {
+      log(`recording ${id} ${m.status}${m.error ? `: ${m.error}` : ""} (transcript ${m.transcript?.status})`);
+      // The model may have landed while this one was processing, after the download's own pass listed recordings.
+      if (m.transcript?.status === "waiting") transcribeWaiting();
+    });
     return meta;
   }
 
   async function trash(id: string) {
     const dir = store.dir(id);
     if (!existsSync(dir)) return;
-    const trashDir = join(homedir(), ".Trash");
-    const target = existsSync(trashDir) && !process.env.TAPE_HOME ? join(trashDir, `tape-${id}`) : `${dir}.deleted-${Date.now()}`;
+    const target = trashRoot && existsSync(trashRoot) ? join(trashRoot, `tape-${id}`) : `${dir}.deleted-${Date.now()}`;
     await rename(dir, target);
   }
 
   const server = createHttpServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", "http://localhost");
-    const path = url.pathname;
+    if (!trustedHost(req, port)) return json(res, 403, { error: "forbidden host" });
     const method = req.method ?? "GET";
+    let path = req.url ?? "/";
     try {
-      if (method !== "GET" && method !== "HEAD" && !trustedOrigin(req, port)) return json(res, 403, { error: "forbidden origin" });
+      const url = new URL(req.url ?? "/", "http://localhost");
+      path = url.pathname;
+      if (method !== "GET" && method !== "HEAD" && !trustedOrigin(req, port, extensions))
+        return json(res, 403, { error: "forbidden origin" });
 
-      if (path === "/api/health") {
-        return json(res, 200, {
-          ok: true,
-          recording: activeId,
-          extensions: [...clients].map((c) => c.source).filter(Boolean),
-          checkout,
-          extension,
-        });
+      if (path === "/api/health") return json(res, 200, health());
+      if (path === "/api/diagnostics" && method === "GET") {
+        const text = await diagnostics();
+        res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+        return res.end(text);
+      }
+      // How that app stops it: only an idle daemon stops, and it finishes processing first (close()).
+      if (path === "/api/shutdown" && method === "POST" && opts.onShutdown) {
+        if (activeId || starting) return json(res, 409, { error: "a recording is running" });
+        closing = true;
+        log("shutting down on request");
+        json(res, 202, { ok: true });
+        setImmediate(opts.onShutdown);
+        return;
       }
       if (path === "/api/stream") {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
@@ -255,6 +489,29 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         sseClients.add(res);
         req.on("close", () => sseClients.delete(res));
         return;
+      }
+      if (path === "/api/setup" && method === "GET") return json(res, 200, await setupReport());
+      if (path === "/api/settings" && method === "GET") return json(res, 200, await currentSettings());
+      if (path === "/api/settings" && method === "PUT") {
+        const next = applyPatch(settings, await readBody(req, 64 * 1024));
+        const changed = next.retentionDays !== settings.retentionDays || next.retentionStartsAt !== settings.retentionStartsAt;
+        await saveSettings(home, next);
+        settings = next;
+        if (changed) {
+          log(`retention set to ${next.retentionDays === null ? "never" : `${next.retentionDays} days`}`);
+          void applyRetention(); // a shorter limit applies now, not tomorrow
+        }
+        const view = await currentSettings();
+        broadcastSettings(view); // another open window drops the notice or shows the new choice
+        return json(res, 200, view);
+      }
+      if (path === "/api/models/download" && method === "POST") {
+        startDownload();
+        return json(res, 202, await models.states());
+      }
+      if (path === "/api/models/download" && method === "DELETE") {
+        await models.pause();
+        return json(res, 200, await models.states());
       }
       if (path === "/api/agents" && method === "GET") {
         return json(res, 200, { server: agents.server, agents: await agents.list() });
@@ -264,6 +521,48 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         const status = await agents.install(agentMatch[1]!);
         log(`registered the MCP server with ${status.name}`);
         return json(res, 200, status);
+      }
+      if (path === "/api/titles" && method === "GET") {
+        return json(res, 200, await getTitleStatus(opts.process?.title, titlePull));
+      }
+      if (path === "/api/titles/pull" && method === "POST") {
+        const body = (await readBody(req)) as { model?: string };
+        const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : RECOMMENDED_OLLAMA_MODEL;
+        if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,120}$/.test(model)) return json(res, 400, { error: `Invalid model name: ${model}` });
+        if (titlePullJob) return json(res, 202, await getTitleStatus(opts.process?.title, titlePull));
+        const current = await getTitleStatus(opts.process?.title);
+        if (!current.ollama.running) {
+          return json(res, 400, { error: `Local Ollama is not running at ${current.ollama.url}` });
+        }
+        titlePull = { model, status: "starting" };
+        const initial: TitleStatus = { ...current, ollama: { ...current.ollama, pulling: titlePull } };
+        broadcastTitles(initial);
+        log(`pulling local Ollama title model: ${model}`);
+        let lastBroadcast = 0;
+        titlePullJob = pullOllamaModel(model, opts.process?.title, (p) => {
+          titlePull = p;
+          const now = Date.now();
+          if (now - lastBroadcast >= 150 || p.status === "success") {
+            lastBroadcast = now;
+            broadcastTitles({ ...current, ollama: { ...current.ollama, pulling: titlePull } });
+          }
+        })
+          .then(async () => {
+            titlePull = null;
+            titlePullJob = null;
+            const next = await getTitleStatus(opts.process?.title, null);
+            broadcastTitles(next);
+            log(`pulled local Ollama title model: ${model}`);
+          })
+          .catch(async (err: unknown) => {
+            const message = err instanceof Error ? err.message : String(err);
+            titlePull = { model, status: "failed", error: message };
+            titlePullJob = null;
+            const next = await getTitleStatus(opts.process?.title, titlePull);
+            broadcastTitles(next);
+            log(`failed to pull Ollama model ${model}: ${message}`);
+          });
+        return json(res, 202, initial);
       }
       if (path === "/api/recordings" && method === "GET") {
         const all = await store.list();
@@ -293,7 +592,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         if (!sub && method === "PATCH") {
           const body = (await readBody(req)) as { title?: string };
           const meta = await store.updateMeta(id, (mm) => {
-            if (typeof body.title === "string") mm.title = body.title.slice(0, 200) || undefined;
+            if (typeof body.title !== "string") return;
+            mm.title = body.title.slice(0, 200) || undefined;
+            delete mm.titleGenerated;
           });
           broadcastUi(meta);
           return json(res, 200, meta);
@@ -301,6 +602,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         if (!sub && method === "DELETE") {
           if (activeId === id) return json(res, 409, { error: "stop the recording first" });
           await trash(id);
+          broadcastRemoved([id]);
           return json(res, 200, { ok: true });
         }
         if (sub === "stop" && method === "POST") return json(res, 200, await stopRecording(id, (await readBody(req)) as never));
@@ -310,8 +612,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           return json(res, 200, { ok: true });
         }
         if (sub === "process" && method === "POST") {
-          const job = processRecording(store, id, { ...opts.process, onStatus: broadcastUi });
-          processing.set(id, job);
+          track(id, processRecording(store, id, processOpts()));
           return json(res, 202, { ok: true });
         }
         if (sub === "events") return json(res, 200, await store.readEvents(id));
@@ -330,8 +631,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         return json(res, 404, { error: "unknown endpoint" });
       }
 
-      // UI: a single-page app; the client routes / and /r/<id>.
-      if (path === "/" || path === "/index.html" || path === "/connect" || /^\/r\/[a-z0-9]+\/?$/.test(path)) {
+      // UI: a single-page app; the client routes /, /connect, /setup, /doctor, /settings, /titles and /r/<id>.
+      if (
+        ["/", "/index.html", "/connect", "/setup", "/doctor", "/settings", "/titles"].includes(path) ||
+        /^\/r\/[a-z0-9]+\/?$/.test(path)
+      ) {
         const index = join(UI_DIR, "index.html");
         if (existsSync(index)) return sendFile(req, res, index);
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
@@ -352,9 +656,21 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   });
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
+  const refusedOrigins = new Set<string>();
   server.on("upgrade", (req, socket, head) => {
+    // Node drops its own error handler on upgrade; a client that hangs up mid-reply must not crash us.
+    socket.on("error", () => socket.destroy());
+    // Only our extension (or a client without an Origin, like tests) may open the socket.
     const origin = req.headers.origin;
-    if (req.url !== "/ext" || (origin && !origin.startsWith("chrome-extension://"))) {
+    if (!trustedHost(req, port) || (origin && !extensions.has(origin))) {
+      if (origin && !refusedOrigins.has(origin) && refusedOrigins.size < 20) {
+        refusedOrigins.add(origin);
+        log(`refused a socket from ${origin} (host ${req.headers.host}); only Tape's extension may connect, see TAPE_EXTENSION_IDS`);
+      }
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", () => socket.destroy());
+      return;
+    }
+    if (req.url !== "/ext") {
       socket.destroy();
       return;
     }
@@ -386,6 +702,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       try {
         if (msg.type === "hello" && msg.source) {
           const source = msg.source;
+          const { version, build } = source;
           client.named = (async () => {
             const reported = String(source.name).slice(0, 80);
             const app = await appName;
@@ -393,6 +710,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
               id: String(source.id).slice(0, 64),
               name: app ? browserLabel(app, reported).slice(0, 80) : reported,
               kind: String(source.kind ?? "chromium").slice(0, 20),
+              ...(typeof version === "string" && { version: version.slice(0, 40) }),
+              ...(typeof build === "string" && { build: build.slice(0, 40) }),
             };
           })();
           await client.named;
@@ -410,6 +729,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       if (client.source) log(`extension disconnected: ${client.source.name}`);
     });
   });
+
+  // Data retention about once a day. Checked hourly against the wall clock: a timer's clock stops while
+  // the Mac sleeps, so a 24-hour timer could take days.
+  const retentionTimer = setInterval(() => {
+    if (now() - lastRetention >= DAY_MS - 3_600_000) void applyRetention();
+  }, opts.retentionCheckMs ?? 3_600_000);
+  retentionTimer.unref();
 
   // Keeps the extension's service worker awake and drops dead sockets.
   const heartbeat = setInterval(() => {
@@ -431,7 +757,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   });
   const addr = server.address();
   port = typeof addr === "object" && addr ? addr.port : port;
-  log(`listening on http://localhost:${port}  (data: ${store.root})`);
+  // A JSON string, so diagnostics hide a data folder whose name has spaces or quotes whole.
+  log(`listening on http://localhost:${port}  (data: ${JSON.stringify(store.root)})`);
+  if (settings.retentionStartsAt && !retentionActive(settings, now()))
+    log(`retention: this library predates it; nothing is cleared before ${settings.retentionStartsAt}`);
+  // Before the waiting-transcript pass, so a recording about to expire is not transcribed first.
+  void applyRetention();
+  transcribeWaiting();
 
   return {
     server,
@@ -446,13 +778,18 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       if (!job) throw new Error(`no processing job for ${id}`);
       return job;
     },
+    applyRetention,
     close: async () => {
       clearInterval(heartbeat);
+      clearInterval(retentionTimer);
+      closing = true; // the waiting-transcript pass stops after its current recording
+      await models.pause();
       for (const c of clients) c.ws.terminate();
       for (const r of sseClients) r.end();
       wss.close();
       await new Promise<void>((r) => server.close(() => r()));
       await Promise.allSettled(processing.values());
+      await sweep;
     },
   };
 }

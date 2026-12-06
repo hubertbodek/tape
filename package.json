@@ -6,7 +6,7 @@
   "description": "Screen + voice + browser network/console recorder whose recordings agents read over MCP.",
   "packageManager": "npm@10.9.9",
   "engines": {
-    "node": ">=22.18"
+    "node": ">=22.23.4"
   },
   "workspaces": [
     "apps/*"
@@ -14,7 +14,7 @@
   "scripts": {
     "build": "turbo run build",
     "dev": "turbo run dev",
-    "test": "turbo run test",
+    "test": "turbo run test && node --test \"scripts/*.test.mjs\"",
     "test:e2e": "turbo run test:e2e",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
@@ -22,8 +22,13 @@
     "format:check": "oxfmt --check",
     "tape:use": "./scripts/tape-use.sh",
     "app:build": "./scripts/tape-use.sh --rebuild",
+    "extension:pack": "node scripts/pack-extension.mts",
     "daemon": "npm run start -w @tape/daemon",
-    "mcp": "npm run mcp -w @tape/daemon"
+    "mcp": "npm run mcp -w @tape/daemon",
+    "version:set": "node scripts/version.mts set",
+    "version:check": "node scripts/version.mts check",
+    "notices:generate": "node scripts/third-party-notices.mts",
+    "notices:check": "node scripts/third-party-notices.mts --check"
   },
   "devDependencies": {
     "oxfmt": "0.81.0",

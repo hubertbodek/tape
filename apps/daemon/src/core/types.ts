@@ -10,6 +10,8 @@ export type RecordingStatus = "recording" | "processing" | "ready" | "failed";
 export interface RecordingMeta {
   id: string;
   title?: string;
+  /** The title came from auto-titling, not the user: processing may replace it with a better one (after a waiting transcript). */
+  titleGenerated?: boolean;
   createdAt: string; // ISO
   /** Epoch ms of video time 0. Every event offset is measured from here. */
   startedAtMs: number;
@@ -19,7 +21,8 @@ export interface RecordingMeta {
   error?: string;
   video?: { file: string; width?: number; height?: number; hasAudio?: boolean };
   transcript?: {
-    status: "pending" | "done" | "failed" | "none";
+    /** "waiting": the whisper model is not downloaded yet; the daemon transcribes once it is. */
+    status: "pending" | "waiting" | "done" | "failed" | "none";
     language?: string;
     model?: string;
     error?: string;
@@ -37,6 +40,9 @@ export interface CaptureSource {
   id: string;
   name: string; // e.g. "Helium 141"
   kind: string; // "chromium"
+  /** The Tape extension's manifest version, and the hash of its files when loaded from Tape's copy (version.json). */
+  version?: string;
+  build?: string;
 }
 
 interface EventBase {
@@ -137,4 +143,91 @@ export interface AgentStatus {
   /** What to do after installing, e.g. restart the app. */
   afterInstall?: string;
   manual: { kind: "command" | "json"; text: string; file?: string };
+}
+
+export type ModelId = "whisper" | "vad";
+export type ModelStatus = "missing" | "downloading" | "verifying" | "present" | "failed";
+
+export interface ModelState {
+  id: ModelId;
+  label: string;
+  file: string;
+  /** Transcription needs it; the VAD model only sharpens timestamps. */
+  required: boolean;
+  status: ModelStatus;
+  /** Where the file is (present) or will be written. */
+  path: string;
+  /** Bytes on disk so far, counting a partial download that the next start resumes. */
+  bytes: number;
+  total?: number;
+  error?: string;
+}
+
+/** GET /api/setup: what the setup screen and the doctor check on the daemon's side. */
+export interface SetupReport {
+  models: ModelState[];
+  downloading: boolean;
+  extension: {
+    connected: CaptureSource[];
+    /** The folder to load unpacked in the browser; null when the daemon has no extension to copy there. */
+    folder: string | null;
+    /** Chrome Web Store listing URL once published (#22); null while unpacked loading is the default. */
+    storeUrl: string | null;
+  };
+  /** Command-line tools processing needs; path null when not found. */
+  tools: { name: string; path: string | null }[];
+  daemon: { url: string; home: string; checkout?: { path: string; branch?: string; commit?: string } };
+}
+
+export type TitleEngine = "apple" | "ollama" | "deterministic" | "disabled";
+
+export interface TitlePullProgress {
+  model: string;
+  status: string;
+  completed?: number;
+  total?: number;
+  error?: string;
+}
+
+export interface TitleStatus {
+  active: TitleEngine;
+  model?: string;
+  apple: {
+    supported: boolean;
+    available: boolean;
+  };
+  ollama: {
+    url: string;
+    installed: boolean;
+    running: boolean;
+    models: string[];
+    recommendedModel: string;
+    recommendedSize: string;
+    pulling?: TitlePullProgress | null;
+  };
+  setup: {
+    command: string;
+    agentPrompt: string;
+  };
+}
+
+/** How many days Tape keeps a recording before moving it to the Trash; null keeps them forever. */
+export type RetentionDays = 7 | 14 | 30 | 90 | null;
+
+/** GET /api/settings, and what PUT /api/settings answers with. */
+export interface TapeSettings {
+  retentionDays: RetentionDays;
+  /**
+   * A library that existed before retention shipped keeps every recording until this time, so the person
+   * sees the notice first. Absent once it has passed or the person chose a retention in Settings.
+   */
+  retentionStartsAt?: string;
+  /** The upgrade notice: `count` recordings go to the Trash at `at`. Absent once dismissed or past. */
+  notice?: { at: string; count: number };
+}
+
+/** PUT /api/settings: every field is optional and only the given ones change. */
+export interface SettingsPatch {
+  retentionDays?: RetentionDays;
+  dismissNotice?: true;
 }

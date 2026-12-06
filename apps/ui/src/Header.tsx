@@ -1,28 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { SquareIcon } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronLeftIcon, ChevronRightIcon, SettingsIcon, SquareIcon, type LucideIcon } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { api, useRecordingStream, type Health } from "./api.ts";
+import type { Health } from "./api.ts";
 import { TapeLogo } from "./brand.tsx";
 import { clock } from "./format.ts";
-import { isNative, native } from "./native.ts";
+import { canQueryNative, isNative, native, useNativeHistory } from "./native.ts";
+import { useRecording } from "./queries.ts";
 import { Link } from "./router.tsx";
-
-/** Daemon health: which browsers are connected and whether a recording runs. */
-export function useHealth(): Health | null {
-  const [health, setHealth] = useState<Health | null>(null);
-  const load = useCallback(() => {
-    api.health().then(setHealth, () => setHealth(null));
-  }, []);
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 10_000);
-    return () => clearInterval(t);
-  }, [load]);
-  useRecordingStream(load);
-  return health;
-}
 
 const CONTROLS = "a, button, input, textarea, select, [role=button], [role=tab], [data-no-drag]";
 
@@ -50,7 +36,12 @@ function useTitlebar() {
     const resize = new ResizeObserver(report);
     resize.observe(header);
     const mutate = new MutationObserver(report);
-    mutate.observe(header, { subtree: true, childList: true, attributes: true, characterData: true });
+    mutate.observe(header, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    });
     window.addEventListener("resize", report);
     return () => {
       cancelAnimationFrame(frame);
@@ -70,33 +61,85 @@ export function Header({ children }: { children?: ReactNode }) {
       ref={ref}
       className="sticky top-0 z-10 flex h-13 shrink-0 items-center gap-3 border-b bg-background px-5 select-none titlebar:pl-[84px]"
     >
+      <HistoryButtons />
       <Link className="text-[19px] leading-none no-underline" href="/" aria-label="Tape, all recordings">
         <TapeLogo />
       </Link>
       {children}
+      <Link
+        href="/settings"
+        aria-label="Settings"
+        title="Settings"
+        className={`ml-auto ${buttonVariants({ variant: "ghost", size: "icon" })}`}
+      >
+        <SettingsIcon />
+      </Link>
     </header>
+  );
+}
+
+/**
+ * Back and Forward, next to the traffic lights. Only the Tape window: it has no browser chrome, while a browser
+ * tab has its own buttons. The app reports when each is possible; ⌘[ / ⌘] and the swipe go through it too.
+ */
+function HistoryButtons() {
+  const state = useNativeHistory();
+  if (!canQueryNative()) return null;
+  // The slot keeps its width even before (or without) an answer from the app, so the logo never moves.
+  return (
+    <div data-testid="history-buttons" className="-mx-1 flex w-14 shrink-0 items-center">
+      {state && (
+        <>
+          <HistoryButton label="Back" shortcut="[" icon={ChevronLeftIcon} enabled={state.canGoBack} onClick={() => history.back()} />
+          <HistoryButton
+            label="Forward"
+            shortcut="]"
+            icon={ChevronRightIcon}
+            enabled={state.canGoForward}
+            onClick={() => history.forward()}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+function HistoryButton(props: { label: string; shortcut: string; icon: LucideIcon; enabled: boolean; onClick: () => void }) {
+  const Icon = props.icon;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<Button variant="ghost" size="icon-sm" aria-label={props.label} disabled={!props.enabled} onClick={props.onClick} />}
+      >
+        <Icon className="size-4.5" />
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {props.label}
+        <KbdGroup>
+          <Kbd>⌘</Kbd>
+          <Kbd>{props.shortcut}</Kbd>
+        </KbdGroup>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
 /** Time since the running recording started, ticking once a second. Null when nothing records. */
 function useElapsed(id: string | null): number | null {
-  const [startedAtMs, setStartedAtMs] = useState<number | null>(null);
+  const startedAtMs = useRecording(id).data?.startedAtMs;
+  const now = useNow(!!id);
+  return id && startedAtMs ? Math.max(0, now - startedAtMs) : null;
+}
+
+/** The current time, updated once a second while `ticking`. */
+function useNow(ticking: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    setStartedAtMs(null);
-    if (!id) return;
-    let live = true;
-    api.recording(id).then(
-      (m) => live && setStartedAtMs(m.startedAtMs),
-      () => {},
-    );
+    if (!ticking) return;
     const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => {
-      live = false;
-      clearInterval(t);
-    };
-  }, [id]);
-  return id && startedAtMs ? Math.max(0, now - startedAtMs) : null;
+    return () => clearInterval(t);
+  }, [ticking]);
+  return now;
 }
 
 /** Start/stop from the window. Only the macOS app can record, so the browser does not show it. */

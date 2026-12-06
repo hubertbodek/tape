@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { LinkIcon, SearchIcon, XIcon } from "lucide-react";
+import { SearchIcon, XIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -7,14 +7,16 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Item } from "@/components/ui/item";
 import { Kbd } from "@/components/ui/kbd";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-import { api, useRecordingStream, type IndexedEvent, type Recording as Meta, type TranscriptSegment } from "../api.ts";
+import { api, type IndexedEvent, type Recording as Meta, type TranscriptSegment } from "../api.ts";
+import { CopyButton } from "../CopyButton.tsx";
 import { clock, count, durationClock } from "../format.ts";
 import { Header } from "../Header.tsx";
-import { native } from "../native.ts";
+import { useEvents, useRecording, useTranscript, useRename } from "../queries.ts";
 import {
   noFocusOnPress,
   RATES,
@@ -48,6 +50,10 @@ const isError = (e: Row) => e.kind === "console" && e.level === "error";
 const keyOf = (e: Row) => (e.kind === "say" ? `s${e.ms}` : `e${e.index}`);
 const canOpen = (e: Row) => e.kind === "network" || e.kind === "console" || e.kind === "click" || e.kind === "input";
 
+// Stable empties, so the memos below do not recompute on every render while the lists load.
+const NO_EVENTS: IndexedEvent[] = [];
+const NO_SEGMENTS: TranscriptSegment[] = [];
+
 function rowsFor(tab: Tab, events: IndexedEvent[], transcript: TranscriptSegment[]): Row[] {
   const say: SayRow[] = transcript.map((s) => ({ kind: "say", ms: s.startMs, end: s.endMs, text: s.text }));
   if (tab === "transcript") return say;
@@ -63,10 +69,15 @@ export function Recording({ id }: { id: string }) {
   const video = useRef<HTMLVideoElement>(null);
   const tabList = useRef<HTMLDivElement>(null);
   useScrollEdges(tabList);
-  const [meta, setMeta] = useState<Meta | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [events, setEvents] = useState<IndexedEvent[]>([]);
-  const [transcript, setTranscript] = useState<TranscriptSegment[]>([]);
+  // Meta, events and transcript load in parallel; the daemon stream refetches them when the recording changes.
+  const metaQuery = useRecording(id);
+  const meta = metaQuery.data ?? null;
+  const eventsQuery = useEvents(id);
+  const transcriptQuery = useTranscript(id);
+  const events = eventsQuery.data ?? NO_EVENTS;
+  const transcript = transcriptQuery.data ?? NO_SEGMENTS;
+  // "Nothing here." only once both lists have arrived, so it never flashes before the rows.
+  const loaded = eventsQuery.isSuccess && transcriptQuery.isSuccess;
   const [tab, setTab] = useState<Tab>("timeline");
   const [needle, setNeedle] = useState("");
   const [failedOnly, setFailedOnly] = useState(false);
@@ -74,28 +85,6 @@ export function Recording({ id }: { id: string }) {
   const [nowMs, setNowMs] = useState(0);
   const [videoMs, setVideoMs] = useState(0);
   const [sheet, setSheet] = useState(false);
-
-  const load = useCallback(async () => {
-    try {
-      const m = await api.recording(id);
-      setMeta(m);
-      const [ev, tr] = await Promise.all([api.events(id), api.transcript(id)]);
-      setEvents(ev);
-      setTranscript(tr);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }, [id]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-  useRecordingStream((m) => {
-    if (m.id === id) load();
-  });
-  useEffect(() => {
-    if (meta) document.title = `${meta.title || "Recording"} · Tape`;
-  }, [meta]);
 
   const counts = useMemo(
     () => ({
@@ -230,14 +219,15 @@ export function Recording({ id }: { id: string }) {
     }
   }, []);
 
-  if (error && !meta) {
+  if (metaQuery.isError && !meta) {
     return (
       <>
+        <title>Recording unavailable · Tape</title>
         <Header />
         <Empty>
           <EmptyHeader>
             <EmptyTitle>Recording unavailable</EmptyTitle>
-            <EmptyDescription>{error}</EmptyDescription>
+            <EmptyDescription>{metaQuery.error.message}</EmptyDescription>
           </EmptyHeader>
         </Empty>
       </>
@@ -245,15 +235,12 @@ export function Recording({ id }: { id: string }) {
   }
 
   const title = meta?.title || "Untitled recording";
-  const ratio = meta?.video?.width && meta.video.height ? meta.video.width / meta.video.height : 16 / 9;
+  // The stage takes the recording's shape before the video's metadata arrives, so nothing below it jumps.
+  // Without one, 16:10 is the shape of a Mac display, which is what Tape records.
+  const ratio = meta?.video?.width && meta.video.height ? meta.video.width / meta.video.height : 16 / 10;
   const tape = playable ? view.tape : "tracks";
   // Over the picture in full screen the controls use the dark tokens, whatever the theme.
   const floating = view.mode === "full" && tape !== "expanded";
-  const copyLink = async () => {
-    if (!meta) return;
-    await native.copy(meta.link);
-    toast.success("Link copied");
-  };
   return (
     <div
       className="viewer"
@@ -263,6 +250,7 @@ export function Recording({ id }: { id: string }) {
       data-idle={idle || undefined}
       style={{ "--ratio": ratio } as CSSProperties}
     >
+      <title>{meta ? `${meta.title || "Recording"} · Tape` : "Tape"}</title>
       <div className="v-hdr">
         <Header>
           {view.mode === "theater" && meta ? (
@@ -279,23 +267,22 @@ export function Recording({ id }: { id: string }) {
               {meta.status}
             </Badge>
           )}
-          <Button disabled={!meta} onMouseDown={noFocusOnPress} onClick={copyLink}>
-            <LinkIcon data-icon="inline-start" />
-            <span>
-              Copy link<span className="max-sm:hidden"> for agent</span>
-            </span>
-          </Button>
+          <CopyButton text={meta?.link ?? ""} disabled={!meta} onMouseDown={noFocusOnPress}>
+            Copy link<span className="max-sm:hidden"> for agent</span>
+          </CopyButton>
         </Header>
       </div>
 
       <div className="v-title flex flex-col gap-3">
-        {meta && (
+        {meta ? (
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
             <div className="min-w-0 flex-[1_1_16rem]">
-              <TitleInput meta={meta} onSaved={() => toast.success("Title saved")} />
+              <TitleInput meta={meta} />
             </div>
             <Facts meta={meta} className="ml-auto" />
           </div>
+        ) : (
+          <TitleSkeleton />
         )}
         {meta?.status === "failed" && (
           <Alert variant="destructive">
@@ -316,6 +303,12 @@ export function Recording({ id }: { id: string }) {
         )}
       </div>
 
+      {/* An empty stage while meta loads, so the picture does not push in when it arrives. */}
+      {!meta && (
+        <div className="v-stage" aria-hidden="true">
+          <div className="v-video" />
+        </div>
+      )}
       {playable && (
         <section className="v-stage" aria-label="Recording" onClick={(e) => !(e.target as Element).closest(".v-topbar") && player.toggle()}>
           <div className="v-video">
@@ -385,7 +378,8 @@ export function Recording({ id }: { id: string }) {
               className="h-10! min-w-0 flex-1 justify-start overflow-x-auto overflow-y-hidden px-2.5 [scrollbar-width:none]"
             >
               {TABS.map((t) => (
-                <TabsTrigger key={t.id} value={t.id} className="flex-none">
+                // Equal widths: a count arriving or growing does not push the other tabs along.
+                <TabsTrigger key={t.id} value={t.id} className="flex-1">
                   {t.label}
                   {counts[t.id] > 0 && <span className="type-tag text-muted-foreground">{count(counts[t.id])}</span>}
                 </TabsTrigger>
@@ -425,7 +419,7 @@ export function Recording({ id }: { id: string }) {
           </div>
           {TABS.map((t) => (
             <TabsContent key={t.id} value={t.id} className="min-h-0 overflow-auto">
-              {t.id === tab && rows.length === 0 && (
+              {t.id === tab && loaded && rows.length === 0 && (
                 <Empty>
                   <EmptyHeader>
                     <EmptyDescription className="wrap-anywhere">
@@ -467,12 +461,37 @@ export function Recording({ id }: { id: string }) {
   );
 }
 
-function TitleInput({ meta, onSaved }: { meta: Meta; onSaved: () => void }) {
-  const [value, setValue] = useState(meta.title ?? "");
-  const [focused, setFocused] = useState(false);
-  useEffect(() => {
-    if (!focused) setValue(meta.title ?? "");
-  }, [meta.title, focused]);
+/** The title field and its line of facts, in the row they load into, at their loaded heights. */
+function TitleSkeleton() {
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1" aria-hidden="true">
+      <div className="flex h-[30px] min-w-0 flex-[1_1_16rem] items-center">
+        <Skeleton className="h-5 w-2/3 max-w-96" />
+      </div>
+      <div className="ml-auto flex h-[18px] w-64 max-w-full items-center">
+        <Skeleton className="h-3 w-full" />
+      </div>
+    </div>
+  );
+}
+
+function TitleInput({ meta }: { meta: Meta }) {
+  const rename = useRename(meta.id);
+  const saved = meta.title ?? "";
+  // Only an edit in progress lives here. Otherwise the field shows the cached title, so a rename made elsewhere
+  // (an agent, another window) appears as it lands. The draft stays until the save settles, so the field never
+  // flashes the old title.
+  const [draft, setDraft] = useState<string | null>(null);
+  function commit() {
+    if (draft === null || draft === saved) return setDraft(null);
+    const title = draft;
+    rename.mutate(title, {
+      onSuccess: () => toast.success("Title saved"),
+      onError: (err) => toast.error(`Title not saved: ${err.message}`),
+      // A new edit started while this one saved keeps its draft.
+      onSettled: () => setDraft((d) => (d === title ? null : d)),
+    });
+  }
   return (
     // A textarea that grows with its text, so a 200-character title reads in full. Enter still saves; newlines never get in.
     <Textarea
@@ -482,15 +501,10 @@ function TitleInput({ meta, onSaved }: { meta: Meta; onSaved: () => void }) {
       dir="auto"
       className="-ml-2 min-h-0 resize-none border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input md:type-title! dark:bg-transparent"
       maxLength={200}
-      value={value}
-      onFocus={() => setFocused(true)}
-      onChange={(e) => setValue(e.target.value.replace(/\s*\n\s*/g, " "))}
-      onBlur={async () => {
-        setFocused(false);
-        if (value === (meta.title ?? "")) return;
-        await api.rename(meta.id, value);
-        onSaved();
-      }}
+      value={draft ?? saved}
+      onFocus={() => setDraft((d) => d ?? saved)}
+      onChange={(e) => setDraft(e.target.value.replace(/\s*\n\s*/g, " "))}
+      onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
           e.preventDefault();
