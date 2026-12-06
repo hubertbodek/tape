@@ -1,0 +1,49 @@
+---
+import Logotype from "./Logotype.astro";
+import { GET_TAPE, GITHUB } from "../links";
+---
+
+<footer>
+  <div class="wrap">
+    <Logotype class="logo" ink="#f2f2f2" hub="#ff4a3d" />
+    <div class="links">
+      <a class="get" href={GET_TAPE.href}>{GET_TAPE.label}</a>
+      <a href={GITHUB}>GitHub</a>
+      <span>MIT</span>
+    </div>
+  </div>
+</footer>
+
+<style>
+  footer {
+    background: var(--night);
+    border-top: 1px solid var(--night-line);
+  }
+  .wrap {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 28px 24px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px 32px;
+    font-size: 14px;
+  }
+  .wrap :global(.logo) {
+    width: 88px;
+  }
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 28px;
+    color: var(--night-ink-3);
+  }
+  a {
+    color: var(--night-ink-3);
+  }
+  a.get,
+  a:hover {
+    color: var(--night-ink);
+  }
+</style>

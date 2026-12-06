@@ -1,0 +1,21 @@
+{
+  "name": "@tape/site",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Public landing page (Astro, static output).",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "typecheck": "astro check"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "@astrojs/sitemap": "^3.7.7",
+    "astro": "^7.4.14"
+  }
+}
