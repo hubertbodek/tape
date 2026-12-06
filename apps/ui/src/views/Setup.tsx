@@ -1,7 +1,8 @@
 // First-run setup (/setup) and the doctor (/doctor): the same checks, with a fix next to each.
 // The daemon reports the models, the extension and the tools (GET /api/setup); the app reports macOS
-// permissions over the native bridge; agents come from GET /api/agents.
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+// permissions over the native bridge; agents come from GET /api/agents. Daemon reads go through queries.ts.
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   CheckIcon,
   ClipboardCopyIcon,
@@ -20,35 +21,13 @@ import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Progress } from "@/components/ui/progress";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-import { api, useModelStream, type AgentStatus, type ModelState, type SetupReport } from "../api.ts";
+import { api, type ModelState, type SetupReport } from "../api.ts";
 import { bytes } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { canQueryNative, native, type Permission, type Permissions, type PermissionState } from "../native.ts";
+import { keys, useAgents, useModelDownload, useSetupReport } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
-
-/** The daemon's report, kept fresh: polled every 2 s, model progress pushed as it happens. */
-export function useSetupReport(): { report: SetupReport | null; error: string | null; setModels: (m: ModelState[]) => void } {
-  const [report, setReport] = useState<SetupReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    const load = () =>
-      api.setup().then(
-        (r) => live && (setReport(r), setError(null)),
-        (err: Error) => live && setError(err.message),
-      );
-    load();
-    const t = setInterval(load, 2000);
-    return () => {
-      live = false;
-      clearInterval(t);
-    };
-  }, []);
-  const setModels = useCallback((models: ModelState[]) => setReport((r) => r && { ...r, models }), []);
-  useModelStream(setModels);
-  return { report, error, setModels };
-}
 
 /** macOS permissions from the app. undefined while asking; null outside the Tape window. */
 function usePermissions(): [Permissions | null | undefined, (p: Permissions | null) => void] {
@@ -68,33 +47,9 @@ function usePermissions(): [Permissions | null | undefined, (p: Permissions | nu
   return [perms, setPerms];
 }
 
-function useAgents(): [AgentStatus[] | null, () => void] {
-  const [agents, setAgents] = useState<AgentStatus[] | null>(null);
-  const load = useCallback(() => {
-    api.agents().then(
-      (d) => setAgents(d.agents),
-      () => setAgents([]),
-    );
-  }, []);
-  useEffect(load, [load]);
-  return [agents, load];
-}
-
-/** The report for the library's banner: undefined while asking, null when the daemon could not say. */
-export function useSetupBanner(): SetupReport | null | undefined {
-  const [report, setReport] = useState<SetupReport | null | undefined>(undefined);
-  useEffect(() => {
-    api.setup().then(setReport, () => setReport(null));
-  }, []);
-  useModelStream(useCallback((models: ModelState[]) => setReport((r) => r && { ...r, models }), []));
-  return report;
-}
-
-/**
- * On the library: says when transcripts wait for the model or processing lacks a tool, and links to setup.
- * The library renders its list only once `useSetupBanner` has answered, so the banner never pushes the cards down.
- */
-export function SetupBanner({ report }: { report: SetupReport | null | undefined }) {
+/** On the library: says when transcripts wait for the model or processing lacks a tool, and links to setup. */
+export function SetupBanner() {
+  const { data: report } = useSetupReport();
   if (!report) return null;
   const whisper = report.models.find((m) => m.id === "whisper");
   const missingTools = report.tools.filter((t) => !t.path).map((t) => t.name);
@@ -116,13 +71,12 @@ export function SetupBanner({ report }: { report: SetupReport | null | undefined
 }
 
 export function Setup({ doctor }: { doctor: boolean }) {
-  const { report, error, setModels } = useSetupReport();
+  const { data: report = null, error } = useSetupReport({ poll: true });
   const [perms, setPerms] = usePermissions();
-  const [agents, reloadAgents] = useAgents();
+  const agentsQuery = useAgents();
+  const agents = agentsQuery.data?.agents ?? (agentsQuery.isError ? [] : null);
   const [connectOpen, setConnectOpen] = useState(false);
-  useEffect(() => {
-    document.title = doctor ? "Doctor · Tape" : "Set up Tape";
-  }, [doctor]);
+  const qc = useQueryClient();
 
   const whisper = report?.models.find((m) => m.id === "whisper");
   const modelDone = whisper?.status === "present";
@@ -135,6 +89,7 @@ export function Setup({ doctor }: { doctor: boolean }) {
 
   return (
     <>
+      <title>{doctor ? "Doctor · Tape" : "Set up Tape"}</title>
       <Header>
         <span className="flex-1" />
         <Button variant="outline" onClick={() => navigate("/")}>
@@ -156,7 +111,7 @@ export function Setup({ doctor }: { doctor: boolean }) {
 
         {error && (
           <Alert variant="destructive">
-            <AlertDescription>Cannot reach the Tape daemon: {error}</AlertDescription>
+            <AlertDescription>Cannot reach the Tape daemon: {error.message}</AlertDescription>
           </Alert>
         )}
 
@@ -165,7 +120,7 @@ export function Setup({ doctor }: { doctor: boolean }) {
         {report && agents && perms !== undefined ? (
           <ol className="flex flex-col gap-4">
             <Step n={1} done={modelDone} title="Transcription model" testId="setup-model">
-              <ModelStep models={report.models} onModels={setModels} />
+              <ModelStep models={report.models} />
             </Step>
             {/* In a browser the permissions are unknown, so no badge rather than a To do that cannot be cleared there. */}
             <Step n={2} done={permsDone} loading={!perms} title="Microphone and screen recording" testId="setup-permissions">
@@ -227,7 +182,8 @@ export function Setup({ doctor }: { doctor: boolean }) {
         open={connectOpen}
         onClose={() => {
           setConnectOpen(false);
-          reloadAgents();
+          // An agent config may have changed while the dialog was open.
+          void qc.invalidateQueries({ queryKey: keys.agents });
         }}
       />
     </>
@@ -308,24 +264,16 @@ function Step({
 
 // --- 1. Models ---------------------------------------------------------------------------------
 
-function ModelStep({ models, onModels }: { models: ModelState[]; onModels: (m: ModelState[]) => void }) {
-  const [busy, setBusy] = useState(false);
+function ModelStep({ models }: { models: ModelState[] }) {
+  const download = useModelDownload();
+  const busy = download.isPending;
   const todo = models.filter((m) => m.status !== "present");
   const remaining = todo.reduce((sum, m) => sum + Math.max(0, (m.total ?? 0) - m.bytes), 0);
   const partial = todo.some((m) => m.bytes > 0);
   // From the model states alone: they arrive over SSE the moment a download stops, the report's flag only with the next poll.
   const running = models.some((m) => m.status === "downloading" || m.status === "verifying");
 
-  async function act(fn: () => Promise<ModelState[]>) {
-    setBusy(true);
-    try {
-      onModels(await fn());
-    } catch (err) {
-      toast.error((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
+  const act = (action: "download" | "pause") => download.mutate(action, { onError: (err) => toast.error(err.message) });
 
   return (
     <>
@@ -341,12 +289,12 @@ function ModelStep({ models, onModels }: { models: ModelState[]; onModels: (m: M
       {todo.length > 0 && (
         <div>
           {running ? (
-            <Button variant="outline" disabled={busy} onClick={() => act(api.pauseModels)}>
+            <Button variant="outline" disabled={busy} onClick={() => act("pause")}>
               <PauseIcon data-icon="inline-start" />
               Pause
             </Button>
           ) : (
-            <Button disabled={busy} onClick={() => act(api.downloadModels)}>
+            <Button disabled={busy} onClick={() => act("download")}>
               <DownloadIcon data-icon="inline-start" />
               {partial ? "Resume download" : "Download"}
               {remaining > 0 && <span className="opacity-70">{bytes(remaining)}</span>}

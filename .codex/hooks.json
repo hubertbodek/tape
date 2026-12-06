@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel)/scripts/issue-sync-hook.mjs\"",
+            "timeout": 30,
+            "statusMessage": "Checking the PR's GitHub issue"
+          }
+        ]
+      }
+    ]
+  }
+}
