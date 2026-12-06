@@ -341,4 +341,23 @@ describe("daemon", () => {
       await d.close();
     }
   });
+
+  it("counts a stopped recording in /api/health processing until its processing ends", async () => {
+    const d = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, log: () => {}, flushMs: 200 });
+    const post = (path: string) =>
+      fetch(`${d.url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    const processing = async () => ((await (await fetch(`${d.url}/api/health`)).json()) as { processing: number }).processing;
+    try {
+      expect(await processing()).toBe(0);
+      const rec = (await (await post("/api/recordings")).json()) as { id: string };
+      expect(await processing()).toBe(0);
+      // Counted from the stop on, through the wait for the extension's last batch.
+      await post(`/api/recordings/${rec.id}/stop`);
+      expect(await processing()).toBe(1);
+      await d.processed(rec.id);
+      expect(await processing()).toBe(0);
+    } finally {
+      await d.close();
+    }
+  });
 });

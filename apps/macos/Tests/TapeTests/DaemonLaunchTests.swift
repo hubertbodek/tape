@@ -35,7 +35,7 @@ final class OutdatedDaemonTests: XCTestCase {
     var dev: Daemon.Launch { Daemon.Launch.pick(info: ["TapeNode": "/n", "TapeRoot": "/r"], resources: res, exists: { _ in true })! }
 
     func health(version: String?, recording: String? = nil, checkout: Bool = false) -> Health {
-        Health(ok: true, recording: recording, extensions: [], checkout: checkout ? .init(path: "/r", branch: "main", commit: "abc1234") : nil, version: version)
+        Health(ok: true, recording: recording, extensions: [], checkout: checkout ? .init(path: "/r", branch: "main", commit: "abc1234") : nil, version: version, processing: 0)
     }
 
     func testReleaseAppReplacesTheBundledDaemonOfAnotherVersion() {

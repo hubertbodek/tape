@@ -29,6 +29,8 @@ struct Health: Decodable {
     let checkout: Checkout?
     /// Tape's version (absent on daemons older than auto-updates).
     let version: String?
+    /// Stopped recordings still processing (absent on daemons older than auto-updates).
+    let processing: Int?
 }
 
 /// The part of GET /api/setup the app acts on (SetupReport in apps/daemon/src/core/types.ts).
@@ -188,6 +190,24 @@ final class Daemon {
 
     private static func recordingMessage(version: String?) -> String {
         "\(version.map { "Tape \($0)'s daemon" } ?? "An older Tape's daemon") is recording; Tape switches to its own daemon once it stops (or quit it: node in Activity Monitor)"
+    }
+
+    /// Returns once the daemon has no stopped recording left to process, stops answering, or after
+    /// `timeout`: an update's relaunch waits for this, since Sparkle replaces the bundle whose
+    /// ffprobe, ffmpeg and whisper-cli the processing runs.
+    func waitUntilIdle() async {
+        await Self.waitUntilIdle(processing: { await self.health().map { $0.processing ?? 0 } })
+    }
+
+    static func waitUntilIdle(
+        timeout: TimeInterval = 30 * 60,
+        poll: UInt64 = 1_000_000_000,
+        processing: () async -> Int?
+    ) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline, let jobs = await processing(), jobs > 0 {
+            try? await Task.sleep(nanoseconds: poll)
+        }
     }
 
     func stopChild() {

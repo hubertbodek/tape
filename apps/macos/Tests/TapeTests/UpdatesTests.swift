@@ -5,7 +5,20 @@ final class UpdateGateTests: XCTestCase {
     var recording = false
     var checks = 0
     var sparkleIdle = true
-    lazy var gate = UpdateGate(isRecording: { self.recording }, canCheck: { self.sparkleIdle }, checkNow: { self.checks += 1 })
+    /// The daemon's drain: held until the test finishes it.
+    var drained: [() -> Void] = []
+    lazy var gate = UpdateGate(
+        isRecording: { self.recording },
+        canCheck: { self.sparkleIdle },
+        checkNow: { self.checks += 1 },
+        drain: { self.drained.append($0) }
+    )
+
+    func finishDrain() {
+        let pending = drained
+        drained = []
+        pending.forEach { $0() }
+    }
 
     func testChecksWhenIdle() {
         XCTAssertTrue(gate.mayCheck())
@@ -64,9 +77,13 @@ final class UpdateGateTests: XCTestCase {
         XCTAssertEqual(checks, 1)
     }
 
-    func testRelaunchWhenIdleIsNotPostponed() {
-        XCTAssertFalse(gate.shouldPostponeRelaunch { XCTFail("Sparkle relaunches on its own") })
-        XCTAssertTrue(gate.relaunching)
+    func testRelaunchWhenIdleWaitsForTheDaemonToDrain() {
+        var relaunched = 0
+        XCTAssertTrue(gate.shouldPostponeRelaunch { relaunched += 1 })
+        XCTAssertTrue(gate.relaunching, "no recording starts while the daemon drains")
+        XCTAssertEqual(relaunched, 0, "the last recording may still be processing")
+        finishDrain()
+        XCTAssertEqual(relaunched, 1)
     }
 
     func testRelaunchWaitsForTheRecordingToEnd() {
@@ -75,20 +92,30 @@ final class UpdateGateTests: XCTestCase {
         XCTAssertTrue(gate.shouldPostponeRelaunch { relaunched += 1 })
         XCTAssertFalse(gate.relaunching, "recordings may still start and stop before the relaunch")
         gate.recordingEnded()
-        XCTAssertEqual(relaunched, 0)
+        XCTAssertTrue(drained.isEmpty)
         recording = false
         gate.recordingEnded()
-        XCTAssertEqual(relaunched, 1)
         XCTAssertTrue(gate.relaunching)
+        XCTAssertEqual(relaunched, 0, "the recording just stopped is still processing")
         gate.recordingEnded()
+        XCTAssertEqual(drained.count, 1, "one drain per relaunch")
+        finishDrain()
         XCTAssertEqual(relaunched, 1)
     }
 
     func testAFailedInstallLetsRecordingsStartAgain() {
-        XCTAssertFalse(gate.shouldPostponeRelaunch {})
+        XCTAssertTrue(gate.shouldPostponeRelaunch {})
+        finishDrain()
         XCTAssertTrue(gate.relaunching)
         gate.updateCycleEnded()
         XCTAssertFalse(gate.relaunching)
+    }
+
+    func testASessionEndingWhileTheDaemonDrainsDropsTheRelaunch() {
+        XCTAssertTrue(gate.shouldPostponeRelaunch { XCTFail("the session ended") })
+        gate.updateCycleEnded()
+        XCTAssertFalse(gate.relaunching)
+        finishDrain()
     }
 
     func testAnEndedSessionDropsAHeldRelaunch() {
@@ -107,8 +134,32 @@ final class UpdateGateTests: XCTestCase {
         XCTAssertTrue(gate.shouldPostponeRelaunch { relaunched += 1 })
         recording = false
         gate.recordingEnded()
+        finishDrain()
         XCTAssertEqual(relaunched, 1)
         XCTAssertEqual(checks, 0)
+    }
+}
+
+final class DaemonDrainTests: XCTestCase {
+    func testWaitsUntilNothingIsProcessing() async {
+        var answers: [Int?] = [2, 1, 0, 5]
+        await Daemon.waitUntilIdle(poll: 1_000_000) { answers.removeFirst() }
+        XCTAssertEqual(answers, [5], "returns at the first 0")
+    }
+
+    func testStopsWaitingWhenTheDaemonStopsAnswering() async {
+        var answers: [Int?] = [1, nil, 3]
+        await Daemon.waitUntilIdle(poll: 1_000_000) { answers.removeFirst() }
+        XCTAssertEqual(answers, [3])
+    }
+
+    func testGivesUpAfterTheTimeout() async {
+        var asked = 0
+        await Daemon.waitUntilIdle(timeout: 0.05, poll: 10_000_000) {
+            asked += 1
+            return 1
+        }
+        XCTAssertGreaterThan(asked, 1)
     }
 }
 

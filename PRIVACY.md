@@ -53,12 +53,16 @@ The extension manifest (`apps/extension/manifest.json`) requests these permissio
 
 ## Network requests outside your Mac
 
-The installed `Tape.app` makes outbound network requests in only one place: downloading the two open-source speech recognition models from Hugging Face when you press **Download** in **Set up Tape** / **Doctor…**:
+The installed `Tape.app` makes outbound network requests in two places.
+
+**Speech recognition models.** When you press **Download** in **Set up Tape** / **Doctor…**, Tape downloads the two open-source models from Hugging Face:
 
 - `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin`
 - `https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin`
 
-Both files are checked against pinned SHA-256 hashes before use. If you instead install from source with `scripts/install.sh`, that script also downloads the same two models and may contact Homebrew and npm to install prerequisites and dependencies.
+Both files are checked against pinned SHA-256 hashes before use.
+
+**Update checks.** A `Tape.app` downloaded from GitHub Releases checks for a new version once a day, and when you choose **Check for Updates…**, using the open-source [Sparkle](https://sparkle-project.org) framework. It requests `https://github.com/hubertbodek/tape/releases/latest/download/appcast.xml`, which GitHub redirects to its download servers. The request carries Tape's and Sparkle's version numbers in its `User-Agent` header and nothing about you, your Mac or your recordings: Sparkle's system profile is off. No check runs while you record. When you choose to install an update, Tape downloads the new DMG from the same GitHub release and checks its EdDSA signature before opening it. GitHub sees your IP address for these requests, under [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement). A `Tape.app` built from a source checkout never checks for updates. If you instead install from source with `scripts/install.sh`, that script also downloads the same two models and may contact Homebrew and npm to install prerequisites and dependencies.
 
 ### Third-party AI agents (MCP)
 

@@ -339,6 +339,9 @@ try {
       hasAudio: speech,
     }),
   });
+  // An update's relaunch waits for this count (UpdateGate): the stopped recording counts at once.
+  const processingAfterStop = (await api<{ processing?: number }>("/api/health")).processing;
+  check("/api/health counts the stopped recording in processing", processingAfterStop === 1, processingAfterStop);
 
   // 7. Processing (whisper can take a while on the first model load).
   let meta: Record<string, any> = {};
@@ -347,6 +350,10 @@ try {
     if (meta.status === "ready" || meta.status === "failed") break;
   }
   check("recording reaches status 'ready'", meta.status === "ready", JSON.stringify({ status: meta.status, error: meta.error }));
+  let processingAfterReady = (await api<{ processing?: number }>("/api/health")).processing;
+  for (let end = Date.now() + 5000; processingAfterReady !== 0 && Date.now() < end; await sleep(200))
+    processingAfterReady = (await api<{ processing?: number }>("/api/health")).processing;
+  check("/api/health processing is back to 0 once the recording is ready", processingAfterReady === 0, processingAfterReady);
   check("meta.captureScope is activeTab", meta.captureScope === "activeTab", meta.captureScope);
   check("meta.sources names the browser", Array.isArray(meta.sources) && meta.sources.length > 0, JSON.stringify(meta.sources));
   if (speech)

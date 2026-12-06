@@ -47,10 +47,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             DispatchQueue.main.async { self?.fail("Capture stopped: \(error.localizedDescription)") }
         }
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)), forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
-        updates = Updates(info: Bundle.main.infoDictionary ?? [:]) { [weak self] in
+        updates = Updates(info: Bundle.main.infoDictionary ?? [:], isRecording: { [weak self] in
             guard let self else { return false }
             return self.current != nil || self.busy
-        }
+        }, waitUntilIdle: { [daemon] in await daemon.waitUntilIdle() })
         updates?.onChange = { [weak self] in self?.render() }
         Task { @MainActor in
             daemonError = await daemon.ensureRunning()
@@ -83,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     @objc func toggle() {
         guard !busy else { return }
         if current == nil, updates?.gate.relaunching == true {
-            fail("Tape is restarting to install an update.")
+            fail("Tape is installing an update; it restarts once the last recording is processed.")
             return
         }
         busy = true

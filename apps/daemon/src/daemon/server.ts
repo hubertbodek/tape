@@ -191,7 +191,17 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   let activeScope: CaptureScope = "activeTab";
   const knownSources = new Map<string, Set<string>>(); // recording -> source ids written to meta
   const processing = new Map<string, Promise<RecordingMeta>>();
+  /** Jobs still running (ffprobe, the poster, whisper-cli); /api/health reports how many. */
+  const running = new Set<Promise<RecordingMeta>>();
   let port = opts.port ?? 0;
+
+  /** Records a processing job for `processed()` and counts it until it settles. */
+  function track(id: string, job: Promise<RecordingMeta>): Promise<RecordingMeta> {
+    processing.set(id, job);
+    running.add(job);
+    job.finally(() => running.delete(job)).catch(() => {});
+    return job;
+  }
 
   function broadcastExt(msg: unknown) {
     const data = JSON.stringify(msg);
@@ -224,8 +234,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           await processing.get(meta.id)?.catch(() => {});
           const now = await store.readMeta(meta.id).catch(() => null);
           if (now?.transcript?.status !== "waiting") continue;
-          const job = processRecording(store, meta.id, processOpts());
-          processing.set(meta.id, job);
+          const job = track(meta.id, processRecording(store, meta.id, processOpts()));
           // One recording deleted mid-pass must not stop the others, or the next pass.
           await job.catch((err: Error) => log(`transcribing ${meta.id}: ${err.message}`));
         }
@@ -268,6 +277,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       extension,
       // The release app replaces a bundled daemon of another version, left from before an update.
       version: pkg.version,
+      // Stopped recordings still processing. The app holds an update's relaunch until this is 0, so
+      // the bundle never changes under a running ffprobe, ffmpeg or whisper-cli.
+      processing: running.size,
     };
   }
 
@@ -334,8 +346,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     });
     broadcastUi(meta);
     log(`recording ${id} stopped, processing`);
-    const job = new Promise<void>((r) => setTimeout(r, flushMs)).then(() => processRecording(store, id, processOpts()));
-    processing.set(id, job);
+    const job = track(
+      id,
+      new Promise<void>((r) => setTimeout(r, flushMs)).then(() => processRecording(store, id, processOpts())),
+    );
     job.then((m) => {
       log(`recording ${id} ${m.status}${m.error ? `: ${m.error}` : ""} (transcript ${m.transcript?.status})`);
       // The model may have landed while this one was processing, after the download's own pass listed recordings.
@@ -447,8 +461,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           return json(res, 200, { ok: true });
         }
         if (sub === "process" && method === "POST") {
-          const job = processRecording(store, id, processOpts());
-          processing.set(id, job);
+          track(id, processRecording(store, id, processOpts()));
           return json(res, 202, { ok: true });
         }
         if (sub === "events") return json(res, 200, await store.readEvents(id));

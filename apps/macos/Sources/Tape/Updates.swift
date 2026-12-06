@@ -36,13 +36,22 @@ final class Updates: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate
     private var controller: SPUStandardUpdaterController!
     private var sessionObservation: NSKeyValueObservation?
 
-    /// nil when this build does not update itself.
-    init?(info: [String: Any], isRecording: @escaping () -> Bool) {
+    /// nil when this build does not update itself. `waitUntilIdle` returns once the daemon has no
+    /// stopped recording left to process (Daemon.waitUntilIdle).
+    init?(info: [String: Any], isRecording: @escaping () -> Bool, waitUntilIdle: @escaping () async -> Void) {
         guard Config.make(info: info) != nil else { return nil }
         var checkNow: () -> Void = {}
         self.isRecording = isRecording
         var canCheck: () -> Bool = { false }
-        gate = UpdateGate(isRecording: isRecording, canCheck: { canCheck() }, checkNow: { checkNow() })
+        gate = UpdateGate(
+            isRecording: isRecording,
+            canCheck: { canCheck() },
+            checkNow: { checkNow() },
+            drain: { done in Task { @MainActor in
+                await waitUntilIdle()
+                done()
+            } }
+        )
         super.init()
         controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
         checkNow = { [weak self] in self?.controller.updater.checkForUpdatesInBackground() }
@@ -119,22 +128,28 @@ protocol UpdateSchedule: AnyObject {
 extension SPUUpdater: UpdateSchedule {}
 
 /// Keeps Sparkle from checking or relaunching while Tape records. A check that falls in a recording
-/// is refused and runs once the recording ends; a relaunch into a downloaded update waits for the end
-/// of the recording, and no recording starts once it is under way.
+/// is refused and runs once the recording ends. A relaunch into a downloaded update waits for the end
+/// of the recording and then for the daemon to finish processing (Sparkle replaces the bundle whose
+/// ffprobe, ffmpeg and whisper-cli that processing runs); no recording starts once it is under way.
 final class UpdateGate {
     private let isRecording: () -> Bool
     private let canCheck: () -> Bool
     private let checkNow: () -> Void
+    private let drain: (@escaping () -> Void) -> Void
     private var pendingRelaunch: (() -> Void)?
     private var checkSkipped = false
-    /// Set once Sparkle may relaunch: Tape is about to quit into the new version.
+    /// Which update session a drain belongs to: one that ends while the daemon drains drops its relaunch.
+    private var session = 0
+    /// Set once the relaunch is under way (draining, then quitting into the new version).
     private(set) var relaunching = false
 
     /// `canCheck`: Sparkle has no session in progress (it ignores a check requested during one).
-    init(isRecording: @escaping () -> Bool, canCheck: @escaping () -> Bool, checkNow: @escaping () -> Void) {
+    /// `drain`: calls its argument once the daemon has no recording left to process.
+    init(isRecording: @escaping () -> Bool, canCheck: @escaping () -> Bool, checkNow: @escaping () -> Void, drain: @escaping (@escaping () -> Void) -> Void) {
         self.canCheck = canCheck
         self.isRecording = isRecording
         self.checkNow = checkNow
+        self.drain = drain
     }
 
     func mayCheck() -> Bool {
@@ -145,19 +160,17 @@ final class UpdateGate {
         return true
     }
 
-    /// Returns true when the relaunch has to wait; `relaunch` then runs when the recording ends.
+    /// Always postpones: `relaunch` runs once no recording runs and the daemon has drained.
     func shouldPostponeRelaunch(_ relaunch: @escaping () -> Void) -> Bool {
-        if isRecording() {
-            pendingRelaunch = relaunch
-            return true
-        }
-        relaunching = true
-        return false
+        pendingRelaunch = relaunch
+        if !isRecording() { startRelaunch() }
+        return true
     }
 
     /// Sparkle ended the update session. When Tape is still running, the install failed or was
-    /// cancelled: recordings may start again, and a held relaunch belongs to a finished session.
+    /// cancelled: recordings may start again, and a held or draining relaunch belongs to a finished session.
     func updateCycleEnded() {
+        session += 1
         relaunching = false
         pendingRelaunch = nil
         runSkippedCheck()
@@ -171,13 +184,22 @@ final class UpdateGate {
     /// Called whenever a recording ended or failed to start.
     func recordingEnded() {
         guard !isRecording() else { return }
-        if let relaunch = pendingRelaunch {
-            pendingRelaunch = nil
-            checkSkipped = false
-            relaunching = true
-            relaunch()
+        if pendingRelaunch != nil {
+            startRelaunch()
         } else {
             runSkippedCheck()
+        }
+    }
+
+    private func startRelaunch() {
+        guard let relaunch = pendingRelaunch else { return }
+        pendingRelaunch = nil
+        checkSkipped = false
+        relaunching = true
+        let current = session
+        drain { [weak self] in
+            guard let self, self.relaunching, self.session == current else { return }
+            relaunch()
         }
     }
 
