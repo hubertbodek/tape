@@ -35,7 +35,11 @@ Selectors (from `apps/ui/src`):
 | Title            | `getByRole("textbox", { name: "Recording title" })`                                                                 |
 | Video            | `video` (seek with `currentTime`)                                                                                   |
 
-`journey.ts` checks: rows render on `/r/<id>`, a network row with "500" exists and expands, the library lists exactly one card for the recording and opens exactly one `/api/stream` (every hook shares it; see `apps/ui/src/api.ts`). Screenshots: `$RUN/evidence/ui/recording.png`, `library.png`.
+`journey.ts` checks: rows render on `/r/<id>`, a network row with "500" exists and expands, the library lists exactly one card for the recording and opens exactly one `/api/stream` (every hook shares it; see `apps/ui/src/api.ts`), and at 320px the card stays inside its column and `/r/<id>` has no horizontal overflow. Screenshots: `$RUN/evidence/ui/recording.png`, `library.png`, `recording-320.png`, `library-320.png`.
+
+## Worst-case data on the dev server
+
+`npm run dev -w @tape/ui`, then add `?data=worst` (or `demo`, `empty`, `one`, `huge`) to any URL. A bottom toggle switches datasets; the choice survives navigation and reload. The fixtures live in `apps/ui/src/dev/fixtures.ts` and enter through `api.ts`, so the components see the same shapes the daemon returns. Production builds leave them out (`import.meta.env.DEV`). No daemon is needed in fixture mode.
 
 For UI work with hot reload against a run: `TAPE_PORT=$TAPE_PORT npm run dev -w @tape/ui` (Vite on :5173 proxies `/api` to the run's daemon).
 
