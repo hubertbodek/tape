@@ -25,7 +25,7 @@ macOS app (Swift)        ──HTTP──▶  daemon (Node, :47823)  ◀──We
 
 Requires macOS 15 or newer on Apple silicon.
 
-1. Download `Tape-<version>.dmg` from [Releases](https://github.com/hubertbodek/tape/releases/latest). To check it, download `SHA256SUMS` next to it and run `shasum -a 256 -c SHA256SUMS` in that folder.
+1. Download `Tape-<version>.dmg` from [Releases](https://github.com/hubertbodek/tape/releases/latest). To check it, download `SHA256SUMS` next to it and run `shasum -a 256 --ignore-missing -c SHA256SUMS` in that folder.
 2. Open the DMG and drag **Tape** onto **Applications**.
 3. Open Tape from Applications. Tape is signed with its own certificate, not an Apple Developer ID, so macOS stops it with "“Tape” Not Opened". Press **Done**.
    <!-- Screenshot to add (needs a real Gatekeeper prompt): the "“Tape” Not Opened" dialog. -->
@@ -36,7 +36,7 @@ Requires macOS 15 or newer on Apple silicon.
 
 Instead of steps 3–5, in Terminal: `xattr -dr com.apple.quarantine /Applications/Tape.app`, then open Tape.
 
-Then, as in [Setup](#setup): allow **Microphone** and **Screen & System Audio Recording** on the first recording, load the extension from `~/Library/Application Support/Tape/extension`, and connect your agent.
+Tape then opens on **Set up Tape**: it downloads the transcription model, shows the Microphone and Screen & System Audio Recording permissions with buttons to System Settings, the extension folder to load (`~/Library/Application Support/Tape/extension`) and **Connect Agent…**. ffmpeg and whisper.cpp come inside the app; nothing else needs installing.
 
 **Updating**: quit Tape, drag the new version onto Applications and replace the old one, then allow it once more with **Open Anyway**. Every release is signed with the same certificate, so the Microphone and Screen Recording permissions stay. Changes are in [CHANGELOG.md](CHANGELOG.md).
 

@@ -20,7 +20,8 @@ jobs:
   build:
     name: build, sign and pack the DMG
     runs-on: macos-15
-    timeout-minutes: 30
+    # A cold cache builds ffmpeg and whisper-cli from source (media-tools.sh).
+    timeout-minutes: 45
     env:
       # SHA-1 of the release certificate (secrets TAPE_SIGNING_P12 / TAPE_SIGNING_P12_PASSWORD).
       # macOS ties Microphone and Screen Recording grants to it: a new certificate makes every
@@ -59,14 +60,21 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      # What build.sh --release downloads (Node, and the media tools once they are bundled). The
-      # script checks every download against its pinned checksum, cached or not. A tag sees only its
-      # own caches and main's, so a "Run workflow" on main after a pin changes fills it for later tags.
+      # media-tools.sh keys its build on the SDK, clang and cmake too; so does the cache, or a runner
+      # image update would restore a build the script no longer uses and rebuild on every run.
+      - name: Read the toolchain
+        id: toolchain
+        run: echo "hash=$({ xcrun --sdk macosx --show-sdk-version; clang --version | head -1; cmake --version | head -1; } | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      # What build.sh --release downloads and builds: Node, and ffmpeg, ffprobe and whisper-cli with
+      # their source tarballs (media-tools.sh). Both scripts check every download against its pinned
+      # checksum, and media-tools.sh checks the built tools, cached or not. A tag sees only its own
+      # caches and main's, so a "Run workflow" on main after a pin changes fills it for later tags.
       # No restore-keys: an older cache would carry every superseded download along.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/Tape
-          key: release-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/macos/**/*.sh') }}
+          key: release-downloads-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('apps/macos/**/*.sh') }}
 
       # A keychain of its own, on the search list so codesign finds the identity by its SHA-1. The key
       # is imported non-extractable (-x): the build runs npm packages while the keychain is unlocked.
@@ -106,6 +114,13 @@ jobs:
           echo "Designated requirement: \`$(cat "$RUNNER_TEMP/out/designated-requirement.txt")\`" >> "$GITHUB_STEP_SUMMARY"
           [[ "$(cat "$RUNNER_TEMP/out/designated-requirement.txt")" == "$WANT" ]] ||
             { echo "::error::designated requirement is not: $WANT"; exit 1; }
+          # The bundled tools carry the same certificate (bin/node keeps the Node.js project's).
+          for t in ffmpeg ffprobe whisper-cli; do
+            WANT_T="identifier \"app.tape.recorder.$t\" and certificate leaf = H\"$(tr A-F a-f <<< "$SIGNING_SHA1")\""
+            GOT_T="$(codesign -d -r- "$APP/Contents/Resources/bin/$t" 2>/dev/null | sed -n 's/^designated => //p')"
+            [[ "$GOT_T" == "$WANT_T" ]] || { echo "::error::bin/$t: designated requirement is '$GOT_T', expected: $WANT_T"; exit 1; }
+            codesign --verify --strict "$APP/Contents/Resources/bin/$t"
+          done
           GOT="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
           [[ "$GOT" == "$VERSION" ]] || { echo "::error::Info.plist has version $GOT, expected $VERSION"; exit 1; }
 
@@ -126,7 +141,20 @@ jobs:
             sleep 10
           done
           hdiutil verify "$OUT/$DMG"
-          (cd "$OUT" && shasum -a 256 "$DMG" > SHA256SUMS && cat SHA256SUMS)
+
+      # LGPL: every release that ships the app carries the FFmpeg source it was built from
+      # (the app's licenses/ffmpeg-NOTICE.txt points here). media-tools.sh keeps the checked tarball.
+      - name: Add the FFmpeg source
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          eval "$(grep -E '^FFMPEG_(VERSION|URL|SHA256)=' apps/macos/media-tools.sh)"
+          SRC="$HOME/Library/Caches/Tape/media-tools/src/ffmpeg-$FFMPEG_VERSION.tar.xz"
+          [[ -f "$SRC" ]] || curl -fsSL -o "$SRC" "$FFMPEG_URL"
+          GOT="$(shasum -a 256 "$SRC" | cut -d' ' -f1)"
+          [[ "$GOT" == "$FFMPEG_SHA256" ]] || { echo "::error::$SRC has checksum $GOT, expected $FFMPEG_SHA256"; exit 1; }
+          cp "$SRC" "$RUNNER_TEMP/out/"
+          (cd "$RUNNER_TEMP/out" && shasum -a 256 "Tape-$VERSION.dmg" "ffmpeg-$FFMPEG_VERSION.tar.xz" > SHA256SUMS && cat SHA256SUMS)
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -168,10 +196,10 @@ jobs:
           # creating a second draft.
           FOUND="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.tag_name == env.TAG) | .draft')"
           case "$FOUND" in
-            "") gh release create "$TAG" --draft --verify-tag --title "Tape $VERSION" --notes-file notes.md "Tape-$VERSION.dmg" SHA256SUMS ;;
+            "") gh release create "$TAG" --draft --verify-tag --title "Tape $VERSION" --notes-file notes.md "Tape-$VERSION.dmg" ffmpeg-*.tar.xz SHA256SUMS ;;
             true)
               gh release edit "$TAG" --title "Tape $VERSION" --notes-file notes.md
-              gh release upload "$TAG" --clobber "Tape-$VERSION.dmg" SHA256SUMS
+              gh release upload "$TAG" --clobber "Tape-$VERSION.dmg" ffmpeg-*.tar.xz SHA256SUMS
               ;;
             false) echo "::error::release $TAG is already published; tag a new version instead"; exit 1 ;;
             *) echo "::error::several releases have tag $TAG; delete the extra drafts first"; exit 1 ;;

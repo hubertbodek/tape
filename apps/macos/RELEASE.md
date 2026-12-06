@@ -108,14 +108,15 @@ The root `package.json` holds Tape's version. `npm run version:set -- <x.y.z>` w
 `.github/workflows/release.yml` runs on a pushed tag `v<version>`:
 
 1. Checks that the tag is `v` + the version in every file and that `CHANGELOG.md` has a `## [<version>]` section.
-2. Runs `build.sh --release` with the release identity, checks the app's designated requirement, packs `Tape-<version>.dmg` (Tape.app and a link to /Applications) and `SHA256SUMS`, and uploads them as a workflow artifact.
-3. Creates a **draft** GitHub Release for the tag with the DMG, `SHA256SUMS` and the changelog section as notes. Re-running the workflow refreshes the same draft; a published release is never touched.
+2. Runs `build.sh --release` with the release identity, checks the designated requirements of the app and of `bin/ffmpeg`, `bin/ffprobe` and `bin/whisper-cli`, packs `Tape-<version>.dmg` (Tape.app and a link to /Applications), adds the FFmpeg source tarball the tools were built from (LGPL; the app's `licenses/ffmpeg-NOTICE.txt` points to it) and `SHA256SUMS`, and uploads them as a workflow artifact.
+   - Cache: `~/Library/Caches/Tape` (Node, the media tools and their sources), keyed on the SDK, clang and cmake versions and `apps/macos/**/*.sh`. A cold build compiles ffmpeg and whisper-cli on the runner with its preinstalled cmake.
+3. Creates a **draft** GitHub Release for the tag with the DMG, the FFmpeg source, `SHA256SUMS` and the changelog section as notes. Re-running the workflow refreshes the same draft; a published release is never touched.
 
 To release:
 
 1. In a PR: `npm run version:set -- 0.2.0` (skip when the version is already the one to release), and in `CHANGELOG.md` rename `## [Unreleased]` to `## [0.2.0] - <date>` above a new empty `## [Unreleased]`.
 2. After it merges, tag the merge commit: `git tag v0.2.0 <commit> && git push origin v0.2.0`.
-3. Check the draft on GitHub Releases and publish it: the release job passed, the DMG and `SHA256SUMS` are both attached, `shasum -a 256 -c SHA256SUMS` passes on the downloaded DMG, and the notes read right.
+3. Check the draft on GitHub Releases and publish it: the release job passed, the DMG, `ffmpeg-<version>.tar.xz` and `SHA256SUMS` are attached, `shasum -a 256 -c SHA256SUMS` passes on the downloaded files, and the notes read right.
 
 A wrong tag leaves at most a draft: `gh release delete v0.2.0 --cleanup-tag` removes both. When the version check failed, there is no draft; remove the tag with `git push --delete origin v0.2.0`. Either way, also `git tag -d v0.2.0`, or a later `git push --tags` brings it back.
 
