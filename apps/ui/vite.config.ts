@@ -40,6 +40,8 @@ export default defineConfig({
     proxy: {
       "/api": {
         target: DAEMON,
+        // The daemon serves only requests addressed to it (Host: 127.0.0.1:<port>), not to this dev server.
+        changeOrigin: true,
         configure(proxy) {
           // The daemon only accepts writes from its own origin. Vouch for this dev server, not for any page that calls it.
           proxy.on("proxyReq", (req) => {

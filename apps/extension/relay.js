@@ -95,11 +95,17 @@
     return parts.join(" > ");
   }
 
+  const isSensitiveInput = (el) =>
+    el instanceof HTMLInputElement &&
+    (el.type === "password" || /password|one-time-code|card|cc-|cvc|cvv|csc|iban/i.test(`${el.id} ${el.name} ${el.autocomplete}`));
+
   function labelFor(el) {
     const target = el.closest("button, a, [role=button], [role=menuitem], [role=tab], label, summary, input, select, option") || el;
+    const inputText =
+      target instanceof HTMLInputElement ? (isSensitiveInput(target) ? target.placeholder : target.value || target.placeholder) : "";
     const text =
       target.getAttribute("aria-label") ||
-      (target instanceof HTMLInputElement ? target.value || target.placeholder : "") ||
+      inputText ||
       target.innerText ||
       target.getAttribute("title") ||
       target.getAttribute("alt") ||
@@ -132,7 +138,7 @@
       const el = e.target;
       if (!recording || !(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) return;
       let value = el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio") ? String(el.checked) : el.value;
-      if (el instanceof HTMLInputElement && (el.type === "password" || /card|cvc|cvv|iban/i.test(el.name + el.autocomplete))) {
+      if (isSensitiveInput(el)) {
         value = "•".repeat(Math.min(12, value.length));
       }
       push({

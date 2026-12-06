@@ -1,7 +1,11 @@
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { clock, vttTime } from "../src/core/format.ts";
 import { filterEvents, paginate, renderEvent } from "../src/core/query.ts";
 import { dropFallbackDuplicates, indexEvents, parseRecordingRef, RecordingStore } from "../src/core/store.ts";
+import { findTool } from "../src/core/media.ts";
 import { buildTimeline, renderOverview } from "../src/core/timeline.ts";
 import { parseWhisperJson, toPlainText, toVtt } from "../src/core/transcribe.ts";
 import type { RecordingMeta } from "../src/core/types.ts";
@@ -24,6 +28,34 @@ describe("recording refs", () => {
     expect(parseRecordingRef("http://localhost:47823/r/abc123def0")).toBe("abc123def0");
     expect(parseRecordingRef("https://tape.example.com/r/abc123def0?t=12#x")).toBe("abc123def0");
     expect(() => parseRecordingRef("../../etc/passwd")).toThrow();
+  });
+});
+
+describe("findTool", () => {
+  it("prefers the app's bundled tool over PATH, and the TAPE_* override over both", () => {
+    const root = mkdtempSync(join(tmpdir(), "tape-findtool-"));
+    const [bundled, onPath] = [join(root, "bundled"), join(root, "path")];
+    for (const dir of [bundled, onPath]) {
+      mkdirSync(dir);
+      writeFileSync(join(dir, "ffmpeg"), "");
+      chmodSync(join(dir, "ffmpeg"), 0o755);
+    }
+    const saved = { PATH: process.env.PATH, TAPE_FFMPEG: process.env.TAPE_FFMPEG };
+    try {
+      process.env.PATH = onPath;
+      delete process.env.TAPE_FFMPEG;
+      expect(findTool("ffmpeg", "TAPE_FFMPEG", bundled)).toBe(join(bundled, "ffmpeg"));
+      expect(findTool("ffmpeg", "TAPE_FFMPEG", undefined)).toBe(join(onPath, "ffmpeg"));
+      expect(findTool("ffmpeg", "TAPE_FFMPEG", join(root, "missing"))).toBe(join(onPath, "ffmpeg"));
+      process.env.TAPE_FFMPEG = "/custom/ffmpeg";
+      expect(findTool("ffmpeg", "TAPE_FFMPEG", bundled)).toBe("/custom/ffmpeg");
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
@@ -203,6 +235,44 @@ describe("sanitizeEvents", () => {
     const con = out[1]!;
     expect(con.kind === "console" && con.level).toBe("log");
     expect(con.kind === "console" && con.message).toBe('{"a":1}');
+  });
+
+  it("keeps tab switches with their URL and title", () => {
+    const [tab, first] = sanitizeEvents([
+      { kind: "tab", t: 5, tabId: 3, url: "https://erli.pl/produkt/1", title: "Mini komputer", initial: "yes", extra: 1 },
+      { kind: "tab", t: 6, tabId: 4, url: "https://x.com", initial: true },
+    ]);
+    expect(tab).toEqual({
+      kind: "tab",
+      t: 5,
+      tabId: 3,
+      url: "https://erli.pl/produkt/1",
+      title: "Mini komputer",
+      initial: undefined,
+      sourceId: undefined,
+      pageUrl: undefined,
+    });
+    expect(first).toMatchObject({ kind: "tab", url: "https://x.com", initial: true });
+  });
+});
+
+describe("tab events", () => {
+  const tabs = indexEvents(
+    [
+      { kind: "tab", t: START + 100, tabId: 1, url: "https://x.com/theo", title: "Theo", initial: true },
+      { kind: "tab", t: START + 2000, tabId: 2, url: "https://erli.pl/produkt/1", title: "Mini komputer" },
+    ],
+    meta,
+  );
+
+  it("reads as where the user was and where they went", () => {
+    expect(renderEvent(tabs[0]!)).toBe('[0:00 #0] On tab "Theo" (https://x.com/theo)');
+    expect(renderEvent(tabs[1]!)).toBe('[0:02 #1] Switched to tab "Mini komputer" (https://erli.pl/produkt/1)');
+  });
+
+  it("counts as a user action and shows in the timeline", () => {
+    expect(filterEvents(tabs, { types: ["user"] })).toHaveLength(2);
+    expect(buildTimeline(meta, tabs, null).join("\n")).toContain('Switched to tab "Mini komputer"');
   });
 });
 

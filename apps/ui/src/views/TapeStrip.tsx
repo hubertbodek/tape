@@ -20,6 +20,7 @@ function marksFor(events: IndexedEvent[], transcript: TranscriptSegment[]): Reco
   for (const e of events) {
     if (e.kind === "click") out.clicks.push({ ms: e.ms, tone: "fg", title: `click ${e.text || e.selector}` });
     else if (e.kind === "input") out.clicks.push({ ms: e.ms, tone: "muted", title: `input ${e.selector}` });
+    else if (e.kind === "tab" && !e.initial) out.clicks.push({ ms: e.ms, tone: "muted", title: `tab ${e.title || e.url}` });
     else if (e.kind === "network") {
       const bad = !!e.error || e.status === 0 || (e.status ?? 0) >= 400;
       const api = ["fetch", "xhr", "document", "websocket"].includes(e.resourceType);

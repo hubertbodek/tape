@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,18 @@ import { findTool } from "../src/core/media.ts";
 import type { CapturedEvent } from "../src/core/types.ts";
 
 const FIXTURES = join(tmpdir(), "tape-test-fixtures");
+
+/**
+ * Builds `out` once: `make` writes a temp file that then takes the final name, so a test file running
+ * in another worker never copies a half-written video because `out` already exists.
+ */
+function cached(out: string, make: (tmp: string) => void): string {
+  if (existsSync(out)) return out;
+  const tmp = `${out}.${process.pid}.tmp${out.slice(out.lastIndexOf("."))}`;
+  make(tmp);
+  renameSync(tmp, out);
+  return out;
+}
 
 export const SPOKEN = "Kliknąłem przycisk zapisz i nic się nie stało. Serwer zwrócił błąd.";
 
@@ -16,57 +28,56 @@ export const SPOKEN = "Kliknąłem przycisk zapisz i nic się nie stało. Serwer
  */
 export function fixtureVideo(): string {
   mkdirSync(FIXTURES, { recursive: true });
-  const out = join(FIXTURES, "speech-v1.mp4");
-  if (existsSync(out)) return out;
-  const speech = join(FIXTURES, "speech.aiff");
-  execFileSync("say", ["-v", "Zosia", "-o", speech, SPOKEN]);
-  execFileSync(findTool("ffmpeg"), [
-    "-v",
-    "error",
-    "-y",
-    "-f",
-    "lavfi",
-    "-i",
-    "testsrc2=size=1280x720:rate=30:duration=6",
-    "-i",
-    speech,
-    "-filter_complex",
-    "[1:a]adelay=500|500,apad[a]",
-    "-map",
-    "0:v",
-    "-map",
-    "[a]",
-    "-c:v",
-    "libx264",
-    "-pix_fmt",
-    "yuv420p",
-    "-c:a",
-    "aac",
-    "-shortest",
-    out,
-  ]);
-  return out;
+  return cached(join(FIXTURES, "speech-v1.mp4"), (out) => {
+    const speech = join(FIXTURES, `speech.${process.pid}.aiff`);
+    execFileSync("say", ["-v", "Zosia", "-o", speech, SPOKEN]);
+    execFileSync(findTool("ffmpeg"), [
+      "-v",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=1280x720:rate=30:duration=6",
+      "-i",
+      speech,
+      "-filter_complex",
+      "[1:a]adelay=500|500,apad[a]",
+      "-map",
+      "0:v",
+      "-map",
+      "[a]",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      "-c:a",
+      "aac",
+      "-shortest",
+      out,
+    ]);
+    rmSync(speech, { force: true });
+  });
 }
 
 export function silentVideo(): string {
   mkdirSync(FIXTURES, { recursive: true });
-  const out = join(FIXTURES, "silent-v1.mp4");
-  if (existsSync(out)) return out;
-  execFileSync(findTool("ffmpeg"), [
-    "-v",
-    "error",
-    "-y",
-    "-f",
-    "lavfi",
-    "-i",
-    "testsrc2=size=1920x1080:rate=30:duration=4",
-    "-c:v",
-    "libx264",
-    "-pix_fmt",
-    "yuv420p",
-    out,
-  ]);
-  return out;
+  return cached(join(FIXTURES, "silent-v1.mp4"), (out) =>
+    execFileSync(findTool("ffmpeg"), [
+      "-v",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=1920x1080:rate=30:duration=4",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      out,
+    ]),
+  );
 }
 
 export async function tempHome(): Promise<string> {
