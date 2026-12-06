@@ -421,7 +421,11 @@ try {
   );
   // The server's version comes from apps/daemon/package.json (scripts/version.mts keeps it Tape's).
   const tapeVersion = JSON.parse(await readFile(join(REPO, "package.json"), "utf8")).version;
-  check(`MCP server reports Tape's version ${tapeVersion}`, mcp.getServerVersion()?.version === tapeVersion, JSON.stringify(mcp.getServerVersion()));
+  check(
+    `MCP server reports Tape's version ${tapeVersion}`,
+    mcp.getServerVersion()?.version === tapeVersion,
+    JSON.stringify(mcp.getServerVersion()),
+  );
   const call = async (name: string, a: Record<string, unknown>) => {
     const res = (await mcp.callTool({ name, arguments: a })) as {
       content: Array<{ type: string; text?: string; data?: string }>;
