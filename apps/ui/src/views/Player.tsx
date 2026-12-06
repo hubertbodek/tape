@@ -559,9 +559,10 @@ export function Transport({
 }
 
 function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => void }) {
-  // Closed with the mouse or touch (a pick, a click elsewhere), focus that the menu hands back to the button is dropped
-  // at once, so Space plays instead of reopening the menu, even while the menu animates out. Closed from the
-  // keyboard, focus stays on the button.
+  // Closed with the mouse or touch (a pick, a click elsewhere), the focus the menu hands back (to its button, or the
+  // next control when it can't) is dropped at once, so Space plays instead of pressing that button, even while the menu
+  // animates out. A press of the user's own in the meantime ends this: focus they move (the volume slider) stays.
+  // Closed from the keyboard, focus goes back to the button as usual.
   const stopDropping = useRef<(() => void) | null>(null);
   const dropFocus = () => {
     const el = document.activeElement;
@@ -574,8 +575,14 @@ function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => v
         stopDropping.current?.();
         stopDropping.current = null;
         if (open || !d || d.source === "keyboard" || d.source === "virtual") return;
+        const stop = () => {
+          document.removeEventListener("focusin", dropFocus);
+          document.removeEventListener("pointerdown", stop, true);
+          if (stopDropping.current === stop) stopDropping.current = null;
+        };
         document.addEventListener("focusin", dropFocus);
-        stopDropping.current = () => document.removeEventListener("focusin", dropFocus);
+        document.addEventListener("pointerdown", stop, true);
+        stopDropping.current = stop;
         dropFocus();
       }}
       onOpenChangeComplete={(open) => {

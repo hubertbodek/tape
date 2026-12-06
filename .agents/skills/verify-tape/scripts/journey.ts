@@ -549,6 +549,22 @@ try {
   const pickSpace = { played: !(await key("Space")).paused, menu: await viewer.getByRole("menu").count() };
   await key("k");
   check("player: Space plays right after picking a speed in the menu", pickSpace.played && pickSpace.menu === 0, JSON.stringify(pickSpace));
+  // A control the user clicks right after a pick keeps its focus: arrows on the volume slider change the volume, not the time.
+  if (speech) {
+    await viewer.getByRole("button", { name: /^Playback speed/ }).click();
+    await viewer.getByRole("menuitemradio", { name: "1×" }).click();
+    await viewer.getByRole("slider", { name: "Volume" }).locator("..").click();
+    await viewer.waitForTimeout(300);
+    const before = await state();
+    const after = await key("ArrowLeft");
+    await key("ArrowRight");
+    await blur();
+    check(
+      "player: the volume slider keeps focus when clicked right after picking a speed",
+      after.volume < before.volume && after.t === before.t,
+      JSON.stringify({ before, after }),
+    );
+  }
   // Closing the menu with a click elsewhere (the picture) leaves no focus on the button either.
   await viewer.getByRole("button", { name: /^Playback speed/ }).click();
   await viewer.getByRole("menu").waitFor({ timeout: 2000 });
