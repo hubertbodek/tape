@@ -545,7 +545,7 @@ try {
   // Picking a speed with the mouse leaves no focus on the speed button, so Space plays instead of reopening the menu.
   await viewer.getByRole("button", { name: /^Playback speed/ }).click();
   await viewer.getByRole("menuitemradio", { name: "1×" }).click();
-  await viewer.getByRole("menu").waitFor({ state: "hidden", timeout: 2000 });
+  // Space at once, while the menu is still animating out.
   const pickSpace = { played: !(await key("Space")).paused, menu: await viewer.getByRole("menu").count() };
   await key("k");
   check("player: Space plays right after picking a speed in the menu", pickSpace.played && pickSpace.menu === 0, JSON.stringify(pickSpace));

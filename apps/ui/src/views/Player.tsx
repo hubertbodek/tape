@@ -559,17 +559,30 @@ export function Transport({
 }
 
 function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => void }) {
-  // Closed with the mouse or touch (a pick, a click elsewhere), the button gives its focus back once the menu has
-  // returned it, so Space plays instead of reopening the menu. Closed from the keyboard, focus stays on the button.
-  const byPointer = useRef(false);
+  // Closed with the mouse or touch (a pick, a click elsewhere), focus that the menu hands back to the button is dropped
+  // at once, so Space plays instead of reopening the menu, even while the menu animates out. Closed from the
+  // keyboard, focus stays on the button.
+  const stopDropping = useRef<(() => void) | null>(null);
+  const dropFocus = () => {
+    const el = document.activeElement;
+    if (el instanceof HTMLElement && el.closest("[data-slot=transport]")) el.blur();
+  };
+  useEffect(() => () => stopDropping.current?.(), []);
   return (
     <DropdownMenu
       onOpenChange={(open, d) => {
-        byPointer.current = !open && !!d && d.source !== "keyboard" && d.source !== "virtual";
+        stopDropping.current?.();
+        stopDropping.current = null;
+        if (open || !d || d.source === "keyboard" || d.source === "virtual") return;
+        document.addEventListener("focusin", dropFocus);
+        stopDropping.current = () => document.removeEventListener("focusin", dropFocus);
+        dropFocus();
       }}
       onOpenChangeComplete={(open) => {
-        if (!open && byPointer.current && document.activeElement?.closest("[data-slot=transport]"))
-          (document.activeElement as HTMLElement).blur();
+        if (open || !stopDropping.current) return;
+        dropFocus();
+        stopDropping.current();
+        stopDropping.current = null;
       }}
     >
       <Tooltip>
