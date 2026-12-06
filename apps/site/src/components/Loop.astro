@@ -108,7 +108,9 @@ const LANES: { name: string; lane?: Lane }[] = [
 
     <div class="stage">
       <div class="bar">
-        <span class="status"><span class="lamp"></span><span data-status>Stopped · 0:31</span></span>
+        <span class="status"
+          ><span class="lamp"></span><span class="status-text"><span class="rec">Recording</span><span class="stopped">Stopped · 0:31</span></span></span
+        >
         <span class="mono link">localhost:47823/r/k3f9q2 · copied</span>
       </div>
 
@@ -179,7 +181,6 @@ const LANES: { name: string; lane?: Lane }[] = [
   function play(root: HTMLElement) {
     const tabs = [...root.querySelectorAll<HTMLButtonElement>("[data-step]")];
     const captions = [...root.querySelectorAll<HTMLElement>("[data-caption]")];
-    const status = root.querySelector<HTMLElement>("[data-status]")!;
     const toggle = root.querySelector<HTMLButtonElement>("[data-toggle]")!;
     const still = window.matchMedia("(prefers-reduced-motion: reduce)");
     const moving = [...root.querySelectorAll<HTMLElement>(".tab-bar, .screen-fill, .head, .rv, .line, .say, .link")];
@@ -189,9 +190,11 @@ const LANES: { name: string; lane?: Lane }[] = [
     let onScreen = false;
     let paused = false;
 
-    // Pausing holds every element where it is: its current opacity and transform become inline styles.
+    // Pausing holds every element that is mid-transition where it is: its current opacity and transform become inline styles.
+    // Idle elements keep their percentage-based CSS, so they still follow a resize.
     const freeze = () =>
       moving.forEach((el) => {
+        if (!el.getAnimations().length) return;
         const now = getComputedStyle(el);
         el.style.opacity = now.opacity;
         el.style.transform = now.transform;
@@ -212,7 +215,6 @@ const LANES: { name: string; lane?: Lane }[] = [
         else tab.removeAttribute("aria-current");
       });
       captions.forEach((c, i) => (c.hidden = i !== Math.max(p, 0)));
-      status.textContent = p < 2 ? "Recording" : "Stopped · 0:31";
     };
 
     // Snap to the state just before step p without transitions, then let step p's transitions run.
@@ -282,9 +284,9 @@ const LANES: { name: string; lane?: Lane }[] = [
         onScreen = entry.isIntersecting;
         sync();
       },
-      // Starts once the section's top passes 65% of the viewport, whatever the section's height.
-      { rootMargin: "0px 0px -35% 0px" },
-    ).observe(root);
+      // Follows the stage, the part that animates: it starts once the stage's top passes 80% of the viewport.
+      { rootMargin: "0px 0px -20% 0px" },
+    ).observe(root.querySelector(".stage")!);
 
     // CSS hides it under reduced motion.
     toggle.hidden = false;
@@ -440,6 +442,20 @@ const LANES: { name: string; lane?: Lane }[] = [
     font-size: 13px;
     font-weight: 500;
     white-space: nowrap;
+  }
+  /* Both labels share one cell, so the bar keeps its width and wrapping when the status changes. */
+  .status-text {
+    display: grid;
+  }
+  .status-text > span {
+    grid-area: 1 / 1;
+  }
+  [data-phase="-1"] .stopped,
+  [data-phase="0"] .stopped,
+  [data-phase="1"] .stopped,
+  [data-phase="2"] .rec,
+  [data-phase="3"] .rec {
+    visibility: hidden;
   }
   .lamp {
     width: 8px;
