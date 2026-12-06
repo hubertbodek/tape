@@ -64,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         daemon.stopChild()
     }
 
-    /// tape://start, tape://stop, tape://toggle, tape://library, tape://connect, tape://setup, tape://doctor — for Raycast, scripts and tests.
+    /// tape://start, tape://stop, tape://toggle, tape://library, tape://connect, tape://setup, tape://doctor, tape://settings — for Raycast, scripts and tests.
     @objc func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
         guard let s = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: s) else { return }
         switch url.host {
@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         case "connect": openWindow(path: "/connect")
         case "setup": openWindow(path: "/setup")
         case "doctor": openWindow(path: "/doctor")
+        case "settings": openWindow(path: "/settings")
         default: toggle()
         }
     }
@@ -232,6 +233,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         doctor.target = self
         doctor.toolTip = "Model, permissions, browser extension and agents: what Tape needs and what is missing"
         menu.addItem(doctor)
+        let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        settings.target = self
+        settings.toolTip = "Data retention: how long Tape keeps recordings before moving them to the Trash"
+        menu.addItem(settings)
         let diagnostics = NSMenuItem(title: "Copy Diagnostics", action: #selector(copyDiagnostics), keyEquivalent: "")
         diagnostics.target = self
         diagnostics.toolTip = "Versions, permissions, what the doctor checks and the daemon log's last lines, for a bug report. Tokens and your user name are taken out."
@@ -335,6 +340,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     @objc private func openDoctor() {
         openWindow(path: setupNeeded ? "/setup" : "/doctor")
+    }
+
+    @objc private func openSettings() {
+        openWindow(path: "/settings")
     }
 
     @objc private func copyDiagnostics() {

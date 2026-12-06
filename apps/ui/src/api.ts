@@ -1,8 +1,28 @@
 // Typed access to the daemon's HTTP API. Shapes come from the daemon package, so the two cannot drift.
 // Components read through the hooks in queries.ts, not through `api` directly.
-import type { AgentStatus, IndexedEvent, ModelState, RecordingMeta, SetupReport, TranscriptSegment } from "@tape/daemon/types";
+import type {
+  AgentStatus,
+  IndexedEvent,
+  ModelState,
+  RecordingMeta,
+  RetentionDays,
+  SettingsPatch,
+  SetupReport,
+  TapeSettings,
+  TranscriptSegment,
+} from "@tape/daemon/types";
 
-export type { AgentStatus, IndexedEvent, ModelState, RecordingMeta, SetupReport, TranscriptSegment };
+export type {
+  AgentStatus,
+  IndexedEvent,
+  ModelState,
+  RecordingMeta,
+  RetentionDays,
+  SettingsPatch,
+  SetupReport,
+  TapeSettings,
+  TranscriptSegment,
+};
 export type Recording = RecordingMeta & { link: string };
 
 export interface Health {
@@ -41,6 +61,13 @@ const daemonApi = {
     }),
   agents: (signal?: AbortSignal) => get<AgentList>("/api/agents", { signal }),
   setup: (signal?: AbortSignal) => get<SetupReport>("/api/setup", { signal }),
+  settings: (signal?: AbortSignal) => get<TapeSettings>("/api/settings", { signal }),
+  saveSettings: (patch: SettingsPatch) =>
+    get<TapeSettings>("/api/settings", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    }),
   /** The daemon's part of Copy Diagnostics, redacted, as plain text. */
   diagnostics: async () => {
     const res = await fetch("/api/diagnostics");

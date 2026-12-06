@@ -10,15 +10,19 @@ import { TapeMark } from "../brand.tsx";
 import { CopyButton } from "../CopyButton.tsx";
 import { clock, language, when } from "../format.ts";
 import { Header, RecordButton } from "../Header.tsx";
-import { useHealth, useRecordings, useSetupReport } from "../queries.ts";
+import { useHealth, useRecordings, useSettings, useSetupReport } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
+import { RetentionNotice } from "./Settings.tsx";
 import { SetupBanner } from "./Setup.tsx";
 
 export function Library({ connect = false }: { connect?: boolean }) {
   const list = useRecordings();
   const health = useHealth();
+  // The setup banner and the retention notice sit above the list, so it waits for both of their sources.
   const setupPending = useSetupReport().isPending;
+  const settingsPending = useSettings().isPending;
+  const bannersPending = setupPending || settingsPending;
 
   const browsers = health?.extensions ?? [];
   const browserLine = browsers.length ? `Browser: ${browsers.map((e) => e.name).join(", ")}` : "No browser extension connected";
@@ -44,9 +48,10 @@ export function Library({ connect = false }: { connect?: boolean }) {
           Give an agent a link; it reads the video, your voiceover and the browser's network and console over MCP.
         </p>
         <SetupBanner />
-        {/* The banner sits above the list, so nothing renders under the heading until /api/setup has answered:
-            skeletons drawn first would be pushed down by the banner. */}
-        {setupPending ? null : list && !list.length ? (
+        <RetentionNotice />
+        {/* The banners sit above the list, so nothing renders under the heading until /api/setup and /api/settings
+            have answered: skeletons drawn first would be pushed down by a banner. */}
+        {bannersPending ? null : list && !list.length ? (
           <Empty className="mt-6 border bg-card py-16">
             <EmptyHeader>
               <EmptyMedia className="text-[40px] text-foreground">
