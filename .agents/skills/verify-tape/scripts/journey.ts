@@ -243,6 +243,11 @@ try {
     JSON.stringify({ appName, extensions: health.extensions }),
   );
 
+  // After an update the release app replaces a bundled daemon of another version (Daemon.outdated).
+  const daemonVersion = JSON.parse(await readFile(join(REPO, "apps/daemon/package.json"), "utf8")).version;
+  const reported = await api<{ version?: string }>("/api/health");
+  check(`/api/health reports Tape's version ${daemonVersion}`, reported.version === daemonVersion, JSON.stringify(reported));
+
   // The stale stamp makes the extension reload itself once on the daemon's hello, then reconnect;
   // the stamp on disk stays stale, so it must not reload again.
   const connects = async () => ((await readFile(join(runDir, "daemon.log"), "utf8")).match(/extension connected/g) ?? []).length;
@@ -348,6 +353,9 @@ try {
       hasAudio: speech,
     }),
   });
+  // An update's relaunch waits for this count (UpdateGate): the stopped recording counts at once.
+  const processingAfterStop = (await api<{ processing?: number }>("/api/health")).processing;
+  check("/api/health counts the stopped recording in processing", processingAfterStop === 1, processingAfterStop);
 
   // 7. Processing (whisper can take a while on the first model load).
   let meta: Record<string, any> = {};
@@ -356,6 +364,10 @@ try {
     if (meta.status === "ready" || meta.status === "failed") break;
   }
   check("recording reaches status 'ready'", meta.status === "ready", JSON.stringify({ status: meta.status, error: meta.error }));
+  let processingAfterReady = (await api<{ processing?: number }>("/api/health")).processing;
+  for (let end = Date.now() + 5000; processingAfterReady !== 0 && Date.now() < end; await sleep(200))
+    processingAfterReady = (await api<{ processing?: number }>("/api/health")).processing;
+  check("/api/health processing is back to 0 once the recording is ready", processingAfterReady === 0, processingAfterReady);
   check("meta.captureScope is activeTab", meta.captureScope === "activeTab", meta.captureScope);
   check("meta.sources names the browser", Array.isArray(meta.sources) && meta.sources.length > 0, JSON.stringify(meta.sources));
   if (speech)
@@ -996,6 +1008,22 @@ try {
     await agent.close();
     check("the registered MCP command still works after the move: list_recordings has the recording", text.includes(created.id), text);
   }
+
+  // 15. Last: how an updated app stops this daemon when it is of another version (Daemon.swift →
+  //     replace). The app waits for the port only; the process exits once this browser's open
+  //     connections close (cleanup.sh then reports "daemon already stopped").
+  const bye = await fetch(`${BASE}/api/shutdown`, { method: "POST" });
+  let answers = true;
+  for (let end = Date.now() + 10_000; answers && Date.now() < end; await sleep(200))
+    answers = await fetch(`${BASE}/api/health`).then(
+      () => true,
+      () => false,
+    );
+  check(
+    "POST /api/shutdown stops the idle daemon: 202, then the port stops answering",
+    bye.status === 202 && !answers,
+    JSON.stringify({ status: bye.status, answers }),
+  );
 } catch (err) {
   check("journey ran without throwing", false, (err as Error).stack ?? err);
 } finally {

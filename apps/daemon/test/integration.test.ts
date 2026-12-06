@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
+import pkg from "../package.json" with { type: "json" };
 import { extractFrame, overviewGrid, probe } from "../src/core/media.ts";
 import { processRecording } from "../src/core/process.ts";
 import { RecordingStore } from "../src/core/store.ts";
@@ -187,14 +188,19 @@ describe("daemon", () => {
     }
   });
 
-  it("tells the extension and /api/health which checkout and extension version it runs", async () => {
+  it("tells the extension and /api/health which checkout, extension version, and Tape version it runs", async () => {
     const ext = await connectExtension();
     await until(() => ext.messages.some((m) => m.type === "hello"));
     const hello = ext.messages.find((m) => m.type === "hello")!;
     expect(hello.extension).toMatch(/^[0-9a-f]{12}$/);
-    const health = (await (await fetch(`${daemon.url}/api/health`)).json()) as { checkout: { commit: string }; extension: string };
+    const health = (await (await fetch(`${daemon.url}/api/health`)).json()) as {
+      checkout: { commit: string };
+      extension: string;
+      version: string;
+    };
     expect(health.extension).toBe(hello.extension);
     expect(health.checkout.commit).toMatch(/^[0-9a-f]{7,}$/);
+    expect(health.version).toBe(pkg.version);
     ext.ws.close();
     await until(() => daemon.extensions().length === 0);
   });
@@ -325,6 +331,53 @@ describe("daemon", () => {
       expect(await status(dev.port, "/ext", { host: `127.0.0.1:${dev.port}`, origin: `chrome-extension://${EXTENSION_IDS[0]}` })).toBe(101);
     } finally {
       await dev.close();
+    }
+  });
+
+  it("shuts down on POST /api/shutdown only when no recording runs, and never for another origin", async () => {
+    let calls = 0;
+    const d = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, log: () => {}, onShutdown: () => calls++ });
+    const post = (path: string, headers: Record<string, string> = {}) =>
+      fetch(`${d.url}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: "{}" });
+    try {
+      expect((await post("/api/shutdown", { origin: "https://evil.example" })).status).toBe(403);
+      const rec = (await (await post("/api/recordings")).json()) as { id: string };
+      expect((await post("/api/shutdown")).status).toBe(409);
+      await post(`/api/recordings/${rec.id}/stop`);
+      expect(calls).toBe(0);
+      // A start racing the shutdown: one of them wins, never both.
+      const [start, stop] = await Promise.all([post("/api/recordings"), post("/api/shutdown")]);
+      expect([
+        [201, 409],
+        [503, 202],
+      ]).toContainEqual([start.status, stop.status]);
+      if (start.status === 201) {
+        await post(`/api/recordings/${((await start.json()) as { id: string }).id}/stop`);
+        expect((await post("/api/shutdown")).status).toBe(202);
+      }
+      expect((await post("/api/recordings")).status).toBe(503);
+      await until(() => calls === 1);
+    } finally {
+      await d.close();
+    }
+  });
+
+  it("counts a stopped recording in /api/health processing until its processing ends", async () => {
+    const d = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, log: () => {}, flushMs: 200 });
+    const post = (path: string) =>
+      fetch(`${d.url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    const processing = async () => ((await (await fetch(`${d.url}/api/health`)).json()) as { processing: number }).processing;
+    try {
+      expect(await processing()).toBe(0);
+      const rec = (await (await post("/api/recordings")).json()) as { id: string };
+      expect(await processing()).toBe(0);
+      // Counted from the stop on, through the wait for the extension's last batch.
+      await post(`/api/recordings/${rec.id}/stop`);
+      expect(await processing()).toBe(1);
+      await d.processed(rec.id);
+      expect(await processing()).toBe(0);
+    } finally {
+      await d.close();
     }
   });
 });

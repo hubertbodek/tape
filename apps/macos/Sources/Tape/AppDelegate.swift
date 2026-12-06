@@ -2,8 +2,10 @@ import AppKit
 import AVFoundation
 import ScreenCaptureKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     private var item: NSStatusItem!
+    /// Sparkle, in release builds only (nil in dev builds).
+    private var updates: Updates?
     private let daemon = Daemon()
     private lazy var window = MainWindow(daemonBase: daemon.base)
     private let recorder = Recorder()
@@ -45,6 +47,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async { self?.fail("Capture stopped: \(error.localizedDescription)") }
         }
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)), forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+        updates = Updates(info: Bundle.main.infoDictionary ?? [:], isRecording: { [weak self] in
+            guard let self else { return false }
+            return self.current != nil || self.busy
+        }, waitUntilIdle: { [daemon] in await daemon.waitUntilIdle() })
+        updates?.onChange = { [weak self] in self?.render() }
         Task { @MainActor in
             daemonError = await daemon.ensureRunning()
             await refresh()
@@ -75,9 +82,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func toggle() {
         guard !busy else { return }
+        if current == nil, updates?.gate.relaunching == true {
+            fail("Tape is installing an update; it restarts once the last recording is processed.")
+            return
+        }
         busy = true
         Task { @MainActor in
-            defer { busy = false; render() }
+            defer {
+                busy = false
+                render()
+                // A check or a relaunch into an update may have waited for this recording.
+                updates?.gate.recordingEnded()
+            }
             if current == nil { await start() } else { await stop() }
         }
     }
@@ -220,6 +236,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         diagnostics.target = self
         diagnostics.toolTip = "Versions, permissions, what the doctor checks and the daemon log's last lines, for a bug report. Tokens and your user name are taken out."
         menu.addItem(diagnostics)
+        if let updates {
+            let check = NSMenuItem(title: updates.available ? "Update Available…" : "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+            check.target = self
+            menu.addItem(check)
+        }
         menu.addItem(.separator())
 
         if let daemonError {
@@ -268,6 +289,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.flashText = nil
             self.render()
         }
+    }
+
+    @objc private func checkForUpdates() {
+        updates?.checkForUpdates()
+    }
+
+    /// The menu enables items on its own; only Check for Updates needs a rule: not while recording.
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard menuItem.action == #selector(checkForUpdates) else { return true }
+        return current == nil && !busy && updates?.canCheck == true
     }
 
     @objc private func toggleTabs() {

@@ -35,7 +35,8 @@ if ((RELEASE || (!existsSync(extensionCopy) && existsSync(EXTENSION_DIR))) && !(
   }
 }
 
-const daemon = await startDaemon({ port }).catch((err: NodeJS.ErrnoException) => {
+const shutdown = () => daemon.close().finally(() => process.exit(0));
+const daemon = await startDaemon({ port, onShutdown: () => void shutdown() }).catch((err: NodeJS.ErrnoException) => {
   if (err.code === "EADDRINUSE") {
     console.error(`[tape] port ${port} is taken; another daemon is probably running.`);
     process.exit(0);
@@ -56,8 +57,4 @@ if (ownsLauncher || !existsSync(launcher.path)) {
   }
 }
 
-for (const sig of ["SIGINT", "SIGTERM"] as const) {
-  process.on(sig, () => {
-    daemon.close().finally(() => process.exit(0));
-  });
-}
+for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void shutdown());

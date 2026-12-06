@@ -16,3 +16,4 @@ The first downloadable build: a self-signed Tape.app on a DMG, for macOS 15 or n
 - **Set up Tape** on first launch: downloads the transcription model on request, walks through permissions, the extension and connecting an agent. **Doctor…** shows the same checks later.
 - Agents run Tape's MCP server through a launcher that follows the app when it moves or updates.
 - Every release is signed with the same certificate, so Microphone and Screen Recording permissions carry over to the next version.
+- Tape updates itself: it checks once a day (or from **Check for Updates…** in the menu), installs the new version and restarts. It never updates during a recording.

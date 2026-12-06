@@ -27,6 +27,10 @@ struct Health: Decodable {
     let recording: String?
     let extensions: [Source]
     let checkout: Checkout?
+    /// Tape's version (absent on daemons older than auto-updates).
+    let version: String?
+    /// Stopped recordings still processing (absent on daemons older than auto-updates).
+    let processing: Int?
 }
 
 /// The part of GET /api/setup the app acts on (SetupReport in apps/daemon/src/core/types.ts).
@@ -90,7 +94,19 @@ final class Daemon {
         }
     }
 
+    /// Whether this app replaces the running daemon instead of using it: a bundled daemon (no
+    /// checkout) of another Tape version, as an update leaves behind when the old app could not stop
+    /// it (crash, force quit, or a slow exit). A dev build never replaces a daemon. One that is
+    /// recording is replaced once it stops (replace and the daemon itself refuse until then).
+    static func outdated(_ health: Health, launch: Launch?, appVersion: String?) -> Bool {
+        guard let launch, launch.root == nil else { return false }
+        return health.checkout == nil && health.version != appVersion
+    }
+
     private var starting: Task<String?, Never>?
+    /// Replacing happens at launch (retried until it works): later, another copy of Tape of another
+    /// version may run, and the two would keep stopping each other's daemon.
+    private var mayReplace = true
 
     /// Ensures a daemon is answering. Returns an error message for the menu if it cannot.
     /// Callers that overlap (launch, a tape:// link, the menu) share one start, so two daemons never
@@ -105,12 +121,19 @@ final class Daemon {
     }
 
     private func startIfNeeded() async -> String? {
-        if await health() != nil { return nil }
-        guard let launch = Launch.pick(
-            info: Bundle.main.infoDictionary ?? [:],
-            resources: Bundle.main.resourcePath,
-            exists: FileManager.default.fileExists(atPath:)
-        ) else {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let launch = Launch.pick(info: info, resources: Bundle.main.resourcePath, exists: FileManager.default.fileExists(atPath:))
+        if let running = await health() {
+            guard mayReplace, Self.outdated(running, launch: launch, appVersion: info["CFBundleShortVersionString"] as? String) else {
+                mayReplace = false
+                return nil
+            }
+            // On failure (or while it records) the menu shows why, and the next call (menu, recording) tries again.
+            if running.recording != nil { return Self.recordingMessage(version: running.version) }
+            if let err = await replace(version: running.version) { return err }
+        }
+        mayReplace = false
+        guard let launch else {
             return "Daemon not running: no TapeNode/TapeRoot in Info.plist and no daemon in Contents/Resources"
         }
         let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Tape")
@@ -142,6 +165,49 @@ final class Daemon {
             if await health() != nil { return nil }
         }
         return "Daemon did not start; see ~/Library/Logs/Tape/daemon.log"
+    }
+
+    /// Asks an outdated daemon to stop (POST /api/shutdown; it refuses during a recording) and
+    /// waits until the port is free. It stops listening at once and finishes processing in the background.
+    private func replace(version: String?) async -> String? {
+        let name = version.map { "Tape \($0)'s daemon" } ?? "an older Tape's daemon"
+        NSLog("Tape: stopping \(name)")
+        do {
+            let _: [String: AnyDecodable] = try await post("api/shutdown", body: [:])
+        } catch let error as NSError where error.code == 409 {
+            return Self.recordingMessage(version: version)
+        } catch let error as NSError where error.code == 404 {
+            return "Quit \(name) (node in Activity Monitor), then reopen Tape"
+        } catch {
+            return "Could not stop \(name): \(error.localizedDescription); quit it and reopen Tape"
+        }
+        for _ in 0 ..< 100 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            if await health() == nil { return nil }
+        }
+        return "Could not stop \(name): it keeps answering; quit it and reopen Tape"
+    }
+
+    private static func recordingMessage(version: String?) -> String {
+        "\(version.map { "Tape \($0)'s daemon" } ?? "An older Tape's daemon") is recording; Tape switches to its own daemon once it stops (or quit it: node in Activity Monitor)"
+    }
+
+    /// Returns once the daemon has no stopped recording left to process, stops answering, or after
+    /// `timeout`: an update's relaunch waits for this, since Sparkle replaces the bundle whose
+    /// ffprobe, ffmpeg and whisper-cli the processing runs.
+    func waitUntilIdle() async {
+        await Self.waitUntilIdle(processing: { await self.health().map { $0.processing ?? 0 } })
+    }
+
+    static func waitUntilIdle(
+        timeout: TimeInterval = 30 * 60,
+        poll: UInt64 = 1_000_000_000,
+        processing: () async -> Int?
+    ) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline, let jobs = await processing(), jobs > 0 {
+            try? await Task.sleep(nanoseconds: poll)
+        }
     }
 
     func stopChild() {

@@ -28,3 +28,34 @@ final class DaemonLaunchTests: XCTestCase {
         XCTAssertNil(Daemon.Launch.pick(info: ["TapeNode": "/usr/bin/node"], resources: nil, exists: { _ in true }))
     }
 }
+
+final class OutdatedDaemonTests: XCTestCase {
+    let res = "/Applications/Tape.app/Contents/Resources"
+    var bundled: Daemon.Launch { Daemon.Launch.pick(info: [:], resources: res, exists: { _ in true })! }
+    var dev: Daemon.Launch { Daemon.Launch.pick(info: ["TapeNode": "/n", "TapeRoot": "/r"], resources: res, exists: { _ in true })! }
+
+    func health(version: String?, recording: String? = nil, checkout: Bool = false) -> Health {
+        Health(ok: true, recording: recording, extensions: [], checkout: checkout ? .init(path: "/r", branch: "main", commit: "abc1234") : nil, version: version, processing: 0)
+    }
+
+    func testReleaseAppReplacesTheBundledDaemonOfAnotherVersion() {
+        XCTAssertTrue(Daemon.outdated(health(version: "0.1.0"), launch: bundled, appVersion: "0.2.0"))
+        // A daemon from before auto-updates reports no version.
+        XCTAssertTrue(Daemon.outdated(health(version: nil), launch: bundled, appVersion: "0.2.0"))
+    }
+
+    func testKeepsTheDaemonOfItsOwnVersion() {
+        XCTAssertFalse(Daemon.outdated(health(version: "0.2.0"), launch: bundled, appVersion: "0.2.0"))
+    }
+
+    func testNeverReplacesACheckoutDaemonOrFromADevBuild() {
+        XCTAssertFalse(Daemon.outdated(health(version: "0.1.0", checkout: true), launch: bundled, appVersion: "0.2.0"))
+        XCTAssertFalse(Daemon.outdated(health(version: "0.1.0"), launch: dev, appVersion: "0.2.0"))
+        XCTAssertFalse(Daemon.outdated(health(version: "0.1.0"), launch: nil, appVersion: "0.2.0"))
+    }
+
+    func testARecordingDaemonIsStillOutdated() {
+        // So the handoff stays pending until it stops (startIfNeeded reports it instead of replacing).
+        XCTAssertTrue(Daemon.outdated(health(version: "0.1.0", recording: "abc"), launch: bundled, appVersion: "0.2.0"))
+    }
+}

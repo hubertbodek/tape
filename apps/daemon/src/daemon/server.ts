@@ -9,6 +9,7 @@ import { createModels, type ModelsOptions, type ModelState } from "../core/model
 import { diagnosticsText, logFile, readTail } from "../core/diagnostics.ts";
 import { processRecording, type ProcessOptions } from "../core/process.ts";
 import { checkoutInfo, extensionHash, type CheckoutInfo } from "../core/checkout.ts";
+import pkg from "../../package.json" with { type: "json" };
 import { RELEASE, UI_DIR as BUILT_UI_DIR } from "../core/layout.ts";
 import { recordingLink, RecordingStore } from "../core/store.ts";
 import type { CapturedEvent, CaptureScope, CaptureSource, RecordingMeta, SetupReport } from "../core/types.ts";
@@ -43,6 +44,8 @@ export interface DaemonOptions {
   models?: Partial<ModelsOptions>;
   /** The folder the browser loads the extension from (daemon/main.ts copies it there before listening). Default: <home>/extension. */
   extensionFolder?: string;
+  /** Called on POST /api/shutdown when no recording runs (main.ts closes the daemon and exits). */
+  onShutdown?: () => void;
   /** Names the app behind an extension connection from its port (tests stub it). Defaults to asking macOS. */
   browserApp?: (remotePort: number) => Promise<string | undefined>;
 }
@@ -187,11 +190,23 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const clients = new Set<ExtensionClient>();
   const sseClients = new Set<ServerResponse>();
   let activeId: string | null = null;
+  /** A start between its check and activeId (store.create awaits); `closing` above also refuses new ones. */
+  let starting = false;
   let activeStartedAt = 0;
   let activeScope: CaptureScope = "activeTab";
   const knownSources = new Map<string, Set<string>>(); // recording -> source ids written to meta
   const processing = new Map<string, Promise<RecordingMeta>>();
+  /** Jobs still running (ffprobe, the poster, whisper-cli); /api/health reports how many. */
+  const running = new Set<Promise<RecordingMeta>>();
   let port = opts.port ?? 0;
+
+  /** Records a processing job for `processed()` and counts it until it settles. */
+  function track(id: string, job: Promise<RecordingMeta>): Promise<RecordingMeta> {
+    processing.set(id, job);
+    running.add(job);
+    job.finally(() => running.delete(job)).catch(() => {});
+    return job;
+  }
 
   function broadcastExt(msg: unknown) {
     const data = JSON.stringify(msg);
@@ -224,8 +239,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           await processing.get(meta.id)?.catch(() => {});
           const now = await store.readMeta(meta.id).catch(() => null);
           if (now?.transcript?.status !== "waiting") continue;
-          const job = processRecording(store, meta.id, processOpts());
-          processing.set(meta.id, job);
+          const job = track(meta.id, processRecording(store, meta.id, processOpts()));
           // One recording deleted mid-pass must not stop the others, or the next pass.
           await job.catch((err: Error) => log(`transcribing ${meta.id}: ${err.message}`));
         }
@@ -260,7 +274,18 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   }
 
   function health() {
-    return { ok: true, recording: activeId, extensions: [...clients].map((c) => c.source).filter(Boolean), checkout, extension };
+    return {
+      ok: true,
+      recording: activeId,
+      extensions: [...clients].map((c) => c.source).filter(Boolean),
+      checkout,
+      extension,
+      // The release app replaces a bundled daemon of another version, left from before an update.
+      version: pkg.version,
+      // Stopped recordings still processing. The app holds an update's relaunch until this is 0, so
+      // the bundle never changes under a running ffprobe, ffmpeg or whisper-cli.
+      processing: running.size,
+    };
   }
 
   /** Copy Diagnostics: the setup report, health and the log's tail, redacted (core/diagnostics.ts). */
@@ -286,14 +311,18 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   }
 
   async function startRecording(body: { title?: string; startedAtMs?: number; captureScope?: string }): Promise<RecordingMeta> {
-    if (activeId) throw Object.assign(new Error(`Recording ${activeId} is already running`), { status: 409 });
+    if (closing) throw Object.assign(new Error("Tape's daemon is shutting down"), { status: 503 });
+    if (activeId || starting) throw Object.assign(new Error(`Recording ${activeId ?? ""} is already running`.trim()), { status: 409 });
     const captureScope: CaptureScope = body.captureScope === "allTabs" ? "allTabs" : "activeTab";
-    const meta = await store.create({
-      startedAtMs: body.startedAtMs ?? Date.now(),
-      title: body.title,
-      captureScope,
-      host: { os: `macOS` },
-    });
+    starting = true;
+    const meta = await store
+      .create({
+        startedAtMs: body.startedAtMs ?? Date.now(),
+        title: body.title,
+        captureScope,
+        host: { os: `macOS` },
+      })
+      .finally(() => (starting = false));
     activeId = meta.id;
     activeStartedAt = meta.startedAtMs;
     activeScope = captureScope;
@@ -322,8 +351,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     });
     broadcastUi(meta);
     log(`recording ${id} stopped, processing`);
-    const job = new Promise<void>((r) => setTimeout(r, flushMs)).then(() => processRecording(store, id, processOpts()));
-    processing.set(id, job);
+    const job = track(
+      id,
+      new Promise<void>((r) => setTimeout(r, flushMs)).then(() => processRecording(store, id, processOpts())),
+    );
     job.then((m) => {
       log(`recording ${id} ${m.status}${m.error ? `: ${m.error}` : ""} (transcript ${m.transcript?.status})`);
       // The model may have landed while this one was processing, after the download's own pass listed recordings.
@@ -355,6 +386,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         const text = await diagnostics();
         res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
         return res.end(text);
+      }
+      // How that app stops it: only an idle daemon stops, and it finishes processing first (close()).
+      if (path === "/api/shutdown" && method === "POST" && opts.onShutdown) {
+        if (activeId || starting) return json(res, 409, { error: "a recording is running" });
+        closing = true;
+        log("shutting down on request");
+        json(res, 202, { ok: true });
+        setImmediate(opts.onShutdown);
+        return;
       }
       if (path === "/api/stream") {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
@@ -426,8 +466,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           return json(res, 200, { ok: true });
         }
         if (sub === "process" && method === "POST") {
-          const job = processRecording(store, id, processOpts());
-          processing.set(id, job);
+          track(id, processRecording(store, id, processOpts()));
           return json(res, 202, { ok: true });
         }
         if (sub === "events") return json(res, 200, await store.readEvents(id));

@@ -1,9 +1,11 @@
 name: Release
 
 # A tag v<version> builds Tape.app with `build.sh --release`, packs Tape-<version>.dmg, signs the app
-# with the release identity and drafts a GitHub Release with the DMG, the FFmpeg source it ships
-# (LGPL), SHA256SUMS for both and the notes from CHANGELOG.md. A person publishes the draft. Run by hand, it builds the DMG as a workflow
-# artifact only. How to cut a release: apps/macos/RELEASE.md.
+# with the release identity, writes the Sparkle appcast for it and drafts a GitHub Release with the
+# DMG, the FFmpeg source it ships (LGPL), SHA256SUMS for both, the appcast and the notes from
+# CHANGELOG.md. A person publishes the draft; only then do installed apps see the update
+# (releases/latest skips drafts). Run by hand, it builds the DMG and the appcast as workflow artifacts
+# only. How to cut a release: apps/macos/RELEASE.md.
 on:
   push:
     tags: ["v*"]
@@ -162,9 +164,74 @@ jobs:
         if: always()
         run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
 
+  # The Sparkle appcast, signed with the EdDSA key in a job of its own: the key never shares a runner
+  # with npm packages or the build.
+  appcast:
+    name: sign the update and write the appcast
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      # Sparkle's command-line tools, the same release as the framework in apps/macos/Package.swift.
+      SPARKLE_VERSION: 2.10.1
+      SPARKLE_SHA256: 1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tape-${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/out
+
+      - name: Download Sparkle's tools
+        run: |
+          T="Sparkle-$SPARKLE_VERSION.tar.xz"
+          curl -fsSL -o "$RUNNER_TEMP/$T" "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/$T"
+          echo "$SPARKLE_SHA256  $RUNNER_TEMP/$T" | shasum -a 256 -c
+          mkdir "$RUNNER_TEMP/sparkle"
+          tar -xJf "$RUNNER_TEMP/$T" -C "$RUNNER_TEMP/sparkle" ./bin/sign_update
+
+      # The key goes to sign_update on stdin and stays out of the command line and the log.
+      - name: Sign the DMG
+        id: sign
+        env:
+          ED_KEY: ${{ secrets.TAPE_SPARKLE_ED_KEY }}
+        run: |
+          [[ -n "$ED_KEY" ]] || { echo "::error::secret TAPE_SPARKLE_ED_KEY is not set (RELEASE.md → Updates)"; exit 1; }
+          SIG="$(printf '%s' "$ED_KEY" | "$RUNNER_TEMP/sparkle/bin/sign_update" --ed-key-file - -p "$RUNNER_TEMP/out/Tape-$VERSION.dmg")"
+          echo "signature=$SIG" >> "$GITHUB_OUTPUT"
+
+      # appcast.mts checks the signature against the public key inside the DMG's app.
+      - name: Write the appcast
+        env:
+          SIG: ${{ steps.sign.outputs.signature }}
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          MNT="$RUNNER_TEMP/mnt"
+          mkdir -p "$MNT" "$RUNNER_TEMP/appcast"
+          hdiutil attach -readonly -nobrowse -mountpoint "$MNT" "$OUT/Tape-$VERSION.dmg" >/dev/null
+          cp "$MNT/Tape.app/Contents/Info.plist" "$RUNNER_TEMP/Info.plist"
+          hdiutil detach "$MNT" >/dev/null
+          node scripts/appcast.mts "$OUT/Tape-$VERSION.dmg" "$RUNNER_TEMP/Info.plist" "$OUT/notes.md" "$SIG" "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/appcast/appcast.xml"
+          { echo '```xml'; cat "$RUNNER_TEMP/appcast/appcast.xml"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: appcast-${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/appcast/appcast.xml
+          if-no-files-found: error
+
   release:
     name: draft the GitHub Release
-    needs: build
+    needs: [build, appcast]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -176,7 +243,13 @@ jobs:
           name: tape-${{ needs.build.outputs.version }}
           path: out
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: appcast-${{ needs.build.outputs.version }}
+          path: out
+
       # A draft, so a mistaken tag never ships a public build. Run again, it refreshes the same draft.
+      # The appcast rides along: installed apps read it once the draft is published, never before.
       - name: Create or update the draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -192,10 +265,10 @@ jobs:
           # creating a second draft.
           FOUND="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.tag_name == env.TAG) | .draft')"
           case "$FOUND" in
-            "") gh release create "$TAG" --draft --verify-tag --title "Tape $VERSION" --notes-file notes.md "Tape-$VERSION.dmg" ffmpeg-*.tar.xz SHA256SUMS ;;
+            "") gh release create "$TAG" --draft --verify-tag --title "Tape $VERSION" --notes-file notes.md "Tape-$VERSION.dmg" ffmpeg-*.tar.xz SHA256SUMS appcast.xml ;;
             true)
               gh release edit "$TAG" --title "Tape $VERSION" --notes-file notes.md
-              gh release upload "$TAG" --clobber "Tape-$VERSION.dmg" ffmpeg-*.tar.xz SHA256SUMS
+              gh release upload "$TAG" --clobber "Tape-$VERSION.dmg" ffmpeg-*.tar.xz SHA256SUMS appcast.xml
               ;;
             false) echo "::error::release $TAG is already published; tag a new version instead"; exit 1 ;;
             *) echo "::error::several releases have tag $TAG; delete the extra drafts first"; exit 1 ;;
