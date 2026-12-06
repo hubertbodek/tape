@@ -14,11 +14,12 @@ import { Header, RecordButton, useHealth } from "../Header.tsx";
 import { native } from "../native.ts";
 import { Link, navigate } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
-import { SetupBanner } from "./Setup.tsx";
+import { SetupBanner, useSetupBanner } from "./Setup.tsx";
 
 export function Library({ connect = false }: { connect?: boolean }) {
   const [list, setList] = useState<Recording[] | null>(null);
   const health = useHealth();
+  const setup = useSetupBanner();
   const load = useCallback(() => {
     api.recordings().then(setList, () => setList([]));
   }, []);
@@ -50,8 +51,10 @@ export function Library({ connect = false }: { connect?: boolean }) {
         <p className="type-body text-muted-foreground">
           Give an agent a link; it reads the video, your voiceover and the browser's network and console over MCP.
         </p>
-        <SetupBanner />
-        {list && !list.length ? (
+        <SetupBanner report={setup} />
+        {/* The banner sits above the list, so nothing renders under the heading until /api/setup has answered:
+            skeletons drawn first would be pushed down by the banner. */}
+        {setup === undefined ? null : list && !list.length ? (
           <Empty className="mt-6 border bg-card py-16">
             <EmptyHeader>
               <EmptyMedia className="text-[40px] text-foreground">

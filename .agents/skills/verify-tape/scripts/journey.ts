@@ -711,7 +711,7 @@ try {
 
   // 10c. A cold load on Slow 4G (DevTools' preset), cache disabled: each page must hold still while its data,
   //      fonts and video arrive. Sums the Layout Instability API's layout-shift entries, as CLS does.
-  const coldLoadCls = async (path: string, ready: string, width = 1440) => {
+  const coldLoadCls = async (path: string, ready: string, base = `http://localhost:${PORT}`, width = 1440) => {
     const slow = await context.newPage();
     await slow.setViewportSize({ width, height: 900 });
     const cdp = await context.newCDPSession(slow);
@@ -745,7 +745,7 @@ try {
         }
       }).observe({ type: "layout-shift", buffered: true });
     });
-    await slow.goto(`http://localhost:${PORT}${path}`);
+    await slow.goto(`${base}${path}`);
     await slow.locator(ready).first().waitFor({ timeout: 60_000 });
     await slow.waitForTimeout(3000);
     const result = await slow.evaluate(() => {
@@ -755,15 +755,16 @@ try {
     await slow.close();
     return result;
   };
-  for (const [name, path, ready] of [
-    ["viewer /r/<id>", `/r/${created.id}`, "[data-event]"],
-    ["library /", "/", `a[href="/r/${created.id}"]`],
-    ["setup /setup", "/setup", "[data-model='whisper']"],
-    ["doctor /doctor", "/doctor", "[data-testid='setup-extension'][data-done='true']"],
-  ] as const) {
-    const { cls, shifts } = await coldLoadCls(path, ready);
-    check(`${name} loads on Slow 4G with CLS < 0.05`, cls < 0.05, `CLS ${cls.toFixed(4)}${shifts.length ? `; ${shifts.join("; ")}` : ""}`);
-  }
+  // The viewer may shift by a sliver when the video is not 16:10 (the placeholder's shape before meta arrives);
+  // pages without media hold still.
+  const clsCheck = async (name: string, path: string, ready: string, max: number, base?: string, width?: number) => {
+    const { cls, shifts } = await coldLoadCls(path, ready, base, width);
+    check(`${name} loads on Slow 4G with CLS < ${max}`, cls < max, `CLS ${cls.toFixed(4)}${shifts.length ? `; ${shifts.join("; ")}` : ""}`);
+  };
+  await clsCheck("viewer /r/<id>", `/r/${created.id}`, "[data-event]", 0.05);
+  await clsCheck("library /", "/", `a[href="/r/${created.id}"]`, 0.01);
+  await clsCheck("setup /setup", "/setup", "[data-model='whisper']", 0.01);
+  await clsCheck("doctor /doctor", "/doctor", "[data-testid='setup-extension'][data-done='true']", 0.01);
 
   // 11. First run on a fresh Mac: a second isolated daemon with an empty TAPE_HOME and HOME, its model
   //     URLs pointed at a local fixture (never the 1.6 GB download). The setup screen downloads through
@@ -874,6 +875,15 @@ try {
     earlyMeta.status === "ready" && (!speech || earlyMeta.transcript?.status === "waiting"),
     JSON.stringify({ status: earlyMeta.status, transcript: earlyMeta.transcript }),
   );
+
+  // The first-run screens must hold still too: the library's setup banner and the setup steps, with no model
+  // and no extension connected to this daemon, both wait on /api/setup.
+  for (const [name, path, ready] of [
+    ["library on a fresh Mac (setup banner)", "/", `a[href="/r/${early.id}"]`],
+    ["setup on a fresh Mac (nothing done)", "/setup", "[data-model='whisper']"],
+  ] as const) {
+    for (const width of [1440, 390]) await clsCheck(`${name} at ${width}px`, path, ready, 0.01, `http://localhost:${freshPort}`, width);
+  }
 
   const setup = await context.newPage();
   await setup.setViewportSize({ width: 1100, height: 1000 });
