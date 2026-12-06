@@ -16,7 +16,7 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { cp, copyFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { join } from "node:path";
@@ -188,6 +188,13 @@ try {
         JSON.stringify(server.args) === JSON.stringify([LAUNCHER]) &&
         (await launcherRunsSoon(bundledMcp(RES))) === bundledMcp(RES),
       JSON.stringify({ server, launcher: await launcherRuns() }),
+    );
+    const notices = join(RES, "licenses", "THIRD_PARTY_NOTICES.md");
+    check(
+      "the app ships THIRD_PARTY_NOTICES.md and Tape's LICENSE in Resources/licenses, the same as the checkout's",
+      existsSync(notices) &&
+        readFileSync(notices, "utf8") === readFileSync(join(REPO, "THIRD_PARTY_NOTICES.md"), "utf8") &&
+        existsSync(join(RES, "licenses", "Tape-LICENSE")),
     );
     const tools = ["ffmpeg", "ffprobe", "whisper-cli"].map((t) => {
       const path = join(RES, "bin", t);

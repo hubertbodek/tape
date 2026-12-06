@@ -15,7 +15,8 @@ Tape.app/Contents/
     bin/node                Node (official darwin-arm64 build, keeps its own signature)
     bin/ffmpeg, bin/ffprobe FFmpeg, LGPL build (media-tools.sh)
     bin/whisper-cli         whisper.cpp with Metal (media-tools.sh)
-    licenses/               node-LICENSE, ffmpeg-COPYING.LGPLv2.1, ffmpeg-LICENSE.md,
+    licenses/               THIRD_PARTY_NOTICES.md (every bundled component), Tape-LICENSE,
+                            node-LICENSE, ffmpeg-COPYING.LGPLv2.1, ffmpeg-LICENSE.md,
                             ffmpeg-NOTICE.txt, whisper.cpp-LICENSE, media-tools.sh (the recipe)
     daemon/main.mjs         the daemon, bundled with its dependencies (esbuild)
     daemon/mcp.mjs          the stdio MCP server, bundled the same way
