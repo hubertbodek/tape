@@ -62,7 +62,8 @@ jobs:
       - name: Read Swift toolchain version
         id: versions
         run: |
-          echo "swift=$({ swift --version; xcodebuild -version; } 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          dev="$(xcode-select -p)"
+          echo "swift=$({ swift --version; cat "$dev/../version.plist" 2>/dev/null || xcodebuild -version; } 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
 
       # Cache the SDK module cache and SwiftPM's global repository/artifact cache (Sparkle).
       # Package sources are still compiled fresh on every run.
@@ -96,28 +97,44 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
-
-      # Only @tape/daemon's dependencies are needed here; @tape/ui and @tape/site are checked in `js`.
-      - run: npm ci --workspace @tape/daemon --prefer-offline --no-audit --no-fund
 
       - name: Read tool versions and Homebrew state
         id: versions
         run: |
-          echo "playwright=$(node -p 'require(require.resolve("playwright/package.json", { paths: ["apps/daemon"] })).version')" >> "$GITHUB_OUTPUT"
-          if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
-            echo "has_ffmpeg=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_ffmpeg=false" >> "$GITHUB_OUTPUT"
-            brew_state="$({
-              sw_vers -productVersion
-              ls -1 /opt/homebrew/Cellar
-              for p in /opt/homebrew/opt/*; do
-                [[ -L "$p" ]] && printf '%s\t%s\n' "$(basename "$p")" "$(readlink "$p")"
-              done | sort
-            } | shasum -a 256 | cut -c1-12)"
-            echo "brew=$brew_state" >> "$GITHUB_OUTPUT"
-          fi
+          node -e '
+            const fs = require("node:fs");
+            const { execFileSync } = require("node:child_process");
+            const { createHash } = require("node:crypto");
+            const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+            const pw = lock.packages["node_modules/playwright"]?.version ?? lock.packages["apps/daemon/node_modules/playwright"]?.version;
+            if (!pw) throw new Error("playwright version not found in package-lock.json");
+            const pathDirs = [...(process.env.PATH ?? "").split(":"), "/opt/homebrew/bin", "/usr/local/bin"];
+            const hasFfmpeg = pathDirs.some((d) => d && fs.existsSync(`${d}/ffmpeg`) && fs.existsSync(`${d}/ffprobe`));
+            const lines = [`node=${process.versions.node.split(".")[0]}`, `playwright=${pw}`, `has_ffmpeg=${hasFfmpeg}`];
+            if (!hasFfmpeg) {
+              const osVer = execFileSync("sw_vers", ["-productVersion"], { encoding: "utf8" });
+              const cellar = fs.readdirSync("/opt/homebrew/Cellar").sort().join("\n");
+              const opt = fs.readdirSync("/opt/homebrew/opt").flatMap((name) => {
+                const p = `/opt/homebrew/opt/${name}`;
+                try { return fs.lstatSync(p).isSymbolicLink() ? [`${name}\t${fs.readlinkSync(p)}`] : []; } catch { return []; }
+              }).sort().join("\n");
+              const hash = createHash("sha256").update(`${osVer}${cellar}\n${opt}\n`).digest("hex").slice(0, 12);
+              lines.push(`brew=${hash}`);
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `${lines.join("\n")}\n`);
+          '
+
+      # Only @tape/daemon's dependencies are needed here (~35 MB compressed); @tape/ui and @tape/site are checked in `js`.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: deps-cache
+        with:
+          path: |
+            node_modules
+            apps/daemon/node_modules
+          key: daemon-deps-v1-${{ runner.os }}-${{ runner.arch }}-node${{ steps.versions.outputs.node }}-${{ hashFiles('package-lock.json') }}
+
+      - if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: npm ci --workspace @tape/daemon --no-audit --no-fund
 
       # The daemon tests build their fixture videos with ffmpeg. whisper-cli and the model
       # are left out on purpose: the transcription test skips without the model.
