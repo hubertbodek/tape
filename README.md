@@ -21,6 +21,25 @@ macOS app (Swift)        ──HTTP──▶  daemon (Node, :47823)  ◀──We
                                   MCP server (stdio) ── agents
 ```
 
+## Install
+
+Requires macOS 15 or newer on Apple silicon.
+
+1. Download `Tape-<version>.dmg` from [Releases](https://github.com/hubertbodek/tape/releases/latest). To check it, download `SHA256SUMS` next to it and run `shasum -a 256 --ignore-missing -c SHA256SUMS` in that folder; it must print `Tape-<version>.dmg: OK`.
+2. Open the DMG and drag **Tape** onto **Applications**.
+3. Open Tape from Applications. Tape is signed with its own certificate, not an Apple Developer ID, so macOS stops it with "“Tape” Not Opened". Press **Done**.
+   <!-- Screenshot to add (needs a real Gatekeeper prompt): the "“Tape” Not Opened" dialog. -->
+4. Open **System Settings → Privacy & Security**, scroll to **Security**, and press **Open Anyway** next to "“Tape” was blocked to protect your Mac".
+   <!-- Screenshot to add (needs a real Gatekeeper prompt): Privacy & Security with the Open Anyway button. -->
+5. macOS asks once more: confirm opening Tape and enter your password or use Touch ID. Tape appears in the menu bar.
+   <!-- Screenshot to add (needs a real Gatekeeper prompt): the confirmation dialog. -->
+
+Instead of steps 3–5, in Terminal: `xattr -dr com.apple.quarantine /Applications/Tape.app`, then open Tape.
+
+Tape then opens on **Set up Tape**: press **Download** under **Transcription model** (recording works without it; transcripts wait for it). The same screen shows the Microphone and Screen & System Audio Recording permissions with buttons to System Settings, the extension folder to load (`~/Library/Application Support/Tape/extension`) and **Connect Agent…**. ffmpeg and whisper.cpp come inside the app; nothing else needs installing.
+
+**Updating**: quit Tape, drag the new version onto Applications and replace the old one, then allow it once more with **Open Anyway**. Every release is signed with the same certificate, so the Microphone and Screen Recording permissions stay. Changes are in [CHANGELOG.md](CHANGELOG.md).
+
 ## Repository
 
 An npm workspaces monorepo run with [Turborepo](https://turborepo.com).
