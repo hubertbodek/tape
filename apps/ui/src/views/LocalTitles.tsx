@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { CopyIcon, DownloadIcon, MinusIcon, PlusIcon, RefreshCwIcon, ShieldCheckIcon } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -8,24 +8,31 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/co
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-import { api, useTitleStream, type TitleStatus } from "../api.ts";
+import type { TitleStatus } from "../api.ts";
 import { native } from "../native.ts";
+import { useTitleModelPull, useTitles } from "../queries.ts";
 
 /** Local AI title setup: shows active on-device engine, 1-click Ollama pull, and agent setup prompt. */
 export function LocalTitles({ open, onClose }: { open: boolean; onClose: () => void }) {
+  // The body's height depends on the status (the setup prompt shows only without an AI engine), so the dialog
+  // opens once the first answer is in, at its final size, instead of growing from a spinner. A cached answer opens it at once.
+  const titles = useTitles({ enabled: open });
   return (
     <Dialog
-      open={open}
+      open={open && !titles.isPending}
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
     >
-      <DialogContent className="flex max-h-[min(680px,calc(100%-2rem))] w-[min(640px,calc(100%-2rem))] max-w-none flex-col gap-0 p-0 sm:max-w-none">
+      <DialogContent
+        data-testid="local-titles"
+        className="flex max-h-[min(680px,calc(100%-2rem))] w-[min(640px,calc(100%-2rem))] max-w-none flex-col gap-0 p-0 sm:max-w-none"
+      >
         <DialogHeader className="border-b px-6 py-5">
           <DialogTitle>Local AI titles</DialogTitle>
           <DialogDescription>Generated on this Mac right after transcription. Nothing leaves your machine.</DialogDescription>
         </DialogHeader>
-        {open && <LocalTitlesBody />}
+        <LocalTitlesBody />
         <DialogFooter className="border-t px-4 py-3">
           <DialogClose render={<Button />}>Done</DialogClose>
         </DialogFooter>
@@ -35,65 +42,23 @@ export function LocalTitles({ open, onClose }: { open: boolean; onClose: () => v
 }
 
 function LocalTitlesBody() {
-  const [status, setStatus] = useState<TitleStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const [startingPull, setStartingPull] = useState(false);
+  const titles = useTitles();
+  const pull = useTitleModelPull();
   const [terminalOpen, setTerminalOpen] = useState(false);
-
-  const load = useCallback(async () => {
-    setRefreshing(true);
-    setError(null);
-    try {
-      setStatus(await api.titles());
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setRefreshing(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  useTitleStream((next) => {
-    setStatus(next);
-  });
+  const status = titles.data;
+  const error = pull.error?.message ?? (titles.isRefetchError ? titles.error.message : null);
 
   const copy = async (text: string, label = "Copied") => {
     await native.copy(text);
     toast.success(label);
   };
 
-  async function pullRecommended() {
-    if (!status) return;
-    setStartingPull(true);
-    setError(null);
-    try {
-      const next = await api.pullTitleModel(status.ollama.recommendedModel);
-      setStatus(next);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setStartingPull(false);
-    }
-  }
-
-  if (!status && error) {
+  if (!status) {
     return (
       <div className="flex-1 p-6">
         <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription>{titles.error?.message ?? "Cannot reach the Tape daemon"}</AlertDescription>
         </Alert>
-      </div>
-    );
-  }
-  if (!status) {
-    return (
-      <div className="flex flex-1 items-center justify-center gap-2 p-10 type-body-sm text-muted-foreground">
-        <Spinner />
-        Checking local title engines…
       </div>
     );
   }
@@ -143,8 +108,8 @@ function LocalTitlesBody() {
         </ItemContent>
         <ItemActions>
           {canOneClickPull ? (
-            <Button disabled={startingPull} onClick={pullRecommended}>
-              {startingPull ? <Spinner data-icon="inline-start" /> : <DownloadIcon data-icon="inline-start" />}
+            <Button disabled={pull.isPending} onClick={() => pull.mutate(status.ollama.recommendedModel)}>
+              {pull.isPending ? <Spinner data-icon="inline-start" /> : <DownloadIcon data-icon="inline-start" />}
               Download {status.ollama.recommendedModel} ({status.ollama.recommendedSize})
             </Button>
           ) : isPulling ? (
@@ -153,8 +118,8 @@ function LocalTitlesBody() {
               Downloading…
             </Button>
           ) : (
-            <Button variant="outline" size="sm" disabled={refreshing} onClick={load}>
-              <RefreshCwIcon data-icon="inline-start" className={cn(refreshing && "animate-spin")} />
+            <Button variant="outline" size="sm" disabled={titles.isFetching} onClick={() => void titles.refetch()}>
+              <RefreshCwIcon data-icon="inline-start" className={cn(titles.isFetching && "animate-spin")} />
               Refresh
             </Button>
           )}

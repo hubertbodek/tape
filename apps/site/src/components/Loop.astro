@@ -1,0 +1,719 @@
+---
+// The four-step loop from the "Landing" artboard. Steps last 1.6 / 4.8 / 3.4 / 6.0 s; the playhead crosses the lanes in 4.2 s.
+// The page renders step 4 in full (what reduced motion and no-JS visitors see); the script below rewinds it and plays the loop.
+const STEPS = [
+  {
+    label: "Record",
+    ms: 1600,
+    caption: "Tape starts recording the screen under your pointer, with your microphone. The browser extension wakes up.",
+  },
+  {
+    label: "Talk and click",
+    ms: 4800,
+    caption: "Show the bug and say what is wrong. Clicks, typing, requests and console errors are captured as you go.",
+  },
+  { label: "One timeline", ms: 3400, caption: "Stop. Voice and events land on one timeline, and the link is on your clipboard." },
+  {
+    label: "Agent reads it",
+    ms: 6000,
+    caption: "Paste the link to your agent. It reads the recording over MCP and pulls only what it needs.",
+  },
+];
+const TRAVEL = 4200;
+
+type Lane = "click" | "net" | "con";
+const MARKS: { lane: Lane; pos: number; label: string; tone: string }[] = [
+  { lane: "net", pos: 6, label: "GET /api/cart 200", tone: "#5e5e5e" },
+  { lane: "net", pos: 22, label: "", tone: "#5e5e5e" },
+  { lane: "click", pos: 33, label: "typed WINTER25", tone: "#f2f2f2" },
+  { lane: "click", pos: 46, label: "Apply coupon", tone: "#f2f2f2" },
+  { lane: "net", pos: 47, label: "POST /api/cart/coupon 422", tone: "#ff4a3d" },
+  { lane: "con", pos: 48, label: "TypeError: discount of undefined", tone: "#ff4a3d" },
+  { lane: "click", pos: 78, label: "", tone: "#f2f2f2" },
+  { lane: "net", pos: 80, label: "", tone: "#5e5e5e" },
+];
+
+const LINES = [
+  { text: '[0:01 #2]  On tab "Checkout" (localhost:3000)', color: "#9a9a9a" },
+  { text: '[0:06]     Voiceover: "I apply the coupon and it just says something went wrong"', color: "#ffffff" },
+  { text: '[0:07 #9]  Typed "WINTER25" into <input> (#coupon)', color: "#c9c9c9" },
+  { text: '[0:09 #11] Clicked <button> "Apply coupon"', color: "#c9c9c9" },
+  { text: "[0:09 #12] POST /api/cart/coupon → 422", color: "#ff6b5e" },
+  { text: "[0:09 #13] console.error: Cannot read 'discount' of undefined", color: "#ff6b5e" },
+  { text: '[0:18]     Voiceover: "It should take 25% off"', color: "#ffffff" },
+];
+
+const AGENT = [
+  { text: "> coupon is broken, see localhost:47823/r/k3f9q2", kind: "prompt" },
+  { text: "● tape · get_recording  → 0:31, 9 lines", kind: "call" },
+  { text: '● tape · get_network(index: [12])  → 422 {"error":"code is required"}', kind: "call" },
+  { text: "● tape · get_frames(at: 0:09, region: form)", kind: "call" },
+  {
+    text: "The form sends coupon, but the API expects code, so it answers 422 and the page never shows why. Renaming the field in CheckoutForm.tsx and surfacing the API message.",
+    kind: "answer",
+  },
+];
+
+// Voice bars sit where the narrator talks: 13–31 % and 55–70 % of the recording.
+const inVoice = (p: number) => (p > 13 && p < 31) || (p > 55 && p < 70);
+const BARS = Array.from({ length: 90 }, (_, i) => ({ pos: (i / 90) * 100, h: 18 + ((i * 37) % 13) * 5.5 })).filter((b) => inVoice(b.pos));
+
+// While the playhead travels, each mark appears as it passes.
+const at = (pos: number) => `${Math.round((pos / 100) * TRAVEL)}ms`;
+const LANES: { name: string; lane?: Lane }[] = [
+  { name: "Screen" },
+  { name: "Voice" },
+  { name: "Clicks, keys", lane: "click" },
+  { name: "Network", lane: "net" },
+  { name: "Console", lane: "con" },
+];
+---
+
+<section class="loop" data-loop data-phase="3" aria-label="How Tape works">
+  <div class="wrap">
+    <div class="mono press">
+      <span>What happens when you press</span>
+      <kbd>⌃⌥⌘R</kbd>
+      <button class="toggle" type="button" data-toggle hidden>Pause</button>
+    </div>
+
+    <div class="tabs">
+      {
+        STEPS.map((s, i) => (
+          <button
+            class="tab"
+            type="button"
+            data-step={i}
+            data-state={i < 3 ? "done" : "active"}
+            aria-current={i === 3 ? "step" : undefined}
+            style={`--ms: ${s.ms}ms`}
+          >
+            <span class="tab-bar" />
+            <span class="mono tab-n">0{i + 1}</span>
+            <span class="tab-label">{s.label}</span>
+          </button>
+        ))
+      }
+    </div>
+
+    <div class="captions">
+      {
+        STEPS.map((s, i) => (
+          <p class="caption" data-caption={i} hidden={i !== 3}>
+            {s.caption}
+          </p>
+        ))
+      }
+    </div>
+
+    <div class="stage">
+      <div class="bar">
+        <span class="status"
+          ><span class="lamp"></span><span class="status-text"><span class="rec">Recording</span><span class="stopped">Stopped · 0:31</span></span></span
+        >
+        <span class="mono link">localhost:47823/r/k3f9q2 · copied</span>
+      </div>
+
+      <div class="lanes">
+        <div class="mono labels">
+          {LANES.map((l) => <span>{l.name}</span>)}
+        </div>
+        <div class="tracks">
+          <div class="track"><div class="screen-fill"></div></div>
+          <div class="track">
+            {BARS.map((b) => <span class="voice rv" style={`left: ${b.pos}%; height: ${b.h}%; --at: ${at(b.pos)}`} />)}
+          </div>
+          {
+            LANES.filter((l) => l.lane).map((l) => (
+              <div class="track">
+                {MARKS.filter((m) => m.lane === l.lane).map((m) => (
+                  <span class="mark rv" style={`left: ${m.pos}%; --at: ${at(m.pos)}`}>
+                    <span class="dot" style={`background: ${m.tone}`} />
+                    {m.label && <span class="mono mark-label">{m.label}</span>}
+                  </span>
+                ))}
+              </div>
+            ))
+          }
+          <div class="head" aria-hidden="true"></div>
+        </div>
+      </div>
+
+      <div class="panels">
+        <div class="panel timeline">
+          <div class="mono panel-title">one timeline</div>
+          <div class="mono lines">
+            {LINES.map((l, i) => <div class="line" style={`color: ${l.color}; --at: ${200 + i * 240}ms`}>{l.text}</div>)}
+          </div>
+        </div>
+        <div class="panel">
+          <div class="mono panel-title">your agent, over MCP</div>
+          <div class="agent">
+            {AGENT.map((a, i) => <div class:list={["say", a.kind === "answer" ? "answer" : "mono", a.kind]} style={`--at: ${300 + i * 900}ms`}>{a.text}</div>)}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="points">
+      <div>
+        <div class="mono point-title">for agents first</div>
+        <p>One call returns the whole story in order. Every line has a handle the agent follows for bodies, stacks or a zoomed frame.</p>
+      </div>
+      <div>
+        <div class="mono point-title">your voice is the spec</div>
+        <p>What you say sits next to what you clicked and what failed. No bug report to write.</p>
+      </div>
+      <div>
+        <div class="mono point-title">stays on your Mac</div>
+        <p>whisper.cpp transcribes on device. No account, no upload. Recordings are plain files.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  const STEP_MS = [1600, 4800, 3400, 6000];
+
+  const root = document.querySelector<HTMLElement>("[data-loop]");
+  if (root) play(root);
+
+  function play(root: HTMLElement) {
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>("[data-step]")];
+    const captions = [...root.querySelectorAll<HTMLElement>("[data-caption]")];
+    const toggle = root.querySelector<HTMLButtonElement>("[data-toggle]")!;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const moving = [...root.querySelectorAll<HTMLElement>(".tab-bar, .screen-fill, .head, .rv, .line, .say, .link")];
+
+    let phase = 3;
+    let timer: number | undefined;
+    let onScreen = false;
+    let paused = false;
+
+    // Pausing holds every element that is mid-transition where it is: its current opacity and transform become inline styles.
+    // Idle elements keep their percentage-based CSS, so they still follow a resize.
+    const freeze = () =>
+      moving.forEach((el) => {
+        if (!el.getAnimations().length) return;
+        const now = getComputedStyle(el);
+        el.style.opacity = now.opacity;
+        // The playhead's offset is kept as a share of the track, so a resize while paused keeps it on the track.
+        el.style.transform = el.classList.contains("head")
+          ? `translateX(${(new DOMMatrix(now.transform).m41 / el.offsetWidth) * 100}%)`
+          : now.transform;
+      });
+    const thaw = () =>
+      moving.forEach((el) => {
+        el.style.opacity = "";
+        el.style.transform = "";
+      });
+
+    // -1 is the empty stage before step 1: nothing captured yet, no progress.
+    const render = (p: number) => {
+      thaw();
+      root.dataset.phase = String(p);
+      tabs.forEach((tab, i) => {
+        tab.dataset.state = i < p ? "done" : i === p ? "active" : "todo";
+        if (i === Math.max(p, 0)) tab.setAttribute("aria-current", "step");
+        else tab.removeAttribute("aria-current");
+      });
+      captions.forEach((c, i) => (c.hidden = i !== Math.max(p, 0)));
+    };
+
+    // Snap to the state just before step p without transitions, then let step p's transitions run.
+    // This replays a step's entrance when a visitor jumps back to it.
+    const enter = (p: number) => {
+      root.classList.add("instant");
+      render(p - 1);
+      void root.offsetWidth;
+      root.classList.remove("instant");
+      render(p);
+    };
+
+    const running = () => onScreen && !document.hidden && !paused && !still.matches;
+
+    const go = (p: number) => {
+      phase = p;
+      window.clearTimeout(timer);
+      if (!running()) {
+        render(p);
+        return;
+      }
+      enter(p);
+      timer = window.setTimeout(() => go((phase + 1) % 4), STEP_MS[p]);
+    };
+
+    // A paused loop holds where it is. Off screen or in a hidden tab, the transitions in flight finish.
+    // Either way the current step plays again from its start when the loop resumes.
+    const stop = () => {
+      window.clearTimeout(timer);
+      if (paused) freeze();
+      root.classList.add("instant");
+    };
+
+    const sync = () => {
+      if (running()) {
+        root.classList.remove("instant");
+        go(phase);
+      } else stop();
+    };
+
+    tabs.forEach((tab, i) =>
+      tab.addEventListener("click", () => {
+        // A visitor who picks a step is looking at the loop, even before the stage reaches the start line.
+        onScreen = true;
+        paused = false;
+        toggle.textContent = "Pause";
+        go(i);
+      }),
+    );
+
+    toggle.addEventListener("click", () => {
+      paused = !paused;
+      toggle.textContent = paused ? "Play" : "Pause";
+      sync();
+    });
+
+    still.addEventListener("change", () => {
+      if (still.matches) {
+        stop();
+        phase = 3;
+        render(3);
+      } else sync();
+    });
+
+    document.addEventListener("visibilitychange", sync);
+
+    new IntersectionObserver(
+      ([entry]) => {
+        onScreen = entry.isIntersecting;
+        sync();
+      },
+      // Follows the stage, the part that animates: it starts once the stage's top passes 80% of the viewport.
+      { rootMargin: "0px 0px -20% 0px" },
+    ).observe(root.querySelector(".stage")!);
+
+    // A step click can start the loop before the stage reaches the start line; it still stops once the section is gone.
+    new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) return;
+      onScreen = false;
+      sync();
+    }).observe(root);
+
+    // CSS hides it under reduced motion.
+    toggle.hidden = false;
+
+    if (!still.matches) {
+      // Wait at step 1, empty, until the section scrolls into view.
+      phase = 0;
+      root.classList.add("instant");
+      render(-1);
+    }
+  }
+</script>
+
+<style>
+  .loop {
+    background: var(--night);
+    color: var(--night-ink);
+  }
+  .wrap {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 112px 24px 96px;
+  }
+
+  .press {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: var(--night-ink-3);
+  }
+  kbd {
+    font-family: inherit;
+    font-size: 12px;
+    padding: 3px 7px;
+    border: 1px solid var(--night-input);
+    color: var(--night-ink);
+  }
+  .toggle {
+    margin-left: auto;
+    min-height: 32px;
+    padding: 0 2px;
+    background: none;
+    border: none;
+    color: var(--night-ink-3);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .toggle:hover {
+    color: var(--night-ink);
+  }
+
+  .tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+    margin-top: 40px;
+  }
+  .tab {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 18px 0 0;
+    min-height: 44px;
+    background: none;
+    border: none;
+    border-top: 1px solid var(--night-line);
+    color: var(--night-ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .tab-bar {
+    position: absolute;
+    top: -1px;
+    left: 0;
+    width: 100%;
+    height: 2px;
+    background: var(--record);
+    transform-origin: left;
+    transform: scaleX(0);
+  }
+  .tab[data-state="done"] .tab-bar {
+    transform: scaleX(1);
+  }
+  .tab[data-state="active"] .tab-bar {
+    transform: scaleX(1);
+    transition: transform var(--ms) linear;
+  }
+  /* The canvas has #5e5e5e here (3.05:1 on the night background); #9a9a9a passes 4.5:1. */
+  .tab-n {
+    font-size: 12px;
+    color: var(--night-ink-3);
+    transition: color 200ms ease;
+  }
+  .tab-label {
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--night-ink-3);
+    transition: color 200ms ease;
+  }
+  .tab[data-state="active"] .tab-n {
+    color: var(--night-destructive);
+  }
+  .tab[data-state="active"] .tab-label,
+  .tab:hover .tab-n {
+    color: #ffffff;
+  }
+
+  /* The four captions share one cell, so the stage below never moves when the text changes. */
+  .captions {
+    display: grid;
+    margin-top: 40px;
+    max-width: 820px;
+    min-height: 76px;
+    font-size: clamp(20px, 2.4vw, 28px);
+    line-height: 1.35;
+  }
+  .caption {
+    grid-area: 1 / 1;
+    margin: 0;
+    letter-spacing: -0.015em;
+    color: var(--night-ink);
+  }
+  .caption[hidden] {
+    display: block;
+    visibility: hidden;
+  }
+
+  /* Clips the playhead's box, which sits past the right edge once it has travelled. */
+  .stage {
+    margin-top: 40px;
+    border: 1px solid var(--night-line);
+    overflow: clip;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    min-height: 48px;
+    padding: 8px 20px;
+    border-bottom: 1px solid var(--night-line);
+  }
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  /* Both labels share one cell, so the bar keeps its width and wrapping when the status changes. */
+  .status-text {
+    display: grid;
+  }
+  .status-text > span {
+    grid-area: 1 / 1;
+  }
+  [data-phase="-1"] .stopped,
+  [data-phase="0"] .stopped,
+  [data-phase="1"] .stopped,
+  [data-phase="2"] .rec,
+  [data-phase="3"] .rec {
+    visibility: hidden;
+  }
+  .lamp {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: transparent;
+    border: 1.5px solid var(--night-ink-3);
+    box-shadow: 0 0 0 3px transparent;
+    transition: all 250ms ease;
+  }
+  [data-phase="0"] .lamp,
+  [data-phase="1"] .lamp {
+    background: var(--record);
+    border-color: var(--record);
+    box-shadow: 0 0 0 3px rgba(229, 52, 43, 0.25);
+  }
+  .link {
+    font-size: 12px;
+    color: var(--night-ink-3);
+    text-align: right;
+    overflow-wrap: anywhere;
+    transition: opacity 300ms ease;
+  }
+  [data-phase="-1"] .link,
+  [data-phase="0"] .link,
+  [data-phase="1"] .link {
+    opacity: 0;
+  }
+  [data-phase="2"] .link {
+    transition-delay: 600ms;
+  }
+
+  .lanes {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    gap: 0 16px;
+    padding: 28px 20px;
+  }
+  .labels {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--night-ink-3);
+  }
+  .labels span {
+    height: 44px;
+    display: flex;
+    align-items: center;
+  }
+  .tracks {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .track {
+    position: relative;
+    height: 44px;
+    background: var(--night-lane);
+  }
+  .screen-fill {
+    position: absolute;
+    inset: 10px 0;
+    background: var(--night-line);
+    transform-origin: left;
+    transform: scaleX(0);
+  }
+  /* A full-width box whose left edge is the playhead, so it travels on transform alone. */
+  .head {
+    position: absolute;
+    inset: -10px 0;
+    transform: translateX(0);
+    pointer-events: none;
+  }
+  .head::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -1px;
+    width: 2px;
+    background: var(--record);
+  }
+  [data-phase="1"] .screen-fill,
+  [data-phase="2"] .screen-fill,
+  [data-phase="3"] .screen-fill {
+    transform: scaleX(1);
+  }
+  [data-phase="1"] .head,
+  [data-phase="2"] .head,
+  [data-phase="3"] .head {
+    transform: translateX(100%);
+  }
+  [data-phase="1"] .screen-fill,
+  [data-phase="1"] .head {
+    transition: transform 4200ms linear;
+  }
+
+  .voice {
+    position: absolute;
+    top: 50%;
+    width: 0.6%;
+    transform: translateY(-50%);
+    background: var(--night-ink);
+    transition: opacity 120ms linear;
+  }
+  .mark {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    transition: opacity 200ms ease;
+  }
+  .dot {
+    width: 10px;
+    height: 10px;
+    margin-left: -5px;
+  }
+  .mark-label {
+    font-size: 11px;
+    color: var(--night-ink-2);
+    white-space: nowrap;
+  }
+  [data-phase="-1"] .rv,
+  [data-phase="0"] .rv {
+    opacity: 0;
+  }
+  [data-phase="1"] .rv {
+    transition-delay: var(--at);
+  }
+
+  /* The 1px gap shows the background as the divider, beside the panels or between them once they stack. */
+  .panels {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1px;
+    background: var(--night-line);
+    border-top: 1px solid var(--night-line);
+  }
+  .panel {
+    flex: 1 1 420px;
+    min-width: 0;
+    padding: 24px 20px 28px;
+    background: var(--night);
+  }
+  .timeline {
+    flex-basis: 460px;
+  }
+  .panel-title {
+    font-size: 12px;
+    color: var(--night-ink-3);
+  }
+  .lines {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 16px;
+    font-size: 12.5px;
+    line-height: 1.55;
+  }
+  .agent {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-top: 16px;
+  }
+  .say {
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--night-ink-3);
+  }
+  .prompt {
+    font-size: 13px;
+    color: var(--night-ink);
+  }
+  .answer {
+    font-size: 16px;
+    color: #ffffff;
+  }
+  .line,
+  .say {
+    transition:
+      opacity 260ms ease,
+      transform 260ms ease;
+  }
+  .say {
+    transition-duration: 300ms;
+  }
+  [data-phase="-1"] .line,
+  [data-phase="0"] .line,
+  [data-phase="1"] .line,
+  [data-phase="-1"] .say,
+  [data-phase="0"] .say,
+  [data-phase="1"] .say,
+  [data-phase="2"] .say {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  [data-phase="2"] .line,
+  [data-phase="3"] .say {
+    transition-delay: var(--at);
+  }
+
+  .instant,
+  .instant * {
+    transition: none !important;
+  }
+
+  .points {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 32px;
+    margin-top: 72px;
+  }
+  .point-title {
+    font-size: 12px;
+    color: var(--night-ink-3);
+  }
+  .points p {
+    margin: 10px 0 0;
+    font-size: 16px;
+    line-height: 1.55;
+    color: var(--night-ink-2);
+  }
+
+  @media (max-width: 720px) {
+    /* Four lines: the longest caption wraps to four in the fallback font and three in Geist, so the swap moves nothing. */
+    .captions {
+      min-height: 5.4em;
+    }
+    .labels {
+      font-size: 10px;
+    }
+    .mark-label {
+      display: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .toggle {
+      display: none;
+    }
+    .loop * {
+      transition: none !important;
+    }
+  }
+</style>

@@ -62,7 +62,11 @@ const VOICE = process.env.TAPE_VERIFY_VOICE ?? "Samantha";
 type Check = { name: string; ok: boolean; detail?: string };
 const checks: Check[] = [];
 function check(name: string, ok: boolean, detail?: unknown) {
-  checks.push({ name, ok, detail: detail === undefined ? undefined : String(detail).slice(0, 400) });
+  checks.push({
+    name,
+    ok,
+    detail: detail === undefined ? undefined : String(detail).slice(0, 400),
+  });
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok || detail === undefined ? "" : `  — ${String(detail).slice(0, 200)}`}`);
 }
 /** The MCP launcher agents register, and the `exec` line it runs now. */
@@ -85,7 +89,12 @@ function rawStatus(path: string, headers: Record<string, string>): Promise<numbe
     "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
   };
   return new Promise((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port: PORT, path, headers: { ...(path === "/ext" ? ws : {}), ...headers } });
+    const req = request({
+      host: "127.0.0.1",
+      port: PORT,
+      path,
+      headers: { ...(path === "/ext" ? ws : {}), ...headers },
+    });
     req.on("upgrade", (res, socket) => (socket.destroy(), resolve(res.statusCode!)));
     req.on("response", (res) => (res.resume(), resolve(res.statusCode!)));
     req.on("error", reject);
@@ -133,7 +142,9 @@ const SITE = `http://127.0.0.1:${typeof siteAddr === "object" && siteAddr ? site
 
 // 2. The real extension, unchanged except for the daemon port (it hard-codes 47823).
 const ext = join(runDir, "extension");
-await cp(RES ? join(RES, "extension") : join(REPO, "apps", "extension"), ext, { recursive: true });
+await cp(RES ? join(RES, "extension") : join(REPO, "apps", "extension"), ext, {
+  recursive: true,
+});
 for (const f of ["sw.js", "popup.js"]) {
   const p = join(ext, f);
   await writeFile(p, (await readFile(p, "utf8")).replaceAll("47823", String(PORT)));
@@ -149,8 +160,16 @@ await writeFile(join(ext, "version.json"), JSON.stringify({ hash: "0000000stale"
   await devPage.goto("chrome://extensions");
   await devPage.evaluate(() =>
     (
-      globalThis as unknown as { chrome: { developerPrivate: { updateProfileConfiguration(c: object): Promise<void> } } }
-    ).chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }),
+      globalThis as unknown as {
+        chrome: {
+          developerPrivate: {
+            updateProfileConfiguration(c: object): Promise<void>;
+          };
+        };
+      }
+    ).chrome.developerPrivate.updateProfileConfiguration({
+      inDeveloperMode: true,
+    }),
   );
   await setup.close();
 }
@@ -162,6 +181,7 @@ const context = await chromium.launchPersistentContext(join(runDir, "chromium-pr
 });
 let exitCode = 0;
 let fresh: ChildProcess | undefined;
+let watchBrowser: import("playwright").Browser | undefined;
 let storeDaemonProc: ChildProcess | undefined;
 let models: ReturnType<typeof createServer> | undefined;
 try {
@@ -202,9 +222,16 @@ try {
     check(
       "the bundled daemon replaced the older extension copy: stamp = /api/health extension = bundle's hash, old files gone",
       stamp.hash === bundled && health.extension === bundled && extensionHash(synced) === bundled && !existsSync(join(synced, "old.js")),
-      JSON.stringify({ stamp: stamp.hash, health: health.extension, bundled, copy: extensionHash(synced) }),
+      JSON.stringify({
+        stamp: stamp.hash,
+        health: health.extension,
+        bundled,
+        copy: extensionHash(synced),
+      }),
     );
-    const { server } = await api<{ server: { command: string; args: string[] } }>("/api/agents");
+    const { server } = await api<{
+      server: { command: string; args: string[] };
+    }>("/api/agents");
     check(
       "Connect agent registers /bin/sh <TAPE_HOME>/bin/tape-mcp, a launcher that execs the bundled Node with daemon/mcp.mjs",
       server.command === "/bin/sh" &&
@@ -227,7 +254,10 @@ try {
         .slice(1)
         .map((l) => l.trim().split(" ")[0]!)
         .filter(Boolean);
-      return { t, foreign: libs.filter((l) => !l.startsWith("/usr/lib/") && !l.startsWith("/System/Library/")) };
+      return {
+        t,
+        foreign: libs.filter((l) => !l.startsWith("/usr/lib/") && !l.startsWith("/System/Library/")),
+      };
     });
     check(
       "the app ships ffmpeg, ffprobe and whisper-cli in Contents/Helpers, linked only against system libraries",
@@ -298,13 +328,24 @@ try {
   await writeFile(join(storeExt, "version.json"), JSON.stringify({ hash: "0000000stale" }));
   const storeProfile = join(runDir, "chromium-profile-store");
   {
-    const setupStore = await chromium.launchPersistentContext(storeProfile, { channel: "chromium", headless: true });
+    const setupStore = await chromium.launchPersistentContext(storeProfile, {
+      channel: "chromium",
+      headless: true,
+    });
     const devPage = await setupStore.newPage();
     await devPage.goto("chrome://extensions");
     await devPage.evaluate(() =>
       (
-        globalThis as unknown as { chrome: { developerPrivate: { updateProfileConfiguration(c: object): Promise<void> } } }
-      ).chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }),
+        globalThis as unknown as {
+          chrome: {
+            developerPrivate: {
+              updateProfileConfiguration(c: object): Promise<void>;
+            };
+          };
+        }
+      ).chrome.developerPrivate.updateProfileConfiguration({
+        inDeveloperMode: true,
+      }),
     );
     await setupStore.close();
   }
@@ -322,7 +363,13 @@ try {
     const sameWorker = storeCtx.serviceWorkers()[0] === storeSw;
     const storeReloadedFor = await storeSw.evaluate(async () => {
       const { reloadedFor } = await (
-        globalThis as unknown as { chrome: { storage: { local: { get(k: string): Promise<{ reloadedFor?: string }> } } } }
+        globalThis as unknown as {
+          chrome: {
+            storage: {
+              local: { get(k: string): Promise<{ reloadedFor?: string }> };
+            };
+          };
+        }
       ).chrome.storage.local.get("reloadedFor");
       return reloadedFor ?? null;
     });
@@ -336,10 +383,11 @@ try {
   }
 
   const packed = await packExtension(RES ? join(RES, "extension") : DEFAULT_EXTENSION_SRC, join(runDir, "tape-capture-store.zip"));
-  const packedManifest = JSON.parse(execFileSync("unzip", ["-p", packed.outPath, "manifest.json"], { encoding: "utf8" })) as Record<
-    string,
-    unknown
-  >;
+  const packedManifest = JSON.parse(
+    execFileSync("unzip", ["-p", packed.outPath, "manifest.json"], {
+      encoding: "utf8",
+    }),
+  ) as Record<string, unknown>;
   check(
     "packExtension writes a valid Chrome Web Store zip without key or version.json",
     packedManifest.manifest_version === 3 &&
@@ -359,10 +407,21 @@ try {
   check("the same request on localhost still gets 200", own?.status() === 200, own?.status());
   await probe.close();
   const hosts = {
-    evilApi: await rawStatus("/api/recordings", { host: `evil.example:${PORT}` }),
-    evilExt: await rawStatus("/ext", { host: `evil.example:${PORT}`, origin: `chrome-extension://${extId}` }),
-    otherExt: await rawStatus("/ext", { host: `127.0.0.1:${PORT}`, origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop" }),
-    ownExt: await rawStatus("/ext", { host: `localhost:${PORT}`, origin: `chrome-extension://${extId}` }),
+    evilApi: await rawStatus("/api/recordings", {
+      host: `evil.example:${PORT}`,
+    }),
+    evilExt: await rawStatus("/ext", {
+      host: `evil.example:${PORT}`,
+      origin: `chrome-extension://${extId}`,
+    }),
+    otherExt: await rawStatus("/ext", {
+      host: `127.0.0.1:${PORT}`,
+      origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
+    }),
+    ownExt: await rawStatus("/ext", {
+      host: `localhost:${PORT}`,
+      origin: `chrome-extension://${extId}`,
+    }),
   };
   check(
     "Host evil.example gets 403 on /api/recordings and /ext; another extension's /ext upgrade gets 403; ours gets 101",
@@ -377,8 +436,27 @@ try {
   const page = await context.newPage();
   await page.goto(SITE);
   await page.bringToFront();
+  // Someone has the library open the whole time, in a browser of its own so the extension's active tab stays
+  // the test page. Recording, processing and ready must reach it through the one stream, without a reload.
+  watchBrowser = await chromium.launch({ channel: "chromium", headless: true });
+  const watch = await watchBrowser.newPage();
+  let watchLoads = 0;
+  let watchStreams = 0;
+  watch.on("framenavigated", (f) => {
+    if (f === watch.mainFrame()) watchLoads++;
+  });
+  watch.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/stream") watchStreams++;
+  });
+  await watch.goto(`http://localhost:${PORT}/`);
+  await watch.getByRole("heading", { name: "Recordings" }).waitFor({ timeout: 10_000 });
   await sleep(300);
-  const created = await api<{ id: string; videoPath: string; startedAtMs: number; link: string }>("/api/recordings", {
+  const created = await api<{
+    id: string;
+    videoPath: string;
+    startedAtMs: number;
+    link: string;
+  }>("/api/recordings", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ captureScope: "activeTab" }),
@@ -388,6 +466,19 @@ try {
     "POST /api/recordings returns a videoPath inside the isolated TAPE_HOME",
     created.videoPath.startsWith(env.TAPE_HOME!),
     created.videoPath,
+  );
+  const watchCard = watch.locator("[data-slot=card]").filter({ has: watch.locator(`a[href="/r/${created.id}"]`) });
+  const liveRecording = await watchCard
+    .locator("[data-slot=badge][data-variant=record]")
+    .waitFor({ timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  check(
+    "open library shows a started recording as 'recording' without a reload",
+    liveRecording,
+    await watchCard.textContent().catch(() => null),
   );
   await sleep(600);
 
@@ -402,7 +493,9 @@ try {
   await other.waitForTimeout(500);
   await page.bringToFront();
   await page.waitForTimeout(500);
-  await page.screenshot({ path: join(EVIDENCE, "ui", "test-page-during-recording.png") });
+  await page.screenshot({
+    path: join(EVIDENCE, "ui", "test-page-during-recording.png"),
+  });
 
   // 5. Stand-in for ScreenCaptureKit + mic: a video covering the whole window, with a voiceover.
   const elapsedMs = Date.now() - created.startedAtMs;
@@ -457,6 +550,50 @@ try {
     typeof meta.title === "string" && meta.title.trim().length > 0,
     JSON.stringify(meta.title),
   );
+  // Ready: no status badge left, the poster and the duration in its place.
+  const liveReady = await watch
+    .waitForFunction(
+      (id) => {
+        const card = document.querySelector(`a[href="/r/${id}"]`)?.closest("[data-slot=card]");
+        return (
+          !!card &&
+          !card.querySelector("[data-variant=record],[data-variant=warning]") &&
+          !!card.querySelector("img") &&
+          /\d+:\d\d/.test(card.textContent ?? "")
+        );
+      },
+      created.id,
+      { timeout: 10_000 },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+  check(
+    "open library shows the processed recording (poster, duration, no status badge) without a reload",
+    liveReady && watchLoads === 1,
+    JSON.stringify({ loads: watchLoads, card: await watchCard.textContent().catch(() => null) }),
+  );
+  // The generated title reaches the open library too, before the viewer renames the recording below.
+  const watchLink = watch.locator(`a[href="/r/${created.id}"]`);
+  await watch
+    .waitForFunction(
+      ([id, t]) => document.querySelector(`a[href="/r/${id}"]`)?.textContent?.trim() === t,
+      [created.id, meta.title] as const,
+      {
+        timeout: 5000,
+      },
+    )
+    .catch(() => {});
+  const cardTitle = ((await watchLink.textContent().catch(() => "")) ?? "").trim();
+  check(
+    "library card shows the generated title instead of 'Untitled recording'",
+    typeof meta.title === "string" && cardTitle === meta.title && cardTitle !== "Untitled recording",
+    JSON.stringify({ cardTitle, metaTitle: meta.title }),
+  );
+  check("open library kept one /api/stream through record, stop and processing", watchStreams === 1, `${watchStreams} stream requests`);
+  await watch.screenshot({ path: join(EVIDENCE, "ui", "library-live-ready.png") });
+  await watchBrowser.close();
   let processingAfterReady = (await api<{ processing?: number }>("/api/health")).processing;
   for (let end = Date.now() + 5000; processingAfterReady !== 0 && Date.now() < end; await sleep(200))
     processingAfterReady = (await api<{ processing?: number }>("/api/health")).processing;
@@ -579,7 +716,11 @@ try {
   //    runs the command the daemon registers with agents, with no checkout on PATH and Homebrew
   //    hidden (an agent's PATH is its own, so get_frames must find the app's ffmpeg by itself).
   const mcp = new Client({ name: "verify-tape", version: "1" });
-  const tapeEnv = { TAPE_HOME: env.TAPE_HOME!, TAPE_PORT: String(PORT), TAPE_URL: `http://localhost:${PORT}` };
+  const tapeEnv = {
+    TAPE_HOME: env.TAPE_HOME!,
+    TAPE_PORT: String(PORT),
+    TAPE_URL: `http://localhost:${PORT}`,
+  };
   const registered = RES ? (await api<{ server: { command: string; args: string[] } }>("/api/agents")).server : undefined;
   await mcp.connect(
     new StdioClientTransport(
@@ -589,7 +730,11 @@ try {
             args: ["-f", SANDBOX, registered.command, ...registered.args],
             env: { ...tapeEnv, PATH: "/usr/bin:/bin" },
           }
-        : { command: process.execPath, args: [join(REPO, "apps", "daemon", "src", "mcp", "main.ts")], env: tapeEnv },
+        : {
+            command: process.execPath,
+            args: [join(REPO, "apps", "daemon", "src", "mcp", "main.ts")],
+            env: tapeEnv,
+          },
     ),
   );
   // The server's version comes from apps/daemon/package.json (scripts/version.mts keeps it Tape's).
@@ -646,16 +791,25 @@ try {
     overview.text.includes(`Switched to tab "Settings" (${SITE}/?tab=other)`),
     overview.text,
   );
-  const net = await call("get_network", { recording: created.id, statusCode: ["5xx"] });
+  const net = await call("get_network", {
+    recording: created.id,
+    statusCode: ["5xx"],
+  });
   check(
     "MCP get_network 5xx returns POST /api/save → 500 with body",
     net.text.includes(`POST ${SITE}/api/save → 500`) && net.text.includes('{"error":"db timeout"}'),
     net.text,
   );
-  const con = await call("get_console", { recording: created.id, logLevel: ["error"] });
+  const con = await call("get_console", {
+    recording: created.id,
+    logLevel: ["error"],
+  });
   check("MCP get_console errors include the exception", con.text.includes("Boom after save"), con.text);
   if (speech) {
-    const tr = await call("get_transcript", { recording: created.id, format: "text" });
+    const tr = await call("get_transcript", {
+      recording: created.id,
+      format: "text",
+    });
     check("MCP get_transcript has the spoken words", /save/i.test(tr.text) && /timeout/i.test(tr.text), tr.text);
   }
   const frames = await call("get_frames", {
@@ -674,23 +828,61 @@ try {
 
   // 10. The viewer, as a person opens the pasted link.
   const viewer = await context.newPage();
+  // Every EventSource holds one of the six connections a browser allows per host, across all its tabs, so a page
+  // opens one stream, not one per component.
+  let streams = 0;
+  viewer.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/stream") streams++;
+  });
   await viewer.setViewportSize({ width: 1440, height: 900 });
   await viewer.goto(`http://localhost:${PORT}/r/${created.id}`);
   await viewer.locator("[data-event]").first().waitFor({ timeout: 10_000 });
   const rows = await viewer.locator("[data-event]").count();
   check("viewer /r/<id> renders event rows", rows > 0, rows);
+  await viewer.waitForTimeout(1000);
+  check("viewer /r/<id> opens one /api/stream connection", streams === 1, `${streams} stream requests`);
+
+  // A rename from outside the page (an agent, another window) reaches the open viewer through the stream.
+  const title = viewer.getByRole("textbox", { name: "Recording title" });
+  const outside = `Renamed outside ${created.id}`;
+  await api(`/api/recordings/${created.id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: outside }),
+  });
+  const liveInViewer = await viewer
+    .waitForFunction(
+      (t) => (document.querySelector("textarea[aria-label='Recording title']") as HTMLTextAreaElement)?.value === t,
+      outside,
+      {
+        timeout: 5000,
+      },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+  check("viewer shows an outside rename without a reload", liveInViewer, await title.inputValue());
+  check("viewer tab title follows the rename", (await viewer.title()) === `${outside} · Tape`, await viewer.title());
+
+  // Renaming in the viewer saves through PATCH and keeps the typed title on screen.
+  const typed = `Renamed in viewer ${created.id}`;
+  await title.fill(typed);
+  await title.press("Enter");
+  let saved: string | undefined;
+  for (let i = 0; i < 25 && saved !== typed; i++) {
+    await sleep(200);
+    saved = (await api<{ title?: string }>(`/api/recordings/${created.id}`)).title;
+  }
+  check("viewer rename saves to the daemon", saved === typed, saved);
+  check("viewer keeps the saved title in the field", (await title.inputValue()) === typed, await title.inputValue());
   const failedRow = viewer.locator("[data-event='network']", { hasText: "500" }).first();
   check("viewer shows the 500 request", (await failedRow.count()) > 0);
   check("viewer shows the tab switch", (await viewer.locator("[data-event='tab']", { hasText: "Switched to" }).count()) > 0);
   if (await failedRow.count()) await failedRow.locator("button").first().click();
   await viewer.waitForTimeout(500);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording.png") });
-  // Every hook on the library page (header health, the list, the setup banner) shares one /api/stream:
-  // over HTTP/1.1 a browser allows six connections per host, so a stream per hook starves other tabs.
-  const streams: string[] = [];
-  viewer.on("request", (r) => {
-    if (new URL(r.url()).pathname === "/api/stream") streams.push(r.url());
-  });
+  streams = 0;
   await viewer.goto(`http://localhost:${PORT}/`);
   const card = viewer.locator(`a[href="/r/${created.id}"]`);
   const listedInLibrary = await card.waitFor({ timeout: 10_000 }).then(
@@ -698,14 +890,22 @@ try {
     () => false,
   );
   check("library lists the recording", listedInLibrary && (await card.count()) === 1);
-  const cardTitle = listedInLibrary ? ((await card.textContent()) ?? "").trim() : "";
-  check(
-    "library card shows the generated title instead of 'Untitled recording'",
-    typeof meta.title === "string" && cardTitle === meta.title && cardTitle !== "Untitled recording",
-    JSON.stringify({ cardTitle, metaTitle: meta.title }),
-  );
-  await viewer.waitForTimeout(500);
-  check("library opens one /api/stream connection", streams.length === 1, streams.length);
+  await viewer.waitForTimeout(1000);
+  check("library opens one /api/stream connection", streams === 1, `${streams} stream requests`);
+  const liveTitle = `Listed live ${created.id}`;
+  await api(`/api/recordings/${created.id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: liveTitle }),
+  });
+  const liveInLibrary = await card
+    .filter({ hasText: liveTitle })
+    .waitFor({ timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  check("library shows a rename without a reload", liveInLibrary, await card.textContent());
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "library.png") });
 
   // Local AI titles dialog: status, privacy note, and agent setup prompt (plus 1-click pull when Ollama runs).
@@ -728,7 +928,7 @@ try {
   // Wait for the dialog's 100ms fade-in animation to finish before screenshotting.
   await titlesDialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {}))));
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "titles.png") });
-  check("Local AI titles dialog shares the page's one /api/stream", streams.length === 1, streams.length);
+  check("Local AI titles dialog shares the page's one /api/stream", streams === 1, `${streams} stream requests`);
   await titlesDialog.getByRole("button", { name: "Done" }).click();
   await titlesDialog.waitFor({ state: "hidden", timeout: 5_000 });
 
@@ -739,15 +939,114 @@ try {
   const fit = await card.evaluate((a) => {
     const main = document.querySelector("main")!;
     const column = main.getBoundingClientRect().right - parseFloat(getComputedStyle(main).paddingRight);
-    return { cardRight: a.closest("[data-slot=card]")!.getBoundingClientRect().right, column };
+    return {
+      cardRight: a.closest("[data-slot=card]")!.getBoundingClientRect().right,
+      column,
+    };
   });
   check("library card fits a 320px viewport", fit.cardRight <= fit.column, JSON.stringify(fit));
-  await viewer.screenshot({ path: join(EVIDENCE, "ui", "library-320.png"), fullPage: true });
+  await viewer.screenshot({
+    path: join(EVIDENCE, "ui", "library-320.png"),
+    fullPage: true,
+  });
   await viewer.goto(`http://localhost:${PORT}/r/${created.id}`);
   await viewer.locator("[data-event]").first().waitFor({ timeout: 10_000 });
   const sideways = await viewer.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   check("viewer /r/<id> has no horizontal overflow at 320px", sideways <= 0, `${sideways}px wider than the viewport`);
-  await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-320.png"), fullPage: true });
+  await viewer.screenshot({
+    path: join(EVIDENCE, "ui", "recording-320.png"),
+    fullPage: true,
+  });
+
+  // 10c. A cold load on Slow 4G (DevTools' preset), cache disabled: each page must hold still while its data,
+  //      fonts and video arrive. Sums the Layout Instability API's layout-shift entries, as CLS does.
+  const coldLoadCls = async (path: string, ready: string, base = `http://localhost:${PORT}`, width = 1440, track?: string) => {
+    const slow = await context.newPage();
+    await slow.setViewportSize({ width, height: 900 });
+    const cdp = await context.newCDPSession(slow);
+    await cdp.send("Network.enable");
+    await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+    await cdp.send("Network.emulateNetworkConditions", {
+      offline: false,
+      latency: 562.5,
+      downloadThroughput: (1.6 * 1024 * 1024 * 0.9) / 8,
+      uploadThroughput: (750 * 1024 * 0.9) / 8,
+    });
+    await slow.addInitScript(() => {
+      const w = window as unknown as { __cls: number; __shifts: string[] };
+      w.__cls = 0;
+      w.__shifts = [];
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries() as unknown as {
+          value: number;
+          hadRecentInput: boolean;
+          sources: { node?: Node }[];
+        }[]) {
+          if (e.hadRecentInput) continue;
+          w.__cls += e.value;
+          const nodes = e.sources.map((s) => {
+            const el = s.node as Element | undefined;
+            return el?.tagName
+              ? `${el.tagName.toLowerCase()}${el.getAttribute("data-slot") ? `[${el.getAttribute("data-slot")}]` : ""}`
+              : "?";
+          });
+          w.__shifts.push(`${e.value.toFixed(4)} ${nodes.join(",")}`);
+        }
+      }).observe({ type: "layout-shift", buffered: true });
+    });
+    // A centred dialog grows by its transform, which the Layout Instability API does not count: for `track`,
+    // record the element's box every frame once its open animation is over.
+    if (track)
+      await slow.addInitScript((sel) => {
+        const w = window as unknown as { __boxes: string[] };
+        w.__boxes = [];
+        const frame = () => {
+          const el = document.querySelector(sel);
+          if (el && !el.getAnimations({ subtree: true }).some((a) => a.playState === "running")) {
+            const r = el.getBoundingClientRect();
+            const box = `${Math.round(r.top)},${Math.round(r.height)}`;
+            if (w.__boxes.at(-1) !== box) w.__boxes.push(box);
+          }
+          requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+      }, track);
+    await slow.goto(`${base}${path}`);
+    await slow.locator(ready).first().waitFor({ timeout: 60_000 });
+    await slow.waitForTimeout(3000);
+    const result = await slow.evaluate(() => {
+      const w = window as unknown as { __cls: number; __shifts: string[]; __boxes?: string[] };
+      return { cls: w.__cls, shifts: w.__shifts, boxes: w.__boxes ?? [] };
+    });
+    await slow.close();
+    return result;
+  };
+  // The viewer may shift by a sliver when the video is not 16:10 (the placeholder's shape before meta arrives);
+  // pages without media hold still.
+  const clsCheck = async (name: string, path: string, ready: string, max: number, base?: string, width?: number) => {
+    const { cls, shifts } = await coldLoadCls(path, ready, base, width);
+    check(`${name} loads on Slow 4G with CLS < ${max}`, cls < max, `CLS ${cls.toFixed(4)}${shifts.length ? `; ${shifts.join("; ")}` : ""}`);
+  };
+  await clsCheck("viewer /r/<id>", `/r/${created.id}`, "[data-event]", 0.05);
+  await clsCheck("library /", "/", `a[href="/r/${created.id}"]`, 0.01);
+  await clsCheck("setup /setup", "/setup", "[data-model='whisper']", 0.01);
+  await clsCheck("doctor /doctor", "/doctor", "[data-testid='setup-extension'][data-done='true']", 0.01);
+  // /titles opens the Local AI titles dialog over the library. It must open at its final size once /api/titles
+  // answers, not grow from a spinner: its box (top, height) takes one value from the first settled frame on.
+  {
+    const { cls, boxes } = await coldLoadCls(
+      "/titles",
+      "[data-testid='local-titles'] [data-slot='item']",
+      undefined,
+      1440,
+      "[data-testid='local-titles']",
+    );
+    check(
+      "library /titles opens the Local AI titles dialog at its final size on Slow 4G (CLS < 0.01, one box)",
+      cls < 0.01 && boxes.length === 1,
+      `CLS ${cls.toFixed(4)}; boxes (top,height): ${boxes.join(" → ")}`,
+    );
+  }
 
   // 11. First run on a fresh Mac: a second isolated daemon with an empty TAPE_HOME and HOME, its model
   //     URLs pointed at a local fixture (never the 1.6 GB download). The setup screen downloads through
@@ -771,7 +1070,11 @@ try {
     }
     res.writeHead(m ? 206 : 200, {
       "content-length": slice.length,
-      ...(m ? { "content-range": `bytes ${start}-${body.length - 1}/${body.length}` } : {}),
+      ...(m
+        ? {
+            "content-range": `bytes ${start}-${body.length - 1}/${body.length}`,
+          }
+        : {}),
     });
     if (req.url !== "/model.bin" || modelMode === "corrupt") return res.end(slice);
     // Slow enough for the progress bar to show; "cut" drops the connection a bit past half.
@@ -815,37 +1118,56 @@ try {
   const freshLog = (await import("node:fs")).createWriteStream(join(freshDir, "daemon.log"));
   // The same daemon the run proves: the release app's bundled Node and daemon/main.mjs in the sandbox that
   // hides Homebrew (so the waiting transcript is made by the bundled whisper-cli), or the checkout's.
-  fresh = RES
-    ? spawn("/usr/bin/sandbox-exec", ["-f", SANDBOX, join(HELPERS, "node"), join(RES, "daemon", "main.mjs")], {
-        cwd: RES,
-        env: freshEnv,
-        stdio: ["ignore", "pipe", "pipe"],
-      })
-    : spawn(process.execPath, [join(REPO, "apps", "daemon", "src", "daemon", "main.ts")], {
-        env: freshEnv,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-  fresh.stdout!.pipe(freshLog);
-  fresh.stderr!.pipe(freshLog);
-  for (let end = Date.now() + 10_000; Date.now() < end; await sleep(100)) {
-    if (
-      await fetch(`${FRESH}/api/health`).then(
-        (r) => r.ok,
-        () => false,
+  const startFresh = async () => {
+    fresh = RES
+      ? spawn("/usr/bin/sandbox-exec", ["-f", SANDBOX, join(HELPERS, "node"), join(RES, "daemon", "main.mjs")], {
+          cwd: RES,
+          env: freshEnv,
+          stdio: ["ignore", "pipe", "pipe"],
+        })
+      : spawn(process.execPath, [join(REPO, "apps", "daemon", "src", "daemon", "main.ts")], {
+          env: freshEnv,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+    fresh.stdout!.pipe(freshLog, { end: false });
+    fresh.stderr!.pipe(freshLog, { end: false });
+    for (let end = Date.now() + 10_000; Date.now() < end; await sleep(100)) {
+      if (
+        await fetch(`${FRESH}/api/health`).then(
+          (r) => r.ok,
+          () => false,
+        )
       )
-    )
-      break;
-  }
+        break;
+    }
+  };
+  await startFresh();
   const freshModelFile = join(freshDir, "home", "models", "ggml-large-v3-turbo.bin");
 
   // A recording before the model exists: it works, its transcript waits.
-  const early = await api<{ id: string; videoPath: string; startedAtMs: number }>(
+  const early = await api<{
+    id: string;
+    videoPath: string;
+    startedAtMs: number;
+  }>(
     "/api/recordings",
-    { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    },
     FRESH,
   );
   await copyFile(join(media, "video.mp4"), early.videoPath);
-  await api(`/api/recordings/${early.id}/stop`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }, FRESH);
+  await api(
+    `/api/recordings/${early.id}/stop`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    },
+    FRESH,
+  );
   let earlyMeta: Record<string, any> = {};
   for (let end = Date.now() + 60_000; Date.now() < end; await sleep(500)) {
     earlyMeta = await api(`/api/recordings/${early.id}`, undefined, FRESH);
@@ -856,8 +1178,20 @@ try {
       ? "without the model a recording still becomes ready; its transcript waits"
       : "without the model a recording still becomes ready",
     earlyMeta.status === "ready" && (!speech || earlyMeta.transcript?.status === "waiting"),
-    JSON.stringify({ status: earlyMeta.status, transcript: earlyMeta.transcript }),
+    JSON.stringify({
+      status: earlyMeta.status,
+      transcript: earlyMeta.transcript,
+    }),
   );
+
+  // The first-run screens must hold still too: the library's setup banner and the setup steps, with no model
+  // and no extension connected to this daemon, both wait on /api/setup.
+  for (const [name, path, ready] of [
+    ["library on a fresh Mac (setup banner)", "/", `a[href="/r/${early.id}"]`],
+    ["setup on a fresh Mac (nothing done)", "/setup", "[data-model='whisper']"],
+  ] as const) {
+    for (const width of [1440, 390]) await clsCheck(`${name} at ${width}px`, path, ready, 0.01, `http://localhost:${freshPort}`, width);
+  }
 
   const setup = await context.newPage();
   await setup.setViewportSize({ width: 1100, height: 1000 });
@@ -870,17 +1204,33 @@ try {
       () => false,
     );
   check("library on a fresh Mac links to setup because transcripts wait for the model", banner);
+  // A second tab keeps the library open through the download; its banner has no poll, only the stream.
+  const bannerTab = await context.newPage();
+  await bannerTab.goto(`http://localhost:${freshPort}/`);
+  await bannerTab.getByTestId("setup-banner").waitFor({ timeout: 10_000 });
+  let setupStreams = 0;
+  setup.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/stream") setupStreams++;
+  });
   await setup.goto(`http://localhost:${freshPort}/setup`);
   const whisperRow = setup.locator("[data-model='whisper']");
   await whisperRow.waitFor({ timeout: 10_000 });
-  await setup.screenshot({ path: join(EVIDENCE, "ui", "setup-first-run.png"), fullPage: true });
+  await setup.waitForTimeout(1000);
+  check("setup page opens one /api/stream connection", setupStreams === 1, `${setupStreams} stream requests`);
+  await setup.screenshot({
+    path: join(EVIDENCE, "ui", "setup-first-run.png"),
+    fullPage: true,
+  });
   const folder = (await setup.getByTestId("extension-folder").textContent())?.trim();
   check(
     "setup: model missing, extension step shows the folder to load unpacked (copied there by the daemon)",
     (await whisperRow.getAttribute("data-status")) === "missing" &&
       folder === join(freshDir, "home", "extension") &&
       existsSync(join(folder!, "manifest.json")),
-    JSON.stringify({ status: await whisperRow.getAttribute("data-status"), folder }),
+    JSON.stringify({
+      status: await whisperRow.getAttribute("data-status"),
+      folder,
+    }),
   );
 
   // A download whose bytes do not match the pinned SHA-256 is refused and deleted.
@@ -898,11 +1248,17 @@ try {
   await setup.getByRole("button", { name: /^Download/ }).click();
   await setup.locator("[data-model='whisper'][data-status='downloading'] [data-slot='progress']").waitFor({ timeout: 10_000 });
   const progressText = (await whisperRow.textContent()) ?? "";
-  await setup.screenshot({ path: join(EVIDENCE, "ui", "setup-downloading.png"), fullPage: true });
+  await setup.screenshot({
+    path: join(EVIDENCE, "ui", "setup-downloading.png"),
+    fullPage: true,
+  });
   check("setup: the download shows live progress (bytes of total, progress bar)", /of 2\.1 MB/.test(progressText), progressText);
   await setup.locator("[data-model='whisper'][data-status='failed']").waitFor({ timeout: 20_000 });
   const partial = existsSync(`${freshModelFile}.part`) ? (await stat(`${freshModelFile}.part`)).size : 0;
-  await setup.screenshot({ path: join(EVIDENCE, "ui", "setup-interrupted.png"), fullPage: true });
+  await setup.screenshot({
+    path: join(EVIDENCE, "ui", "setup-interrupted.png"),
+    fullPage: true,
+  });
   check(
     "setup: an interrupted download keeps the partial file and offers Resume",
     partial > 0 && partial < MODEL.length && (await setup.getByRole("button", { name: /^Resume download/ }).count()) === 1,
@@ -916,7 +1272,10 @@ try {
   check(
     "setup: Resume continues with a Range request from the partial file and verifies the SHA-256",
     modelRanges.at(-1) === `bytes=${partial}-` && finalSha === sha(MODEL) && !existsSync(`${freshModelFile}.part`),
-    JSON.stringify({ ranges: modelRanges, finalShaOk: finalSha === sha(MODEL) }),
+    JSON.stringify({
+      ranges: modelRanges,
+      finalShaOk: finalSha === sha(MODEL),
+    }),
   );
   const report = await api<{ models: { id: string; status: string }[] }>("/api/setup", undefined, FRESH);
   check(
@@ -928,7 +1287,10 @@ try {
     .locator("[data-testid='setup-model'][data-done='true']")
     .waitFor({ timeout: 5_000 })
     .catch(() => {});
-  await setup.screenshot({ path: join(EVIDENCE, "ui", "setup-model-done.png"), fullPage: true });
+  await setup.screenshot({
+    path: join(EVIDENCE, "ui", "setup-model-done.png"),
+    fullPage: true,
+  });
   if (speech) {
     // The fixture is not a real whisper model, so the retried transcript fails; what counts is that it stopped waiting.
     for (let end = Date.now() + 60_000; Date.now() < end; await sleep(500)) {
@@ -942,6 +1304,66 @@ try {
     );
   }
   await setup.close();
+  const bannerGone = await bannerTab
+    .getByTestId("setup-banner")
+    .waitFor({ state: "detached", timeout: 10_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  check("an open library drops the setup banner once the model is downloaded, without a reload", bannerGone);
+
+  // 11b. The daemon restarts (an update, a crash) while the library is open. Its EventSource reconnects by itself;
+  //      what changed meanwhile never came down the stream, so the page must refetch on reconnect. The change is
+  //      written to meta.json while no daemon runs, which is the one way to be sure no event carries it.
+  const restartTab = bannerTab;
+  const restartCard = restartTab.locator(`a[href="/r/${early.id}"]`);
+  await restartCard.waitFor({ timeout: 10_000 });
+  const restartLoads: string[] = [];
+  restartTab.on("framenavigated", (f) => {
+    if (f === restartTab.mainFrame()) restartLoads.push(f.url());
+  });
+  const exited = new Promise((r) => fresh!.once("exit", r));
+  fresh!.kill("SIGTERM");
+  await exited;
+  const earlyMetaPath = join(freshDir, "home", "recordings", early.id, "meta.json");
+  const restartTitle = `Changed while the daemon was down ${early.id}`;
+  await writeFile(earlyMetaPath, JSON.stringify({ ...JSON.parse(await readFile(earlyMetaPath, "utf8")), title: restartTitle }, null, 2));
+  await sleep(1500);
+  await startFresh();
+  const caughtUp = await restartCard
+    .filter({ hasText: restartTitle })
+    .waitFor({ timeout: 15_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  check(
+    "after a daemon restart the open library reconnects and shows what changed meanwhile, without a reload",
+    caughtUp && restartLoads.length === 0,
+    JSON.stringify({ loads: restartLoads, card: await restartCard.textContent().catch(() => null) }),
+  );
+  // And the reconnected stream carries live updates again.
+  const afterRestart = `Renamed after the restart ${early.id}`;
+  await api(
+    `/api/recordings/${early.id}`,
+    { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: afterRestart }) },
+    FRESH,
+  );
+  const liveAfterRestart = await restartCard
+    .filter({ hasText: afterRestart })
+    .waitFor({ timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  check(
+    "after the restart the stream carries renames to the open library again",
+    liveAfterRestart,
+    await restartCard.textContent().catch(() => null),
+  );
+  await restartTab.screenshot({ path: join(EVIDENCE, "ui", "library-after-restart.png") });
+  await restartTab.close();
 
   // 12. Permissions as the Tape window reports them. The page talks to a stand-in for the Swift bridge;
   //     the real TCC prompts and System Settings panes are a human step.
@@ -979,7 +1401,10 @@ try {
     screen: await perms.locator("[data-permission='screen']").getAttribute("data-state"),
     relaunch: await perms.getByRole("button", { name: "Quit and reopen Tape" }).count(),
   };
-  await perms.screenshot({ path: join(EVIDENCE, "ui", "doctor-permissions-missing.png"), fullPage: true });
+  await perms.screenshot({
+    path: join(EVIDENCE, "ui", "doctor-permissions-missing.png"),
+    fullPage: true,
+  });
   await mic.getByRole("button", { name: "Allow" }).click();
   await perms
     .locator("[data-permission='microphone'][data-state='granted']")
@@ -1072,7 +1497,9 @@ try {
   );
   if (RES) {
     // The release daemon finds the bundled tools first (#16), with Homebrew hidden by the sandbox.
-    const report = await api<{ tools: { name: string; path: string | null }[] }>("/api/setup");
+    const report = await api<{
+      tools: { name: string; path: string | null }[];
+    }>("/api/setup");
     check(
       "doctor on a release app: ffmpeg, ffprobe and whisper-cli are found in the bundle's Contents/Helpers",
       report.tools.length === 3 && report.tools.every((t) => t.path?.endsWith(`/Contents/Helpers/${t.name}`)),
@@ -1090,8 +1517,11 @@ try {
     .catch(() => {});
   const desktopConfig = join(runDir, "fake-home", "Library", "Application Support", "Claude", "claude_desktop_config.json");
   const desktopTape = existsSync(desktopConfig)
-    ? (JSON.parse(await readFile(desktopConfig, "utf8")) as { mcpServers?: { tape?: { command: string; args: string[] } } }).mcpServers
-        ?.tape
+    ? (
+        JSON.parse(await readFile(desktopConfig, "utf8")) as {
+          mcpServers?: { tape?: { command: string; args: string[] } };
+        }
+      ).mcpServers?.tape
     : undefined;
   check(
     "doctor step 4: Connect agent… → Add registers the stable launcher (in the run's fake HOME) and the step turns done",
@@ -1100,7 +1530,10 @@ try {
       JSON.stringify(desktopTape.args) === JSON.stringify([LAUNCHER]),
     `${await doctor.getByTestId("setup-agent").textContent()} ${JSON.stringify(desktopTape)}`,
   );
-  await doctor.screenshot({ path: join(EVIDENCE, "ui", "doctor.png"), fullPage: true });
+  await doctor.screenshot({
+    path: join(EVIDENCE, "ui", "doctor.png"),
+    fullPage: true,
+  });
 
   // 14. Copy diagnostics in a browser: the daemon's block with the tail of ~/Library/Logs/Tape/daemon.log, read
   //     under the run's fake HOME. The log is hostile: the home path, another user's, a bearer token, a password.
@@ -1117,7 +1550,9 @@ try {
       "",
     ].join("\n"),
   );
-  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: `http://localhost:${PORT}` });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: `http://localhost:${PORT}`,
+  });
   await doctor.evaluate(() => navigator.clipboard.writeText(""));
   await doctor
     .getByTestId("copy-diagnostics")
@@ -1129,7 +1564,9 @@ try {
     .catch(() => {});
   const copied = await doctor.evaluate(() => navigator.clipboard.readText());
   await writeFile(join(EVIDENCE, "diagnostics.txt"), copied);
-  await doctor.screenshot({ path: join(EVIDENCE, "ui", "doctor-diagnostics-copied.png") });
+  await doctor.screenshot({
+    path: join(EVIDENCE, "ui", "doctor-diagnostics-copied.png"),
+  });
   const extVersion = JSON.parse(await readFile(join(ext, "manifest.json"), "utf8")).version as string;
   const wants = [
     "Tape diagnostics, ",
@@ -1149,7 +1586,10 @@ try {
   check(
     "doctor in a browser: Copy diagnostics copies versions, health, the setup checks and the log's tail, with tokens and home paths redacted",
     wants.every((w) => copied.includes(w)) && !leaks.some((l) => copied.includes(l)),
-    JSON.stringify({ missing: wants.filter((w) => !copied.includes(w)), leaked: leaks.filter((l) => copied.includes(l)) }),
+    JSON.stringify({
+      missing: wants.filter((w) => !copied.includes(w)),
+      leaked: leaks.filter((l) => copied.includes(l)),
+    }),
   );
   await doctor.close();
 
@@ -1228,12 +1668,21 @@ try {
   const storeHref = await storeLink.getAttribute("href");
   const hasCopyLink = (await storePage.getByRole("button", { name: "Copy link" }).count()) === 1;
   const hasFallbackSummary = (await storePage.locator("summary", { hasText: /Load unpacked/ }).count()) === 1;
-  await storePage.screenshot({ path: join(EVIDENCE, "ui", "setup-store-link.png"), fullPage: true });
+  await storePage.screenshot({
+    path: join(EVIDENCE, "ui", "setup-store-link.png"),
+    fullPage: true,
+  });
   await storePage.close();
   check(
     "setup with Chrome Web Store ID: /ext accepts it, /api/setup exposes storeUrl, and /setup renders the store install link + fallback",
     storeExtStatus === 101 && storeSetup.extension.storeUrl === STORE_URL && storeHref === STORE_URL && hasCopyLink && hasFallbackSummary,
-    JSON.stringify({ storeExtStatus, apiStoreUrl: storeSetup.extension.storeUrl, storeHref, hasCopyLink, hasFallbackSummary }),
+    JSON.stringify({
+      storeExtStatus,
+      apiStoreUrl: storeSetup.extension.storeUrl,
+      storeHref,
+      hasCopyLink,
+      hasFallbackSummary,
+    }),
   );
 
   await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${link}\n`);
@@ -1244,7 +1693,11 @@ try {
     const install = await api<{ connection: string }>("/api/agents/cursor/install", { method: "POST" });
     const cursorFile = join(runDir, "fake-home", ".cursor", "mcp.json");
     const registered = await readFile(cursorFile, "utf8");
-    const before = (JSON.parse(registered) as { mcpServers: { tape: { command: string; args: string[] } } }).mcpServers.tape;
+    const before = (
+      JSON.parse(registered) as {
+        mcpServers: { tape: { command: string; args: string[] } };
+      }
+    ).mcpServers.tape;
     check(
       "Connect agent → Add writes the launcher into the agent's config (Cursor, in the run's fake HOME)",
       install.connection === "connected" && before.command === "/bin/sh" && JSON.stringify(before.args) === JSON.stringify([LAUNCHER]),
@@ -1261,7 +1714,11 @@ try {
       cmd === `${moved}/Contents/Helpers/node ${movedRes}/daemon/main.mjs` &&
         !existsSync(RES) &&
         (await launcherRunsSoon(bundledMcp(movedRes))) === bundledMcp(movedRes),
-      JSON.stringify({ cmd, oldGone: !existsSync(RES), launcher: await launcherRuns() }),
+      JSON.stringify({
+        cmd,
+        oldGone: !existsSync(RES),
+        launcher: await launcherRuns(),
+      }),
     );
     const agents = await api<{ agents: { id: string; connection: string }[] }>("/api/agents");
     check(
@@ -1280,7 +1737,10 @@ try {
         env: { HOME: join(runDir, "fake-home"), PATH: "/usr/bin:/bin" },
       }),
     );
-    const res = (await agent.callTool({ name: "list_recordings", arguments: {} })) as { content: Array<{ type: string; text?: string }> };
+    const res = (await agent.callTool({
+      name: "list_recordings",
+      arguments: {},
+    })) as { content: Array<{ type: string; text?: string }> };
     const text = res.content.map((c) => c.text ?? "").join("\n");
     await writeFile(join(EVIDENCE, "mcp", "list_recordings-after-move.txt"), text + "\n");
     await agent.close();
@@ -1309,13 +1769,21 @@ try {
   site.close();
   models?.close();
   fresh?.kill("SIGTERM");
+  await watchBrowser?.close().catch(() => {});
   storeDaemonProc?.kill("SIGTERM");
   const failed = checks.filter((c) => !c.ok);
   exitCode = failed.length ? 1 : 0;
   await writeFile(
     join(EVIDENCE, "summary.json"),
     JSON.stringify(
-      { ok: exitCode === 0, port: PORT, tapeHome: env.TAPE_HOME, app: env.TAPE_VERIFY_APP || undefined, speech, checks },
+      {
+        ok: exitCode === 0,
+        port: PORT,
+        tapeHome: env.TAPE_HOME,
+        app: env.TAPE_VERIFY_APP || undefined,
+        speech,
+        checks,
+      },
       null,
       2,
     ) + "\n",

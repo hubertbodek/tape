@@ -1,0 +1,101 @@
+---
+import Logotype from "./Logotype.astro";
+import { GET_TAPE, GITHUB } from "../links";
+---
+
+<section class="hero">
+  <h1 class="logo-row">
+    <Logotype class="logo" ink="#111111" hub="#e5342b" pulse />
+    <span class="tail" aria-hidden="true"></span>
+  </h1>
+  <div class="body">
+    <p class="lede">
+      Record your screen and talk through the bug. Tape captures your voice, clicks, network and console on your Mac, and turns them into one
+      link your coding agent can read.
+    </p>
+    <div class="actions">
+      <a class="get" href={GET_TAPE.href}>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"
+          ><path d={GET_TAPE.icon}></path></svg
+        >{GET_TAPE.label}
+      </a>
+      <a class="source" href={GITHUB}>Source on GitHub</a>
+    </div>
+    <div class="mono meta">macOS 15+ · free and open source · MIT</div>
+  </div>
+</section>
+
+<style>
+  .hero {
+    --logo: clamp(280px, 52vw, 680px);
+    background: var(--paper);
+    padding: 168px 0 136px max(24px, calc((100% - 1200px) / 2));
+    overflow: hidden;
+  }
+  .logo-row {
+    display: flex;
+    align-items: flex-end;
+    margin: 0;
+  }
+  .logo-row :global(.logo) {
+    flex: 0 0 auto;
+    width: var(--logo);
+  }
+  /* The mark's tail runs on to the window's right edge: the band is 5/64 of the logo's width. */
+  .tail {
+    flex: 1 1 auto;
+    margin-left: -2px;
+    height: calc(var(--logo) * 0.078125);
+    background: var(--ink);
+  }
+  .body {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 36px;
+    margin-top: 56px;
+    padding-right: 24px;
+    max-width: 540px;
+  }
+  .lede {
+    margin: 0;
+    font-size: 21px;
+    line-height: 1.5;
+    color: var(--ink-2);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 20px 28px;
+  }
+  .get {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    height: 56px;
+    padding: 0 28px;
+    background: var(--ink);
+    color: #ffffff;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 16px;
+    transition: background 150ms ease;
+  }
+  .get:focus-visible {
+    outline-color: var(--ink);
+  }
+  .get:hover {
+    background: var(--ink-2);
+    color: #ffffff;
+  }
+  .source {
+    font-size: 15px;
+    color: var(--ink-2);
+  }
+  .meta {
+    font-size: 12px;
+    color: var(--ink-3);
+    letter-spacing: 0.02em;
+  }
+</style>
