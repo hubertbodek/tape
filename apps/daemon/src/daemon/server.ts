@@ -2,14 +2,15 @@ import { createReadStream, existsSync } from "node:fs";
 import { mkdir, rename, stat } from "node:fs/promises";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
-import { extractFrame, type FrameSize } from "../core/media.ts";
+import { extractFrame, findTool, type FrameSize } from "../core/media.ts";
+import { createModels, type ModelsOptions, type ModelState } from "../core/models.ts";
 import { processRecording, type ProcessOptions } from "../core/process.ts";
 import { checkoutInfo, extensionHash, type CheckoutInfo } from "../core/checkout.ts";
 import { RELEASE, UI_DIR as BUILT_UI_DIR } from "../core/layout.ts";
 import { recordingLink, RecordingStore } from "../core/store.ts";
-import type { CapturedEvent, CaptureScope, CaptureSource, RecordingMeta } from "../core/types.ts";
+import type { CapturedEvent, CaptureScope, CaptureSource, RecordingMeta, SetupReport } from "../core/types.ts";
 import { createAgents, type AgentOptions } from "./agents.ts";
 import { appOwningPort, browserLabel } from "./peer.ts";
 import { sanitizeEvents } from "./sanitize.ts";
@@ -37,6 +38,10 @@ export interface DaemonOptions {
   checkout?: CheckoutInfo;
   /** Fingerprint of the extension this checkout ships, sent in the extension's hello. */
   extensionHash?: string;
+  /** Model downloads (tests point them at a temp dir and a local fixture server). Default: <home>/models. */
+  models?: Partial<ModelsOptions>;
+  /** The folder the browser loads the extension from (daemon/main.ts copies it there before listening). Default: <home>/extension. */
+  extensionFolder?: string;
   /** Names the app behind an extension connection from its port (tests stub it). Defaults to asking macOS. */
   browserApp?: (remotePort: number) => Promise<string | undefined>;
 }
@@ -166,6 +171,17 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     }
   }
   await mkdir(store.root, { recursive: true });
+  const home = dirname(store.root);
+  const extensionFolder = opts.extensionFolder ?? join(home, "extension");
+  const models = createModels({ dir: join(home, "models"), ...opts.models, onChange: broadcastModels });
+  const processOpts = (): ProcessOptions => ({
+    model: () => models.path("whisper"),
+    vad: () => (existsSync(models.path("vad")) ? models.path("vad") : null),
+    ...opts.process,
+    onStatus: broadcastUi,
+  });
+  let sweep: Promise<void> = Promise.resolve();
+  let closing = false;
 
   const clients = new Set<ExtensionClient>();
   const sseClients = new Set<ServerResponse>();
@@ -184,6 +200,62 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   function broadcastUi(meta: RecordingMeta) {
     const data = `event: recording\ndata: ${JSON.stringify(meta)}\n\n`;
     for (const res of sseClients) res.write(data);
+  }
+
+  function broadcastModels(states: ModelState[]) {
+    const data = `event: models\ndata: ${JSON.stringify(states)}\n\n`;
+    for (const res of sseClients) res.write(data);
+  }
+
+  /**
+   * Recordings stopped before the whisper model was on disk get their transcript once it is: after a download,
+   * and at startup (the model may have come from install.sh, a copy, or a download the daemon quit after).
+   * One pass at a time.
+   */
+  function transcribeWaiting() {
+    sweep = sweep
+      .then(async () => {
+        if (!existsSync(models.path("whisper"))) return;
+        for (const meta of await store.list()) {
+          if (closing) return;
+          if (meta.transcript?.status !== "waiting" || meta.id === activeId) continue;
+          // Its own stop job may still be writing meta.json; let it finish, then look again.
+          await processing.get(meta.id)?.catch(() => {});
+          const now = await store.readMeta(meta.id).catch(() => null);
+          if (now?.transcript?.status !== "waiting") continue;
+          const job = processRecording(store, meta.id, processOpts());
+          processing.set(meta.id, job);
+          // One recording deleted mid-pass must not stop the others, or the next pass.
+          await job.catch((err: Error) => log(`transcribing ${meta.id}: ${err.message}`));
+        }
+      })
+      .catch((err: Error) => log(`transcribing waiting recordings: ${err.message}`));
+  }
+
+  function startDownload() {
+    if (models.downloading()) return;
+    models
+      .start()
+      .then(transcribeWaiting)
+      .catch((err: Error) => log(`model download: ${err.message}`));
+  }
+
+  /** What the setup screen and the doctor show. Permissions are the app's to report; agents have their own endpoint. */
+  async function setupReport(): Promise<SetupReport> {
+    const tool = (name: string, env: string) => {
+      const p = findTool(name, env);
+      return { name, path: existsSync(p) ? p : null };
+    };
+    return {
+      models: await models.states(),
+      downloading: models.downloading(),
+      extension: {
+        connected: [...clients].map((c) => c.source).filter((s): s is CaptureSource => !!s),
+        folder: existsSync(extensionFolder) ? extensionFolder : null,
+      },
+      tools: [tool("ffmpeg", "TAPE_FFMPEG"), tool("ffprobe", "TAPE_FFPROBE"), tool("whisper-cli", "TAPE_WHISPER")],
+      daemon: { url: `http://localhost:${port}`, home, checkout },
+    };
   }
 
   async function addEvents(recordingId: string, raw: unknown[], source?: CaptureSource) {
@@ -239,11 +311,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     });
     broadcastUi(meta);
     log(`recording ${id} stopped, processing`);
-    const job = new Promise<void>((r) => setTimeout(r, flushMs)).then(() =>
-      processRecording(store, id, { ...opts.process, onStatus: broadcastUi }),
-    );
+    const job = new Promise<void>((r) => setTimeout(r, flushMs)).then(() => processRecording(store, id, processOpts()));
     processing.set(id, job);
-    job.then((m) => log(`recording ${id} ${m.status}${m.error ? `: ${m.error}` : ""} (transcript ${m.transcript?.status})`));
+    job.then((m) => {
+      log(`recording ${id} ${m.status}${m.error ? `: ${m.error}` : ""} (transcript ${m.transcript?.status})`);
+      // The model may have landed while this one was processing, after the download's own pass listed recordings.
+      if (m.transcript?.status === "waiting") transcribeWaiting();
+    });
     return meta;
   }
 
@@ -280,6 +354,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         sseClients.add(res);
         req.on("close", () => sseClients.delete(res));
         return;
+      }
+      if (path === "/api/setup" && method === "GET") return json(res, 200, await setupReport());
+      if (path === "/api/models/download" && method === "POST") {
+        startDownload();
+        return json(res, 202, await models.states());
+      }
+      if (path === "/api/models/download" && method === "DELETE") {
+        await models.pause();
+        return json(res, 200, await models.states());
       }
       if (path === "/api/agents" && method === "GET") {
         return json(res, 200, { server: agents.server, agents: await agents.list() });
@@ -335,7 +418,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           return json(res, 200, { ok: true });
         }
         if (sub === "process" && method === "POST") {
-          const job = processRecording(store, id, { ...opts.process, onStatus: broadcastUi });
+          const job = processRecording(store, id, processOpts());
           processing.set(id, job);
           return json(res, 202, { ok: true });
         }
@@ -356,7 +439,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       }
 
       // UI: a single-page app; the client routes / and /r/<id>.
-      if (path === "/" || path === "/index.html" || path === "/connect" || /^\/r\/[a-z0-9]+\/?$/.test(path)) {
+      if (["/", "/index.html", "/connect", "/setup", "/doctor"].includes(path) || /^\/r\/[a-z0-9]+\/?$/.test(path)) {
         const index = join(UI_DIR, "index.html");
         if (existsSync(index)) return sendFile(req, res, index);
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
@@ -469,6 +552,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const addr = server.address();
   port = typeof addr === "object" && addr ? addr.port : port;
   log(`listening on http://localhost:${port}  (data: ${store.root})`);
+  transcribeWaiting();
 
   return {
     server,
@@ -485,11 +569,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     },
     close: async () => {
       clearInterval(heartbeat);
+      closing = true; // the waiting-transcript pass stops after its current recording
+      await models.pause();
       for (const c of clients) c.ws.terminate();
       for (const r of sseClients) r.end();
       wss.close();
       await new Promise<void>((r) => server.close(() => r()));
       await Promise.allSettled(processing.values());
+      await sweep;
     },
   };
 }

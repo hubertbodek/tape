@@ -54,7 +54,7 @@ describe("recording → MCP", () => {
     await store.appendEvents(id, sampleEvents(start));
     const transcribe = existsSync(modelPath());
     const done = await processRecording(store, id, { transcribe });
-    expect(done.status).toBe("ready");
+    expect(done.status, done.error).toBe("ready");
 
     const server = createServer(store);
     const [a, b] = InMemoryTransport.createLinkedPair();

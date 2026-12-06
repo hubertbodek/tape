@@ -1,0 +1,47 @@
+# First-run setup and doctor
+
+## Sub-features
+
+- `/setup` (first run, and whenever something recording, transcription or processing needs is missing) and `/doctor` (menu bar → **Doctor…**): the same four checks, each with its fix.
+  1. **Transcription model**: `ggml-large-v3-turbo.bin` (required) and the Silero VAD model (optional) into `<TAPE_HOME>/models`. **Download** with live progress (bytes of total, bar), **Pause**, **Resume download** from the `.part` file (HTTP Range), SHA-256 check before the file gets its final name; a mismatch deletes the file. A model found elsewhere (`TAPE_WHISPER_MODEL`, the default home) counts as present.
+  2. **Microphone and Screen & System Audio Recording**: state from the app over the native bridge (`tapeQuery`); **Allow** shows the macOS prompt the first time, then opens the System Settings pane; **Quit and reopen Tape** while screen recording is not granted. In a browser: no badge, a pointer to the Tape window.
+  3. **Browser extension**: done once an extension is connected; otherwise the steps for `chrome://extensions` → Developer mode → Load unpacked, with the folder (`<TAPE_HOME>/extension`: the daemon's startup sync creates it from `apps/extension` when missing, and a release app replaces it when the bundle's extension changes), **Copy path** and, in the window, **Show in Finder**. `CHROME_WEB_STORE_URL` in `Setup.tsx` switches this to an install button (#22).
+  4. **Connect an agent**: done once any agent is connected (a stale registration is not); **Connect agent…** opens the same dialog as `/connect`, which registers the launcher `/bin/sh <TAPE_HOME>/bin/tape-mcp`.
+- Doctor only: **Environment** (daemon URL, data folder, checkout, ffmpeg / ffprobe / whisper-cli paths; a release app's own `Contents/Resources/bin` copies come first).
+- Library: a banner links to setup while the whisper model is missing (with download progress) or a tool is missing.
+- Recording works without the model: the transcript gets status `waiting`, and the daemon transcribes those recordings when the download finishes.
+
+## How to get to it (user POV)
+
+1. First launch of Tape.app opens the window on **Set up Tape**; so does any launch while a permission, the model or a tool is missing. `open tape://setup`, `open tape://doctor`.
+2. Menu bar → **Doctor…** (reads **Finish Setting Up Tape…** while something is missing).
+3. In any browser: http://localhost:47823/setup or /doctor (permissions only show in the window).
+
+## Driving it with Playwright and a fixture server
+
+`journey.ts` sections 11–13 do all of this; nothing touches the real models folder or Hugging Face.
+
+- A second daemon with an empty `TAPE_HOME` and `HOME` under `$RUN/fresh/` (with `TAPE_VERIFY_APP`, the app's bundled daemon in the no-Homebrew sandbox), `TAPE_WHISPER_MODEL` / `TAPE_VAD_MODEL` unset, and `TAPE_WHISPER_MODEL_URL` / `_SHA256` and `TAPE_VAD_MODEL_URL` / `_SHA256` pointed at a local fixture server (a 2 MB random "model" with Range support; modes corrupt → cut → ok).
+- Endpoints: `GET /api/setup` (`SetupReport`), `POST /api/models/download` (202, starts every missing model), `DELETE /api/models/download` (pause), SSE `event: models` on `/api/stream`.
+- The window's bridge is stood in for with `page.addInitScript` defining `window.tapeNative` and `webkit.messageHandlers.{tape,tapeQuery}`.
+
+| Target           | Selector                                                                                                 |
+| ---------------- | -------------------------------------------------------------------------------------------------------- |
+| A step           | `[data-testid='setup-model' \| 'setup-permissions' \| 'setup-extension' \| 'setup-agent']`, `data-done`  |
+| A model row      | `[data-model='whisper'][data-status='missing' \| 'downloading' \| 'verifying' \| 'present' \| 'failed']` |
+| Progress bar     | `[data-model='whisper'] [data-slot='progress']`                                                          |
+| Buttons          | `getByRole("button", { name: /^Download/ })`, `/^Resume download/`, `"Pause"`                            |
+| Permission row   | `[data-permission='microphone' \| 'screen'][data-state=…]`                                               |
+| Extension folder | `getByTestId("extension-folder")`                                                                        |
+| Environment      | `getByTestId("setup-environment")`                                                                       |
+| Library banner   | `getByTestId("setup-banner")`                                                                            |
+
+Screenshots: `$RUN/evidence/ui/setup-first-run.png`, `setup-downloading.png`, `setup-interrupted.png`, `setup-model-done.png`, `doctor-permissions-missing.png`, `doctor.png`.
+
+## Gotchas
+
+- Never download the real model in a run: always set both `TAPE_*_MODEL_URL` variables; the pinned URLs point at Hugging Face.
+- The run's main daemon reads the user's models through `TAPE_WHISPER_MODEL`, so its model step is done and its download button never shows; first-run behaviour needs the fresh daemon.
+- Progress events are throttled to 4 per second; a fixture that sends everything at once finishes before the UI shows a bar.
+- The setup page polls `/api/setup` every 2 s; the extension step turns done within that after the browser connects.
+- TCC prompts, the System Settings panes, **Quit and reopen Tape** and the window opening on launch need the real app: human steps.

@@ -1,8 +1,8 @@
 // Typed access to the daemon's HTTP API. Shapes come from the daemon package, so the two cannot drift.
 import { useEffect, useRef } from "react";
-import type { AgentStatus, IndexedEvent, RecordingMeta, TranscriptSegment } from "@tape/daemon/types";
+import type { AgentStatus, IndexedEvent, ModelState, RecordingMeta, SetupReport, TranscriptSegment } from "@tape/daemon/types";
 
-export type { AgentStatus, IndexedEvent, RecordingMeta, TranscriptSegment };
+export type { AgentStatus, IndexedEvent, ModelState, RecordingMeta, SetupReport, TranscriptSegment };
 export type Recording = RecordingMeta & { link: string };
 
 export interface Health {
@@ -35,6 +35,9 @@ const daemonApi = {
   rename: (id: string, title: string) =>
     fetch(`/api/recordings/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) }),
   agents: () => get<AgentList>("/api/agents"),
+  setup: () => get<SetupReport>("/api/setup"),
+  downloadModels: () => get<ModelState[]>("/api/models/download", { method: "POST" }),
+  pauseModels: () => get<ModelState[]>("/api/models/download", { method: "DELETE" }),
   installAgent: (id: string) => get<AgentStatus>(`/api/agents/${id}/install`, { method: "POST" }),
   videoUrl: (id: string) => `/api/recordings/${id}/video`,
   posterUrl: (id: string) => `/api/recordings/${id}/poster.jpg`,
@@ -45,14 +48,52 @@ const dev = import.meta.env.DEV ? (await import("./dev/data.ts")).withFixtures(d
 export const api: typeof daemonApi = dev?.api ?? daemonApi;
 const fixtureMode = !!dev?.dataset;
 
+/** What each named event on /api/stream carries. */
+interface StreamEvents {
+  recording: RecordingMeta;
+  models: ModelState[];
+}
+const STREAM_EVENTS = ["recording", "models"] as const satisfies (keyof StreamEvents)[];
+
+// One /api/stream per page, shared by every hook. The daemon speaks HTTP/1.1, where a browser opens at
+// most six connections per host; a stream per hook would let a couple of open tabs starve the rest.
+const listeners = new Map<keyof StreamEvents, Set<(data: unknown) => void>>(STREAM_EVENTS.map((e) => [e, new Set()]));
+let stream: EventSource | null = null;
+
+function subscribe<K extends keyof StreamEvents>(event: K, listener: (data: StreamEvents[K]) => void): () => void {
+  if (fixtureMode) return () => {};
+  if (!stream) {
+    stream = new EventSource("/api/stream");
+    for (const name of STREAM_EVENTS) {
+      stream.addEventListener(name, (e) => {
+        const data: unknown = JSON.parse((e as MessageEvent).data);
+        for (const l of [...listeners.get(name)!]) l(data);
+      });
+    }
+  }
+  const own = listener as (data: unknown) => void;
+  listeners.get(event)!.add(own);
+  return () => {
+    listeners.get(event)!.delete(own);
+    if (stream && [...listeners.values()].every((s) => s.size === 0)) {
+      stream.close();
+      stream = null;
+    }
+  };
+}
+
+function useStream<K extends keyof StreamEvents>(event: K, on: (data: StreamEvents[K]) => void) {
+  const handler = useRef(on);
+  handler.current = on;
+  useEffect(() => subscribe(event, (data) => handler.current(data)), [event]);
+}
+
+/** Model download progress, pushed by the daemon while a download runs. */
+export function useModelStream(onModels: (models: ModelState[]) => void) {
+  useStream("models", onModels);
+}
+
 /** Calls `onRecording` whenever any recording changes (started, stopped, processed, renamed). */
 export function useRecordingStream(onRecording: (meta: RecordingMeta) => void) {
-  const handler = useRef(onRecording);
-  handler.current = onRecording;
-  useEffect(() => {
-    if (fixtureMode) return;
-    const es = new EventSource("/api/stream");
-    es.addEventListener("recording", (e) => handler.current(JSON.parse((e as MessageEvent).data)));
-    return () => es.close();
-  }, []);
+  useStream("recording", onRecording);
 }

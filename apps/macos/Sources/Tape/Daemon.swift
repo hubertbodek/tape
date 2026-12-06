@@ -29,6 +29,24 @@ struct Health: Decodable {
     let checkout: Checkout?
 }
 
+/// The part of GET /api/setup the app acts on (SetupReport in apps/daemon/src/core/types.ts).
+struct SetupSummary: Decodable {
+    struct Model: Decodable {
+        let id: String
+        let required: Bool
+        let status: String
+    }
+    struct Tool: Decodable {
+        let name: String
+        let path: String?
+    }
+    let models: [Model]
+    let tools: [Tool]
+
+    /// Transcription or processing cannot work yet.
+    var missing: Bool { models.contains { $0.required && $0.status != "present" } || tools.contains { $0.path == nil } }
+}
+
 /// Talks to the Node daemon that stores recordings, serves the viewer and the browser extension.
 /// Starts it as a child process when nothing answers on the port.
 final class Daemon {
@@ -145,6 +163,11 @@ final class Daemon {
             body["hasAudio"] = r.hasAudio
         }
         let _: [String: AnyDecodable] = try await post("api/recordings/\(id)/stop", body: body)
+    }
+
+    func setup() async -> SetupSummary? {
+        guard let (data, _) = try? await session.data(from: base.appendingPathComponent("api/setup")) else { return nil }
+        return try? JSONDecoder().decode(SetupSummary.self, from: data)
     }
 
     func recent(limit: Int = 5) async -> [RecordingSummary] {

@@ -11,6 +11,20 @@ export type NativeMessage =
   /** The header strip the window can be dragged by, minus the controls in it. In CSS px, which are points here. */
   | { type: "titlebar"; height: number; controls: Rect[] };
 
+/** macOS privacy (TCC) state. Screen recording only tells granted from not granted. */
+export type PermissionState = "granted" | "denied" | "notDetermined" | "restricted";
+export type Permission = "microphone" | "screen";
+export type Permissions = Record<Permission, PermissionState>;
+
+/** Questions the app answers (WKScriptMessageHandlerWithReply): postMessage resolves with its reply. */
+export type NativeQuery =
+  | { type: "permissions" }
+  /** Shows the macOS prompt where it still can, else opens the System Settings pane; answers with the new state. */
+  | { type: "requestPermission"; permission: Permission }
+  | { type: "reveal"; path: string }
+  /** Quits and reopens Tape, which macOS needs before a new screen recording permission applies. */
+  | { type: "relaunch" };
+
 interface TapeNativeInfo {
   version: string;
 }
@@ -18,7 +32,12 @@ interface TapeNativeInfo {
 declare global {
   interface Window {
     tapeNative?: TapeNativeInfo;
-    webkit?: { messageHandlers?: { tape?: { postMessage(message: NativeMessage): void } } };
+    webkit?: {
+      messageHandlers?: {
+        tape?: { postMessage(message: NativeMessage): void };
+        tapeQuery?: { postMessage(query: NativeQuery): Promise<unknown> };
+      };
+    };
   }
 }
 
@@ -34,7 +53,20 @@ function post(message: NativeMessage): boolean {
 // Lets CSS place the header around the traffic lights (the `titlebar:` variant in index.css).
 if (isNative()) document.documentElement.setAttribute("data-native", "");
 
+/** Null outside the Tape window, or in an app build older than the setup screen. */
+async function query<T>(q: NativeQuery): Promise<T | null> {
+  const handler = window.webkit?.messageHandlers?.tapeQuery;
+  if (!handler) return null;
+  return (await handler.postMessage(q)) as T;
+}
+
+export const canQueryNative = (): boolean => isNative() && !!window.webkit?.messageHandlers?.tapeQuery;
+
 export const native = {
+  permissions: () => query<Permissions>({ type: "permissions" }),
+  requestPermission: (permission: Permission) => query<Permissions>({ type: "requestPermission", permission }),
+  reveal: (path: string) => query<null>({ type: "reveal", path }),
+  relaunch: () => query<null>({ type: "relaunch" }),
   toggleRecording: () => post({ type: "toggleRecording" }),
   titlebar: (height: number, controls: Rect[]) => post({ type: "titlebar", height, controls }),
 
