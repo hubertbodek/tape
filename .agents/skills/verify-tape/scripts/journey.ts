@@ -25,6 +25,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { chromium } from "playwright";
 import { extensionHash } from "../../../../apps/daemon/src/core/checkout.ts";
 import { EXTENSION_IDS } from "../../../../apps/daemon/src/daemon/server.ts";
+import { DEFAULT_EXTENSION_SRC, packExtension } from "../../../../scripts/pack-extension.mts";
 
 const args = process.argv.slice(2);
 const runDir = args.find((a) => !a.startsWith("--"));
@@ -160,6 +161,7 @@ const context = await chromium.launchPersistentContext(join(runDir, "chromium-pr
 });
 let exitCode = 0;
 let fresh: ChildProcess | undefined;
+let storeDaemonProc: ChildProcess | undefined;
 let models: ReturnType<typeof createServer> | undefined;
 try {
   if (RES) {
@@ -252,6 +254,71 @@ try {
     "extension stamped with another version reloads itself once, then stays connected",
     reconnects === 2 && health.extensions.length > 0,
     `${reconnects} connects in daemon.log, ${health.extensions.length} connected now`,
+  );
+
+  // A Chrome Web Store copy (manifest has update_url) must never self-reload against the daemon's
+  // bundled hash, even if a stale version.json is present; and the packaged store zip strips `key`.
+  const storeExt = join(runDir, "extension-store");
+  await cp(RES ? join(RES, "extension") : join(REPO, "apps", "extension"), storeExt, { recursive: true });
+  for (const f of ["sw.js", "popup.js"]) {
+    const p = join(storeExt, f);
+    await writeFile(p, (await readFile(p, "utf8")).replaceAll("47823", String(PORT)));
+  }
+  const storeManifest = JSON.parse(await readFile(join(storeExt, "manifest.json"), "utf8")) as Record<string, unknown>;
+  storeManifest.update_url = "https://clients2.google.com/service/update2/crx";
+  await writeFile(join(storeExt, "manifest.json"), JSON.stringify(storeManifest, null, 2));
+  await writeFile(join(storeExt, "version.json"), JSON.stringify({ hash: "0000000stale" }));
+  const storeProfile = join(runDir, "chromium-profile-store");
+  {
+    const setupStore = await chromium.launchPersistentContext(storeProfile, { channel: "chromium", headless: true });
+    const devPage = await setupStore.newPage();
+    await devPage.goto("chrome://extensions");
+    await devPage.evaluate(() =>
+      (
+        globalThis as unknown as { chrome: { developerPrivate: { updateProfileConfiguration(c: object): Promise<void> } } }
+      ).chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }),
+    );
+    await setupStore.close();
+  }
+  const connectsBeforeStore = await connects();
+  const storeCtx = await chromium.launchPersistentContext(storeProfile, {
+    channel: "chromium",
+    headless: !headed,
+    args: [`--disable-extensions-except=${storeExt}`, `--load-extension=${storeExt}`],
+  });
+  try {
+    const storeSw = storeCtx.serviceWorkers()[0] ?? (await storeCtx.waitForEvent("serviceworker"));
+    for (let end = Date.now() + 15_000; (await connects()) <= connectsBeforeStore && Date.now() < end; await sleep(200));
+    await sleep(2500);
+    const storeDelta = (await connects()) - connectsBeforeStore;
+    const sameWorker = storeCtx.serviceWorkers()[0] === storeSw;
+    const storeReloadedFor = await storeSw.evaluate(async () => {
+      const { reloadedFor } = await (
+        globalThis as unknown as { chrome: { storage: { local: { get(k: string): Promise<{ reloadedFor?: string }> } } } }
+      ).chrome.storage.local.get("reloadedFor");
+      return reloadedFor ?? null;
+    });
+    check(
+      "store-installed extension (with update_url) connects once and never self-reloads on hash mismatch",
+      sameWorker && storeDelta === 1 && storeReloadedFor === null,
+      JSON.stringify({ sameWorker, storeDelta, storeReloadedFor }),
+    );
+  } finally {
+    await storeCtx.close();
+  }
+
+  const packed = await packExtension(RES ? join(RES, "extension") : DEFAULT_EXTENSION_SRC, join(runDir, "tape-capture-store.zip"));
+  const packedManifest = JSON.parse(execFileSync("unzip", ["-p", packed.outPath, "manifest.json"], { encoding: "utf8" })) as Record<
+    string,
+    unknown
+  >;
+  check(
+    "packExtension writes a valid Chrome Web Store zip without key or version.json",
+    packedManifest.manifest_version === 3 &&
+      !("key" in packedManifest) &&
+      !packed.files.includes("version.json") &&
+      !packed.files.includes("package.json"),
+    JSON.stringify({ sha256: packed.sha256, files: packed.files.length }),
   );
 
   // DNS rebinding and foreign extensions: the daemon serves only its own host names and only Tape's extension.
@@ -910,6 +977,85 @@ try {
   );
   await doctor.close();
 
+  // 14. Chrome Web Store wiring: when TAPE_CHROME_WEB_STORE_ID is set, the daemon accepts that
+  //     extension ID on /ext, /api/setup returns the store URL, and /setup renders the install button.
+  const storePort = await new Promise<number>((resolvePort, rejectPort) => {
+    const srv = createNetServer();
+    srv.once("error", rejectPort);
+    srv.listen(0, "127.0.0.1", () => {
+      const a = srv.address();
+      const p = typeof a === "object" && a ? a.port : 0;
+      srv.close(() => resolvePort(p));
+    });
+  });
+  const STORE_ID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const STORE_URL = `https://chromewebstore.google.com/detail/tape-capture/${STORE_ID}`;
+  const storeDir = join(runDir, "store-mode");
+  await mkdir(join(storeDir, "home"), { recursive: true });
+  await mkdir(join(storeDir, "fake-home"), { recursive: true });
+  const storeEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: join(storeDir, "fake-home"),
+    TAPE_HOME: join(storeDir, "home"),
+    TAPE_PORT: String(storePort),
+    TAPE_URL: `http://localhost:${storePort}`,
+    TAPE_CHROME_WEB_STORE_ID: STORE_ID,
+    PATH: RES ? `${RES}/bin:/usr/bin:/bin:/usr/sbin:/sbin` : `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`,
+  };
+  const storeLog = (await import("node:fs")).createWriteStream(join(storeDir, "daemon.log"));
+  storeDaemonProc = RES
+    ? spawn(join(RES, "bin", "node"), [join(RES, "daemon", "main.mjs")], { cwd: RES, env: storeEnv, stdio: ["ignore", "pipe", "pipe"] })
+    : spawn(process.execPath, [join(REPO, "apps", "daemon", "src", "daemon", "main.ts")], {
+        env: storeEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+  storeDaemonProc.stdout!.pipe(storeLog);
+  storeDaemonProc.stderr!.pipe(storeLog);
+  for (let end = Date.now() + 10_000; Date.now() < end; await sleep(100)) {
+    if (
+      await fetch(`http://127.0.0.1:${storePort}/api/health`).then(
+        (r) => r.ok,
+        () => false,
+      )
+    )
+      break;
+  }
+  const storeSetup = await api<{ extension: { storeUrl: string | null } }>("/api/setup", undefined, `http://127.0.0.1:${storePort}`);
+  const storeExtStatus = await new Promise<number>((resolveStatus, rejectStatus) => {
+    const req = request({
+      host: "127.0.0.1",
+      port: storePort,
+      path: "/ext",
+      headers: {
+        host: `127.0.0.1:${storePort}`,
+        origin: `chrome-extension://${STORE_ID}`,
+        connection: "Upgrade",
+        upgrade: "websocket",
+        "sec-websocket-version": "13",
+        "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+      },
+    });
+    req.on("upgrade", (res, socket) => (socket.destroy(), resolveStatus(res.statusCode!)));
+    req.on("response", (res) => (res.resume(), resolveStatus(res.statusCode!)));
+    req.on("error", rejectStatus);
+    req.end();
+  });
+  const storePage = await context.newPage();
+  await storePage.setViewportSize({ width: 1100, height: 1000 });
+  await storePage.goto(`http://localhost:${storePort}/setup`);
+  const storeLink = storePage.getByTestId("extension-store-link");
+  await storeLink.waitFor({ timeout: 10_000 });
+  const storeHref = await storeLink.getAttribute("href");
+  const hasCopyLink = (await storePage.getByRole("button", { name: "Copy link" }).count()) === 1;
+  const hasFallbackSummary = (await storePage.locator("summary", { hasText: /Load unpacked/ }).count()) === 1;
+  await storePage.screenshot({ path: join(EVIDENCE, "ui", "setup-store-link.png"), fullPage: true });
+  await storePage.close();
+  check(
+    "setup with Chrome Web Store ID: /ext accepts it, /api/setup exposes storeUrl, and /setup renders the store install link + fallback",
+    storeExtStatus === 101 && storeSetup.extension.storeUrl === STORE_URL && storeHref === STORE_URL && hasCopyLink && hasFallbackSummary,
+    JSON.stringify({ storeExtStatus, apiStoreUrl: storeSetup.extension.storeUrl, storeHref, hasCopyLink, hasFallbackSummary }),
+  );
+
   await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${link}\n`);
 
   // 14. Against a release app: Connect Agent → Add, then the person moves Tape.app to another folder
@@ -983,6 +1129,7 @@ try {
   site.close();
   models?.close();
   fresh?.kill("SIGTERM");
+  storeDaemonProc?.kill("SIGTERM");
   const failed = checks.filter((c) => !c.ok);
   exitCode = failed.length ? 1 : 0;
   await writeFile(

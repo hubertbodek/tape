@@ -5,7 +5,7 @@
 - `/setup` (first run, and whenever something recording, transcription or processing needs is missing) and `/doctor` (menu bar → **Doctor…**): the same four checks, each with its fix.
   1. **Transcription model**: `ggml-large-v3-turbo.bin` (required) and the Silero VAD model (optional) into `<TAPE_HOME>/models`. **Download** with live progress (bytes of total, bar), **Pause**, **Resume download** from the `.part` file (HTTP Range), SHA-256 check before the file gets its final name; a mismatch deletes the file. A model found elsewhere (`TAPE_WHISPER_MODEL`, the default home) counts as present.
   2. **Microphone and Screen & System Audio Recording**: state from the app over the native bridge (`tapeQuery`); **Allow** shows the macOS prompt the first time, then opens the System Settings pane; **Quit and reopen Tape** while screen recording is not granted. In a browser: no badge, a pointer to the Tape window.
-  3. **Browser extension**: done once an extension is connected; otherwise the steps for `chrome://extensions` → Developer mode → Load unpacked, with the folder (`<TAPE_HOME>/extension`: the daemon's startup sync creates it from `apps/extension` when missing, and a release app replaces it when the bundle's extension changes), **Copy path** and, in the window, **Show in Finder**. `CHROME_WEB_STORE_URL` in `Setup.tsx` switches this to an install button (#22).
+  3. **Browser extension**: done once an extension is connected; otherwise, when `CHROME_WEB_STORE_ID` is set in `apps/daemon/src/core/extension.ts` (or `TAPE_CHROME_WEB_STORE_ID` in the environment), `GET /api/setup` returns `extension.storeUrl` and Step 3 shows **Install from Chrome Web Store** + **Copy link** with Load unpacked tucked under a disclosure. While `storeUrl` is `null`, it shows the steps for `chrome://extensions` → Developer mode → Load unpacked, with `<TAPE_HOME>/extension` (created by the daemon's startup sync when missing and replaced on release app updates), **Copy path**, and **Show in Finder**.
   4. **Connect an agent**: done once any agent is connected (a stale registration is not); **Connect agent…** opens the same dialog as `/connect`, which registers the launcher `/bin/sh <TAPE_HOME>/bin/tape-mcp`.
 - Doctor only: **Environment** (daemon URL, data folder, checkout, ffmpeg / ffprobe / whisper-cli paths; a release app's own `Contents/Resources/bin` copies come first).
 - **Copy Diagnostics** (menu bar item, and **Copy diagnostics** on `/doctor`): one text block for a bug report. The app writes its version, macOS and permissions; the daemon (`GET /api/diagnostics`, text) writes the setup report, `/api/health`, connected browsers with the extension version and build, and the tail of `~/Library/Logs/Tape/daemon.log`. Tokens, query values and e-mail addresses are redacted; home paths read `~` and what lies under them `<path>`, except Tape's own folders (`apps/daemon/src/core/diagnostics.ts` and its Swift twin, one shared fixture). In a browser the block says the app part was not checked.
@@ -34,11 +34,12 @@
 | Buttons          | `getByRole("button", { name: /^Download/ })`, `/^Resume download/`, `"Pause"`                            |
 | Permission row   | `[data-permission='microphone' \| 'screen'][data-state=…]`                                               |
 | Extension folder | `getByTestId("extension-folder")`                                                                        |
+| Store link       | `getByTestId("extension-store-link")`                                                                    |
 | Environment      | `getByTestId("setup-environment")`                                                                       |
 | Library banner   | `getByTestId("setup-banner")`                                                                            |
 | Copy diagnostics | `getByTestId("copy-diagnostics")` (doctor only)                                                          |
 
-Screenshots: `$RUN/evidence/ui/setup-first-run.png`, `setup-downloading.png`, `setup-interrupted.png`, `setup-model-done.png`, `doctor-permissions-missing.png`, `doctor.png`, `doctor-diagnostics-copied.png`; the copied block in `$RUN/evidence/diagnostics.txt`.
+Screenshots: `$RUN/evidence/ui/setup-first-run.png`, `setup-downloading.png`, `setup-interrupted.png`, `setup-model-done.png`, `setup-store-link.png`, `doctor-permissions-missing.png`, `doctor.png`, `doctor-diagnostics-copied.png`; the copied block in `$RUN/evidence/diagnostics.txt`.
 
 ## Gotchas
 

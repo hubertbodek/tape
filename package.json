@@ -22,6 +22,7 @@
     "format:check": "oxfmt --check",
     "tape:use": "./scripts/tape-use.sh",
     "app:build": "./scripts/tape-use.sh --rebuild",
+    "extension:pack": "node scripts/pack-extension.mts",
     "daemon": "npm run start -w @tape/daemon",
     "mcp": "npm run mcp -w @tape/daemon",
     "version:set": "node scripts/version.mts set",

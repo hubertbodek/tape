@@ -27,12 +27,6 @@ import { canQueryNative, native, type Permission, type Permissions, type Permiss
 import { Link, navigate } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
 
-/**
- * The extension's Chrome Web Store page. Until the listing exists (#22) step 3 explains Load unpacked;
- * once this is set, it shows an install button instead.
- */
-const CHROME_WEB_STORE_URL: string | null = null;
-
 /** The daemon's report, kept fresh: polled every 2 s, model progress pushed as it happens. */
 export function useSetupReport(): { report: SetupReport | null; error: string | null; setModels: (m: ModelState[]) => void } {
   const [report, setReport] = useState<SetupReport | null>(null);
@@ -458,7 +452,7 @@ function PermissionRow({
 // --- 3. Extension ------------------------------------------------------------------------------
 
 function ExtensionStep({ report }: { report: SetupReport }) {
-  const { connected, folder } = report.extension;
+  const { connected, folder, storeUrl } = report.extension;
   const copy = async (text: string, label: string) => {
     await native.copy(text);
     toast.success(label);
@@ -471,55 +465,72 @@ function ExtensionStep({ report }: { report: SetupReport }) {
       </p>
     );
   }
+  const unpackedSteps = (
+    <ol className="flex list-decimal flex-col gap-2.5 pl-4 marker:text-muted-foreground">
+      <li>
+        <span className="flex flex-wrap items-center gap-2">
+          Open <code className="type-code">chrome://extensions</code> in the browser
+          <Button size="xs" variant="outline" onClick={() => copy("chrome://extensions", "Address copied")}>
+            <CopyIcon data-icon="inline-start" />
+            Copy address
+          </Button>
+        </span>
+      </li>
+      <li>
+        Turn on <strong>Developer mode</strong> (top right).
+      </li>
+      <li>
+        Press <strong>Load unpacked</strong> and choose this folder (in the dialog, <Kbd>⌘</Kbd>
+        <Kbd>⇧</Kbd>
+        <Kbd>G</Kbd> takes a pasted path):
+        {folder ? (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <code data-testid="extension-folder" className="border bg-muted/50 px-2.5 py-1.5 type-code wrap-anywhere">
+              {folder}
+            </code>
+            <Button size="xs" variant="outline" onClick={() => copy(folder, "Path copied")}>
+              <CopyIcon data-icon="inline-start" />
+              Copy path
+            </Button>
+            {canQueryNative() && (
+              <Button size="xs" variant="outline" onClick={() => native.reveal(folder).catch(bridgeError)}>
+                <FolderOpenIcon data-icon="inline-start" />
+                Show in Finder
+              </Button>
+            )}
+          </div>
+        ) : (
+          <p className="mt-2 text-destructive">This Tape has no extension folder to load; reinstall Tape.</p>
+        )}
+      </li>
+    </ol>
+  );
   return (
     <>
       <p className="text-muted-foreground">
         Captures network requests and console output in Chrome, Helium, Arc, Brave and other Chromium browsers. Open the browser and this
         step turns done on its own.
       </p>
-      {CHROME_WEB_STORE_URL ? (
-        <div>
-          <Button render={<a href={CHROME_WEB_STORE_URL} target="_blank" rel="noreferrer" />}>Add to Chrome</Button>
+      {storeUrl ? (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button data-testid="extension-store-link" render={<a href={storeUrl} target="_blank" rel="noreferrer" />}>
+              Install from Chrome Web Store
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => copy(storeUrl, "Link copied")}>
+              <CopyIcon data-icon="inline-start" />
+              Copy link
+            </Button>
+          </div>
+          {folder && (
+            <details className="text-muted-foreground">
+              <summary className="cursor-pointer hover:text-foreground">Developer or offline install (Load unpacked)</summary>
+              <div className="mt-2.5 text-foreground">{unpackedSteps}</div>
+            </details>
+          )}
         </div>
       ) : (
-        <ol className="flex list-decimal flex-col gap-2.5 pl-4 marker:text-muted-foreground">
-          <li>
-            <span className="flex flex-wrap items-center gap-2">
-              Open <code className="type-code">chrome://extensions</code> in the browser
-              <Button size="xs" variant="outline" onClick={() => copy("chrome://extensions", "Address copied")}>
-                <CopyIcon data-icon="inline-start" />
-                Copy address
-              </Button>
-            </span>
-          </li>
-          <li>
-            Turn on <strong>Developer mode</strong> (top right).
-          </li>
-          <li>
-            Press <strong>Load unpacked</strong> and choose this folder (in the dialog, <Kbd>⌘</Kbd>
-            <Kbd>⇧</Kbd>
-            <Kbd>G</Kbd> takes a pasted path):
-            {folder ? (
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <code data-testid="extension-folder" className="border bg-muted/50 px-2.5 py-1.5 type-code wrap-anywhere">
-                  {folder}
-                </code>
-                <Button size="xs" variant="outline" onClick={() => copy(folder, "Path copied")}>
-                  <CopyIcon data-icon="inline-start" />
-                  Copy path
-                </Button>
-                {canQueryNative() && (
-                  <Button size="xs" variant="outline" onClick={() => native.reveal(folder).catch(bridgeError)}>
-                    <FolderOpenIcon data-icon="inline-start" />
-                    Show in Finder
-                  </Button>
-                )}
-              </div>
-            ) : (
-              <p className="mt-2 text-destructive">This Tape has no extension folder to load; reinstall Tape.</p>
-            )}
-          </li>
-        </ol>
+        unpackedSteps
       )}
     </>
   );

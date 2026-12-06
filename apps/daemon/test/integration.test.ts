@@ -6,6 +6,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import pkg from "../package.json" with { type: "json" };
+import { CHROME_WEB_STORE_ID, chromeWebStoreUrl } from "../src/core/extension.ts";
 import { extractFrame, overviewGrid, probe } from "../src/core/media.ts";
 import { processRecording } from "../src/core/process.ts";
 import { RecordingStore } from "../src/core/store.ts";
@@ -137,6 +138,7 @@ describe("daemon", () => {
   let daemon: Daemon;
   beforeAll(async () => {
     delete process.env.TAPE_EXTENSION_IDS; // a developer's own override must not widen what these tests expect
+    delete process.env.TAPE_CHROME_WEB_STORE_ID;
     daemon = await startDaemon({
       store: new RecordingStore(await tempHome()),
       port: 0,
@@ -358,6 +360,32 @@ describe("daemon", () => {
       expect(await processing()).toBe(0);
     } finally {
       await d.close();
+    }
+  });
+
+  it("allows TAPE_CHROME_WEB_STORE_ID on /ext and exposes its store URL on /api/setup", async () => {
+    const defaultSetup = (await (await fetch(`${daemon.url}/api/setup`)).json()) as { extension: { storeUrl: string | null } };
+    expect(defaultSetup.extension.storeUrl).toBe(chromeWebStoreUrl(CHROME_WEB_STORE_ID));
+
+    const storeId = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    process.env.TAPE_CHROME_WEB_STORE_ID = storeId;
+    const withStore = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, log: () => {} }).finally(
+      () => delete process.env.TAPE_CHROME_WEB_STORE_ID,
+    );
+    try {
+      expect(await status(withStore.port, "/ext", { host: `127.0.0.1:${withStore.port}`, origin: `chrome-extension://${storeId}` })).toBe(
+        101,
+      );
+      expect(
+        await status(withStore.port, "/ext", {
+          host: `127.0.0.1:${withStore.port}`,
+          origin: `chrome-extension://${EXTENSION_IDS[0]}`,
+        }),
+      ).toBe(101);
+      const setup = (await (await fetch(`${withStore.url}/api/setup`)).json()) as { extension: { storeUrl: string | null } };
+      expect(setup.extension.storeUrl).toBe(`https://chromewebstore.google.com/detail/tape-capture/${storeId}`);
+    } finally {
+      await withStore.close();
     }
   });
 });

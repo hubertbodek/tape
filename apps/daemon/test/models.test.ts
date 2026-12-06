@@ -5,6 +5,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { CHROME_WEB_STORE_ID, chromeWebStoreUrl } from "../src/core/extension.ts";
 import { createModels, modelSpecs, type ModelSpec } from "../src/core/models.ts";
 import { processRecording } from "../src/core/process.ts";
 import { RecordingStore } from "../src/core/store.ts";
@@ -275,6 +276,7 @@ describe("GET /api/setup", () => {
   let daemon: Daemon;
   let home: string;
   beforeEach(async () => {
+    delete process.env.TAPE_CHROME_WEB_STORE_ID;
     home = await mkdtemp(join(tmpdir(), "tape-home-"));
     daemon = await startDaemon({
       store: new RecordingStore(home),
@@ -290,9 +292,10 @@ describe("GET /api/setup", () => {
   });
 
   it("reports models, the extension folder, tools and the daemon", async () => {
+    const expectedStoreUrl = chromeWebStoreUrl(CHROME_WEB_STORE_ID);
     // daemon/main.ts copies the extension before listening; a daemon without that copy reports no folder.
     let report = (await (await fetch(`${daemon.url}/api/setup`)).json()) as Record<string, any>;
-    expect(report.extension).toEqual({ connected: [], folder: null });
+    expect(report.extension).toEqual({ connected: [], folder: null, storeUrl: expectedStoreUrl });
     await mkdir(join(home, "extension"));
     report = (await (await fetch(`${daemon.url}/api/setup`)).json()) as Record<string, any>;
     expect(report.models.map((m: { id: string; status: string }) => [m.id, m.status])).toEqual([
@@ -300,7 +303,7 @@ describe("GET /api/setup", () => {
       ["vad", "missing"],
     ]);
     expect(report.downloading).toBe(false);
-    expect(report.extension).toEqual({ connected: [], folder: join(home, "extension") });
+    expect(report.extension).toEqual({ connected: [], folder: join(home, "extension"), storeUrl: expectedStoreUrl });
     expect(report.tools.map((t: { name: string }) => t.name)).toEqual(["ffmpeg", "ffprobe", "whisper-cli"]);
     expect(report.daemon).toMatchObject({ url: daemon.url, home });
   });
