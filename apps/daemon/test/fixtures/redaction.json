@@ -78,8 +78,8 @@
     },
     {
       "name": "what lies under a home is hidden, Tape's own folders stay",
-      "input": "ENOENT: open '/Users/jane/Documents/Private Client/incident.txt'\nmodel /Users/jane/Library/Application Support/Tape/models/ggml-large-v3-turbo.bin\nlog ~/Library/Logs/Tape/daemon.log; app /Users/jane/Applications/Tape.app/Contents/Resources/bin/node; other /Users/jane/Library/Application Support/Tapeworm/x",
-      "expected": "ENOENT: open '~/<path>'\nmodel ~/Library/Application Support/Tape/models/ggml-large-v3-turbo.bin\nlog ~/Library/Logs/Tape/daemon.log; app ~/Applications/Tape.app/Contents/Resources/bin/node; other ~/<path>"
+      "input": "ENOENT: open '/Users/jane/Documents/Private Client/incident.txt'\nmodel /Users/jane/Library/Application Support/Tape/models/ggml-large-v3-turbo.bin\nlog ~/Library/Logs/Tape/daemon.log; app /Users/jane/Applications/Tape.app/Contents/Helpers/node; other /Users/jane/Library/Application Support/Tapeworm/x",
+      "expected": "ENOENT: open '~/<path>'\nmodel ~/Library/Application Support/Tape/models/ggml-large-v3-turbo.bin\nlog ~/Library/Logs/Tape/daemon.log; app ~/Applications/Tape.app/Contents/Helpers/node; other ~/<path>"
     },
     {
       "name": "Hugging Face and npm tokens, a lower-case home path",

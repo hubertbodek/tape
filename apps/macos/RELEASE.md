@@ -20,7 +20,7 @@ Tape.app/Contents/
     AppIcon.icns
     licenses/               THIRD_PARTY_NOTICES.md (every bundled component), Tape-LICENSE,
                             node-LICENSE, ffmpeg-COPYING.LGPLv2.1, ffmpeg-LICENSE.md,
-                            ffmpeg-NOTICE.txt, whisper.cpp-LICENSE, media-tools.sh (the recipe)
+                            ffmpeg-NOTICE.txt, whisper.cpp-LICENSE, Sparkle-LICENSE, media-tools.sh (the recipe)
     daemon/main.mjs         the daemon, bundled with its dependencies (esbuild)
     daemon/mcp.mjs          the stdio MCP server, bundled the same way
     ui/                     the built apps/ui (index.html, assets/), built straight into the bundle
