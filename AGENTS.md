@@ -14,6 +14,15 @@ For `apps/macos`, step 1 covers the Swift build and tests. Recording through the
 
 Docs-only and test-only changes need step 1 only.
 
+## PR labels
+
+`.github/workflows/labeler.yml` automatically syncs `area:*` (from changed paths) and `stacked` (when base is not `main`). When opening or updating a PR, add the manual labels that apply:
+
+- **Stream / type:** `distribution`, `ui-polish`, `security`, `enhancement`, or `bug`.
+- **`council-reviewed`:** once multi-model Council review has completed.
+- **`one-way-door`:** when `Merge Danger` includes a decision that is hard or costly to reverse after release.
+- **`needs-action`:** when shipping or closing the issue requires a manual step outside the repo (store upload, GitHub settings, release publish).
+
 ## The user's Tape
 
 The user runs one Tape (`~/Applications/Tape.app`, daemon on :47823) for all worktrees. `npm run tape:use` and `npm run app:build` stop it and start it from your checkout, so run them only when the user asks (they then need `-- --yes`). Prove changes with the `verify-tape` skill, which never touches it.

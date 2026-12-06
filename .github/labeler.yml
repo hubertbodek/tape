@@ -1,0 +1,50 @@
+area:ui:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "apps/ui/**"
+
+area:daemon:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "apps/daemon/**"
+
+area:macos:
+  - changed-files:
+      - all-globs-to-any-file:
+          - "apps/macos/**"
+          - "!apps/macos/**/*.md"
+
+area:extension:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "apps/extension/**"
+          - "assets/chrome-web-store/**"
+          - "scripts/pack-extension.mts"
+
+area:ci:
+  - changed-files:
+      - any-glob-to-any-file:
+          - ".github/**"
+      - all-globs-to-any-file:
+          - "scripts/**"
+          - "!scripts/pack-extension.mts"
+      - any-glob-to-all-files:
+          - ".agents/**"
+
+area:docs:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "AGENTS.md"
+          - "CLAUDE.md"
+          - "CONTRIBUTING.md"
+          - "SECURITY.md"
+          - "PRIVACY.md"
+          - "CODE_OF_CONDUCT.md"
+          - "THIRD_PARTY_NOTICES.md"
+          - "docs/**"
+      - any-glob-to-all-files:
+          - "**/*.md"
+
+stacked:
+  - base-branch:
+      - "^(?!main$).+"
