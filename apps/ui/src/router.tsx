@@ -1,5 +1,5 @@
 // A handful of routes do not need a router library: / (library), /r/<id> (recording), /setup and /doctor.
-import { useEffect, useState, type AnchorHTMLAttributes, type MouseEvent } from "react";
+import { useMemo, useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from "react";
 
 export type Route =
   | { name: "library"; connect?: boolean }
@@ -25,19 +25,21 @@ function keepDevQuery(to: string): string {
 }
 
 // Scroll positions per history entry, so Back returns to where the page was. The browser's own restoration
-// scrolls before the page has rendered and loaded its list, so it is off. Each entry carries a key in its state.
-type EntryState = { key: string } | null;
+// scrolls before the page has rendered and loaded its list, so it is off. Each entry carries a key in its state,
+// stamped when the page leaves it: stamping on load would be a navigation of its own (replaceState).
+type EntryState = { key?: string } | null;
 const scrollByEntry = new Map<string, number>();
 const newKey = () => Math.random().toString(36).slice(2, 10);
-function entryKey(): string {
-  const key = (history.state as EntryState)?.key;
-  if (key) return key;
-  const fresh = newKey();
-  history.replaceState({ key: fresh }, "");
-  return fresh;
-}
+const stateKey = () => (history.state as EntryState)?.key ?? null;
 history.scrollRestoration = "manual";
-let currentEntry = entryKey();
+let currentEntry = stateKey();
+function keepScroll() {
+  if (!currentEntry) {
+    currentEntry = newKey();
+    history.replaceState({ ...(history.state as EntryState), key: currentEntry }, "");
+  }
+  scrollByEntry.set(currentEntry, window.scrollY);
+}
 const STOP_ON = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
 let stopRestoring = () => {};
 
@@ -61,16 +63,17 @@ function restoreScroll(y: number) {
 }
 
 // Registered before any useRoute listener, so the page leaving is still on screen when its position is kept.
+// An entry left without a key (only one never left through navigate) keeps no position.
 window.addEventListener("popstate", () => {
-  scrollByEntry.set(currentEntry, window.scrollY);
-  currentEntry = entryKey();
-  restoreScroll(scrollByEntry.get(currentEntry) ?? 0);
+  if (currentEntry) scrollByEntry.set(currentEntry, window.scrollY);
+  currentEntry = stateKey();
+  restoreScroll((currentEntry && scrollByEntry.get(currentEntry)) || 0);
 });
 
 export function navigate(to: string) {
   to = keepDevQuery(to);
   if (to === location.pathname + location.search) return;
-  scrollByEntry.set(currentEntry, window.scrollY);
+  keepScroll();
   currentEntry = newKey();
   stopRestoring();
   history.pushState({ key: currentEntry }, "", to);
@@ -78,18 +81,18 @@ export function navigate(to: string) {
   window.scrollTo(0, 0);
 }
 
+function subscribe(onChange: () => void) {
+  window.addEventListener("popstate", onChange);
+  window.addEventListener(NAV_EVENT, onChange);
+  return () => {
+    window.removeEventListener("popstate", onChange);
+    window.removeEventListener(NAV_EVENT, onChange);
+  };
+}
+
 export function useRoute(): Route {
-  const [route, setRoute] = useState(() => parse(location.pathname));
-  useEffect(() => {
-    const sync = () => setRoute(parse(location.pathname));
-    window.addEventListener("popstate", sync);
-    window.addEventListener(NAV_EVENT, sync);
-    return () => {
-      window.removeEventListener("popstate", sync);
-      window.removeEventListener(NAV_EVENT, sync);
-    };
-  }, []);
-  return route;
+  const pathname = useSyncExternalStore(subscribe, () => location.pathname);
+  return useMemo(() => parse(pathname), [pathname]);
 }
 
 /** An <a> that navigates in place; modified clicks (⌘, middle button) keep their browser meaning. */
