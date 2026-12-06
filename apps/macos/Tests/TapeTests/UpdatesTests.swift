@@ -39,6 +39,21 @@ final class UpdateGateTests: XCTestCase {
         XCTAssertEqual(checks, 1)
     }
 
+    func testSkippedCheckRunsWhenASessionWithoutACycleEnds() {
+        recording = true
+        XCTAssertFalse(gate.mayCheck())
+        sparkleIdle = false // after the refused check's cycle, Sparkle probes the next check date
+        gate.updateCycleEnded()
+        recording = false
+        gate.recordingEnded()
+        XCTAssertEqual(checks, 0)
+        sparkleIdle = true // the probe ends; Sparkle calls no cycle callback for it
+        gate.sparkleIdle()
+        XCTAssertEqual(checks, 1)
+        gate.sparkleIdle()
+        XCTAssertEqual(checks, 1)
+    }
+
     func testCycleEndDuringTheRecordingWaitsForItsEnd() {
         recording = true
         XCTAssertFalse(gate.mayCheck())

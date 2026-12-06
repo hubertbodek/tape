@@ -34,6 +34,7 @@ final class Updates: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate
     private(set) var available = false
     var onChange: (() -> Void)?
     private var controller: SPUStandardUpdaterController!
+    private var sessionObservation: NSKeyValueObservation?
 
     /// nil when this build does not update itself.
     init?(info: [String: Any], isRecording: @escaping () -> Bool) {
@@ -45,7 +46,15 @@ final class Updates: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate
         super.init()
         controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
         checkNow = { [weak self] in self?.controller.updater.checkForUpdatesInBackground() }
-        canCheck = { [weak self] in self?.controller.updater.canCheckForUpdates ?? false }
+        // Not canCheckForUpdates: that turns true while an update alert is open, and a background
+        // check is ignored for as long as the session lasts.
+        canCheck = { [weak self] in self?.controller.updater.sessionInProgress == false }
+        // Sparkle also holds a session without a cycle callback (after a refused check it probes the
+        // next check date), so a skipped check retries whenever a session ends.
+        sessionObservation = controller.updater.observe(\.sessionInProgress) { [weak self] updater, _ in
+            guard !updater.sessionInProgress else { return }
+            DispatchQueue.main.async { self?.gate.sparkleIdle() }
+        }
         Self.schedule(controller.updater)
         controller.startUpdater()
     }
@@ -69,7 +78,7 @@ final class Updates: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate
     }
 
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
-        // Next turn: Sparkle clears its session flag after this call on some paths.
+        // Next turn, after Sparkle has scheduled its next check (which can hold a session again).
         DispatchQueue.main.async { [weak self] in self?.gate.updateCycleEnded() }
     }
 
@@ -151,6 +160,11 @@ final class UpdateGate {
     func updateCycleEnded() {
         relaunching = false
         pendingRelaunch = nil
+        runSkippedCheck()
+    }
+
+    /// Sparkle's session ended, with or without an update cycle.
+    func sparkleIdle() {
         runSkippedCheck()
     }
 
