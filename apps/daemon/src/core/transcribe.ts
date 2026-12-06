@@ -50,7 +50,7 @@ export function parseWhisperJson(json: WhisperJson): { segments: TranscriptSegme
  */
 export async function transcribe(
   video: string,
-  opts: { language?: string; model?: string; prompt?: string } = {},
+  opts: { language?: string; model?: string; vad?: string | null; prompt?: string } = {},
 ): Promise<TranscriptResult> {
   const model = opts.model ?? modelPath();
   if (!existsSync(model)) throw new Error(`Whisper model not found at ${model}`);
@@ -77,7 +77,7 @@ export async function transcribe(
       prefix,
       "-np",
     ];
-    const vad = vadModelPath(model);
+    const vad = opts.vad !== undefined ? opts.vad : vadModelPath(model);
     if (vad) args.push("--vad", "-vm", vad);
     if (opts.prompt) args.push("--prompt", opts.prompt);
     await run(findTool("whisper-cli", "TAPE_WHISPER"), args, { timeoutMs: 30 * 60_000 });

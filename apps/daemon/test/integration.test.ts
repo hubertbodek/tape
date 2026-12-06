@@ -1,14 +1,17 @@
 import { copyFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { request } from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
+import pkg from "../package.json" with { type: "json" };
+import { CHROME_WEB_STORE_ID, chromeWebStoreUrl } from "../src/core/extension.ts";
 import { extractFrame, overviewGrid, probe } from "../src/core/media.ts";
 import { processRecording } from "../src/core/process.ts";
 import { RecordingStore } from "../src/core/store.ts";
 import { modelPath } from "../src/core/transcribe.ts";
-import { startDaemon, type Daemon } from "../src/daemon/server.ts";
+import { EXTENSION_IDS, startDaemon, type Daemon } from "../src/daemon/server.ts";
 import { createServer } from "../src/mcp/server.ts";
 import { fixtureVideo, jpegSize, sampleEvents, silentVideo, tempHome } from "./helpers.ts";
 
@@ -53,7 +56,7 @@ describe("recording → MCP", () => {
     await store.appendEvents(id, sampleEvents(start));
     const transcribe = existsSync(modelPath());
     const done = await processRecording(store, id, { transcribe });
-    expect(done.status).toBe("ready");
+    expect(done.status, done.error).toBe("ready");
 
     const server = createServer(store);
     const [a, b] = InMemoryTransport.createLinkedPair();
@@ -134,6 +137,8 @@ describe("recording → MCP", () => {
 describe("daemon", () => {
   let daemon: Daemon;
   beforeAll(async () => {
+    delete process.env.TAPE_EXTENSION_IDS; // a developer's own override must not widen what these tests expect
+    delete process.env.TAPE_CHROME_WEB_STORE_ID;
     daemon = await startDaemon({
       store: new RecordingStore(await tempHome()),
       port: 0,
@@ -146,7 +151,7 @@ describe("daemon", () => {
 
   function connectExtension(): Promise<{ ws: WebSocket; messages: Array<Record<string, unknown>> }> {
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${daemon.port}/ext`, { origin: "chrome-extension://testext" });
+      const ws = new WebSocket(`ws://127.0.0.1:${daemon.port}/ext`, { origin: `chrome-extension://${EXTENSION_IDS[0]}` });
       const messages: Array<Record<string, unknown>> = [];
       ws.on("message", (d) => messages.push(JSON.parse(d.toString())));
       ws.on("open", () => {
@@ -174,7 +179,7 @@ describe("daemon", () => {
       browserApp: async (port) => (port > 0 ? "Helium" : undefined),
     });
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${named.port}/ext`, { origin: "chrome-extension://testext" });
+      const ws = new WebSocket(`ws://127.0.0.1:${named.port}/ext`, { origin: `chrome-extension://${EXTENSION_IDS[0]}` });
       await new Promise((r) => ws.on("open", r));
       ws.send(JSON.stringify({ type: "hello", source: { id: "ext2", name: "Google Chrome 148", kind: "chromium" } }));
       await until(() => named.extensions().length === 1);
@@ -185,14 +190,19 @@ describe("daemon", () => {
     }
   });
 
-  it("tells the extension and /api/health which checkout and extension version it runs", async () => {
+  it("tells the extension and /api/health which checkout, extension version, and Tape version it runs", async () => {
     const ext = await connectExtension();
     await until(() => ext.messages.some((m) => m.type === "hello"));
     const hello = ext.messages.find((m) => m.type === "hello")!;
     expect(hello.extension).toMatch(/^[0-9a-f]{12}$/);
-    const health = (await (await fetch(`${daemon.url}/api/health`)).json()) as { checkout: { commit: string }; extension: string };
+    const health = (await (await fetch(`${daemon.url}/api/health`)).json()) as {
+      checkout: { commit: string };
+      extension: string;
+      version: string;
+    };
     expect(health.extension).toBe(hello.extension);
     expect(health.checkout.commit).toMatch(/^[0-9a-f]{7,}$/);
+    expect(health.version).toBe(pkg.version);
     ext.ws.close();
     await until(() => daemon.extensions().length === 0);
   });
@@ -270,5 +280,132 @@ describe("daemon", () => {
         ws.on("error", reject);
       }),
     ).rejects.toThrow();
+  });
+
+  /** Status of a plain HTTP request or a WebSocket upgrade (101 when it went through). */
+  function status(port: number, path: string, headers: Record<string, string>, method = "GET", upgrade = path === "/ext"): Promise<number> {
+    const ws = {
+      connection: "Upgrade",
+      upgrade: "websocket",
+      "sec-websocket-version": "13",
+      "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+    };
+    return new Promise((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port, path, method, headers: { ...(upgrade ? ws : {}), ...headers } });
+      req.on("upgrade", (res, socket) => {
+        socket.destroy();
+        resolve(res.statusCode!);
+      });
+      req.on("response", (res) => {
+        res.resume();
+        resolve(res.statusCode!);
+      });
+      req.on("error", reject);
+      req.end();
+    });
+  }
+
+  it("refuses requests addressed to another host name (DNS rebinding)", async () => {
+    const p = daemon.port;
+    expect(await status(p, "/api/recordings", { host: `evil.example:${p}` })).toBe(403);
+    expect(await status(p, "/api/recordings", { host: `evil.example:${p}` }, "HEAD")).toBe(403);
+    expect(await status(p, "/other", { host: `evil.example:${p}` }, "GET", true)).toBe(403);
+    expect(await status(p, "/ext", { host: `evil.example:${p}` })).toBe(403);
+    expect(await status(p, "/ext", { host: `evil.example:${p}`, origin: `chrome-extension://${EXTENSION_IDS[0]}` })).toBe(403);
+    expect(await status(p, "/api/recordings", { host: `localhost:${p}` })).toBe(200);
+    expect(await status(p, "/api/recordings", { host: `127.0.0.1:${p}` })).toBe(200);
+    expect(await status(p, "/ext", { host: `localhost:${p}`, origin: `chrome-extension://${EXTENSION_IDS[0]}` })).toBe(101);
+    expect(await status(p, "/ext", { host: `127.0.0.1:${p}` })).toBe(101);
+  });
+
+  it("accepts only the pinned extension, plus IDs from TAPE_EXTENSION_IDS", async () => {
+    const p = daemon.port;
+    const other = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+    expect(await status(p, "/ext", { host: `127.0.0.1:${p}`, origin: other })).toBe(403);
+    expect(await status(p, "/api/recordings/nope/process", { host: `127.0.0.1:${p}`, origin: other }, "POST")).toBe(403);
+
+    process.env.TAPE_EXTENSION_IDS = " abcdefghijklmnopabcdefghijklmnop ,";
+    const dev = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, log: () => {} }).finally(
+      () => delete process.env.TAPE_EXTENSION_IDS,
+    );
+    try {
+      expect(await status(dev.port, "/ext", { host: `127.0.0.1:${dev.port}`, origin: other })).toBe(101);
+      expect(await status(dev.port, "/ext", { host: `127.0.0.1:${dev.port}`, origin: `chrome-extension://${EXTENSION_IDS[0]}` })).toBe(101);
+    } finally {
+      await dev.close();
+    }
+  });
+
+  it("shuts down on POST /api/shutdown only when no recording runs, and never for another origin", async () => {
+    let calls = 0;
+    const d = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, log: () => {}, onShutdown: () => calls++ });
+    const post = (path: string, headers: Record<string, string> = {}) =>
+      fetch(`${d.url}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: "{}" });
+    try {
+      expect((await post("/api/shutdown", { origin: "https://evil.example" })).status).toBe(403);
+      const rec = (await (await post("/api/recordings")).json()) as { id: string };
+      expect((await post("/api/shutdown")).status).toBe(409);
+      await post(`/api/recordings/${rec.id}/stop`);
+      expect(calls).toBe(0);
+      // A start racing the shutdown: one of them wins, never both.
+      const [start, stop] = await Promise.all([post("/api/recordings"), post("/api/shutdown")]);
+      expect([
+        [201, 409],
+        [503, 202],
+      ]).toContainEqual([start.status, stop.status]);
+      if (start.status === 201) {
+        await post(`/api/recordings/${((await start.json()) as { id: string }).id}/stop`);
+        expect((await post("/api/shutdown")).status).toBe(202);
+      }
+      expect((await post("/api/recordings")).status).toBe(503);
+      await until(() => calls === 1);
+    } finally {
+      await d.close();
+    }
+  });
+
+  it("counts a stopped recording in /api/health processing until its processing ends", async () => {
+    const d = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, log: () => {}, flushMs: 200 });
+    const post = (path: string) =>
+      fetch(`${d.url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    const processing = async () => ((await (await fetch(`${d.url}/api/health`)).json()) as { processing: number }).processing;
+    try {
+      expect(await processing()).toBe(0);
+      const rec = (await (await post("/api/recordings")).json()) as { id: string };
+      expect(await processing()).toBe(0);
+      // Counted from the stop on, through the wait for the extension's last batch.
+      await post(`/api/recordings/${rec.id}/stop`);
+      expect(await processing()).toBe(1);
+      await d.processed(rec.id);
+      expect(await processing()).toBe(0);
+    } finally {
+      await d.close();
+    }
+  });
+
+  it("allows TAPE_CHROME_WEB_STORE_ID on /ext and exposes its store URL on /api/setup", async () => {
+    const defaultSetup = (await (await fetch(`${daemon.url}/api/setup`)).json()) as { extension: { storeUrl: string | null } };
+    expect(defaultSetup.extension.storeUrl).toBe(chromeWebStoreUrl(CHROME_WEB_STORE_ID));
+
+    const storeId = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    process.env.TAPE_CHROME_WEB_STORE_ID = storeId;
+    const withStore = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, log: () => {} }).finally(
+      () => delete process.env.TAPE_CHROME_WEB_STORE_ID,
+    );
+    try {
+      expect(await status(withStore.port, "/ext", { host: `127.0.0.1:${withStore.port}`, origin: `chrome-extension://${storeId}` })).toBe(
+        101,
+      );
+      expect(
+        await status(withStore.port, "/ext", {
+          host: `127.0.0.1:${withStore.port}`,
+          origin: `chrome-extension://${EXTENSION_IDS[0]}`,
+        }),
+      ).toBe(101);
+      const setup = (await (await fetch(`${withStore.url}/api/setup`)).json()) as { extension: { storeUrl: string | null } };
+      expect(setup.extension.storeUrl).toBe(`https://chromewebstore.google.com/detail/tape-capture/${storeId}`);
+    } finally {
+      await withStore.close();
+    }
   });
 });

@@ -1,14 +1,18 @@
 // Loads the real extension into Playwright's Chromium, runs a recording against a test page,
 // and checks what reaches the daemon and the MCP tools.
-import { cp, copyFile, readFile, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
+import { cp, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
-import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { chromium, type BrowserContext } from "playwright";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { UNPACKED_EXTENSION_ID } from "../../src/core/extension.ts";
+import { DEFAULT_EXTENSION_SRC, packExtension } from "../../../../scripts/pack-extension.mts";
 import { RecordingStore } from "../../src/core/store.ts";
 import type { CapturedEvent } from "../../src/core/types.ts";
 import { appNameFromPath } from "../../src/daemon/peer.ts";
@@ -107,6 +111,8 @@ it("captures network, console, clicks and typing from a real page", async () => 
   await page.goto(siteUrl);
   await page.fill("input[name=email]", "ada@example.com");
   await page.fill("input[name=pw]", "hunter22");
+  // Clicking a filled password field must not leak its value via click.text.
+  await page.click("input[name=pw]");
   await page.click("#save");
   await page.waitForTimeout(1500);
 
@@ -151,6 +157,7 @@ it("captures network, console, clicks and typing from a real page", async () => 
   expect(find("click", (e) => e.text === "Save changes")?.selector).toBe('button[data-testid="save-button"]');
   expect(find("input", (e) => e.selector.includes("email"))?.value).toBe("ada@example.com");
   expect(find("input", (e) => e.selector.includes("pw"))?.value).toBe("••••••••");
+  expect(JSON.stringify(events)).not.toContain("hunter22");
 
   // And an agent reads it back through MCP.
   const mcp = createMcp(daemon.store);
@@ -174,14 +181,21 @@ it("captures a tab whose page was loaded before the extension could hook it", as
   const manifest = JSON.parse(await readFile(join(ext, "manifest.json"), "utf8"));
   delete manifest.content_scripts;
   await writeFile(join(ext, "manifest.json"), JSON.stringify(manifest));
-  await writeFile(join(ext, "sw.js"), (await readFile(join(ext, "sw.js"), "utf8")).replaceAll("47823", String(daemon.port)));
+  // The worker also injects into open tabs on install. Here the tab opens while the worker is still
+  // starting, so that injection lands before or after page.goto depending on the machine's speed
+  // (after it on CI). Take it out so only the recording start can hook the page.
+  const sw = (await readFile(join(ext, "sw.js"), "utf8")).replaceAll("47823", String(daemon.port));
+  const installInjection = 'await chrome.storage.local.remove("recording");\n  await injectOpenTabs();\n';
+  expect(sw.split(installInjection)).toHaveLength(2); // exactly once: setRecording's injection must stay
+  await writeFile(join(ext, "sw.js"), sw.replace(installInjection, 'await chrome.storage.local.remove("recording");\n'));
+  // Counted before launch: the new worker may connect before launchPersistentContext returns.
+  const before = daemon.extensions().length;
   const ctx = await chromium.launchPersistentContext(await mkdtemp(join(tmpdir(), "tape-profile2-")), {
     channel: "chromium",
     headless: true,
     args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
   });
   try {
-    const before = daemon.extensions().length;
     const page = await ctx.newPage();
     await page.goto(siteUrl);
     expect(await page.evaluate(() => "__tapeHooked" in window)).toBe(false);
@@ -287,3 +301,176 @@ it("reconnects within seconds when the daemon restarts", async () => {
     await new Promise((r) => setTimeout(r, 100));
   }
 }, 30_000);
+
+it("captures an XHR opened while idle and sent after recording starts", async () => {
+  const page = await context.newPage();
+  await page.goto(siteUrl);
+  // Open the XHR before recording starts; send it only after recording starts.
+  await page.evaluate(() => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("GET", "/api/me");
+    (window as unknown as { __idleXhr: XMLHttpRequest }).__idleXhr = xhr;
+  });
+
+  const created = (await (
+    await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+  ).json()) as {
+    id: string;
+    videoPath: string;
+    startedAtMs: number;
+  };
+  await page.waitForTimeout(500);
+  await page.evaluate(() => (window as unknown as { __idleXhr: XMLHttpRequest }).__idleXhr.send());
+  await page.waitForTimeout(1200);
+
+  await copyFile(silentVideo(), created.videoPath);
+  await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
+    method: "POST",
+    body: JSON.stringify({ startedAtMs: created.startedAtMs }),
+  });
+  await daemon.processed(created.id);
+  const events = await daemon.store.readEvents(created.id);
+  const idleXhr = events.find((e) => e.kind === "network" && e.url.endsWith("/api/me"));
+  expect(idleXhr).toMatchObject({
+    resourceType: "xhr",
+    status: 200,
+    responseBody: '{"id":7,"name":"Ada"}',
+  });
+
+  // Reusing the same XHR object while idle must not trigger a stale loadend listener in a later recording.
+  await page.evaluate(() => {
+    const xhr = (window as unknown as { __idleXhr: XMLHttpRequest }).__idleXhr;
+    xhr.open("GET", "/api/me");
+    xhr.send();
+  });
+  await page.waitForTimeout(400);
+  const second = (await (
+    await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+  ).json()) as { id: string; videoPath: string; startedAtMs: number };
+  await page.waitForTimeout(400);
+  await copyFile(silentVideo(), second.videoPath);
+  await fetch(`${daemon.url}/api/recordings/${second.id}/stop`, {
+    method: "POST",
+    body: JSON.stringify({ startedAtMs: second.startedAtMs }),
+  });
+  await daemon.processed(second.id);
+  const secondEvents = await daemon.store.readEvents(second.id);
+  expect(secondEvents.filter((e) => e.kind === "network")).toHaveLength(0);
+  await page.close();
+}, 60_000);
+
+it("a store-installed copy (with update_url) never self-reloads on a daemon hash mismatch, and the store zip connects to an isolated daemon", async () => {
+  const work = await mkdtemp(join(tmpdir(), "tape-ext-store-"));
+  let storeDaemon: Daemon | undefined;
+  let zipDaemon: Daemon | undefined;
+  let storeCtx: BrowserContext | undefined;
+  let zipCtx: BrowserContext | undefined;
+  try {
+    // 1. A copy simulating a Chrome Web Store install (update_url set) with a stale version.json
+    //    must connect once and must not call chrome.runtime.reload().
+    const logs: string[] = [];
+    storeDaemon = await startDaemon({
+      store: new RecordingStore(await tempHome()),
+      port: 0,
+      process: { transcribe: false },
+      extensionHash: "ffffffffffff",
+      log: (m) => logs.push(m),
+    });
+
+    const storeExt = join(work, "store-ext");
+    await cp(DEFAULT_EXTENSION_SRC, storeExt, { recursive: true });
+    const manifest = JSON.parse(await readFile(join(storeExt, "manifest.json"), "utf8")) as Record<string, unknown>;
+    manifest.update_url = "https://clients2.google.com/service/update2/crx";
+    await writeFile(join(storeExt, "manifest.json"), JSON.stringify(manifest, null, 2));
+    await writeFile(join(storeExt, "version.json"), JSON.stringify({ hash: "0000000stale" }));
+    const swPath = join(storeExt, "sw.js");
+    await writeFile(swPath, (await readFile(swPath, "utf8")).replaceAll("47823", String(storeDaemon.port)));
+
+    // Enable Developer mode so a regression that calls chrome.runtime.reload() actually reloads
+    // instead of having Chromium silently disable the unpacked extension.
+    const profile = join(work, "profile-store");
+    {
+      const setup = await chromium.launchPersistentContext(profile, { channel: "chromium", headless: true });
+      const devPage = await setup.newPage();
+      await devPage.goto("chrome://extensions");
+      await devPage.evaluate(() =>
+        (
+          globalThis as unknown as { chrome: { developerPrivate: { updateProfileConfiguration(c: object): Promise<void> } } }
+        ).chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }),
+      );
+      await setup.close();
+    }
+
+    storeCtx = await chromium.launchPersistentContext(profile, {
+      channel: "chromium",
+      headless: true,
+      args: [`--disable-extensions-except=${storeExt}`, `--load-extension=${storeExt}`],
+    });
+    const sw = storeCtx.serviceWorkers()[0] ?? (await storeCtx.waitForEvent("serviceworker"));
+    const end = Date.now() + 15_000;
+    while (storeDaemon.extensions().length === 0) {
+      if (Date.now() > end) throw new Error("store-mode extension never connected");
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+    const connects = logs.filter((l) => l.includes("extension connected:")).length;
+    const reloadedFor = await sw.evaluate(async () => {
+      const { reloadedFor: v } = await (
+        globalThis as unknown as { chrome: { storage: { local: { get(k: string): Promise<{ reloadedFor?: string }> } } } }
+      ).chrome.storage.local.get("reloadedFor");
+      return v ?? null;
+    });
+    expect(connects).toBe(1);
+    expect(reloadedFor).toBeNull();
+    expect(storeDaemon.extensions()).toHaveLength(1);
+
+    // 2. The packaged Chrome Web Store zip (without `key`) extracts cleanly, gets a distinct ID,
+    //    and connects to an isolated daemon when that ID is configured via TAPE_CHROME_WEB_STORE_ID.
+    const zipPath = join(work, "tape-capture.zip");
+    await packExtension(DEFAULT_EXTENSION_SRC, zipPath);
+    const extracted = join(work, "extracted");
+    await mkdir(extracted, { recursive: true });
+    execFileSync("unzip", ["-q", zipPath, "-d", extracted]);
+    const extractedManifest = JSON.parse(await readFile(join(extracted, "manifest.json"), "utf8")) as Record<string, unknown>;
+    expect(extractedManifest.key).toBeUndefined();
+    expect(existsSync(join(extracted, "version.json"))).toBe(false);
+
+    // Chromium derives an unpacked extension's ID from SHA-256 of its realpath (first 32 hex nibbles mapped 0-f -> a-p).
+    const pathHex = createHash("sha256").update(realpathSync(extracted)).digest("hex").slice(0, 32);
+    const expectedZipId = [...pathHex].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join("");
+    expect(expectedZipId).not.toBe(UNPACKED_EXTENSION_ID);
+
+    process.env.TAPE_CHROME_WEB_STORE_ID = expectedZipId;
+    zipDaemon = await startDaemon({
+      store: new RecordingStore(await tempHome()),
+      port: 0,
+      process: { transcribe: false },
+      log: () => {},
+    }).finally(() => delete process.env.TAPE_CHROME_WEB_STORE_ID);
+
+    // Rewrite port before loading so the extracted worker never contacts the user's :47823 daemon.
+    const zipSwFile = join(extracted, "sw.js");
+    await writeFile(zipSwFile, (await readFile(zipSwFile, "utf8")).replaceAll("47823", String(zipDaemon.port)));
+
+    zipCtx = await chromium.launchPersistentContext(join(work, "profile-zip"), {
+      channel: "chromium",
+      headless: true,
+      args: [`--disable-extensions-except=${extracted}`, `--load-extension=${extracted}`],
+    });
+    const zipSw = zipCtx.serviceWorkers()[0] ?? (await zipCtx.waitForEvent("serviceworker"));
+    const zipId = new URL(zipSw.url()).host;
+    expect(zipId).toBe(expectedZipId);
+    const zipEnd = Date.now() + 15_000;
+    while (zipDaemon.extensions().length === 0) {
+      if (Date.now() > zipEnd) throw new Error("extracted store-zip extension never connected to isolated daemon");
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(zipDaemon.extensions()).toHaveLength(1);
+  } finally {
+    await zipCtx?.close();
+    await zipDaemon?.close();
+    await storeCtx?.close();
+    await storeDaemon?.close();
+    await rm(work, { recursive: true, force: true });
+  }
+}, 60_000);

@@ -1,0 +1,39 @@
+name: Bug report
+description: Something in Tape does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing Tape. Please paste the diagnostics first: menu bar icon → **Copy Diagnostics** (or the **Copy diagnostics** button on the Doctor page) puts them on the clipboard.
+        Tokens, e-mail addresses and your user name are taken out of them, but read them through before you submit.
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Paste what Copy Diagnostics copied. If Tape does not open at all, write that here, with your macOS version and the error you saw. Do not paste raw log files; they are not redacted.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start a recording from the menu bar
+        2. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+      description: Error messages, a screenshot, or a Tape recording link if it shows the problem.
+    validations:
+      required: true

@@ -2,8 +2,10 @@ import AppKit
 import AVFoundation
 import ScreenCaptureKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     private var item: NSStatusItem!
+    /// Sparkle, in release builds only (nil in dev builds).
+    private var updates: Updates?
     private let daemon = Daemon()
     private lazy var window = MainWindow(daemonBase: daemon.base)
     private let recorder = Recorder()
@@ -16,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var daemonError: String?
     private var health: Health?
     private var recent: [RecordingSummary] = []
+    /// Something recording, transcription or processing needs is missing (permissions, the model, a tool).
+    private var setupNeeded = false
 
     private var microphone: Bool {
         get { UserDefaults.standard.object(forKey: "microphone") as? Bool ?? true }
@@ -36,15 +40,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
         render()
         window.onToggleRecording = { [weak self] in self?.toggle() }
+        window.diagnostics = { [weak self] in await self?.diagnosticsText() ?? "" }
         MainMenu.install(window: window)
         hotkey = Hotkey.defaultToggle { [weak self] in self?.toggle() }
         recorder.onStreamError = { [weak self] error in
             DispatchQueue.main.async { self?.fail("Capture stopped: \(error.localizedDescription)") }
         }
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)), forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+        updates = Updates(info: Bundle.main.infoDictionary ?? [:], isRecording: { [weak self] in
+            guard let self else { return false }
+            return self.current != nil || self.busy
+        }, waitUntilIdle: { [daemon] in await daemon.waitUntilIdle() })
+        updates?.onChange = { [weak self] in self?.render() }
         Task { @MainActor in
             daemonError = await daemon.ensureRunning()
             await refresh()
+            // First run, and whenever something is missing later: open on the setup screen.
+            if setupNeeded { window.show(path: "/setup") }
         }
     }
 
@@ -52,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         daemon.stopChild()
     }
 
-    /// tape://start, tape://stop, tape://toggle, tape://library, tape://connect — for Raycast, scripts and tests.
+    /// tape://start, tape://stop, tape://toggle, tape://library, tape://connect, tape://setup, tape://doctor — for Raycast, scripts and tests.
     @objc func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
         guard let s = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: s) else { return }
         switch url.host {
@@ -60,6 +72,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "stop": if current != nil { toggle() }
         case "library": openWindow(path: "/")
         case "connect": openWindow(path: "/connect")
+        case "setup": openWindow(path: "/setup")
+        case "doctor": openWindow(path: "/doctor")
         default: toggle()
         }
     }
@@ -68,9 +82,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func toggle() {
         guard !busy else { return }
+        if current == nil, updates?.gate.relaunching == true {
+            fail("Tape is installing an update; it restarts once the last recording is processed.")
+            return
+        }
         busy = true
         Task { @MainActor in
-            defer { busy = false; render() }
+            defer {
+                busy = false
+                render()
+                // A check or a relaunch into an update may have waited for this recording.
+                updates?.gate.recordingEnded()
+            }
             if current == nil { await start() } else { await stop() }
         }
     }
@@ -92,6 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !CGPreflightScreenCaptureAccess() {
             CGRequestScreenCaptureAccess()
             fail("Allow Tape in System Settings → Privacy & Security → Screen & System Audio Recording, then quit and reopen Tape.")
+            openWindow(path: "/setup")
             return
         }
         do {
@@ -140,6 +164,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         daemonError = await daemon.ensureRunning()
         health = await daemon.health()
         recent = await daemon.recent()
+        let setup = await daemon.setup()
+        setupNeeded = Permissions.missing(microphone: microphone) || setup?.missing == true
         render()
     }
 
@@ -202,6 +228,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         connect.target = self
         connect.toolTip = "Add Tape's MCP server to Claude Code, Codex, Cursor and others"
         menu.addItem(connect)
+        let doctor = NSMenuItem(title: setupNeeded ? "Finish Setting Up Tape…" : "Doctor…", action: #selector(openDoctor), keyEquivalent: "")
+        doctor.target = self
+        doctor.toolTip = "Model, permissions, browser extension and agents: what Tape needs and what is missing"
+        menu.addItem(doctor)
+        let diagnostics = NSMenuItem(title: "Copy Diagnostics", action: #selector(copyDiagnostics), keyEquivalent: "")
+        diagnostics.target = self
+        diagnostics.toolTip = "Versions, permissions, what the doctor checks and the daemon log's last lines, for a bug report. Tokens and your user name are taken out."
+        menu.addItem(diagnostics)
+        if let updates {
+            let check = NSMenuItem(title: updates.available ? "Update Available…" : "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+            check.target = self
+            menu.addItem(check)
+        }
         menu.addItem(.separator())
 
         if let daemonError {
@@ -237,13 +276,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lastError = message
     }
 
-    private func flash(_ text: String) {
+    private var flashGeneration = 0
+
+    /// Shows `text` next to the icon for `seconds`; a later flash replaces it, and only the latest one clears.
+    private func flash(_ text: String, seconds: Double = 2) {
         flashText = text
+        flashGeneration += 1
+        let generation = flashGeneration
         item.button?.title = " \(text)"
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-            self?.flashText = nil
-            self?.render()
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self, self.flashGeneration == generation else { return }
+            self.flashText = nil
+            self.render()
         }
+    }
+
+    @objc private func checkForUpdates() {
+        updates?.checkForUpdates()
+    }
+
+    /// The menu enables items on its own; only Check for Updates needs a rule: not while recording.
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard menuItem.action == #selector(checkForUpdates) else { return true }
+        return current == nil && !busy && updates?.canCheck == true
     }
 
     @objc private func toggleTabs() {
@@ -276,6 +331,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openConnect() {
         openWindow(path: "/connect")
+    }
+
+    @objc private func openDoctor() {
+        openWindow(path: setupNeeded ? "/setup" : "/doctor")
+    }
+
+    @objc private func copyDiagnostics() {
+        flash("Collecting…", seconds: 30) // up to ~25 s (daemon start, then the request); replaced when done
+        Task { @MainActor in
+            copy(await diagnosticsText())
+            flash("Diagnostics copied")
+        }
+    }
+
+    @MainActor private func diagnosticsText() async -> String {
+        daemonError = await daemon.ensureRunning()
+        return await Diagnostics.collect(daemon: daemon, daemonError: daemonError, recordsMicrophone: microphone)
     }
 
     private func openWindow(path: String) {
