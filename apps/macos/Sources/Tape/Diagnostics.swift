@@ -47,23 +47,23 @@ enum Diagnostics {
         if let tail = tail(of: log) {
             lines += ["", "Last lines of \(log.path)", tail.isEmpty ? "(empty)" : tail]
         } else {
-            lines += ["", "No log at \(log.path)"]
+            lines += ["", "No readable log at \(log.path)"]
         }
         return redact(lines.joined(separator: "\n"), home: home)
     }
 
-    /// The last `lines` lines of the file, from its last `maxBytes`; long lines shortened. nil without a file.
+    /// The last `lines` lines of the file, from its last `maxBytes`, whole (so redaction sees every token in full).
+    /// nil when it cannot be read.
     static func tail(of url: URL, lines: Int = 120, maxBytes: Int = 48 * 1024) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
-        let size = (try? handle.seekToEnd()) ?? 0
+        guard let size = try? handle.seekToEnd() else { return nil }
         let start = size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0
-        try? handle.seek(toOffset: start)
-        let data = (try? handle.readToEnd()) ?? Data()
+        guard (try? handle.seek(toOffset: start)) != nil, let data = try? handle.readToEnd() ?? Data() else { return nil }
         var all = String(decoding: data, as: UTF8.self).components(separatedBy: "\n")
         if start > 0, !all.isEmpty { all.removeFirst() } // cut by the byte window
         if all.last == "" { all.removeLast() }
-        return all.suffix(lines).map { $0.count > 400 ? String($0.prefix(400)) + "…" : $0 }.joined(separator: "\n")
+        return all.suffix(lines).joined(separator: "\n")
     }
 
     // MARK: Redaction: the twin of redact() in apps/daemon/src/core/diagnostics.ts, rule for rule.
@@ -77,24 +77,30 @@ enum Diagnostics {
         if !own.isEmpty {
             out = replace(out, NSRegularExpression.escapedPattern(for: own) + "(?=[/\\s\"'`<>:;,)]|$)", "~", options: [.anchorsMatchLines])
         }
-        out = replace(out, "/Users/(?!Shared\\b)[^/\\s\"'`<>:;,)]+", "/Users/<user>")
+        out = replace(out, "/Users/(?!Shared(?![A-Za-z0-9_]))[^/\\s\"'`<>:;,)]+", "/Users/<user>", options: [.caseInsensitive])
         out = replace(out, "%2FUsers%2F[^%\\s\"'`<>&]+", "%2FUsers%2F<user>", options: [.caseInsensitive])
-        out = replace(out, "\\b(cookie|set-cookie|authorization|proxy-authorization)(\\s*[:=]\\s*)[^\\n]*", "$1$2\(R)", options: [.caseInsensitive])
-        out = replace(out, "([a-z][a-z0-9+.-]*://)[^/\\s:@]+:[^/\\s@]+@", "$1\(R)@", options: [.caseInsensitive])
-        out = replace(out, "([?&#][A-Za-z0-9_.%\\[\\]-]+=)[^&\\s\"'`<>#]+", "$1\(R)")
-        out = replace(out, "\\b(Bearer|Basic|Token)\\s+[A-Za-z0-9._~+/=-]+", "$1 \(R)", options: [.caseInsensitive])
         out = replace(
             out,
-            "\\b([A-Za-z0-9_-]*(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|session)[A-Za-z0-9_-]*)([\"']?\\s*[:=]\\s*[\"']?)[^\\s\"',;&}<]+",
+            "(~|/Users/<user>)/(?!(?:Library/(?:Application Support|Logs|Caches)/Tape|Applications/Tape\\.app)(?=[/\\n\"'`<>:;,)]|$))(?:[^\\s\"'`<>:;,)]|[ \\t]+(?![/~]))+",
+            "$1/<path>",
+            options: [.anchorsMatchLines]
+        )
+        out = replace(out, "(?<![A-Za-z0-9_])(cookie|set-cookie|authorization|proxy-authorization)([\"']?\\s*[:=]\\s*)[^\\n]*", "$1$2\(R)", options: [.caseInsensitive])
+        out = replace(out, "([a-z][a-z0-9+.-]*://)[^/\\s:@]+:[^/\\s@]+@", "$1\(R)@", options: [.caseInsensitive])
+        out = replace(out, "([?&#][A-Za-z0-9_.%\\[\\]-]+=)[^&\\s\"'`<>#]+", "$1\(R)")
+        out = replace(out, "(?<![A-Za-z0-9_])(Bearer|Basic|Token)\\s+[A-Za-z0-9._~+/=-]+", "$1 \(R)", options: [.caseInsensitive])
+        out = replace(
+            out,
+            "(?<![A-Za-z0-9_])([A-Za-z0-9_-]*(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|session)[A-Za-z0-9_-]*)([\"']?\\s*[:=]\\s*)(\"(?:[^\"\\\\\\n]|\\\\.)*\"|'(?:[^'\\\\\\n]|\\\\.)*'|[^\\s\"',;&}<]+)",
             "$1$2\(R)",
             options: [.caseInsensitive]
         )
         out = replace(
             out,
-            "\\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,})",
+            "(?<![A-Za-z0-9_])(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,})",
             R
         )
-        out = replace(out, "\\b[A-Fa-f0-9]{32,}\\b", R)
+        out = replace(out, "(?<![A-Za-z0-9_])[A-Fa-f0-9]{32,}(?![A-Za-z0-9_])", R)
         out = replaceMatches(out, "[A-Za-z0-9+_=-]{32,}") { m in
             m.rangeOfCharacter(from: .uppercaseLetters) != nil && m.rangeOfCharacter(from: .lowercaseLetters) != nil
                 && m.rangeOfCharacter(from: .decimalDigits) != nil ? R : m

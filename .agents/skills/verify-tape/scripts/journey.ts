@@ -876,13 +876,12 @@ try {
     `(Tape extension ${extVersion}, build `,
     "Models: whisper present",
     "Tools: ffmpeg ",
-    "Agents: ",
     "GET /api/health",
     '"ok": true',
     "Last lines of ~/Library/Logs/Tape/daemon.log",
     "(data: ~/Library/Application Support/Tape/recordings)",
     "[tape] journey log tail marker",
-    "/Users/<user>/x",
+    "failed in /Users/<user>/<path>",
   ];
   const leaks = [fakeHome, "journeysecrettoken123", "journeypass", "journeyquery", "journeyuser"];
   check(

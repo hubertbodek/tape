@@ -225,16 +225,24 @@ export function Setup({ doctor }: { doctor: boolean }) {
  * Copies the block a bug report needs. In the window the app builds it, exactly like the menu's Copy Diagnostics;
  * in a browser (or an app without that query) it is the daemon's part under a line saying so.
  */
+/** The daemon's part, under a line saying the app's part (version, macOS, permissions) is missing. */
+async function fromDaemon(why: string): Promise<string> {
+  return `Tape diagnostics, ${new Date().toISOString()}\n\nApp: not checked (${why})\n\n${await api.diagnostics()}\n`;
+}
+
 function CopyDiagnostics() {
   const [busy, setBusy] = useState(false);
   async function copy() {
     setBusy(true);
     try {
-      const fromApp = canQueryNative() ? await native.diagnostics().catch(() => null) : null;
-      const text =
-        fromApp ||
-        `Tape diagnostics, ${new Date().toISOString()}\n\nApp: not checked (copied from a browser, not the Tape window)\n\n${await api.diagnostics()}\n`;
-      await native.copy(text);
+      if (canQueryNative()) {
+        const fromApp = await native.diagnostics().catch(() => null);
+        await native.copy(fromApp || (await fromDaemon("this Tape app is too old to add it")));
+      } else {
+        // Safari allows a clipboard write only while the click is handled, so it starts now and waits for the text.
+        const blob = fromDaemon("copied from a browser, not the Tape window").then((t) => new Blob([t], { type: "text/plain" }));
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+      }
       toast.success("Diagnostics copied. Paste them into the bug report.");
     } catch (err) {
       toast.error(`Could not copy diagnostics: ${(err as Error).message}`);

@@ -258,23 +258,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     return { ok: true, recording: activeId, extensions: [...clients].map((c) => c.source).filter(Boolean), checkout, extension };
   }
 
-  /** Copy Diagnostics: the setup report, health, agents and the log's tail, redacted (core/diagnostics.ts). */
+  /** Copy Diagnostics: the setup report, health and the log's tail, redacted (core/diagnostics.ts). */
   async function diagnostics(): Promise<string> {
-    const timeout = new Promise<null>((r) => setTimeout(r, 3000, null).unref());
-    const [setup, agentList, log] = await Promise.all([
-      setupReport(),
-      Promise.race([agents.list().catch(() => null), timeout]),
-      readTail(logFile()),
-    ]);
-    return diagnosticsText({
-      health: health(),
-      setup,
-      agents: agentList,
-      release: RELEASE,
-      node: process.version,
-      logPath: logFile(),
-      log,
-    });
+    const [setup, log] = await Promise.all([setupReport(), readTail(logFile())]);
+    return diagnosticsText({ health: health(), setup, release: RELEASE, node: process.version, logPath: logFile(), log });
   }
 
   async function addEvents(recordingId: string, raw: unknown[], source?: CaptureSource) {
@@ -360,8 +347,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
 
       if (path === "/api/health") return json(res, 200, health());
       if (path === "/api/diagnostics" && method === "GET") {
+        const text = await diagnostics();
         res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
-        return res.end(await diagnostics());
+        return res.end(text);
       }
       if (path === "/api/stream") {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });

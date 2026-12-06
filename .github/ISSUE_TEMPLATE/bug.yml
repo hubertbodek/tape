@@ -11,7 +11,7 @@ body:
     id: diagnostics
     attributes:
       label: Diagnostics
-      description: Paste what Copy Diagnostics copied. If Tape does not start at all, say so and paste the last lines of `~/Library/Logs/Tape/daemon.log` instead.
+      description: Paste what Copy Diagnostics copied. If Tape does not open at all, write that here, with your macOS version and the error you saw. Do not paste raw log files; they are not redacted.
       render: text
     validations:
       required: true

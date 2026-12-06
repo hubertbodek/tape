@@ -301,6 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func copyDiagnostics() {
+        flash("Collecting…") // up to ~15 s when the daemon has to start first
         Task { @MainActor in
             copy(await diagnosticsText())
             flash("Diagnostics copied")

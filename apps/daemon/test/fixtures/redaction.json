@@ -9,17 +9,17 @@
     {
       "name": "own home at the end of a line and in quotes",
       "input": "cwd /Users/jane\nconfig \"/Users/jane/.claude.json\"",
-      "expected": "cwd ~\nconfig \"~/.claude.json\""
+      "expected": "cwd ~\nconfig \"~/<path>\""
     },
     {
       "name": "a longer name that starts with the user's",
       "input": "open /Users/janet/notes.txt and /Users/jane-doe/x",
-      "expected": "open /Users/<user>/notes.txt and /Users/<user>/x"
+      "expected": "open /Users/<user>/<path> /Users/<user>/<path>"
     },
     {
       "name": "another user's home and URL-encoded homes",
       "input": "ENOENT /Users/Bob/x; file:///Users/bob/a.mp4; path=%2FUsers%2Fjane%2FDesktop",
-      "expected": "ENOENT /Users/<user>/x; file:///Users/<user>/a.mp4; path=%2FUsers%2F<user>%2FDesktop"
+      "expected": "ENOENT /Users/<user>/<path>; file:///Users/<user>/<path>; path=%2FUsers%2F<user>%2FDesktop"
     },
     {
       "name": "/Users/Shared stays",
@@ -44,7 +44,7 @@
     {
       "name": "secret-named keys in JSON, env and logs",
       "input": "{\"apiKey\":\"k-123\",\"password\": \"hunter2\"} GITHUB_TOKEN=abc client_secret: shh my-session-id=42",
-      "expected": "{\"apiKey\":\"<redacted>\",\"password\": \"<redacted>\"} GITHUB_TOKEN=<redacted> client_secret: <redacted> my-session-id=<redacted>"
+      "expected": "{\"apiKey\":<redacted>,\"password\": <redacted>} GITHUB_TOKEN=<redacted> client_secret: <redacted> my-session-id=<redacted>"
     },
     {
       "name": "well-known token shapes",
@@ -65,6 +65,26 @@
       "name": "e-mail addresses",
       "input": "signed in as jane.doe+tape@example.co.uk",
       "expected": "signed in as <email>"
+    },
+    {
+      "name": "quoted credentials: JSON header keys, values with spaces and escaped quotes",
+      "input": "{\"Cookie\":\"sid=fake123\",\"x\":1}\npassword=\"one two \\\"three\\\" four\" next=1 token='a b' done",
+      "expected": "{\"Cookie\":<redacted>\npassword=<redacted> next=1 token=<redacted> done"
+    },
+    {
+      "name": "a token right after a non-ASCII letter",
+      "input": "café:ghp_0123456789abcdefghijABCDEFGHIJ é9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "expected": "café:<redacted> é<redacted>"
+    },
+    {
+      "name": "what lies under a home is hidden, Tape's own folders stay",
+      "input": "ENOENT: open '/Users/jane/Documents/Private Client/incident.txt'\nmodel /Users/jane/Library/Application Support/Tape/models/ggml-large-v3-turbo.bin\nlog ~/Library/Logs/Tape/daemon.log; app /Users/jane/Applications/Tape.app/Contents/Resources/bin/node; other /Users/jane/Library/Application Support/Tapeworm/x",
+      "expected": "ENOENT: open '~/<path>'\nmodel ~/Library/Application Support/Tape/models/ggml-large-v3-turbo.bin\nlog ~/Library/Logs/Tape/daemon.log; app ~/Applications/Tape.app/Contents/Resources/bin/node; other ~/<path>"
+    },
+    {
+      "name": "Hugging Face and npm tokens, a lower-case home path",
+      "input": "HF hf_01234567890123456789012345678901 npm npm_abcdefghijklmnopqrstuvwxyz0123456789 open /users/jane/x",
+      "expected": "HF <redacted> npm <redacted> open /Users/<user>/<path>"
     },
     {
       "name": "what a bug report needs stays",
