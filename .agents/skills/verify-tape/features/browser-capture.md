@@ -31,7 +31,7 @@ node .agents/skills/verify-tape/scripts/journey.ts "$RUN" --no-speech   # captur
 - Page actions: `page.reload()`, `page.fill("input[name=email]", …)`, `page.fill("input[name=pw]", …)`, `page.click("#save")`, then `other.bringToFront()` and back (a second tab opened before start).
 - Read back: `GET /api/recordings/<id>/events` (indexed, windowed) or `$TAPE_HOME/recordings/<id>/events.jsonl` (raw).
 - Checks in `summary.json`: one POST `/api/save` with 500 and both bodies, `authorization: [redacted]`, XHR body, document 200, navigation, 404 image, console.error, exception, click selector `button[data-testid="save-button"]`, email typed, password masked, tab events (start tab, switch to the other tab and back), browser named by its app, no `secret-token` / `hunter22` anywhere in `events.jsonl`.
-- More cases (all-tabs vs active-tab switching, tabs opened before the extension): `apps/daemon/test/e2e/extension.e2e.test.ts`, run with `npm run test:e2e`.
+- More cases (all-tabs vs active-tab switching, tabs opened before the extension): `apps/daemon/test/e2e/`, run with `npm run test:e2e`.
 
 ## Gotchas
 

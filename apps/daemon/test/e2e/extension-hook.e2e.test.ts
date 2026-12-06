@@ -1,0 +1,156 @@
+// Extension page-hook edge cases: late injection into already-open tabs and XHRs opened while idle.
+import { cp, copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium, type BrowserContext } from "playwright";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { RecordingStore } from "../../src/core/store.ts";
+import { startDaemon, type Daemon } from "../../src/daemon/server.ts";
+import { silentVideo } from "../helpers.ts";
+import { EXTENSION_SRC, startSession, startSite, type TestSite } from "./setup.ts";
+
+let site: TestSite;
+
+beforeAll(async () => {
+  silentVideo();
+  site = await startSite();
+}, 60_000);
+
+afterAll(async () => {
+  site?.close();
+});
+
+it("captures a tab whose page was loaded before the extension could hook it", async () => {
+  // A copy of the extension without manifest content scripts: the only way into the page is the
+  // injection the service worker does when a recording starts. That is the situation of a tab
+  // that was open before the extension was installed.
+  const work = await mkdtemp(join(tmpdir(), "tape-ext-noscripts-"));
+  let daemon: Daemon | undefined;
+  let ctx: BrowserContext | undefined;
+  try {
+    daemon = await startDaemon({
+      store: new RecordingStore(join(work, "home")),
+      port: 0,
+      process: { transcribe: false },
+      flushMs: 800,
+      log: () => {},
+    });
+    const ext = join(work, "ext");
+    await cp(EXTENSION_SRC, ext, { recursive: true });
+    const manifest = JSON.parse(await readFile(join(ext, "manifest.json"), "utf8"));
+    delete manifest.content_scripts;
+    await writeFile(join(ext, "manifest.json"), JSON.stringify(manifest));
+    // The worker also injects into open tabs on install. Here the tab opens while the worker is still
+    // starting, so that injection lands before or after page.goto depending on the machine's speed
+    // (after it on CI). Take it out so only the recording start can hook the page.
+    const sw = (await readFile(join(ext, "sw.js"), "utf8")).replaceAll("47823", String(daemon.port));
+    const installInjection = 'await chrome.storage.local.remove("recording");\n  await injectOpenTabs();\n';
+    expect(sw.split(installInjection)).toHaveLength(2); // exactly once: setRecording's injection must stay
+    await writeFile(join(ext, "sw.js"), sw.replace(installInjection, 'await chrome.storage.local.remove("recording");\n'));
+
+    ctx = await chromium.launchPersistentContext(join(work, "profile"), {
+      channel: "chromium",
+      headless: true,
+      args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
+    });
+    const page = await ctx.newPage();
+    await page.goto(site.url);
+    expect(await page.evaluate(() => "__tapeHooked" in window)).toBe(false);
+    const end = Date.now() + 15_000;
+    while (daemon.extensions().length === 0) {
+      if (Date.now() > end) throw new Error("extension never connected");
+      await new Promise((r) => setTimeout(r, 100));
+    }
+
+    const created = (await (
+      await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+    ).json()) as {
+      id: string;
+      videoPath: string;
+      startedAtMs: number;
+    };
+    await page.waitForFunction(() => "__tapeHooked" in window, null, { timeout: 5000 });
+    await page.waitForTimeout(300);
+    await page.click("#save"); // same document as before: no reload
+    await page.waitForTimeout(1500);
+    await copyFile(silentVideo(), created.videoPath);
+    await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
+      method: "POST",
+      body: JSON.stringify({ startedAtMs: created.startedAtMs }),
+    });
+    await daemon.processed(created.id);
+    const events = await daemon.store.readEvents(created.id);
+    const save = events.filter((e) => e.kind === "network" && e.url.endsWith("/api/save"));
+    expect(save).toHaveLength(1);
+    expect(save[0]).toMatchObject({ status: 500, responseBody: '{"error":"db timeout"}' });
+    expect(events.some((e) => e.kind === "click" && e.text === "Save changes")).toBe(true);
+    expect(events.some((e) => e.kind === "console" && e.message.includes("Boom after save"))).toBe(true);
+  } finally {
+    await ctx?.close();
+    await daemon?.close();
+    await rm(work, { recursive: true, force: true });
+  }
+}, 60_000);
+
+it("captures an XHR opened while idle and sent after recording starts", async () => {
+  const session = await startSession();
+  try {
+    const { daemon, context } = session;
+    const page = await context.newPage();
+    await page.goto(site.url);
+    // Open the XHR before recording starts; send it only after recording starts.
+    await page.evaluate(() => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("GET", "/api/me");
+      (window as unknown as { __idleXhr: XMLHttpRequest }).__idleXhr = xhr;
+    });
+
+    const created = (await (
+      await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+    ).json()) as {
+      id: string;
+      videoPath: string;
+      startedAtMs: number;
+    };
+    await page.waitForTimeout(500);
+    await page.evaluate(() => (window as unknown as { __idleXhr: XMLHttpRequest }).__idleXhr.send());
+    await page.waitForTimeout(1200);
+
+    await copyFile(silentVideo(), created.videoPath);
+    await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
+      method: "POST",
+      body: JSON.stringify({ startedAtMs: created.startedAtMs }),
+    });
+    await daemon.processed(created.id);
+    const events = await daemon.store.readEvents(created.id);
+    const idleXhr = events.find((e) => e.kind === "network" && e.url.endsWith("/api/me"));
+    expect(idleXhr).toMatchObject({
+      resourceType: "xhr",
+      status: 200,
+      responseBody: '{"id":7,"name":"Ada"}',
+    });
+
+    // Reusing the same XHR object while idle must not trigger a stale loadend listener in a later recording.
+    await page.evaluate(() => {
+      const xhr = (window as unknown as { __idleXhr: XMLHttpRequest }).__idleXhr;
+      xhr.open("GET", "/api/me");
+      xhr.send();
+    });
+    await page.waitForTimeout(400);
+    const second = (await (
+      await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+    ).json()) as { id: string; videoPath: string; startedAtMs: number };
+    await page.waitForTimeout(400);
+    await copyFile(silentVideo(), second.videoPath);
+    await fetch(`${daemon.url}/api/recordings/${second.id}/stop`, {
+      method: "POST",
+      body: JSON.stringify({ startedAtMs: second.startedAtMs }),
+    });
+    await daemon.processed(second.id);
+    const secondEvents = await daemon.store.readEvents(second.id);
+    expect(secondEvents.filter((e) => e.kind === "network")).toHaveLength(0);
+    await page.close();
+  } finally {
+    await session.close();
+  }
+}, 60_000);
