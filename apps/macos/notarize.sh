@@ -24,12 +24,10 @@ esac
 printf '%s\n' "${TAPE_NOTARY_KEY:?}" > "$WORK/AuthKey.p8"
 unset TAPE_NOTARY_KEY
 AUTH=(--key "$WORK/AuthKey.p8" --key-id "${TAPE_NOTARY_KEY_ID:?}" --issuer "${TAPE_NOTARY_ISSUER_ID:?}")
-STATUS=0
-xcrun notarytool submit "$ARCHIVE" "${AUTH[@]}" --wait --output-format json > "$WORK/submission.json" || STATUS=$?
-cat "$WORK/submission.json"
-RESULT="$(plutil -extract status raw -o - "$WORK/submission.json" 2>/dev/null || true)"
-if [[ "$STATUS" != 0 || "$RESULT" != Accepted ]]; then
-  ID="$(plutil -extract id raw -o - "$WORK/submission.json" 2>/dev/null || true)"
+# Keep normal output so the submission ID reaches the Actions log before the wait ends.
+if ! xcrun notarytool submit "$ARCHIVE" "${AUTH[@]}" --wait --timeout 60m --no-progress | tee "$WORK/submission.log" ||
+   ! grep -Eq '^[[:space:]]*status: Accepted[[:space:]]*$' "$WORK/submission.log"; then
+  ID="$(awk '$1 == "id:" { print $2; exit }' "$WORK/submission.log")"
   [[ -z "$ID" ]] || xcrun notarytool log "$ID" "${AUTH[@]}" || true
   echo "error: Apple notarization did not accept $TARGET" >&2
   exit 1

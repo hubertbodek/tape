@@ -22,8 +22,9 @@ jobs:
   build:
     name: build, sign and pack the DMG
     runs-on: macos-15
-    # Every run builds ffmpeg and whisper-cli from source (media-tools.sh).
-    timeout-minutes: 45
+    # Every run builds ffmpeg and whisper-cli from source (media-tools.sh), and each notarization
+    # submission can take up to an hour.
+    timeout-minutes: 150
     env:
       # SHA-1 of the release certificate (secrets TAPE_SIGNING_P12 / TAPE_SIGNING_P12_PASSWORD).
       # macOS ties Microphone and Screen Recording grants to it: a new certificate makes every
@@ -145,7 +146,7 @@ jobs:
             SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
             for CODE in "$APP" "$APP"/Contents/Helpers/{node,ffmpeg,ffprobe,whisper-cli} \
                 "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "$SPARKLE"; do
-              codesign --verify --strict --test-requirement "anchor apple generic and $LEAF" "$CODE"
+              codesign --verify --strict --test-requirement "=anchor apple generic and $LEAF" "$CODE"
               DETAILS="$(codesign -dv --verbose=4 "$CODE" 2>&1)"
               grep -q '^CodeDirectory .*flags=.*(.*runtime' <<< "$DETAILS" &&
                 grep -q '^Timestamp=' <<< "$DETAILS" ||
