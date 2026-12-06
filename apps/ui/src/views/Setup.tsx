@@ -2,7 +2,17 @@
 // The daemon reports the models, the extension and the tools (GET /api/setup); the app reports macOS
 // permissions over the native bridge; agents come from GET /api/agents.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { CheckIcon, CopyIcon, DownloadIcon, FolderOpenIcon, PauseIcon, PlugIcon, RotateCwIcon, SettingsIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ClipboardCopyIcon,
+  CopyIcon,
+  DownloadIcon,
+  FolderOpenIcon,
+  PauseIcon,
+  PlugIcon,
+  RotateCwIcon,
+  SettingsIcon,
+} from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -131,7 +141,10 @@ export function Setup({ doctor }: { doctor: boolean }) {
       </Header>
       <main className="mx-auto flex max-w-[760px] flex-col gap-6 px-5 pt-6 pb-16">
         <div className="flex flex-col gap-1">
-          <h1 className="type-display">{doctor ? "Doctor" : "Set up Tape"}</h1>
+          <div className="flex items-center gap-3">
+            <h1 className="flex-1 type-display">{doctor ? "Doctor" : "Set up Tape"}</h1>
+            {doctor && <CopyDiagnostics />}
+          </div>
           <p className="type-body text-muted-foreground">
             {doctor
               ? "Everything Tape needs on this Mac, checked now. Each item that is missing has its fix next to it."
@@ -205,6 +218,35 @@ export function Setup({ doctor }: { doctor: boolean }) {
         }}
       />
     </>
+  );
+}
+
+/**
+ * Copies the block a bug report needs. In the window the app builds it, exactly like the menu's Copy Diagnostics;
+ * in a browser (or an app without that query) it is the daemon's part under a line saying so.
+ */
+function CopyDiagnostics() {
+  const [busy, setBusy] = useState(false);
+  async function copy() {
+    setBusy(true);
+    try {
+      const fromApp = canQueryNative() ? await native.diagnostics().catch(() => null) : null;
+      const text =
+        fromApp ||
+        `Tape diagnostics, ${new Date().toISOString()}\n\nApp: not checked (copied from a browser, not the Tape window)\n\n${await api.diagnostics()}\n`;
+      await native.copy(text);
+      toast.success("Diagnostics copied. Paste them into the bug report.");
+    } catch (err) {
+      toast.error(`Could not copy diagnostics: ${(err as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Button variant="outline" disabled={busy} onClick={copy} data-testid="copy-diagnostics">
+      <ClipboardCopyIcon data-icon="inline-start" />
+      Copy diagnostics
+    </Button>
   );
 }
 

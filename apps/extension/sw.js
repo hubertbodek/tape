@@ -41,7 +41,14 @@ async function sourceInfo() {
   const brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
   const brand = brands.find((b) => !/not.?a.?brand/i.test(b.brand) && b.brand !== "Chromium") || brands.find((b) => b.brand === "Chromium");
   const ua = navigator.userAgent.match(/Chrome\/(\d+)/);
-  return { id: sourceId, name: brand ? `${brand.brand} ${brand.version}` : `Chromium ${ua ? ua[1] : ""}`.trim(), kind: "chromium" };
+  return {
+    id: sourceId,
+    name: brand ? `${brand.brand} ${brand.version}` : `Chromium ${ua ? ua[1] : ""}`.trim(),
+    kind: "chromium",
+    // For Copy Diagnostics: which extension this browser runs.
+    version: chrome.runtime.getManifest().version,
+    build: (await OWN_VERSION) || undefined,
+  };
 }
 
 // Chrome injects manifest content scripts only into pages loaded after the extension.

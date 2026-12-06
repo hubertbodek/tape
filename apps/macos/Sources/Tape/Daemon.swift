@@ -170,6 +170,15 @@ final class Daemon {
         return try? JSONDecoder().decode(SetupSummary.self, from: data)
     }
 
+    /// The daemon's part of Copy Diagnostics, already redacted; nil when it does not answer.
+    func diagnostics() async -> String? {
+        var req = URLRequest(url: base.appendingPathComponent("api/diagnostics"))
+        req.timeoutInterval = 10 // it waits up to 3 s for the agents' CLIs
+        guard let (data, response) = try? await session.data(for: req),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
     func recent(limit: Int = 5) async -> [RecordingSummary] {
         guard let (data, _) = try? await session.data(from: base.appendingPathComponent("api/recordings")),
               let all = try? JSONDecoder().decode([RecordingSummary].self, from: data) else { return [] }

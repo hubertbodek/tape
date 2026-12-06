@@ -1,0 +1,121 @@
+import Foundation
+
+/// Copy Diagnostics (menu, and the doctor's button in the window): one plain-text block for a bug report. The app
+/// writes its own part (version, macOS, permissions); the daemon writes the rest (GET /api/diagnostics,
+/// apps/daemon/src/core/diagnostics.ts). When the daemon does not answer, the app reads the log's tail itself and
+/// redacts it with the same rules (both pass apps/daemon/test/fixtures/redaction.json).
+enum Diagnostics {
+    static func collect(daemon: Daemon, daemonError: String?, recordsMicrophone: Bool) async -> String {
+        let app = appSection(
+            info: Bundle.main.infoDictionary ?? [:],
+            os: ProcessInfo.processInfo.operatingSystemVersionString,
+            permissions: Permissions.current(),
+            recordsMicrophone: recordsMicrophone
+        )
+        let rest: String
+        if let text = await daemon.diagnostics() {
+            rest = text
+        } else {
+            rest = daemonDown(url: daemon.base.absoluteString, error: daemonError, home: NSHomeDirectory())
+        }
+        return "Tape diagnostics, \(ISO8601DateFormatter().string(from: Date()))\n\n\(app)\n\n\(rest)\n"
+    }
+
+    static func appSection(info: [String: Any], os: String, permissions: [String: String], recordsMicrophone: Bool) -> String {
+        let version = info["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info["CFBundleVersion"] as? String ?? "?"
+        // build.sh writes TapeRoot into dev builds only (Daemon.Launch.pick).
+        let kind = info["TapeRoot"] == nil ? "release build" : "dev build"
+        #if arch(arm64)
+            let arch = "arm64"
+        #else
+            let arch = "x86_64"
+        #endif
+        return [
+            "App: Tape \(version) (build \(build)), \(kind)",
+            "macOS: \(os), \(arch)",
+            "Permissions: microphone \(permissions["microphone"] ?? "?"), screen recording \(permissions["screen"] ?? "?"); records the microphone: \(recordsMicrophone ? "yes" : "no")",
+        ].joined(separator: "\n")
+    }
+
+    static var logFile: URL {
+        URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Logs/Tape/daemon.log")
+    }
+
+    static func daemonDown(url: String, error: String?, home: String, log: URL = logFile) -> String {
+        var lines = ["Daemon: not answering at \(url)\(error.map { " (\($0))" } ?? "")"]
+        if let tail = tail(of: log) {
+            lines += ["", "Last lines of \(log.path)", tail.isEmpty ? "(empty)" : tail]
+        } else {
+            lines += ["", "No log at \(log.path)"]
+        }
+        return redact(lines.joined(separator: "\n"), home: home)
+    }
+
+    /// The last `lines` lines of the file, from its last `maxBytes`; long lines shortened. nil without a file.
+    static func tail(of url: URL, lines: Int = 120, maxBytes: Int = 48 * 1024) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        let start = size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0
+        try? handle.seek(toOffset: start)
+        let data = (try? handle.readToEnd()) ?? Data()
+        var all = String(decoding: data, as: UTF8.self).components(separatedBy: "\n")
+        if start > 0, !all.isEmpty { all.removeFirst() } // cut by the byte window
+        if all.last == "" { all.removeLast() }
+        return all.suffix(lines).map { $0.count > 400 ? String($0.prefix(400)) + "…" : $0 }.joined(separator: "\n")
+    }
+
+    // MARK: Redaction: the twin of redact() in apps/daemon/src/core/diagnostics.ts, rule for rule.
+
+    private static let R = "<redacted>"
+
+    static func redact(_ text: String, home: String) -> String {
+        var out = text
+        var own = home
+        while own.hasSuffix("/") { own.removeLast() }
+        if !own.isEmpty {
+            out = replace(out, NSRegularExpression.escapedPattern(for: own) + "(?=[/\\s\"'`<>:;,)]|$)", "~", options: [.anchorsMatchLines])
+        }
+        out = replace(out, "/Users/(?!Shared\\b)[^/\\s\"'`<>:;,)]+", "/Users/<user>")
+        out = replace(out, "%2FUsers%2F[^%\\s\"'`<>&]+", "%2FUsers%2F<user>", options: [.caseInsensitive])
+        out = replace(out, "\\b(cookie|set-cookie|authorization|proxy-authorization)(\\s*[:=]\\s*)[^\\n]*", "$1$2\(R)", options: [.caseInsensitive])
+        out = replace(out, "([a-z][a-z0-9+.-]*://)[^/\\s:@]+:[^/\\s@]+@", "$1\(R)@", options: [.caseInsensitive])
+        out = replace(out, "([?&#][A-Za-z0-9_.%\\[\\]-]+=)[^&\\s\"'`<>#]+", "$1\(R)")
+        out = replace(out, "\\b(Bearer|Basic|Token)\\s+[A-Za-z0-9._~+/=-]+", "$1 \(R)", options: [.caseInsensitive])
+        out = replace(
+            out,
+            "\\b([A-Za-z0-9_-]*(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|session)[A-Za-z0-9_-]*)([\"']?\\s*[:=]\\s*[\"']?)[^\\s\"',;&}<]+",
+            "$1$2\(R)",
+            options: [.caseInsensitive]
+        )
+        out = replace(
+            out,
+            "\\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,})",
+            R
+        )
+        out = replace(out, "\\b[A-Fa-f0-9]{32,}\\b", R)
+        out = replaceMatches(out, "[A-Za-z0-9+_=-]{32,}") { m in
+            m.rangeOfCharacter(from: .uppercaseLetters) != nil && m.rangeOfCharacter(from: .lowercaseLetters) != nil
+                && m.rangeOfCharacter(from: .decimalDigits) != nil ? R : m
+        }
+        out = replace(out, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "<email>")
+        return out
+    }
+
+    private static func replace(_ s: String, _ pattern: String, _ template: String, options: NSRegularExpression.Options = []) -> String {
+        // The patterns are constants (the tests compile every one); a broken one must not let text through unredacted.
+        let re = try! NSRegularExpression(pattern: pattern, options: options)
+        return re.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: template)
+    }
+
+    private static func replaceMatches(_ s: String, _ pattern: String, _ transform: (String) -> String) -> String {
+        let re = try! NSRegularExpression(pattern: pattern)
+        var out = s
+        for m in re.matches(in: s, range: NSRange(s.startIndex..., in: s)).reversed() {
+            guard let r = Range(m.range, in: out) else { continue }
+            out.replaceSubrange(r, with: transform(String(out[r])))
+        }
+        return out
+    }
+}

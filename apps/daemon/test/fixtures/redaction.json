@@ -1,0 +1,75 @@
+{
+  "home": "/Users/jane",
+  "cases": [
+    {
+      "name": "own home becomes ~",
+      "input": "[tape] listening on http://localhost:47823  (data: /Users/jane/Library/Application Support/Tape/recordings)",
+      "expected": "[tape] listening on http://localhost:47823  (data: ~/Library/Application Support/Tape/recordings)"
+    },
+    {
+      "name": "own home at the end of a line and in quotes",
+      "input": "cwd /Users/jane\nconfig \"/Users/jane/.claude.json\"",
+      "expected": "cwd ~\nconfig \"~/.claude.json\""
+    },
+    {
+      "name": "a longer name that starts with the user's",
+      "input": "open /Users/janet/notes.txt and /Users/jane-doe/x",
+      "expected": "open /Users/<user>/notes.txt and /Users/<user>/x"
+    },
+    {
+      "name": "another user's home and URL-encoded homes",
+      "input": "ENOENT /Users/Bob/x; file:///Users/bob/a.mp4; path=%2FUsers%2Fjane%2FDesktop",
+      "expected": "ENOENT /Users/<user>/x; file:///Users/<user>/a.mp4; path=%2FUsers%2F<user>%2FDesktop"
+    },
+    {
+      "name": "/Users/Shared stays",
+      "input": "copied to /Users/Shared/Tape",
+      "expected": "copied to /Users/Shared/Tape"
+    },
+    {
+      "name": "bearer and basic tokens",
+      "input": "Authorization: Bearer abc.def-123\nproxy said: Basic dXNlcjpwYXNz and Token tok_live_123",
+      "expected": "Authorization: <redacted>\nproxy said: Basic <redacted> and Token <redacted>"
+    },
+    {
+      "name": "cookie header to the end of the line",
+      "input": "Cookie: session=abc123; theme=dark; csrftoken=zzz",
+      "expected": "Cookie: <redacted>"
+    },
+    {
+      "name": "URL credentials and query values",
+      "input": "GET https://alice:s3cret@example.com/api?access_token=AAA&page=2#code=XYZ failed",
+      "expected": "GET https://<redacted>@example.com/api?access_token=<redacted>&page=<redacted>#code=<redacted> failed"
+    },
+    {
+      "name": "secret-named keys in JSON, env and logs",
+      "input": "{\"apiKey\":\"k-123\",\"password\": \"hunter2\"} GITHUB_TOKEN=abc client_secret: shh my-session-id=42",
+      "expected": "{\"apiKey\":\"<redacted>\",\"password\": \"<redacted>\"} GITHUB_TOKEN=<redacted> client_secret: <redacted> my-session-id=<redacted>"
+    },
+    {
+      "name": "well-known token shapes",
+      "input": "keys sk-ant-api03-AAAAAAAAAAAAAAAAAAAA ghp_0123456789abcdefghijABCDEFGHIJ xoxb-1234-5678-abcdefgh AKIAIOSFODNN7EXAMPLE AIzaSyA-1234567890abcdefghijklmnopqrstu",
+      "expected": "keys <redacted> <redacted> <redacted> <redacted> <redacted>"
+    },
+    {
+      "name": "a JWT",
+      "input": "id eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.SflKxwRJSMeKKF2QT4fwpM",
+      "expected": "id <redacted>"
+    },
+    {
+      "name": "long hex and mixed random strings",
+      "input": "sha 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 key Zx9Qw3Er7Ty1Ui5Op2As8Df4Gh6Jk0Lz",
+      "expected": "sha <redacted> key <redacted>"
+    },
+    {
+      "name": "e-mail addresses",
+      "input": "signed in as jane.doe+tape@example.co.uk",
+      "expected": "signed in as <email>"
+    },
+    {
+      "name": "what a bug report needs stays",
+      "input": "recording k3x9 failed: ffmpeg exited 1; extension connected: Helium 141; refused a socket from chrome-extension://eadginnlmnbjmbijlfekmiejefbhecfa (host localhost:47823); build 1a2b3c4d5e6f; /opt/homebrew/bin/whisper-cli; ggml-large-v3-turbo.bin",
+      "expected": "recording k3x9 failed: ffmpeg exited 1; extension connected: Helium 141; refused a socket from chrome-extension://eadginnlmnbjmbijlfekmiejefbhecfa (host localhost:47823); build 1a2b3c4d5e6f; /opt/homebrew/bin/whisper-cli; ggml-large-v3-turbo.bin"
+    }
+  ]
+}

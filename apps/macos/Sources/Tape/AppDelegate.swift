@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
         render()
         window.onToggleRecording = { [weak self] in self?.toggle() }
+        window.diagnostics = { [weak self] in await self?.diagnosticsText() ?? "" }
         MainMenu.install(window: window)
         hotkey = Hotkey.defaultToggle { [weak self] in self?.toggle() }
         recorder.onStreamError = { [weak self] error in
@@ -215,6 +216,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         doctor.target = self
         doctor.toolTip = "Model, permissions, browser extension and agents: what Tape needs and what is missing"
         menu.addItem(doctor)
+        let diagnostics = NSMenuItem(title: "Copy Diagnostics", action: #selector(copyDiagnostics), keyEquivalent: "")
+        diagnostics.target = self
+        diagnostics.toolTip = "Versions, permissions, what the doctor checks and the daemon log's last lines, for a bug report. Tokens and your user name are taken out."
+        menu.addItem(diagnostics)
         menu.addItem(.separator())
 
         if let daemonError {
@@ -293,6 +298,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openDoctor() {
         openWindow(path: setupNeeded ? "/setup" : "/doctor")
+    }
+
+    @objc private func copyDiagnostics() {
+        Task { @MainActor in
+            copy(await diagnosticsText())
+            flash("Diagnostics copied")
+        }
+    }
+
+    @MainActor private func diagnosticsText() async -> String {
+        daemonError = await daemon.ensureRunning()
+        return await Diagnostics.collect(daemon: daemon, daemonError: daemonError, recordsMicrophone: microphone)
     }
 
     private func openWindow(path: String) {

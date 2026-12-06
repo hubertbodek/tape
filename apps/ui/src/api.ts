@@ -36,6 +36,12 @@ export const api = {
     fetch(`/api/recordings/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) }),
   agents: () => get<AgentList>("/api/agents"),
   setup: () => get<SetupReport>("/api/setup"),
+  /** The daemon's part of Copy Diagnostics, redacted, as plain text. */
+  diagnostics: async () => {
+    const res = await fetch("/api/diagnostics");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.text();
+  },
   downloadModels: () => get<ModelState[]>("/api/models/download", { method: "POST" }),
   pauseModels: () => get<ModelState[]>("/api/models/download", { method: "DELETE" }),
   installAgent: (id: string) => get<AgentStatus>(`/api/agents/${id}/install`, { method: "POST" }),

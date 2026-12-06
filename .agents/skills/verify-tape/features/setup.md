@@ -8,6 +8,7 @@
   3. **Browser extension**: done once an extension is connected; otherwise the steps for `chrome://extensions` → Developer mode → Load unpacked, with the folder (`<TAPE_HOME>/extension`: the daemon's startup sync creates it from `apps/extension` when missing, and a release app replaces it when the bundle's extension changes), **Copy path** and, in the window, **Show in Finder**. `CHROME_WEB_STORE_URL` in `Setup.tsx` switches this to an install button (#22).
   4. **Connect an agent**: done once any agent is connected (a stale registration is not); **Connect agent…** opens the same dialog as `/connect`, which registers the launcher `/bin/sh <TAPE_HOME>/bin/tape-mcp`.
 - Doctor only: **Environment** (daemon URL, data folder, checkout, ffmpeg / ffprobe / whisper-cli paths; a release app's own `Contents/Resources/bin` copies come first).
+- **Copy Diagnostics** (menu bar item, and **Copy diagnostics** on `/doctor`): one text block for a bug report. The app writes its version, macOS and permissions; the daemon (`GET /api/diagnostics`, text) writes the setup report, `/api/health`, connected browsers with the extension version and build, agents, and the tail of `~/Library/Logs/Tape/daemon.log`. Tokens, query values, e-mail addresses and home paths are redacted (`apps/daemon/src/core/diagnostics.ts` and its Swift twin, one shared fixture). In a browser the block says the app part was not checked.
 - Library: a banner links to setup while the whisper model is missing (with download progress) or a tool is missing.
 - Recording works without the model: the transcript gets status `waiting`, and the daemon transcribes those recordings when the download finishes.
 
@@ -19,7 +20,7 @@
 
 ## Driving it with Playwright and a fixture server
 
-`journey.ts` sections 11–13 do all of this; nothing touches the real models folder or Hugging Face.
+`journey.ts` sections 11–14 do all of this; nothing touches the real models folder or Hugging Face.
 
 - A second daemon with an empty `TAPE_HOME` and `HOME` under `$RUN/fresh/` (with `TAPE_VERIFY_APP`, the app's bundled daemon in the no-Homebrew sandbox), `TAPE_WHISPER_MODEL` / `TAPE_VAD_MODEL` unset, and `TAPE_WHISPER_MODEL_URL` / `_SHA256` and `TAPE_VAD_MODEL_URL` / `_SHA256` pointed at a local fixture server (a 2 MB random "model" with Range support; modes corrupt → cut → ok).
 - Endpoints: `GET /api/setup` (`SetupReport`), `POST /api/models/download` (202, starts every missing model), `DELETE /api/models/download` (pause), SSE `event: models` on `/api/stream`.
@@ -35,8 +36,9 @@
 | Extension folder | `getByTestId("extension-folder")`                                                                        |
 | Environment      | `getByTestId("setup-environment")`                                                                       |
 | Library banner   | `getByTestId("setup-banner")`                                                                            |
+| Copy diagnostics | `getByTestId("copy-diagnostics")` (doctor only)                                                          |
 
-Screenshots: `$RUN/evidence/ui/setup-first-run.png`, `setup-downloading.png`, `setup-interrupted.png`, `setup-model-done.png`, `doctor-permissions-missing.png`, `doctor.png`.
+Screenshots: `$RUN/evidence/ui/setup-first-run.png`, `setup-downloading.png`, `setup-interrupted.png`, `setup-model-done.png`, `doctor-permissions-missing.png`, `doctor.png`, `doctor-diagnostics-copied.png`; the copied block in `$RUN/evidence/diagnostics.txt`.
 
 ## Gotchas
 
@@ -44,4 +46,5 @@ Screenshots: `$RUN/evidence/ui/setup-first-run.png`, `setup-downloading.png`, `s
 - The run's main daemon reads the user's models through `TAPE_WHISPER_MODEL`, so its model step is done and its download button never shows; first-run behaviour needs the fresh daemon.
 - Progress events are throttled to 4 per second; a fixture that sends everything at once finishes before the UI shows a bar.
 - The setup page polls `/api/setup` every 2 s; the extension step turns done within that after the browser connects.
-- TCC prompts, the System Settings panes, **Quit and reopen Tape** and the window opening on launch need the real app: human steps.
+- Copy diagnostics reads `~/Library/Logs/Tape/daemon.log` under the daemon's HOME: in a run that is `$RUN/fake-home`, where the journey writes a hostile log first. The run's own daemon output is `$RUN/daemon.log`, not that file. The browser copy needs `clipboard-read`/`clipboard-write` granted to the page's origin.
+- TCC prompts, the System Settings panes, **Quit and reopen Tape**, the window opening on launch, and the menu's **Copy Diagnostics** on the real pasteboard need the real app: human steps.

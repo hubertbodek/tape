@@ -8,6 +8,8 @@ import WebKit
 /// `window.webkit.messageHandlers.tape` (see apps/ui/src/native.ts).
 final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     var onToggleRecording: () -> Void = {}
+    /// The Copy Diagnostics block, as the menu item copies it (AppDelegate).
+    var diagnostics: @MainActor () async -> String = { "" }
 
     private let daemonBase: URL
     private var window: NSWindow?
@@ -200,6 +202,8 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             }
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
             replyHandler(nil, nil)
+        case "diagnostics":
+            Task { @MainActor in replyHandler(await self.diagnostics(), nil) }
         case "relaunch":
             replyHandler(nil, nil)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { Permissions.relaunch() }
