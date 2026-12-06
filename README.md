@@ -37,14 +37,22 @@ Nothing leaves the machine: transcription is whisper.cpp with `large-v3-turbo`, 
 
 ## Setup
 
+Requires macOS 15 or newer on Apple silicon, Xcode Command Line Tools (Swift 6+), Node.js 22.18+, and Homebrew.
+
+```sh
+git clone https://github.com/hubertbodek/tape.git && cd tape && ./scripts/install.sh
+```
+
+Or run the steps by hand:
+
 ```sh
 brew install whisper-cpp ffmpeg
 mkdir -p ~/Library/Application\ Support/Tape/models
 curl -L -o ~/Library/Application\ Support/Tape/models/ggml-large-v3-turbo.bin \
-  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin
+  https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin
 # optional, recommended: voice activity detection for accurate voiceover timestamps
 curl -L -o ~/Library/Application\ Support/Tape/models/ggml-silero-v5.1.2.bin \
-  https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin
+  https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v5.1.2.bin
 npm install
 npm run tape:use        # builds the UI and ~/Applications/Tape.app, then starts it from this checkout
 ```
