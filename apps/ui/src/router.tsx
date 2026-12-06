@@ -1,12 +1,17 @@
-// Two routes do not need a router library: / (library) and /r/<id> (recording).
+// A handful of routes do not need a router library: / (library), /r/<id> (recording), /setup and /doctor.
 import { useEffect, useState, type AnchorHTMLAttributes, type MouseEvent } from "react";
 
-export type Route = { name: "library"; connect?: boolean; titles?: boolean } | { name: "recording"; id: string } | { name: "notFound" };
+export type Route =
+  | { name: "library"; connect?: boolean; titles?: boolean }
+  | { name: "recording"; id: string }
+  | { name: "setup"; doctor: boolean }
+  | { name: "notFound" };
 
 export function parse(pathname: string): Route {
   if (pathname === "/" || pathname === "/index.html") return { name: "library" };
   if (pathname === "/connect") return { name: "library", connect: true };
   if (pathname === "/titles") return { name: "library", titles: true };
+  if (pathname === "/setup" || pathname === "/doctor") return { name: "setup", doctor: pathname === "/doctor" };
   const m = pathname.match(/^\/r\/([a-z0-9]+)\/?$/);
   return m ? { name: "recording", id: m[1]! } : { name: "notFound" };
 }

@@ -15,6 +15,7 @@ import { native } from "../native.ts";
 import { Link, navigate } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
 import { LocalTitles } from "./LocalTitles.tsx";
+import { SetupBanner } from "./Setup.tsx";
 
 export function Library({ connect = false, titles = false }: { connect?: boolean; titles?: boolean }) {
   const [list, setList] = useState<Recording[] | null>(null);
@@ -54,6 +55,7 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
         <p className="type-body text-muted-foreground">
           Give an agent a link; it reads the video, your voiceover and the browser's network and console over MCP.
         </p>
+        <SetupBanner />
         {list && !list.length ? (
           <Empty className="mt-6 border bg-card py-16">
             <EmptyHeader>

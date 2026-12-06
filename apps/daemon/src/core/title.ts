@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir, release } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { oneLine } from "./format.ts";
+import { RELEASE, ROOT } from "./layout.ts";
 import { isFailure } from "./query.ts";
 import { toPlainText } from "./transcribe.ts";
 import type { IndexedEvent, NetworkEvent, TitleEngine, TitlePullProgress, TitleStatus, TranscriptSegment } from "./types.ts";
@@ -381,12 +381,14 @@ export async function pullOllamaModel(
 }
 
 function defaultAppleHelper(): string | null {
-  const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
-  const candidates = [
-    join(homedir(), "Applications", "Tape.app", "Contents", "MacOS", "Tape"),
-    join(repoRoot, "apps", "macos", ".build", "release", "Tape"),
-    join(repoRoot, "apps", "macos", ".build", "debug", "Tape"),
-  ];
+  // In Tape.app the daemon runs from Contents/Resources, so the helper is the app's own binary.
+  const candidates = RELEASE
+    ? [join(ROOT, "..", "MacOS", "Tape")]
+    : [
+        join(homedir(), "Applications", "Tape.app", "Contents", "MacOS", "Tape"),
+        join(ROOT, "apps", "macos", ".build", "release", "Tape"),
+        join(ROOT, "apps", "macos", ".build", "debug", "Tape"),
+      ];
   for (const p of candidates) {
     if (existsSync(p)) return p;
   }

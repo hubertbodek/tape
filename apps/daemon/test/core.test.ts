@@ -1,7 +1,11 @@
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { clock, vttTime } from "../src/core/format.ts";
 import { filterEvents, paginate, renderEvent } from "../src/core/query.ts";
 import { dropFallbackDuplicates, indexEvents, parseRecordingRef, RecordingStore } from "../src/core/store.ts";
+import { findTool } from "../src/core/media.ts";
 import { buildTimeline, renderOverview } from "../src/core/timeline.ts";
 import { parseWhisperJson, toPlainText, toVtt } from "../src/core/transcribe.ts";
 import type { RecordingMeta } from "../src/core/types.ts";
@@ -24,6 +28,34 @@ describe("recording refs", () => {
     expect(parseRecordingRef("http://localhost:47823/r/abc123def0")).toBe("abc123def0");
     expect(parseRecordingRef("https://tape.example.com/r/abc123def0?t=12#x")).toBe("abc123def0");
     expect(() => parseRecordingRef("../../etc/passwd")).toThrow();
+  });
+});
+
+describe("findTool", () => {
+  it("prefers the app's bundled tool over PATH, and the TAPE_* override over both", () => {
+    const root = mkdtempSync(join(tmpdir(), "tape-findtool-"));
+    const [bundled, onPath] = [join(root, "bundled"), join(root, "path")];
+    for (const dir of [bundled, onPath]) {
+      mkdirSync(dir);
+      writeFileSync(join(dir, "ffmpeg"), "");
+      chmodSync(join(dir, "ffmpeg"), 0o755);
+    }
+    const saved = { PATH: process.env.PATH, TAPE_FFMPEG: process.env.TAPE_FFMPEG };
+    try {
+      process.env.PATH = onPath;
+      delete process.env.TAPE_FFMPEG;
+      expect(findTool("ffmpeg", "TAPE_FFMPEG", bundled)).toBe(join(bundled, "ffmpeg"));
+      expect(findTool("ffmpeg", "TAPE_FFMPEG", undefined)).toBe(join(onPath, "ffmpeg"));
+      expect(findTool("ffmpeg", "TAPE_FFMPEG", join(root, "missing"))).toBe(join(onPath, "ffmpeg"));
+      process.env.TAPE_FFMPEG = "/custom/ffmpeg";
+      expect(findTool("ffmpeg", "TAPE_FFMPEG", bundled)).toBe("/custom/ffmpeg");
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

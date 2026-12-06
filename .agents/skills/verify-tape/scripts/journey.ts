@@ -8,14 +8,24 @@
 // What it stands in for: Tape.app's ScreenCaptureKit + microphone capture. The video is generated
 // with ffmpeg (test pattern) and macOS `say` (voiceover) and written to the videoPath the daemon
 // hands out, exactly where the app writes its file. Everything after that is the real code path.
-import { execFileSync } from "node:child_process";
-import { cp, copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
-import { createServer } from "node:http";
+//
+// Against a release app's daemon (launch.sh with TAPE_VERIFY_APP) the extension and the MCP server
+// come from the app's Contents/Resources too, and extra checks cover the bundle itself. The daemon
+// and the MCP server then run in a sandbox that hides Homebrew, so poster, frames and transcript
+// come from the app's own ffmpeg, ffprobe and whisper-cli.
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { cp, copyFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { createServer, request } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { chromium } from "playwright";
+import { extensionHash } from "../../../../apps/daemon/src/core/checkout.ts";
+import { EXTENSION_IDS } from "../../../../apps/daemon/src/daemon/server.ts";
+import { DEFAULT_EXTENSION_SRC, packExtension } from "../../../../scripts/pack-extension.mts";
 
 const args = process.argv.slice(2);
 const runDir = args.find((a) => !a.startsWith("--"));
@@ -37,6 +47,11 @@ const PORT = Number(env.TAPE_PORT);
 if (!PORT || PORT === 47823) throw new Error("run.env has no isolated TAPE_PORT");
 const BASE = `http://127.0.0.1:${PORT}`;
 const REPO = env.TAPE_VERIFY_REPO!;
+/** Contents/Resources of the release app under test; empty when the daemon runs from the checkout. */
+const RES = env.TAPE_VERIFY_APP ? join(env.TAPE_VERIFY_APP, "Contents", "Resources") : "";
+const HELPERS = env.TAPE_VERIFY_APP ? join(env.TAPE_VERIFY_APP, "Contents", "Helpers") : "";
+/** sandbox-exec profile hiding /opt/homebrew and /usr/local (release runs only). */
+const SANDBOX = env.TAPE_VERIFY_SANDBOX ?? "";
 const EVIDENCE = join(runDir, "evidence");
 const FFMPEG = existsSync("/opt/homebrew/bin/ffmpeg") ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
 const SPOKEN = "The save button failed. The server returned an error about a database timeout.";
@@ -50,9 +65,35 @@ function check(name: string, ok: boolean, detail?: unknown) {
   checks.push({ name, ok, detail: detail === undefined ? undefined : String(detail).slice(0, 400) });
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok || detail === undefined ? "" : `  — ${String(detail).slice(0, 200)}`}`);
 }
+/** The MCP launcher agents register, and the `exec` line it runs now. */
+const LAUNCHER = join(env.TAPE_HOME!, "bin", "tape-mcp");
+const launcherRuns = async () => (await readFile(LAUNCHER, "utf8").catch(() => "")).match(/^exec (.*)$/m)?.[1] ?? "";
+/** The daemon writes the launcher right after it listens; give it a moment to show `want`. */
+async function launcherRunsSoon(want: string) {
+  for (let end = Date.now() + 3000; (await launcherRuns()) !== want && Date.now() < end; await sleep(100));
+  return launcherRuns();
+}
+// Node reports its own path resolved ($TMPDIR is under the /var → /private/var link).
+const bundledMcp = (res: string) => `'${join(realpathSync(res), "..", "Helpers", "node")}' '${realpathSync(res)}/daemon/mcp.mjs' "$@"`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(BASE + path, init);
+/** Status of a raw request to the daemon with exactly these headers; 101 when a WebSocket upgrade went through. */
+function rawStatus(path: string, headers: Record<string, string>): Promise<number> {
+  const ws = {
+    connection: "Upgrade",
+    upgrade: "websocket",
+    "sec-websocket-version": "13",
+    "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+  };
+  return new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port: PORT, path, headers: { ...(path === "/ext" ? ws : {}), ...headers } });
+    req.on("upgrade", (res, socket) => (socket.destroy(), resolve(res.statusCode!)));
+    req.on("response", (res) => (res.resume(), resolve(res.statusCode!)));
+    req.on("error", reject);
+    req.end();
+  });
+}
+async function api<T>(path: string, init?: RequestInit, base = BASE): Promise<T> {
+  const res = await fetch(base + path, init);
   if (!res.ok) throw new Error(`${init?.method ?? "GET"} ${path} → ${res.status} ${await res.text()}`);
   return (await res.json()) as T;
 }
@@ -92,7 +133,7 @@ const SITE = `http://127.0.0.1:${typeof siteAddr === "object" && siteAddr ? site
 
 // 2. The real extension, unchanged except for the daemon port (it hard-codes 47823).
 const ext = join(runDir, "extension");
-await cp(join(REPO, "apps", "extension"), ext, { recursive: true });
+await cp(RES ? join(RES, "extension") : join(REPO, "apps", "extension"), ext, { recursive: true });
 for (const f of ["sw.js", "popup.js"]) {
   const p = join(ext, f);
   await writeFile(p, (await readFile(p, "utf8")).replaceAll("47823", String(PORT)));
@@ -116,10 +157,102 @@ await writeFile(join(ext, "version.json"), JSON.stringify({ hash: "0000000stale"
 const context = await chromium.launchPersistentContext(join(runDir, "chromium-profile"), {
   channel: "chromium",
   headless: !headed,
-  args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
+  // rebound.test resolves to 127.0.0.1, as a DNS-rebinding attacker's own hostname would.
+  args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, "--host-resolver-rules=MAP rebound.test 127.0.0.1"],
 });
 let exitCode = 0;
+let fresh: ChildProcess | undefined;
+let storeDaemonProc: ChildProcess | undefined;
+let models: ReturnType<typeof createServer> | undefined;
 try {
+  if (RES) {
+    // The release app: its own Node and daemon bundle, no checkout, and the extension the browser
+    // loads replaced by the bundle's (launch.sh left an older app's copy there).
+    const health = await api<{ checkout?: unknown; extension?: string }>("/api/health");
+    const cmd = execFileSync("ps", ["-o", "command=", "-p", env.TAPE_DAEMON_PID!], { encoding: "utf8" }).trim();
+    check(
+      "the daemon is the release app's bundled Node running daemon/main.mjs, and /api/health reports no checkout",
+      cmd === `${HELPERS}/node ${RES}/daemon/main.mjs` && health.checkout === undefined,
+      JSON.stringify({ cmd, checkout: health.checkout }),
+    );
+    const jit = spawnSync(
+      "/usr/bin/sandbox-exec",
+      [
+        "-f",
+        SANDBOX,
+        join(HELPERS, "node"),
+        "--allow-natives-syntax",
+        "--no-concurrent-recompilation",
+        "--trace-opt",
+        "-e",
+        "function tapeJit(x) { return x * 2 + 1; } %PrepareFunctionForOptimization(tapeJit); tapeJit(1); %OptimizeFunctionOnNextCall(tapeJit); if (tapeJit(2) !== 5) process.exit(1);",
+      ],
+      { encoding: "utf8", timeout: 10_000 },
+    );
+    await writeFile(join(EVIDENCE, "node-jit.log"), `${jit.stdout ?? ""}${jit.stderr ?? ""}\nexit=${jit.status} signal=${jit.signal}\n`);
+    check(
+      "the bundled Node JIT compiles and runs a function in the release sandbox",
+      jit.status === 0 && /completed compil\w+ .*<JSFunction tapeJit /.test(jit.stdout),
+      `exit=${jit.status} signal=${jit.signal} (node-jit.log)`,
+    );
+    const synced = join(env.TAPE_HOME!, "extension");
+    // The daemon copies it before it listens, so it is complete by the ready signal.
+    const stamp = JSON.parse(await readFile(join(synced, "version.json"), "utf8")) as { hash?: string };
+    const bundled = extensionHash(join(RES, "extension"));
+    check(
+      "the bundled daemon replaced the older extension copy: stamp = /api/health extension = bundle's hash, old files gone",
+      stamp.hash === bundled && health.extension === bundled && extensionHash(synced) === bundled && !existsSync(join(synced, "old.js")),
+      JSON.stringify({ stamp: stamp.hash, health: health.extension, bundled, copy: extensionHash(synced) }),
+    );
+    const { server } = await api<{ server: { command: string; args: string[] } }>("/api/agents");
+    check(
+      "Connect agent registers /bin/sh <TAPE_HOME>/bin/tape-mcp, a launcher that execs the bundled Node with daemon/mcp.mjs",
+      server.command === "/bin/sh" &&
+        JSON.stringify(server.args) === JSON.stringify([LAUNCHER]) &&
+        (await launcherRunsSoon(bundledMcp(RES))) === bundledMcp(RES),
+      JSON.stringify({ server, launcher: await launcherRuns() }),
+    );
+    const notices = join(RES, "licenses", "THIRD_PARTY_NOTICES.md");
+    check(
+      "the app ships THIRD_PARTY_NOTICES.md and Tape's LICENSE in Resources/licenses, the same as the checkout's",
+      existsSync(notices) &&
+        readFileSync(notices, "utf8") === readFileSync(join(REPO, "THIRD_PARTY_NOTICES.md"), "utf8") &&
+        existsSync(join(RES, "licenses", "Tape-LICENSE")),
+    );
+    const tools = ["ffmpeg", "ffprobe", "whisper-cli"].map((t) => {
+      const path = join(HELPERS, t);
+      if (!existsSync(path)) return { t, missing: true };
+      const libs = execFileSync("otool", ["-L", path], { encoding: "utf8" })
+        .split("\n")
+        .slice(1)
+        .map((l) => l.trim().split(" ")[0]!)
+        .filter(Boolean);
+      return { t, foreign: libs.filter((l) => !l.startsWith("/usr/lib/") && !l.startsWith("/System/Library/")) };
+    });
+    check(
+      "the app ships ffmpeg, ffprobe and whisper-cli in Contents/Helpers, linked only against system libraries",
+      tools.every((x) => !x.missing && x.foreign?.length === 0),
+      JSON.stringify(tools),
+    );
+    // The same profile launch.sh started the daemon with: it must run programs (a broken profile
+    // fails both probes) and must not see Homebrew's ffmpeg.
+    const brew = "/opt/homebrew/bin/ffmpeg";
+    const sees = (path: string) => {
+      try {
+        execFileSync("/usr/bin/sandbox-exec", ["-f", SANDBOX, "/bin/test", "-e", path]);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const runs = !!SANDBOX && sees("/bin/sh");
+    check(
+      "the release daemon's sandbox runs programs but hides Homebrew (cannot see /opt/homebrew/bin/ffmpeg)",
+      runs && !sees(brew),
+      `${SANDBOX || "no sandbox in run.env"}; runs programs: ${runs}; outside it ${brew} ${existsSync(brew) ? "exists" : "is absent too"}`,
+    );
+  }
+
   if (!context.serviceWorkers().length) await context.waitForEvent("serviceworker");
   let health = await api<{ extensions: { name: string }[] }>("/api/health");
   for (let end = Date.now() + 15_000; health.extensions.length === 0 && Date.now() < end; await sleep(200))
@@ -133,6 +266,11 @@ try {
     JSON.stringify({ appName, extensions: health.extensions }),
   );
 
+  // After an update the release app replaces a bundled daemon of another version (Daemon.outdated).
+  const daemonVersion = JSON.parse(await readFile(join(REPO, "apps/daemon/package.json"), "utf8")).version;
+  const reported = await api<{ version?: string }>("/api/health");
+  check(`/api/health reports Tape's version ${daemonVersion}`, reported.version === daemonVersion, JSON.stringify(reported));
+
   // The stale stamp makes the extension reload itself once on the daemon's hello, then reconnect;
   // the stamp on disk stays stale, so it must not reload again.
   const connects = async () => ((await readFile(join(runDir, "daemon.log"), "utf8")).match(/extension connected/g) ?? []).length;
@@ -144,6 +282,92 @@ try {
     "extension stamped with another version reloads itself once, then stays connected",
     reconnects === 2 && health.extensions.length > 0,
     `${reconnects} connects in daemon.log, ${health.extensions.length} connected now`,
+  );
+
+  // A Chrome Web Store copy (manifest has update_url) must never self-reload against the daemon's
+  // bundled hash, even if a stale version.json is present; and the packaged store zip strips `key`.
+  const storeExt = join(runDir, "extension-store");
+  await cp(RES ? join(RES, "extension") : join(REPO, "apps", "extension"), storeExt, { recursive: true });
+  for (const f of ["sw.js", "popup.js"]) {
+    const p = join(storeExt, f);
+    await writeFile(p, (await readFile(p, "utf8")).replaceAll("47823", String(PORT)));
+  }
+  const storeManifest = JSON.parse(await readFile(join(storeExt, "manifest.json"), "utf8")) as Record<string, unknown>;
+  storeManifest.update_url = "https://clients2.google.com/service/update2/crx";
+  await writeFile(join(storeExt, "manifest.json"), JSON.stringify(storeManifest, null, 2));
+  await writeFile(join(storeExt, "version.json"), JSON.stringify({ hash: "0000000stale" }));
+  const storeProfile = join(runDir, "chromium-profile-store");
+  {
+    const setupStore = await chromium.launchPersistentContext(storeProfile, { channel: "chromium", headless: true });
+    const devPage = await setupStore.newPage();
+    await devPage.goto("chrome://extensions");
+    await devPage.evaluate(() =>
+      (
+        globalThis as unknown as { chrome: { developerPrivate: { updateProfileConfiguration(c: object): Promise<void> } } }
+      ).chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }),
+    );
+    await setupStore.close();
+  }
+  const connectsBeforeStore = await connects();
+  const storeCtx = await chromium.launchPersistentContext(storeProfile, {
+    channel: "chromium",
+    headless: !headed,
+    args: [`--disable-extensions-except=${storeExt}`, `--load-extension=${storeExt}`],
+  });
+  try {
+    const storeSw = storeCtx.serviceWorkers()[0] ?? (await storeCtx.waitForEvent("serviceworker"));
+    for (let end = Date.now() + 15_000; (await connects()) <= connectsBeforeStore && Date.now() < end; await sleep(200));
+    await sleep(2500);
+    const storeDelta = (await connects()) - connectsBeforeStore;
+    const sameWorker = storeCtx.serviceWorkers()[0] === storeSw;
+    const storeReloadedFor = await storeSw.evaluate(async () => {
+      const { reloadedFor } = await (
+        globalThis as unknown as { chrome: { storage: { local: { get(k: string): Promise<{ reloadedFor?: string }> } } } }
+      ).chrome.storage.local.get("reloadedFor");
+      return reloadedFor ?? null;
+    });
+    check(
+      "store-installed extension (with update_url) connects once and never self-reloads on hash mismatch",
+      sameWorker && storeDelta === 1 && storeReloadedFor === null,
+      JSON.stringify({ sameWorker, storeDelta, storeReloadedFor }),
+    );
+  } finally {
+    await storeCtx.close();
+  }
+
+  const packed = await packExtension(RES ? join(RES, "extension") : DEFAULT_EXTENSION_SRC, join(runDir, "tape-capture-store.zip"));
+  const packedManifest = JSON.parse(execFileSync("unzip", ["-p", packed.outPath, "manifest.json"], { encoding: "utf8" })) as Record<
+    string,
+    unknown
+  >;
+  check(
+    "packExtension writes a valid Chrome Web Store zip without key or version.json",
+    packedManifest.manifest_version === 3 &&
+      !("key" in packedManifest) &&
+      !packed.files.includes("version.json") &&
+      !packed.files.includes("package.json"),
+    JSON.stringify({ sha256: packed.sha256, files: packed.files.length }),
+  );
+
+  // DNS rebinding and foreign extensions: the daemon serves only its own host names and only Tape's extension.
+  const extId = new URL(context.serviceWorkers()[0]!.url()).host;
+  check("the loaded extension has the pinned ID (manifest key)", extId === EXTENSION_IDS[0], extId);
+  const probe = await context.newPage();
+  const rebound = await probe.goto(`http://rebound.test:${PORT}/api/recordings`);
+  check("a page on a rebound hostname gets 403 from GET /api/recordings", rebound?.status() === 403, rebound?.status());
+  const own = await probe.goto(`http://localhost:${PORT}/api/recordings`);
+  check("the same request on localhost still gets 200", own?.status() === 200, own?.status());
+  await probe.close();
+  const hosts = {
+    evilApi: await rawStatus("/api/recordings", { host: `evil.example:${PORT}` }),
+    evilExt: await rawStatus("/ext", { host: `evil.example:${PORT}`, origin: `chrome-extension://${extId}` }),
+    otherExt: await rawStatus("/ext", { host: `127.0.0.1:${PORT}`, origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop" }),
+    ownExt: await rawStatus("/ext", { host: `localhost:${PORT}`, origin: `chrome-extension://${extId}` }),
+  };
+  check(
+    "Host evil.example gets 403 on /api/recordings and /ext; another extension's /ext upgrade gets 403; ours gets 101",
+    hosts.evilApi === 403 && hosts.evilExt === 403 && hosts.otherExt === 403 && hosts.ownExt === 101,
+    JSON.stringify(hosts),
   );
 
   // 3. The user has the page open, then starts recording (Daemon.swift create(activeTabOnly: true)).
@@ -217,6 +441,9 @@ try {
       hasAudio: speech,
     }),
   });
+  // An update's relaunch waits for this count (UpdateGate): the stopped recording counts at once.
+  const processingAfterStop = (await api<{ processing?: number }>("/api/health")).processing;
+  check("/api/health counts the stopped recording in processing", processingAfterStop === 1, processingAfterStop);
 
   // 7. Processing (whisper can take a while on the first model load).
   let meta: Record<string, any> = {};
@@ -230,6 +457,10 @@ try {
     typeof meta.title === "string" && meta.title.trim().length > 0,
     JSON.stringify(meta.title),
   );
+  let processingAfterReady = (await api<{ processing?: number }>("/api/health")).processing;
+  for (let end = Date.now() + 5000; processingAfterReady !== 0 && Date.now() < end; await sleep(200))
+    processingAfterReady = (await api<{ processing?: number }>("/api/health")).processing;
+  check("/api/health processing is back to 0 once the recording is ready", processingAfterReady === 0, processingAfterReady);
   check("meta.captureScope is activeTab", meta.captureScope === "activeTab", meta.captureScope);
   check("meta.sources names the browser", Array.isArray(meta.sources) && meta.sources.length > 0, JSON.stringify(meta.sources));
   if (speech)
@@ -241,6 +472,42 @@ try {
 
   // Side effects on disk, copied into evidence.
   const dir = join(env.TAPE_HOME!, "recordings", created.id);
+  if (RES && speech) {
+    // The daemon's transcript can succeed on CPU. Exercise the same signed whisper-cli with the
+    // fixture audio and check that whisper actually selected its Metal backend.
+    const wav = join(media, "metal-probe.wav");
+    const prefix = join(media, "metal-probe");
+    execFileSync("/usr/bin/sandbox-exec", [
+      "-f",
+      SANDBOX,
+      join(HELPERS, "ffmpeg"),
+      "-v",
+      "error",
+      "-y",
+      "-i",
+      created.videoPath,
+      "-vn",
+      "-ar",
+      "16000",
+      "-ac",
+      "1",
+      wav,
+    ]);
+    const metal = spawnSync(
+      "/usr/bin/sandbox-exec",
+      ["-f", SANDBOX, join(HELPERS, "whisper-cli"), "-m", env.TAPE_WHISPER_MODEL!, "-f", wav, "-l", "en", "-oj", "-of", prefix],
+      { encoding: "utf8", timeout: 120_000 },
+    );
+    await writeFile(
+      join(EVIDENCE, "whisper-metal.log"),
+      `${metal.stdout ?? ""}${metal.stderr ?? ""}\nexit=${metal.status} signal=${metal.signal}\n`,
+    );
+    check(
+      "the bundled whisper-cli transcribes with the Metal backend in the release sandbox",
+      metal.status === 0 && /whisper_backend_init_gpu: using MTL\d+ backend/.test(metal.stderr) && existsSync(`${prefix}.json`),
+      `exit=${metal.status} signal=${metal.signal} (whisper-metal.log)`,
+    );
+  }
   for (const f of ["meta.json", "events.jsonl", "poster.jpg", "transcript.json", "transcript.vtt"]) {
     if (existsSync(join(dir, f))) await copyFile(join(dir, f), join(EVIDENCE, "recording", f));
   }
@@ -308,14 +575,29 @@ try {
   );
   check("no secret leaked into events.jsonl", !(await readFile(join(dir, "events.jsonl"), "utf8")).match(/secret-token|hunter22/));
 
-  // 9. An agent reads it over stdio MCP, isolated to this run's library.
+  // 9. An agent reads it over stdio MCP, isolated to this run's library. Against a release app it
+  //    runs the command the daemon registers with agents, with no checkout on PATH and Homebrew
+  //    hidden (an agent's PATH is its own, so get_frames must find the app's ffmpeg by itself).
   const mcp = new Client({ name: "verify-tape", version: "1" });
+  const tapeEnv = { TAPE_HOME: env.TAPE_HOME!, TAPE_PORT: String(PORT), TAPE_URL: `http://localhost:${PORT}` };
+  const registered = RES ? (await api<{ server: { command: string; args: string[] } }>("/api/agents")).server : undefined;
   await mcp.connect(
-    new StdioClientTransport({
-      command: process.execPath,
-      args: [join(REPO, "apps", "daemon", "src", "mcp", "main.ts")],
-      env: { TAPE_HOME: env.TAPE_HOME!, TAPE_PORT: String(PORT), TAPE_URL: `http://localhost:${PORT}` },
-    }),
+    new StdioClientTransport(
+      registered
+        ? {
+            command: "/usr/bin/sandbox-exec",
+            args: ["-f", SANDBOX, registered.command, ...registered.args],
+            env: { ...tapeEnv, PATH: "/usr/bin:/bin" },
+          }
+        : { command: process.execPath, args: [join(REPO, "apps", "daemon", "src", "mcp", "main.ts")], env: tapeEnv },
+    ),
+  );
+  // The server's version comes from apps/daemon/package.json (scripts/version.mts keeps it Tape's).
+  const tapeVersion = JSON.parse(await readFile(join(REPO, "package.json"), "utf8")).version;
+  check(
+    `MCP server reports Tape's version ${tapeVersion}`,
+    mcp.getServerVersion()?.version === tapeVersion,
+    JSON.stringify(mcp.getServerVersion()),
   );
   const call = async (name: string, a: Record<string, unknown>) => {
     const res = (await mcp.callTool({ name, arguments: a })) as {
@@ -403,6 +685,12 @@ try {
   if (await failedRow.count()) await failedRow.locator("button").first().click();
   await viewer.waitForTimeout(500);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording.png") });
+  // Every hook on the library page (header health, the list, the setup banner) shares one /api/stream:
+  // over HTTP/1.1 a browser allows six connections per host, so a stream per hook starves other tabs.
+  const streams: string[] = [];
+  viewer.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/stream") streams.push(r.url());
+  });
   await viewer.goto(`http://localhost:${PORT}/`);
   const card = viewer.locator(`a[href="/r/${created.id}"]`);
   const listedInLibrary = await card.waitFor({ timeout: 10_000 }).then(
@@ -416,6 +704,8 @@ try {
     typeof meta.title === "string" && cardTitle === meta.title && cardTitle !== "Untitled recording",
     JSON.stringify({ cardTitle, metaTitle: meta.title }),
   );
+  await viewer.waitForTimeout(500);
+  check("library opens one /api/stream connection", streams.length === 1, streams.length);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "library.png") });
 
   // Local AI titles dialog: status, privacy note, and agent setup prompt (plus 1-click pull when Ollama runs).
@@ -438,10 +728,11 @@ try {
   // Wait for the dialog's 100ms fade-in animation to finish before screenshotting.
   await titlesDialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {}))));
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "titles.png") });
+  check("Local AI titles dialog shares the page's one /api/stream", streams.length === 1, streams.length);
   await titlesDialog.getByRole("button", { name: "Done" }).click();
   await titlesDialog.waitFor({ state: "hidden", timeout: 5_000 });
 
-  // 11. The narrowest phone width: nothing may push the page sideways or clip a card.
+  // 10b. The narrowest phone width: nothing may push the page sideways or clip a card.
   await viewer.setViewportSize({ width: 320, height: 700 });
   await card.waitFor({ timeout: 10_000 });
   // The card must stay inside main's padding, not just inside the viewport: a 300px card in a 280px column clips its border.
@@ -458,17 +749,576 @@ try {
   check("viewer /r/<id> has no horizontal overflow at 320px", sideways <= 0, `${sideways}px wider than the viewport`);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-320.png"), fullPage: true });
 
+  // 11. First run on a fresh Mac: a second isolated daemon with an empty TAPE_HOME and HOME, its model
+  //     URLs pointed at a local fixture (never the 1.6 GB download). The setup screen downloads through
+  //     a checksum failure, an interrupted connection and a resume; a recording made before the model
+  //     waits for its transcript.
+  const MODEL = randomBytes(2 * 1024 * 1024 + 123);
+  const VAD = randomBytes(8192);
+  const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+  let modelMode: "corrupt" | "cut" | "ok" = "corrupt";
+  const modelRanges: string[] = [];
+  models = createServer(async (req, res) => {
+    const body = req.url === "/model.bin" ? MODEL : req.url === "/vad.bin" ? VAD : null;
+    if (!body) return res.writeHead(404).end();
+    const m = req.headers.range?.match(/^bytes=(\d+)-$/);
+    const start = m ? Number(m[1]) : 0;
+    if (req.url === "/model.bin") modelRanges.push(req.headers.range ?? "");
+    let slice = body.subarray(start);
+    if (req.url === "/model.bin" && modelMode === "corrupt") {
+      slice = Buffer.from(slice);
+      slice[slice.length - 1]! ^= 0xff;
+    }
+    res.writeHead(m ? 206 : 200, {
+      "content-length": slice.length,
+      ...(m ? { "content-range": `bytes ${start}-${body.length - 1}/${body.length}` } : {}),
+    });
+    if (req.url !== "/model.bin" || modelMode === "corrupt") return res.end(slice);
+    // Slow enough for the progress bar to show; "cut" drops the connection a bit past half.
+    const stop = modelMode === "cut" ? 1_300_000 : slice.length;
+    for (let off = 0; off < stop && !res.destroyed; off += 64 * 1024) {
+      res.write(slice.subarray(off, Math.min(off + 64 * 1024, stop)));
+      await sleep(100);
+    }
+    if (modelMode === "cut") res.destroy();
+    else res.end();
+  });
+  await new Promise<void>((r) => models!.listen(0, "127.0.0.1", r));
+  const modelsAddr = models.address();
+  const MODELS = `http://127.0.0.1:${typeof modelsAddr === "object" && modelsAddr ? modelsAddr.port : 0}`;
+  const freshPort = await new Promise<number>((resolve) => {
+    const s = createNetServer().listen(0, "127.0.0.1", () => {
+      const a = s.address();
+      s.close(() => resolve(typeof a === "object" && a ? a.port : 0));
+    });
+  });
+  const FRESH = `http://127.0.0.1:${freshPort}`;
+  const freshDir = join(runDir, "fresh");
+  await mkdir(join(freshDir, "home"), { recursive: true });
+  await mkdir(join(freshDir, "fake-home"), { recursive: true });
+  // A release app gets lib.sh's launchd-like environment: nothing inherited, PATH of its own bin and the
+  // system folders. The checkout's daemon inherits this shell's environment, as launch.sh gives it.
+  const freshEnv: NodeJS.ProcessEnv = {
+    ...(RES ? { USER: process.env.USER, TMPDIR: process.env.TMPDIR ?? "/tmp" } : process.env),
+    HOME: join(freshDir, "fake-home"),
+    TAPE_HOME: join(freshDir, "home"),
+    TAPE_PORT: String(freshPort),
+    TAPE_URL: `http://localhost:${freshPort}`,
+    TAPE_WHISPER_MODEL_URL: `${MODELS}/model.bin`,
+    TAPE_WHISPER_MODEL_SHA256: sha(MODEL),
+    TAPE_VAD_MODEL_URL: `${MODELS}/vad.bin`,
+    TAPE_VAD_MODEL_SHA256: sha(VAD),
+    PATH: RES ? `${HELPERS}:/usr/bin:/bin:/usr/sbin:/sbin` : `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`,
+  };
+  delete freshEnv.TAPE_WHISPER_MODEL;
+  delete freshEnv.TAPE_VAD_MODEL;
+  const freshLog = (await import("node:fs")).createWriteStream(join(freshDir, "daemon.log"));
+  // The same daemon the run proves: the release app's bundled Node and daemon/main.mjs in the sandbox that
+  // hides Homebrew (so the waiting transcript is made by the bundled whisper-cli), or the checkout's.
+  fresh = RES
+    ? spawn("/usr/bin/sandbox-exec", ["-f", SANDBOX, join(HELPERS, "node"), join(RES, "daemon", "main.mjs")], {
+        cwd: RES,
+        env: freshEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+      })
+    : spawn(process.execPath, [join(REPO, "apps", "daemon", "src", "daemon", "main.ts")], {
+        env: freshEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+  fresh.stdout!.pipe(freshLog);
+  fresh.stderr!.pipe(freshLog);
+  for (let end = Date.now() + 10_000; Date.now() < end; await sleep(100)) {
+    if (
+      await fetch(`${FRESH}/api/health`).then(
+        (r) => r.ok,
+        () => false,
+      )
+    )
+      break;
+  }
+  const freshModelFile = join(freshDir, "home", "models", "ggml-large-v3-turbo.bin");
+
+  // A recording before the model exists: it works, its transcript waits.
+  const early = await api<{ id: string; videoPath: string; startedAtMs: number }>(
+    "/api/recordings",
+    { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+    FRESH,
+  );
+  await copyFile(join(media, "video.mp4"), early.videoPath);
+  await api(`/api/recordings/${early.id}/stop`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }, FRESH);
+  let earlyMeta: Record<string, any> = {};
+  for (let end = Date.now() + 60_000; Date.now() < end; await sleep(500)) {
+    earlyMeta = await api(`/api/recordings/${early.id}`, undefined, FRESH);
+    if (earlyMeta.status === "ready" || earlyMeta.status === "failed") break;
+  }
+  check(
+    speech
+      ? "without the model a recording still becomes ready; its transcript waits"
+      : "without the model a recording still becomes ready",
+    earlyMeta.status === "ready" && (!speech || earlyMeta.transcript?.status === "waiting"),
+    JSON.stringify({ status: earlyMeta.status, transcript: earlyMeta.transcript }),
+  );
+
+  const setup = await context.newPage();
+  await setup.setViewportSize({ width: 1100, height: 1000 });
+  await setup.goto(`http://localhost:${freshPort}/`);
+  const banner = await setup
+    .getByTestId("setup-banner")
+    .waitFor({ timeout: 10_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  check("library on a fresh Mac links to setup because transcripts wait for the model", banner);
+  await setup.goto(`http://localhost:${freshPort}/setup`);
+  const whisperRow = setup.locator("[data-model='whisper']");
+  await whisperRow.waitFor({ timeout: 10_000 });
+  await setup.screenshot({ path: join(EVIDENCE, "ui", "setup-first-run.png"), fullPage: true });
+  const folder = (await setup.getByTestId("extension-folder").textContent())?.trim();
+  check(
+    "setup: model missing, extension step shows the folder to load unpacked (copied there by the daemon)",
+    (await whisperRow.getAttribute("data-status")) === "missing" &&
+      folder === join(freshDir, "home", "extension") &&
+      existsSync(join(folder!, "manifest.json")),
+    JSON.stringify({ status: await whisperRow.getAttribute("data-status"), folder }),
+  );
+
+  // A download whose bytes do not match the pinned SHA-256 is refused and deleted.
+  await setup.getByRole("button", { name: /^Download/ }).click();
+  await setup.locator("[data-model='whisper'][data-status='failed']").waitFor({ timeout: 20_000 });
+  const mismatch = (await whisperRow.textContent()) ?? "";
+  check(
+    "setup: a corrupt download fails the SHA-256 check and leaves no file",
+    /checksum mismatch/.test(mismatch) && !existsSync(freshModelFile) && !existsSync(`${freshModelFile}.part`),
+    mismatch,
+  );
+
+  // Progress, then the connection drops: the partial file stays for a resume.
+  modelMode = "cut";
+  await setup.getByRole("button", { name: /^Download/ }).click();
+  await setup.locator("[data-model='whisper'][data-status='downloading'] [data-slot='progress']").waitFor({ timeout: 10_000 });
+  const progressText = (await whisperRow.textContent()) ?? "";
+  await setup.screenshot({ path: join(EVIDENCE, "ui", "setup-downloading.png"), fullPage: true });
+  check("setup: the download shows live progress (bytes of total, progress bar)", /of 2\.1 MB/.test(progressText), progressText);
+  await setup.locator("[data-model='whisper'][data-status='failed']").waitFor({ timeout: 20_000 });
+  const partial = existsSync(`${freshModelFile}.part`) ? (await stat(`${freshModelFile}.part`)).size : 0;
+  await setup.screenshot({ path: join(EVIDENCE, "ui", "setup-interrupted.png"), fullPage: true });
+  check(
+    "setup: an interrupted download keeps the partial file and offers Resume",
+    partial > 0 && partial < MODEL.length && (await setup.getByRole("button", { name: /^Resume download/ }).count()) === 1,
+    `${partial} bytes; ${await whisperRow.textContent()}`,
+  );
+
+  modelMode = "ok";
+  await setup.getByRole("button", { name: /^Resume download/ }).click();
+  await setup.locator("[data-model='whisper'][data-status='present']").waitFor({ timeout: 30_000 });
+  const finalSha = existsSync(freshModelFile) ? sha(await readFile(freshModelFile)) : "";
+  check(
+    "setup: Resume continues with a Range request from the partial file and verifies the SHA-256",
+    modelRanges.at(-1) === `bytes=${partial}-` && finalSha === sha(MODEL) && !existsSync(`${freshModelFile}.part`),
+    JSON.stringify({ ranges: modelRanges, finalShaOk: finalSha === sha(MODEL) }),
+  );
+  const report = await api<{ models: { id: string; status: string }[] }>("/api/setup", undefined, FRESH);
+  check(
+    "GET /api/setup reports both models present after the download",
+    report.models.every((m) => m.status === "present"),
+    JSON.stringify(report.models),
+  );
+  await setup
+    .locator("[data-testid='setup-model'][data-done='true']")
+    .waitFor({ timeout: 5_000 })
+    .catch(() => {});
+  await setup.screenshot({ path: join(EVIDENCE, "ui", "setup-model-done.png"), fullPage: true });
+  if (speech) {
+    // The fixture is not a real whisper model, so the retried transcript fails; what counts is that it stopped waiting.
+    for (let end = Date.now() + 60_000; Date.now() < end; await sleep(500)) {
+      earlyMeta = await api(`/api/recordings/${early.id}`, undefined, FRESH);
+      if (earlyMeta.transcript?.status !== "waiting" && earlyMeta.status === "ready") break;
+    }
+    check(
+      "the waiting transcript is retried once the model is downloaded",
+      earlyMeta.transcript?.status !== "waiting" && earlyMeta.transcript?.status !== "pending",
+      JSON.stringify(earlyMeta.transcript),
+    );
+  }
+  await setup.close();
+
+  // 12. Permissions as the Tape window reports them. The page talks to a stand-in for the Swift bridge;
+  //     the real TCC prompts and System Settings panes are a human step.
+  const perms = await context.newPage();
+  await perms.setViewportSize({ width: 1100, height: 1000 });
+  await perms.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    const calls: unknown[] = [];
+    let state = { microphone: "notDetermined", screen: "denied" };
+    w.__nativeCalls = calls;
+    w.tapeNative = Object.freeze({ version: "journey" });
+    w.webkit = {
+      messageHandlers: {
+        tape: { postMessage: (m: unknown) => calls.push(m) },
+        tapeQuery: {
+          postMessage: async (q: { type: string; permission?: string }) => {
+            calls.push(q);
+            if (q.type === "requestPermission" && q.permission === "microphone") state = { ...state, microphone: "granted" };
+            if (q.type === "diagnostics") return "Tape diagnostics from the app stand-in";
+            return q.type === "permissions" || q.type === "requestPermission" ? state : null;
+          },
+        },
+      },
+    };
+  });
+  await perms.goto(`http://localhost:${PORT}/doctor`);
+  const mic = perms.locator("[data-permission='microphone']");
+  await mic.waitFor({ timeout: 10_000 });
+  await perms
+    .locator("[data-testid='setup-extension'][data-done='true']")
+    .waitFor({ timeout: 10_000 })
+    .catch(() => {});
+  const before = {
+    mic: await mic.getAttribute("data-state"),
+    screen: await perms.locator("[data-permission='screen']").getAttribute("data-state"),
+    relaunch: await perms.getByRole("button", { name: "Quit and reopen Tape" }).count(),
+  };
+  await perms.screenshot({ path: join(EVIDENCE, "ui", "doctor-permissions-missing.png"), fullPage: true });
+  await mic.getByRole("button", { name: "Allow" }).click();
+  await perms
+    .locator("[data-permission='microphone'][data-state='granted']")
+    .waitFor({ timeout: 5_000 })
+    .catch(() => {});
+  await perms.locator("[data-permission='screen']").getByRole("button").click();
+  await perms
+    .getByRole("button", { name: "Copy path" })
+    .click()
+    .catch(() => {});
+  const calls = (
+    (await perms.evaluate(() => (window as unknown as { __nativeCalls: unknown[] }).__nativeCalls)) as Record<string, unknown>[]
+  ).filter((c) => c.type !== "titlebar");
+  check(
+    "doctor in the window: permissions from the app, Allow asks the app, screen recording offers Quit and reopen",
+    before.mic === "notDetermined" &&
+      before.screen === "denied" &&
+      before.relaunch === 1 &&
+      (await mic.getAttribute("data-state")) === "granted" &&
+      calls.some((c) => c.type === "requestPermission" && c.permission === "microphone") &&
+      calls.some((c) => c.type === "requestPermission" && c.permission === "screen"),
+    JSON.stringify({ before, calls }),
+  );
+  // Copy diagnostics in the window copies what the app builds (the menu item's text) through the app's pasteboard.
+  await perms
+    .getByTestId("copy-diagnostics")
+    .click({ timeout: 5_000 })
+    .catch(() => {});
+  await sleep(500);
+  const diagCalls = (
+    (await perms.evaluate(() => (window as unknown as { __nativeCalls: unknown[] }).__nativeCalls)) as Record<string, unknown>[]
+  ).filter((c) => c.type === "diagnostics" || (c.type === "copy" && String(c.text).startsWith("Tape diagnostics")));
+  check(
+    "doctor in the window: Copy diagnostics asks the app for the block and copies it through the app",
+    diagCalls.some((c) => c.type === "diagnostics") &&
+      diagCalls.some((c) => c.type === "copy" && c.text === "Tape diagnostics from the app stand-in"),
+    JSON.stringify(diagCalls),
+  );
+  await perms.close();
+
+  // 13. The doctor in a browser, against the run's daemon: the extension is connected and the model is in use.
+  //     Step 4 reuses Connect agent: Add writes Claude Desktop's config, inside the run's fake HOME.
+  const doctor = await context.newPage();
+  await doctor.setViewportSize({ width: 1100, height: 1100 });
+  await doctor.goto(`http://localhost:${PORT}/doctor`);
+  await doctor.getByTestId("setup-environment").waitFor({ timeout: 10_000 });
+  await doctor
+    .locator("[data-testid='setup-extension'][data-done='true']")
+    .waitFor({ timeout: 10_000 })
+    .catch(() => {});
+  const env1 = (await doctor.getByTestId("setup-environment").textContent()) ?? "";
+  check(
+    "doctor: model and extension done, environment lists the daemon, data folder and tools",
+    (await doctor.getByTestId("setup-model").getAttribute("data-done")) === "true" &&
+      (await doctor.getByTestId("setup-extension").getAttribute("data-done")) === "true" &&
+      env1.includes(`localhost:${PORT}`) &&
+      env1.includes("ffmpeg/"),
+    env1,
+  );
+  // Local AI titles sit under the steps as optional, with the engine in use, and open the library's dialog.
+  const titlesSection = doctor.getByTestId("setup-titles");
+  const titlesShown = await titlesSection.waitFor({ timeout: 10_000 }).then(
+    () => true,
+    () => false,
+  );
+  const titlesText = titlesShown ? ((await titlesSection.textContent()) ?? "") : "";
+  let titlesDialogFromDoctor = false;
+  if (titlesShown) {
+    await titlesSection.getByRole("button", { name: /local AI titles|Title settings/i }).click();
+    const dialog = doctor.getByRole("dialog", { name: "Local AI titles" });
+    titlesDialogFromDoctor = await dialog
+      .getByText(/public weights only/i)
+      .waitFor({ timeout: 5_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))).catch(() => {});
+    await doctor.screenshot({ path: join(EVIDENCE, "ui", "doctor-titles.png") });
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await dialog.waitFor({ state: "hidden", timeout: 5_000 }).catch(() => {});
+  }
+  check(
+    "doctor: optional Local AI titles section shows the engine and opens the titles dialog",
+    titlesShown &&
+      /Optional/.test(titlesText) &&
+      /Apple FoundationModels|Local Ollama|Basic fallback/.test(titlesText) &&
+      titlesDialogFromDoctor,
+    titlesText.slice(0, 200),
+  );
+  if (RES) {
+    // The release daemon finds the bundled tools first (#16), with Homebrew hidden by the sandbox.
+    const report = await api<{ tools: { name: string; path: string | null }[] }>("/api/setup");
+    check(
+      "doctor on a release app: ffmpeg, ffprobe and whisper-cli are found in the bundle's Contents/Helpers",
+      report.tools.length === 3 && report.tools.every((t) => t.path?.endsWith(`/Contents/Helpers/${t.name}`)),
+      JSON.stringify(report.tools),
+    );
+  }
+  await doctor.getByRole("button", { name: "Connect agent…" }).click();
+  await doctor.getByRole("tab", { name: /Claude Desktop/ }).click();
+  await doctor.getByRole("button", { name: "Add to Claude Desktop" }).click();
+  await doctor.getByText("Tape is connected to Claude Desktop.").waitFor({ timeout: 10_000 });
+  await doctor.getByRole("button", { name: "Done" }).click();
+  await doctor
+    .locator("[data-testid='setup-agent'][data-done='true']")
+    .waitFor({ timeout: 10_000 })
+    .catch(() => {});
+  const desktopConfig = join(runDir, "fake-home", "Library", "Application Support", "Claude", "claude_desktop_config.json");
+  const desktopTape = existsSync(desktopConfig)
+    ? (JSON.parse(await readFile(desktopConfig, "utf8")) as { mcpServers?: { tape?: { command: string; args: string[] } } }).mcpServers
+        ?.tape
+    : undefined;
+  check(
+    "doctor step 4: Connect agent… → Add registers the stable launcher (in the run's fake HOME) and the step turns done",
+    (await doctor.getByTestId("setup-agent").getAttribute("data-done")) === "true" &&
+      desktopTape?.command === "/bin/sh" &&
+      JSON.stringify(desktopTape.args) === JSON.stringify([LAUNCHER]),
+    `${await doctor.getByTestId("setup-agent").textContent()} ${JSON.stringify(desktopTape)}`,
+  );
+  await doctor.screenshot({ path: join(EVIDENCE, "ui", "doctor.png"), fullPage: true });
+
+  // 14. Copy diagnostics in a browser: the daemon's block with the tail of ~/Library/Logs/Tape/daemon.log, read
+  //     under the run's fake HOME. The log is hostile: the home path, another user's, a bearer token, a password.
+  const fakeHome = join(runDir, "fake-home");
+  const logDir = join(fakeHome, "Library", "Logs", "Tape");
+  await mkdir(logDir, { recursive: true });
+  await writeFile(
+    join(logDir, "daemon.log"),
+    [
+      `[tape] listening on http://localhost:47823  (data: "${fakeHome}/Library/Application Support/Tape/recordings")`,
+      "[tape] error GET /api/x: Authorization: Bearer journeysecrettoken123",
+      "[tape] model download: https://user:journeypass@example.com/m.bin?token=journeyquery failed in /Users/journeyuser/x",
+      "[tape] journey log tail marker",
+      "",
+    ].join("\n"),
+  );
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: `http://localhost:${PORT}` });
+  await doctor.evaluate(() => navigator.clipboard.writeText(""));
+  await doctor
+    .getByTestId("copy-diagnostics")
+    .click({ timeout: 5_000 })
+    .catch(() => {});
+  await doctor
+    .getByText("Diagnostics copied")
+    .waitFor({ timeout: 10_000 })
+    .catch(() => {});
+  const copied = await doctor.evaluate(() => navigator.clipboard.readText());
+  await writeFile(join(EVIDENCE, "diagnostics.txt"), copied);
+  await doctor.screenshot({ path: join(EVIDENCE, "ui", "doctor-diagnostics-copied.png") });
+  const extVersion = JSON.parse(await readFile(join(ext, "manifest.json"), "utf8")).version as string;
+  const wants = [
+    "Tape diagnostics, ",
+    "App: not checked (copied from a browser",
+    `Daemon: http://localhost:${PORT}, Node `,
+    `(Tape extension ${extVersion}, build `,
+    "Models: whisper present",
+    "Tools: ffmpeg ",
+    "GET /api/health",
+    '"ok": true',
+    "Last lines of ~/Library/Logs/Tape/daemon.log",
+    '(data: "~/Library/Application Support/Tape/recordings")',
+    "[tape] journey log tail marker",
+    "failed in /Users/<user>/<path>",
+  ];
+  const leaks = [fakeHome, "journeysecrettoken123", "journeypass", "journeyquery", "journeyuser"];
+  check(
+    "doctor in a browser: Copy diagnostics copies versions, health, the setup checks and the log's tail, with tokens and home paths redacted",
+    wants.every((w) => copied.includes(w)) && !leaks.some((l) => copied.includes(l)),
+    JSON.stringify({ missing: wants.filter((w) => !copied.includes(w)), leaked: leaks.filter((l) => copied.includes(l)) }),
+  );
+  await doctor.close();
+
+  // 14. Chrome Web Store wiring: when TAPE_CHROME_WEB_STORE_ID is set, the daemon accepts that
+  //     extension ID on /ext, /api/setup returns the store URL, and /setup renders the install button.
+  const storePort = await new Promise<number>((resolvePort, rejectPort) => {
+    const srv = createNetServer();
+    srv.once("error", rejectPort);
+    srv.listen(0, "127.0.0.1", () => {
+      const a = srv.address();
+      const p = typeof a === "object" && a ? a.port : 0;
+      srv.close(() => resolvePort(p));
+    });
+  });
+  const STORE_ID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const STORE_URL = `https://chromewebstore.google.com/detail/tape-capture/${STORE_ID}`;
+  const storeDir = join(runDir, "store-mode");
+  await mkdir(join(storeDir, "home"), { recursive: true });
+  await mkdir(join(storeDir, "fake-home"), { recursive: true });
+  const storeEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: join(storeDir, "fake-home"),
+    TAPE_HOME: join(storeDir, "home"),
+    TAPE_PORT: String(storePort),
+    TAPE_URL: `http://localhost:${storePort}`,
+    TAPE_CHROME_WEB_STORE_ID: STORE_ID,
+    PATH: RES ? `${HELPERS}:/usr/bin:/bin:/usr/sbin:/sbin` : `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`,
+  };
+  const storeLog = (await import("node:fs")).createWriteStream(join(storeDir, "daemon.log"));
+  storeDaemonProc = RES
+    ? spawn("/usr/bin/sandbox-exec", ["-f", SANDBOX, join(HELPERS, "node"), join(RES, "daemon", "main.mjs")], {
+        cwd: RES,
+        env: storeEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+      })
+    : spawn(process.execPath, [join(REPO, "apps", "daemon", "src", "daemon", "main.ts")], {
+        env: storeEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+  storeDaemonProc.stdout!.pipe(storeLog);
+  storeDaemonProc.stderr!.pipe(storeLog);
+  for (let end = Date.now() + 10_000; Date.now() < end; await sleep(100)) {
+    if (
+      await fetch(`http://127.0.0.1:${storePort}/api/health`).then(
+        (r) => r.ok,
+        () => false,
+      )
+    )
+      break;
+  }
+  const storeSetup = await api<{ extension: { storeUrl: string | null } }>("/api/setup", undefined, `http://127.0.0.1:${storePort}`);
+  const storeExtStatus = await new Promise<number>((resolveStatus, rejectStatus) => {
+    const req = request({
+      host: "127.0.0.1",
+      port: storePort,
+      path: "/ext",
+      headers: {
+        host: `127.0.0.1:${storePort}`,
+        origin: `chrome-extension://${STORE_ID}`,
+        connection: "Upgrade",
+        upgrade: "websocket",
+        "sec-websocket-version": "13",
+        "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+      },
+    });
+    req.on("upgrade", (res, socket) => (socket.destroy(), resolveStatus(res.statusCode!)));
+    req.on("response", (res) => (res.resume(), resolveStatus(res.statusCode!)));
+    req.on("error", rejectStatus);
+    req.end();
+  });
+  const storePage = await context.newPage();
+  await storePage.setViewportSize({ width: 1100, height: 1000 });
+  await storePage.goto(`http://localhost:${storePort}/setup`);
+  const storeLink = storePage.getByTestId("extension-store-link");
+  await storeLink.waitFor({ timeout: 10_000 });
+  const storeHref = await storeLink.getAttribute("href");
+  const hasCopyLink = (await storePage.getByRole("button", { name: "Copy link" }).count()) === 1;
+  const hasFallbackSummary = (await storePage.locator("summary", { hasText: /Load unpacked/ }).count()) === 1;
+  await storePage.screenshot({ path: join(EVIDENCE, "ui", "setup-store-link.png"), fullPage: true });
+  await storePage.close();
+  check(
+    "setup with Chrome Web Store ID: /ext accepts it, /api/setup exposes storeUrl, and /setup renders the store install link + fallback",
+    storeExtStatus === 101 && storeSetup.extension.storeUrl === STORE_URL && storeHref === STORE_URL && hasCopyLink && hasFallbackSummary,
+    JSON.stringify({ storeExtStatus, apiStoreUrl: storeSetup.extension.storeUrl, storeHref, hasCopyLink, hasFallbackSummary }),
+  );
+
   await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${link}\n`);
+
+  // 14. Against a release app: Connect Agent → Add, then the person moves Tape.app to another folder
+  //     and opens it. The agent's registration must keep working without registering again.
+  if (RES) {
+    const install = await api<{ connection: string }>("/api/agents/cursor/install", { method: "POST" });
+    const cursorFile = join(runDir, "fake-home", ".cursor", "mcp.json");
+    const registered = await readFile(cursorFile, "utf8");
+    const before = (JSON.parse(registered) as { mcpServers: { tape: { command: string; args: string[] } } }).mcpServers.tape;
+    check(
+      "Connect agent → Add writes the launcher into the agent's config (Cursor, in the run's fake HOME)",
+      install.connection === "connected" && before.command === "/bin/sh" && JSON.stringify(before.args) === JSON.stringify([LAUNCHER]),
+      JSON.stringify({ install: install.connection, registered: before }),
+    );
+
+    const moved = execFileSync(join(import.meta.dirname, "move-app.sh"), [runDir], { encoding: "utf8" }).trim();
+    const movedRes = join(moved, "Contents", "Resources");
+    const cmd = execFileSync("ps", ["-o", "command=", "-p", (await readFile(join(runDir, "daemon.pid"), "utf8")).trim()], {
+      encoding: "utf8",
+    }).trim();
+    check(
+      "after moving Tape.app and starting it again, the daemon runs from the new folder and the launcher execs it",
+      cmd === `${moved}/Contents/Helpers/node ${movedRes}/daemon/main.mjs` &&
+        !existsSync(RES) &&
+        (await launcherRunsSoon(bundledMcp(movedRes))) === bundledMcp(movedRes),
+      JSON.stringify({ cmd, oldGone: !existsSync(RES), launcher: await launcherRuns() }),
+    );
+    const agents = await api<{ agents: { id: string; connection: string }[] }>("/api/agents");
+    check(
+      "the agent's registration is untouched and still shows as connected after the move",
+      (await readFile(cursorFile, "utf8")) === registered && agents.agents.find((a) => a.id === "cursor")?.connection === "connected",
+      JSON.stringify(agents.agents.find((a) => a.id === "cursor")),
+    );
+
+    // The agent spawns exactly what it has registered, with its own environment: no TAPE_* (the
+    // launcher supplies this run's library), no checkout on PATH, Homebrew hidden (step 9's sandbox).
+    const agent = new Client({ name: "verify-tape-moved", version: "1" });
+    await agent.connect(
+      new StdioClientTransport({
+        command: "/usr/bin/sandbox-exec",
+        args: ["-f", SANDBOX, before.command, ...before.args],
+        env: { HOME: join(runDir, "fake-home"), PATH: "/usr/bin:/bin" },
+      }),
+    );
+    const res = (await agent.callTool({ name: "list_recordings", arguments: {} })) as { content: Array<{ type: string; text?: string }> };
+    const text = res.content.map((c) => c.text ?? "").join("\n");
+    await writeFile(join(EVIDENCE, "mcp", "list_recordings-after-move.txt"), text + "\n");
+    await agent.close();
+    check("the registered MCP command still works after the move: list_recordings has the recording", text.includes(created.id), text);
+  }
+
+  // 15. Last: how an updated app stops this daemon when it is of another version (Daemon.swift →
+  //     replace). The app waits for the port only; the process exits once this browser's open
+  //     connections close (cleanup.sh then reports "daemon already stopped").
+  const bye = await fetch(`${BASE}/api/shutdown`, { method: "POST" });
+  let answers = true;
+  for (let end = Date.now() + 10_000; answers && Date.now() < end; await sleep(200))
+    answers = await fetch(`${BASE}/api/health`).then(
+      () => true,
+      () => false,
+    );
+  check(
+    "POST /api/shutdown stops the idle daemon: 202, then the port stops answering",
+    bye.status === 202 && !answers,
+    JSON.stringify({ status: bye.status, answers }),
+  );
 } catch (err) {
   check("journey ran without throwing", false, (err as Error).stack ?? err);
 } finally {
   await context.close().catch(() => {});
   site.close();
+  models?.close();
+  fresh?.kill("SIGTERM");
+  storeDaemonProc?.kill("SIGTERM");
   const failed = checks.filter((c) => !c.ok);
   exitCode = failed.length ? 1 : 0;
   await writeFile(
     join(EVIDENCE, "summary.json"),
-    JSON.stringify({ ok: exitCode === 0, port: PORT, tapeHome: env.TAPE_HOME, speech, checks }, null, 2) + "\n",
+    JSON.stringify(
+      { ok: exitCode === 0, port: PORT, tapeHome: env.TAPE_HOME, app: env.TAPE_VERIFY_APP || undefined, speech, checks },
+      null,
+      2,
+    ) + "\n",
   );
   console.log(`\n${checks.length - failed.length}/${checks.length} checks passed. Evidence: ${EVIDENCE}`);
 }

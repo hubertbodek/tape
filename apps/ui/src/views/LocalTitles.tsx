@@ -218,7 +218,7 @@ function LocalTitlesBody() {
   );
 }
 
-function engineHeading(s: TitleStatus): string {
+export function engineHeading(s: TitleStatus): string {
   switch (s.active) {
     case "apple":
       return "Apple FoundationModels (on-device)";
@@ -231,7 +231,7 @@ function engineHeading(s: TitleStatus): string {
   }
 }
 
-function engineDescription(s: TitleStatus): string {
+export function engineDescription(s: TitleStatus): string {
   switch (s.active) {
     case "apple":
       return "macOS on-device language model generates concise titles automatically.";

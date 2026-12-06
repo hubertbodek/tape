@@ -14,6 +14,7 @@ import {
   pullOllamaModel,
   sanitizeTitle,
 } from "../src/core/title.ts";
+import { writeTranscript } from "../src/core/transcribe.ts";
 import { startDaemon } from "../src/daemon/server.ts";
 import type { CapturedEvent, RecordingMeta, TitlePullProgress, TitleStatus, TranscriptSegment } from "../src/core/types.ts";
 import { sampleEvents, silentVideo, tempHome } from "./helpers.ts";
@@ -249,6 +250,40 @@ describe("processRecording auto-title", () => {
     });
     expect(done2.status).toBe("ready");
     expect(done2.title).toBe("My manual title");
+  });
+
+  it("redoes a generated title once the transcript arrives, and keeps a title the user set over it", async () => {
+    const store = new RecordingStore(await tempHome());
+    const meta = await store.create({ startedAtMs: START });
+    await copyFile(silentVideo(), store.file(meta.id, "video.mp4"));
+    await store.appendEvents(meta.id, sampleEvents(START));
+    const title = { appleHelper: null, ollamaUrl: null } as const;
+
+    // Recorded before the whisper model was on disk: titled from the events alone.
+    const first = await processRecording(store, meta.id, { transcribe: false, title });
+    expect(first.title).toBe("localhost:3000/settings — POST /api/settings 500");
+    expect(first.titleGenerated).toBe(true);
+
+    // The waiting-transcript pass processes it again once whisper has run: the voiceover makes a better title.
+    await writeTranscript(store.dir(meta.id), [{ startMs: 0, endMs: 2000, text: "The save button does nothing on the settings page." }]);
+    const second = await processRecording(store, meta.id, { transcribe: false, title });
+    expect(second.title).toBe("The save button does nothing on the settings page");
+    expect(second.titleGenerated).toBe(true);
+
+    // Renamed through the API: the user's title stays on every later pass.
+    const daemon = await startDaemon({ store, log: () => {}, process: { transcribe: false, title } });
+    try {
+      const res = await fetch(`${daemon.url}/api/recordings/${meta.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "Mine" }),
+      });
+      expect(((await res.json()) as RecordingMeta).titleGenerated).toBeUndefined();
+    } finally {
+      await daemon.close();
+    }
+    const third = await processRecording(store, meta.id, { transcribe: false, title });
+    expect(third.title).toBe("Mine");
   });
 });
 
