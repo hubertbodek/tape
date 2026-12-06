@@ -144,7 +144,7 @@ To release:
 
 A wrong tag leaves at most a draft: `gh release delete v0.2.0 --cleanup-tag` removes both. When the version check failed, there is no draft; remove the tag with `git push --delete origin v0.2.0`. Either way, also `git tag -d v0.2.0`, or a later `git push --tags` brings it back.
 
-**Run workflow** on the Actions tab (`workflow_dispatch`) builds the DMG and appcast as artifacts without a release. GitHub requires the workflow on the default branch before it accepts manual dispatches.
+**Run workflow** on the Actions tab (`workflow_dispatch`) builds the DMG and appcast as artifacts without a release. GitHub shows that button once the workflow is on the default branch. After the workflow has run once, `gh workflow run release.yml --ref <branch>` can dispatch it on a branch.
 
 ## Signing identity
 
