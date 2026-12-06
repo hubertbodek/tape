@@ -189,6 +189,7 @@
 
 /* Full screen with the tape expanded: the controls sit between the picture and the dock. */
 .viewer[data-mode="full"][data-tape="expanded"] > .v-ctl {
+  background: var(--background);
   padding: 0 20px;
   border-top: 1px solid var(--border);
 }

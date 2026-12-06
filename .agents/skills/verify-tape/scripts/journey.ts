@@ -549,6 +549,18 @@ try {
   const pickSpace = { played: !(await key("Space")).paused, menu: await viewer.getByRole("menu").count() };
   await key("k");
   check("player: Space plays right after picking a speed in the menu", pickSpace.played && pickSpace.menu === 0, JSON.stringify(pickSpace));
+  // Closing the menu with a click elsewhere (the picture) leaves no focus on the button either.
+  await viewer.getByRole("button", { name: /^Playback speed/ }).click();
+  await viewer.getByRole("menu").waitFor({ timeout: 2000 });
+  await vid.click();
+  await viewer.getByRole("menu").waitFor({ state: "hidden", timeout: 2000 });
+  const outsideSpace = { played: !(await key("Space")).paused, menu: await viewer.getByRole("menu").count() };
+  await key("k");
+  check(
+    "player: Space plays after closing the speed menu by clicking the picture",
+    outsideSpace.played && outsideSpace.menu === 0,
+    JSON.stringify(outsideSpace),
+  );
   // From the keyboard, focus goes back to the speed button when the menu closes.
   await viewer.getByRole("button", { name: /^Playback speed/ }).focus();
   await viewer.keyboard.press("Enter");
@@ -722,6 +734,17 @@ try {
   );
   const fsKey = [(await view("f")).full, (await view("f")).full];
   check("player: F enters and leaves full screen", fsKey.join() === "true,false", JSON.stringify(fsKey));
+  // Full screen with the expanded tape: the controls keep the page theme's background, not the black stage behind them.
+  await view("f");
+  const workspace = await view("e");
+  const ctlBackground = await viewer.evaluate(() => getComputedStyle(document.querySelector(".v-ctl")!).backgroundColor);
+  await view("e");
+  await view("f");
+  check(
+    "view: full screen with the expanded tape keeps the controls on the theme background",
+    workspace.full && workspace.dock && !/^rgba?\(0, 0, 0(, 1)?\)$/.test(ctlBackground) && ctlBackground !== "rgba(0, 0, 0, 0)",
+    JSON.stringify({ ctlBackground, full: workspace.full, dock: workspace.dock }),
+  );
   await viewer.getByRole("button", { name: "Full screen", exact: true }).hover();
   await viewer.waitForTimeout(300);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-player.png") });

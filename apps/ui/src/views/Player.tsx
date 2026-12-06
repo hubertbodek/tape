@@ -559,11 +559,19 @@ export function Transport({
 }
 
 function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => void }) {
-  // After a pick with the mouse no focus goes back to the button, so Space plays instead of reopening the menu.
-  // Closed from the keyboard (Enter, Esc), focus returns to the button as usual.
-  const [finalFocus, setFinalFocus] = useState<"trigger" | "none">("trigger");
+  // Closed with the mouse or touch (a pick, a click elsewhere), the button gives its focus back once the menu has
+  // returned it, so Space plays instead of reopening the menu. Closed from the keyboard, focus stays on the button.
+  const byPointer = useRef(false);
   return (
-    <DropdownMenu onOpenChange={(open) => open && setFinalFocus("trigger")}>
+    <DropdownMenu
+      onOpenChange={(open, d) => {
+        byPointer.current = !open && !!d && d.source !== "keyboard" && d.source !== "virtual";
+      }}
+      onOpenChangeComplete={(open) => {
+        if (!open && byPointer.current && document.activeElement?.closest("[data-slot=transport]"))
+          (document.activeElement as HTMLElement).blur();
+      }}
+    >
       <Tooltip>
         <TooltipTrigger
           render={
@@ -581,18 +589,12 @@ function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => v
           <Kbd>&gt;</Kbd>
         </TooltipContent>
       </Tooltip>
-      <DropdownMenuContent side="top" align="end" finalFocus={finalFocus} className="w-36">
+      <DropdownMenuContent side="top" align="end" className="w-36">
         <DropdownMenuGroup>
           <DropdownMenuLabel className="type-label">Speed</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={String(rate)} onValueChange={(v) => onRate(Number(v))}>
             {RATES.map((r) => (
-              <DropdownMenuRadioItem
-                key={r}
-                value={String(r)}
-                closeOnSelect
-                className="type-code"
-                onPointerDown={() => setFinalFocus("none")}
-              >
+              <DropdownMenuRadioItem key={r} value={String(r)} closeOnSelect className="type-code">
                 {r}×
               </DropdownMenuRadioItem>
             ))}
