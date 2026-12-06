@@ -34,29 +34,27 @@ final class OutdatedDaemonTests: XCTestCase {
     var bundled: Daemon.Launch { Daemon.Launch.pick(info: [:], resources: res, exists: { _ in true })! }
     var dev: Daemon.Launch { Daemon.Launch.pick(info: ["TapeNode": "/n", "TapeRoot": "/r"], resources: res, exists: { _ in true })! }
 
-    func health(version: String?, pid: Int32? = 4242, recording: String? = nil, checkout: Bool = false) -> Health {
-        Health(ok: true, recording: recording, extensions: [], checkout: checkout ? .init(path: "/r", branch: "main", commit: "abc1234") : nil, version: version, pid: pid)
+    func health(version: String?, recording: String? = nil, checkout: Bool = false) -> Health {
+        Health(ok: true, recording: recording, extensions: [], checkout: checkout ? .init(path: "/r", branch: "main", commit: "abc1234") : nil, version: version)
     }
 
     func testReleaseAppReplacesTheBundledDaemonOfAnotherVersion() {
-        XCTAssertEqual(Daemon.outdated(health(version: "0.1.0"), launch: bundled, appVersion: "0.2.0"), 4242)
+        XCTAssertTrue(Daemon.outdated(health(version: "0.1.0"), launch: bundled, appVersion: "0.2.0"))
         // A daemon from before auto-updates reports no version.
-        XCTAssertEqual(Daemon.outdated(health(version: nil), launch: bundled, appVersion: "0.2.0"), 4242)
+        XCTAssertTrue(Daemon.outdated(health(version: nil), launch: bundled, appVersion: "0.2.0"))
     }
 
     func testKeepsTheDaemonOfItsOwnVersion() {
-        XCTAssertNil(Daemon.outdated(health(version: "0.2.0"), launch: bundled, appVersion: "0.2.0"))
+        XCTAssertFalse(Daemon.outdated(health(version: "0.2.0"), launch: bundled, appVersion: "0.2.0"))
     }
 
     func testNeverReplacesACheckoutDaemonOrFromADevBuild() {
-        XCTAssertNil(Daemon.outdated(health(version: "0.1.0", checkout: true), launch: bundled, appVersion: "0.2.0"))
-        XCTAssertNil(Daemon.outdated(health(version: "0.1.0"), launch: dev, appVersion: "0.2.0"))
-        XCTAssertNil(Daemon.outdated(health(version: "0.1.0"), launch: nil, appVersion: "0.2.0"))
+        XCTAssertFalse(Daemon.outdated(health(version: "0.1.0", checkout: true), launch: bundled, appVersion: "0.2.0"))
+        XCTAssertFalse(Daemon.outdated(health(version: "0.1.0"), launch: dev, appVersion: "0.2.0"))
+        XCTAssertFalse(Daemon.outdated(health(version: "0.1.0"), launch: nil, appVersion: "0.2.0"))
     }
 
-    func testNeverStopsARecordingOrAnUnknownProcess() {
-        XCTAssertNil(Daemon.outdated(health(version: "0.1.0", recording: "abc"), launch: bundled, appVersion: "0.2.0"))
-        XCTAssertNil(Daemon.outdated(health(version: "0.1.0", pid: nil), launch: bundled, appVersion: "0.2.0"))
-        XCTAssertNil(Daemon.outdated(health(version: "0.1.0", pid: 0), launch: bundled, appVersion: "0.2.0"))
+    func testNeverStopsARecording() {
+        XCTAssertFalse(Daemon.outdated(health(version: "0.1.0", recording: "abc"), launch: bundled, appVersion: "0.2.0"))
     }
 }

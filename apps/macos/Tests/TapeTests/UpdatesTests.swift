@@ -44,6 +44,22 @@ final class UpdateGateTests: XCTestCase {
         XCTAssertEqual(relaunched, 1)
     }
 
+    func testAFailedInstallLetsRecordingsStartAgain() {
+        XCTAssertFalse(gate.shouldPostponeRelaunch {})
+        XCTAssertTrue(gate.relaunching)
+        gate.updateCycleEnded()
+        XCTAssertFalse(gate.relaunching)
+    }
+
+    func testAnEndedSessionDropsAHeldRelaunch() {
+        recording = true
+        XCTAssertTrue(gate.shouldPostponeRelaunch { XCTFail("the session ended") })
+        gate.updateCycleEnded()
+        recording = false
+        gate.recordingEnded()
+        XCTAssertFalse(gate.relaunching)
+    }
+
     func testRelaunchTakesPrecedenceOverASkippedCheck() {
         var relaunched = 0
         recording = true

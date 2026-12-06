@@ -29,6 +29,7 @@ final class Updates: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate
     }
 
     let gate: UpdateGate
+    private let isRecording: () -> Bool
     /// True while Sparkle holds an update the user has not looked at yet (the menu offers it).
     private(set) var available = false
     var onChange: (() -> Void)?
@@ -38,6 +39,7 @@ final class Updates: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate
     init?(info: [String: Any], isRecording: @escaping () -> Bool) {
         guard Config.make(info: info) != nil else { return nil }
         var checkNow: () -> Void = {}
+        self.isRecording = isRecording
         gate = UpdateGate(isRecording: isRecording, checkNow: { checkNow() })
         super.init()
         controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
@@ -64,10 +66,20 @@ final class Updates: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate
         gate.shouldPostponeRelaunch(installHandler)
     }
 
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
+        gate.updateCycleEnded()
+    }
+
     // MARK: SPUStandardUserDriverDelegate (gentle reminders: Tape lives in the menu bar, so an alert
     // from a background check can open behind other windows; the menu offers the update instead)
 
     var supportsGentleScheduledUpdateReminders: Bool { true }
+
+    /// A background check that finds an update during a recording keeps its alert off the screen;
+    /// the menu offers it instead.
+    func standardUserDriverShouldHandleShowingScheduledUpdate(_ update: SUAppcastItem, andInImmediateFocus immediateFocus: Bool) -> Bool {
+        !isRecording()
+    }
 
     func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState) {
         guard !state.userInitiated else { return }
@@ -126,6 +138,13 @@ final class UpdateGate {
         }
         relaunching = true
         return false
+    }
+
+    /// Sparkle ended the update session. When Tape is still running, the install failed or was
+    /// cancelled: recordings may start again, and a held relaunch belongs to a finished session.
+    func updateCycleEnded() {
+        relaunching = false
+        pendingRelaunch = nil
     }
 
     /// Called whenever a recording ended or failed to start.

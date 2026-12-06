@@ -148,8 +148,10 @@ if [[ "$MODE" == release ]]; then
   rsync -a --exclude '.*' --exclude '/version.json' "$REPO/apps/extension/" "$RES/extension/"
 
   DEV_KEYS=""
+  # SUVerifyUpdateBeforeExtraction: check the DMG's EdDSA signature before mounting it.
   SPARKLE_KEYS="  <key>SUFeedURL</key><string>$SPARKLE_FEED_URL</string>
-  <key>SUPublicEDKey</key><string>$SPARKLE_PUBLIC_KEY</string>"
+  <key>SUPublicEDKey</key><string>$SPARKLE_PUBLIC_KEY</string>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>"
 else
   SPARKLE_KEYS=""
   DEV_KEYS="  <key>TapeNode</key><string>$NODE</string>

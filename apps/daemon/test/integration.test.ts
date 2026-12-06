@@ -168,7 +168,7 @@ describe("daemon", () => {
     }
   };
 
-  it("tells the extension and /api/health which checkout, extension version, Tape version and pid it runs", async () => {
+  it("tells the extension and /api/health which checkout, extension version, and Tape version it runs", async () => {
     const ext = await connectExtension();
     await until(() => ext.messages.some((m) => m.type === "hello"));
     const hello = ext.messages.find((m) => m.type === "hello")!;
@@ -177,12 +177,10 @@ describe("daemon", () => {
       checkout: { commit: string };
       extension: string;
       version: string;
-      pid: number;
     };
     expect(health.extension).toBe(hello.extension);
     expect(health.checkout.commit).toMatch(/^[0-9a-f]{7,}$/);
     expect(health.version).toBe(pkg.version);
-    expect(health.pid).toBe(process.pid);
     ext.ws.close();
     await until(() => daemon.extensions().length === 0);
   });
@@ -313,6 +311,24 @@ describe("daemon", () => {
       expect(await status(dev.port, "/ext", { host: `127.0.0.1:${dev.port}`, origin: `chrome-extension://${EXTENSION_IDS[0]}` })).toBe(101);
     } finally {
       await dev.close();
+    }
+  });
+
+  it("shuts down on POST /api/shutdown only when no recording runs, and never for another origin", async () => {
+    let calls = 0;
+    const d = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, log: () => {}, onShutdown: () => calls++ });
+    const post = (path: string, headers: Record<string, string> = {}) =>
+      fetch(`${d.url}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: "{}" });
+    try {
+      expect((await post("/api/shutdown", { origin: "https://evil.example" })).status).toBe(403);
+      const rec = (await (await post("/api/recordings")).json()) as { id: string };
+      expect((await post("/api/shutdown")).status).toBe(409);
+      await post(`/api/recordings/${rec.id}/stop`);
+      expect(calls).toBe(0);
+      expect((await post("/api/shutdown")).status).toBe(202);
+      await until(() => calls === 1);
+    } finally {
+      await d.close();
     }
   });
 });

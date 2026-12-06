@@ -236,14 +236,10 @@ try {
     health = await api("/api/health");
   check("extension connects to the isolated daemon (GET /api/health lists it)", health.extensions.length > 0, JSON.stringify(health));
 
-  // After an update the release app replaces a bundled daemon of another version by this pid (Daemon.outdated).
+  // After an update the release app replaces a bundled daemon of another version (Daemon.outdated).
   const daemonVersion = JSON.parse(await readFile(join(REPO, "apps/daemon/package.json"), "utf8")).version;
-  const reported = await api<{ version?: string; pid?: number }>("/api/health");
-  check(
-    `/api/health reports Tape's version ${daemonVersion} and the daemon's pid`,
-    reported.version === daemonVersion && reported.pid === Number(env.TAPE_DAEMON_PID),
-    JSON.stringify({ version: reported.version, pid: reported.pid, daemonPid: env.TAPE_DAEMON_PID }),
-  );
+  const reported = await api<{ version?: string }>("/api/health");
+  check(`/api/health reports Tape's version ${daemonVersion}`, reported.version === daemonVersion, JSON.stringify(reported));
 
   // The stale stamp makes the extension reload itself once on the daemon's hello, then reconnect;
   // the stamp on disk stays stale, so it must not reload again.
@@ -957,6 +953,22 @@ try {
     await agent.close();
     check("the registered MCP command still works after the move: list_recordings has the recording", text.includes(created.id), text);
   }
+
+  // 15. Last: how an updated app stops this daemon when it is of another version (Daemon.swift →
+  //     replace). The app waits for the port only; the process exits once this browser's open
+  //     connections close (cleanup.sh then reports "daemon already stopped").
+  const bye = await fetch(`${BASE}/api/shutdown`, { method: "POST" });
+  let answers = true;
+  for (let end = Date.now() + 10_000; answers && Date.now() < end; await sleep(200))
+    answers = await fetch(`${BASE}/api/health`).then(
+      () => true,
+      () => false,
+    );
+  check(
+    "POST /api/shutdown stops the idle daemon: 202, then the port stops answering",
+    bye.status === 202 && !answers,
+    JSON.stringify({ status: bye.status, answers }),
+  );
 } catch (err) {
   check("journey ran without throwing", false, (err as Error).stack ?? err);
 } finally {

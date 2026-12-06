@@ -43,6 +43,8 @@ export interface DaemonOptions {
   models?: Partial<ModelsOptions>;
   /** The folder the browser loads the extension from (daemon/main.ts copies it there before listening). Default: <home>/extension. */
   extensionFolder?: string;
+  /** Called on POST /api/shutdown when no recording runs (main.ts closes the daemon and exits). */
+  onShutdown?: () => void;
 }
 
 interface ExtensionClient {
@@ -262,7 +264,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       extensions: [...clients].map((c) => c.source).filter(Boolean),
       checkout,
       extension,
-      // The app compares it with its own version to replace a daemon left from before an update.
+      // The release app replaces a bundled daemon of another version, left from before an update.
       version: pkg.version,
     };
   }
@@ -359,6 +361,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         const text = await diagnostics();
         res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
         return res.end(text);
+      }
+      // How that app stops it: only an idle daemon stops, and it finishes processing first (close()).
+      if (path === "/api/shutdown" && method === "POST" && opts.onShutdown) {
+        if (activeId) return json(res, 409, { error: `recording ${activeId} is running` });
+        log("shutting down on request");
+        json(res, 202, { ok: true });
+        setImmediate(opts.onShutdown);
+        return;
       }
       if (path === "/api/stream") {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
