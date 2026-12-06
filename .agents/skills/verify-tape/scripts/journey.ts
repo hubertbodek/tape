@@ -64,6 +64,11 @@ function check(name: string, ok: boolean, detail?: unknown) {
 /** The MCP launcher agents register, and the `exec` line it runs now. */
 const LAUNCHER = join(env.TAPE_HOME!, "bin", "tape-mcp");
 const launcherRuns = async () => (await readFile(LAUNCHER, "utf8").catch(() => "")).match(/^exec (.*)$/m)?.[1] ?? "";
+/** The daemon writes the launcher right after it listens; give it a moment to show `want`. */
+async function launcherRunsSoon(want: string) {
+  for (let end = Date.now() + 3000; (await launcherRuns()) !== want && Date.now() < end; await sleep(100));
+  return launcherRuns();
+}
 // Node reports its own path resolved ($TMPDIR is under the /var → /private/var link).
 const bundledMcp = (res: string) => `'${realpathSync(res)}/bin/node' '${realpathSync(res)}/daemon/mcp.mjs' "$@"`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -174,8 +179,10 @@ try {
     );
     const { server } = await api<{ server: { command: string; args: string[] } }>("/api/agents");
     check(
-      "Connect agent registers the launcher <TAPE_HOME>/bin/tape-mcp, which execs the bundled Node with daemon/mcp.mjs",
-      server.command === LAUNCHER && server.args.length === 0 && (await launcherRuns()) === bundledMcp(RES),
+      "Connect agent registers /bin/sh <TAPE_HOME>/bin/tape-mcp, a launcher that execs the bundled Node with daemon/mcp.mjs",
+      server.command === "/bin/sh" &&
+        JSON.stringify(server.args) === JSON.stringify([LAUNCHER]) &&
+        (await launcherRunsSoon(bundledMcp(RES))) === bundledMcp(RES),
       JSON.stringify({ server, launcher: await launcherRuns() }),
     );
     const tools = ["ffmpeg", "ffprobe", "whisper-cli"].map((t) => {
@@ -503,7 +510,7 @@ try {
     const before = (JSON.parse(registered) as { mcpServers: { tape: { command: string; args: string[] } } }).mcpServers.tape;
     check(
       "Connect agent → Add writes the launcher into the agent's config (Cursor, in the run's fake HOME)",
-      install.connection === "connected" && before.command === LAUNCHER && before.args.length === 0,
+      install.connection === "connected" && before.command === "/bin/sh" && JSON.stringify(before.args) === JSON.stringify([LAUNCHER]),
       JSON.stringify({ install: install.connection, registered: before }),
     );
 
@@ -514,7 +521,9 @@ try {
     }).trim();
     check(
       "after moving Tape.app and starting it again, the daemon runs from the new folder and the launcher execs it",
-      cmd === `${movedRes}/bin/node ${movedRes}/daemon/main.mjs` && !existsSync(RES) && (await launcherRuns()) === bundledMcp(movedRes),
+      cmd === `${movedRes}/bin/node ${movedRes}/daemon/main.mjs` &&
+        !existsSync(RES) &&
+        (await launcherRunsSoon(bundledMcp(movedRes))) === bundledMcp(movedRes),
       JSON.stringify({ cmd, oldGone: !existsSync(RES), launcher: await launcherRuns() }),
     );
     const agents = await api<{ agents: { id: string; connection: string }[] }>("/api/agents");
@@ -524,10 +533,15 @@ try {
       JSON.stringify(agents.agents.find((a) => a.id === "cursor")),
     );
 
-    // The agent spawns exactly what it has registered, with no checkout or Homebrew on PATH.
+    // The agent spawns exactly what it has registered, with its own environment: no TAPE_* (the
+    // launcher supplies this run's library), no checkout or Homebrew on PATH.
     const agent = new Client({ name: "verify-tape-moved", version: "1" });
     await agent.connect(
-      new StdioClientTransport({ command: before.command, args: before.args, env: { ...tapeEnv, PATH: "/usr/bin:/bin" } }),
+      new StdioClientTransport({
+        command: before.command,
+        args: before.args,
+        env: { HOME: join(runDir, "fake-home"), PATH: "/usr/bin:/bin" },
+      }),
     );
     const res = (await agent.callTool({ name: "list_recordings", arguments: {} })) as { content: Array<{ type: string; text?: string }> };
     const text = res.content.map((c) => c.text ?? "").join("\n");

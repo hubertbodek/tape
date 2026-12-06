@@ -1,14 +1,16 @@
 // Registers Tape's MCP server with coding agents: Claude Code, Codex and VS Code through their own
 // CLIs, Claude Desktop and Cursor by editing their JSON config. Every agent gets the same stdio
-// command, the launcher <TAPE_HOME>/bin/tape-mcp (launcher.ts), so a registration survives moving or
+// command, `/bin/sh <TAPE_HOME>/bin/tape-mcp` (launcher.ts), so a registration survives moving or
 // updating Tape.app. Registrations of anything else (an older Tape's Node and entry) show as stale.
+// The launcher path has a space (Application Support) and Cursor splits an args-less command on
+// spaces, so every agent gets /bin/sh as the command and the launcher as its one argument.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import type { AgentId, AgentStatus, Connection } from "../core/types.ts";
-import { defaultLauncher, writeLauncher } from "./launcher.ts";
+import { defaultLauncher, ownsLauncher, writeLauncher } from "./launcher.ts";
 
 export type { AgentId, AgentStatus, Connection };
 
@@ -22,6 +24,8 @@ export interface AgentOptions {
   node?: string;
   /** Absolute path of the MCP server entry the launcher runs. */
   entry?: string;
+  /** Whether Add may repoint an existing launcher (launcher.ts → ownsLauncher). Tests replace it. */
+  ownsLauncher?: boolean;
   /** Runs a CLI; resolves with stdout or rejects. Tests replace it. */
   exec?: (file: string, args: string[], opts: { cwd: string }) => Promise<string>;
   /** Finds a CLI on this Mac. Tests replace it. */
@@ -86,19 +90,27 @@ function asServer(v: unknown): { command: string; args: string[] } | undefined {
 export function createAgents(opts: AgentOptions = {}) {
   const home = opts.home ?? homedir();
   const defaults = defaultLauncher();
-  const launcher = { path: opts.launcher ?? defaults.path, node: opts.node ?? defaults.node, entry: opts.entry ?? defaults.entry };
-  const command = launcher.path;
+  const launcher = {
+    ...defaults,
+    path: opts.launcher ?? defaults.path,
+    node: opts.node ?? defaults.node,
+    entry: opts.entry ?? defaults.entry,
+  };
+  const owns = opts.ownsLauncher ?? ownsLauncher;
+  const command = "/bin/sh";
+  const cmdArgs = [launcher.path];
   const exec = opts.exec ?? defaultExec;
   const which = opts.which ?? defaultWhich(home);
   const hasApp =
     opts.hasApp ??
     ((name: string) => existsSync(join("/Applications", `${name}.app`)) || existsSync(join(home, "Applications", `${name}.app`)));
-  const server = { command, args: [] as string[] };
-  const serverJson = (extra: Record<string, unknown> = {}) => ({ ...extra, command, args: [] });
+  const server = { command, args: cmdArgs };
+  const serverJson = (extra: Record<string, unknown> = {}) => ({ ...extra, command, args: cmdArgs });
 
   function connection(current: { command: string; args: string[] } | undefined): Connection {
     if (!current) return "missing";
-    return current.command === command && current.args.length === 0 && existsSync(command) ? "connected" : "stale";
+    const same = current.command === command && current.args.length === 1 && current.args[0] === launcher.path;
+    return same && existsSync(launcher.path) ? "connected" : "stale";
   }
 
   // --- JSON-configured apps ---------------------------------------------------------------
@@ -146,9 +158,10 @@ export function createAgents(opts: AgentOptions = {}) {
     } catch {
       return undefined; // "No MCP server named tape"
     }
-    const command = out.match(/^\s*Command:\s*(.+)$/m)?.[1]?.trim();
+    // [ \t], not \s: with no args the Args line is empty and \s would run on into the next line.
+    const command = out.match(/^[ \t]*Command:[ \t]*(.+)$/m)?.[1]?.trim();
     // Claude Code prints the args space-joined, so a path with spaces cannot be split back; keep the line.
-    const args = out.match(/^\s*Args:\s*(.*)$/m)?.[1]?.trim();
+    const args = out.match(/^[ \t]*Args:[ \t]*(.*)$/m)?.[1]?.trim();
     return command ? { command, args: args ? [args] : [] } : undefined;
   }
 
@@ -169,9 +182,9 @@ export function createAgents(opts: AgentOptions = {}) {
   }
 
   const quote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
-  const claudeAdd = ["mcp", "add", "-s", "user", SERVER_NAME, "--", command];
-  const codexAdd = ["mcp", "add", SERVER_NAME, "--", command];
-  const vscodeJson = JSON.stringify({ name: SERVER_NAME, type: "stdio", command, args: [] });
+  const claudeAdd = ["mcp", "add", "-s", "user", SERVER_NAME, "--", command, ...cmdArgs];
+  const codexAdd = ["mcp", "add", SERVER_NAME, "--", command, ...cmdArgs];
+  const vscodeJson = JSON.stringify({ name: SERVER_NAME, type: "stdio", command, args: cmdArgs });
 
   const vscodeFile = join(home, "Library", "Application Support", "Code", "User", "mcp.json");
 
@@ -290,7 +303,8 @@ export function createAgents(opts: AgentOptions = {}) {
       if (!agent) throw Object.assign(new Error(`unknown agent ${id}`), { status: 404 });
       if (!agent.install) throw Object.assign(new Error(`${id} has no automatic install; use the manual steps`), { status: 400 });
       try {
-        await writeLauncher(launcher);
+        // Only a daemon that owns the launcher repoints it; any other writes it only when it is missing.
+        if (owns || !existsSync(launcher.path)) await writeLauncher(launcher);
         await agent.install();
       } catch (err) {
         const output = (err as { output?: string }).output;

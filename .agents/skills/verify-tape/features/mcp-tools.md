@@ -11,7 +11,7 @@
 
 ## How to get to it (user POV)
 
-1. Register the server once: menu bar → **Connect Agent…** → **Add**, or `claude mcp add -s user tape -- ~/Library/Application\ Support/Tape/bin/tape-mcp` (the launcher Tape rewrites on every start; `apps/macos/RELEASE.md` → MCP launcher).
+1. Register the server once: menu bar → **Connect Agent…** → **Add**, or `claude mcp add -s user tape -- /bin/sh ~/Library/Application\ Support/Tape/bin/tape-mcp` (the launcher Tape rewrites on every start; `apps/macos/RELEASE.md` → MCP launcher).
 2. Stop a recording; the link is on the clipboard.
 3. Paste the link to the agent; it calls `get_recording`, then `get_frames` and `get_network`.
 
