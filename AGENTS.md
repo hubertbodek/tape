@@ -14,14 +14,14 @@ For `apps/macos`, step 1 covers the Swift build and tests. Recording through the
 
 Docs-only and test-only changes need step 1 only.
 
-## PR labels
+## PR titles and labels
 
-`.github/workflows/labeler.yml` automatically syncs `area:*` (from changed paths) and `stacked` (when base is not `main`). When opening or updating a PR, add the manual labels that apply:
-
-- **Stream / type:** `distribution`, `ui-polish`, `security`, `enhancement`, or `bug`.
-- **`council-reviewed`:** once multi-model Council review has completed.
-- **`one-way-door`:** when `Merge Danger` includes a decision that is hard or costly to reverse after release.
-- **`needs-action`:** when shipping or closing the issue requires a manual step outside the repo (store upload, GitHub settings, release publish).
+- **Titles:** use Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `ci:`, `refactor:`, `perf:`, `style:`) instead of type labels.
+- **Area labels (`ui`, `daemon`, `macos`, `extension`, `ci`, `docs`):** synced automatically by `.github/workflows/labeler.yml`.
+- **Manual alert labels:** add only when they apply:
+  - `security` — security boundaries, origin/host checks, or privacy hardening.
+  - `one-way-door` — `Merge Danger` includes a decision that is hard or costly to reverse after release.
+  - `needs-action` — shipping or closing the issue requires a manual step outside the repo (store upload, GitHub settings, release publish).
 
 ## The user's Tape
 

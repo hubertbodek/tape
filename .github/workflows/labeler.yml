@@ -1,10 +1,9 @@
 name: Label PR
 
-# No `branches:` filter: stacked PRs target feature branches, and `edited` fires when
-# GitHub retargets a stacked PR onto main after its parent merges so `stacked` drops off.
+# No `branches:` filter: stacked PRs target feature branches, not main.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
