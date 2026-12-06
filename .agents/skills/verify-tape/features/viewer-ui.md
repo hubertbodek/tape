@@ -2,9 +2,9 @@
 
 ## Sub-features
 
-- Library `/`: heading "Recordings", cards with poster, duration badge, title (or "Untitled recording"), date and "<lang> transcript", status badge when not ready, **Copy link** button; header shows "Browser: <name>" or "No browser extension connected"; **Connect agent** button; empty state with ⌃⌥⌘R hint.
+- Library `/`: heading "Recordings", cards with poster, duration badge, title (or "Untitled recording"), date and "<lang> transcript", status badge when not ready, **Copy link** button; header shows "Browser: <name>" or "No browser extension connected"; **Titles** button (opens the **Local AI titles** dialog, `/titles`); **Connect agent** button; empty state with ⌃⌥⌘R hint.
 - Live updates through Server-Sent Events (`/api/stream`): new, stopped, processed and renamed recordings appear without reload.
-- Recording `/r/<id>`: video with poster, editable title (saved on blur/Enter via `PATCH`), Voiceover card synced to playback, facts line (date, duration, size, microphone, transcript, browser), **Copy link for agent**.
+- Recording `/r/<id>`: video with poster, editable title (saved on blur/Enter via `PATCH`; a renamed title is never replaced by auto-titling), Voiceover card synced to playback, facts line (date, duration, size, microphone, transcript, browser), **Copy link for agent**.
 - Event panel: tabs Timeline / Network / Console / Transcript with counts, **Filter…** box, rows that seek the video and expand to URL, status, bodies and headers.
 - Connect agent `/connect`: agent list with **Add**, manual command/JSON.
 - The same build runs in a browser and in the Tape window (WKWebView); app-only controls (record button, native copy) appear only in the window.
