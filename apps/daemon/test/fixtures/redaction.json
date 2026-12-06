@@ -142,6 +142,11 @@
       "expected": "[tape] extension folder ~/<path>\nENOENT: no such file or directory, open '~/<path>'\nrename '~/<path>' -> '~/<path>' failed\n    at main (file://~/<path>:31:5)\n    at run (~/<path>:9:2)\n\"whisper\": \"~/<path>\"\nfailed in ~/<path>, see /tmp/y"
     },
     {
+      "name": "a comma after Tape's folder, commas and non-ASCII apostrophes inside folders, a JSON-escaped quote",
+      "input": "[tape] extension folder /Users/jane/Library/Application Support/Tape, Inc/Private Client/extension\nData: \"/Users/jane/Clients/Client \\\"North\\\"/Private Client/recordings\"\n[tape] extension folder /Users/jane/Documents/Client (Review, draft)/Private Client/extension\n[tape] extension folder /Users/jane/Documents/José's Projects/Private Client/extension\nsaved to ~/Library/Logs/Tape, retrying",
+      "expected": "[tape] extension folder ~/<path>\nData: \"~/<path>\"\n[tape] extension folder ~/<path>\n[tape] extension folder ~/<path>\nsaved to ~/Library/Logs/Tape, retrying"
+    },
+    {
       "name": "what a bug report needs stays",
       "input": "recording k3x9 failed: ffmpeg exited 1; extension connected: Helium 141; refused a socket from chrome-extension://eadginnlmnbjmbijlfekmiejefbhecfa (host localhost:47823); build 1a2b3c4d5e6f; /opt/homebrew/bin/whisper-cli; ggml-large-v3-turbo.bin",
       "expected": "recording k3x9 failed: ffmpeg exited 1; extension connected: Helium 141; refused a socket from chrome-extension://eadginnlmnbjmbijlfekmiejefbhecfa (host localhost:47823); build 1a2b3c4d5e6f; /opt/homebrew/bin/whisper-cli; ggml-large-v3-turbo.bin"

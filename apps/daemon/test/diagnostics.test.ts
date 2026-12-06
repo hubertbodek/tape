@@ -77,6 +77,9 @@ const SECRETS = [
   "Projects",
   "Inc",
   "here/",
+  "North",
+  "Review",
+  "José",
 ];
 
 describe("redact", () => {
@@ -110,6 +113,8 @@ describe("redact", () => {
       "~/a b ",
       "~/a, ",
       "'~/a' b",
+      '\\"~/a ',
+      "~/a (b, ",
       '"~/a\\" ',
     ]) {
       const line = unit.repeat(Math.ceil((48 * 1024) / unit.length));
