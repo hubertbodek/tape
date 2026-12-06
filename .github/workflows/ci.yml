@@ -63,22 +63,26 @@ jobs:
         id: versions
         run: |
           dev="$(xcode-select -p)"
-          echo "swift=$({ swift --version; cat "$dev/../version.plist" 2>/dev/null || xcodebuild -version; } 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          echo "swift=$({ pwd; swift --version; cat "$dev/../version.plist" 2>/dev/null || xcodebuild -version; } 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
 
-      # Cache the SDK module cache and SwiftPM's global repository/artifact cache (Sparkle).
+      # Cache the SDK module cache and resolved SwiftPM dependency state (Sparkle).
       # Package sources are still compiled fresh on every run.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             apps/macos/.build/*/debug/ModuleCache
-            ~/Library/Caches/org.swift.swiftpm
-          key: swiftpm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.swift }}-${{ hashFiles('apps/macos/Package.swift', 'apps/macos/Package.resolved') }}
+            apps/macos/.build/artifacts
+            apps/macos/.build/checkouts
+            apps/macos/.build/repositories
+            apps/macos/.build/workspace-state.json
+          key: swiftpm-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.swift }}-${{ hashFiles('apps/macos/Package.swift', 'apps/macos/Package.resolved') }}
 
       # One SwiftPM graph builds and links both the Tape executable and TapePackageTests, then runs the tests.
+      # --disable-index-store skips IDE indexing data unused in CI.
       - name: Build and test macOS app
         working-directory: apps/macos
         run: |
-          swift build --build-tests
+          swift build --build-tests --disable-index-store
           swift test --skip-build
 
   daemon:
@@ -222,8 +226,14 @@ jobs:
       - if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install chromium --no-shell
 
+      # Overlap macOS first-launch verification of the cached Chromium binary with daemon unit tests.
       - name: Run daemon tests
-        run: npm test -w @tape/daemon
+        run: |
+          CHROME="$(node -p 'require(require.resolve("playwright", { paths: ["apps/daemon"] })).chromium.executablePath()')"
+          "$CHROME" --version >/dev/null 2>&1 &
+          WARM_PID=$!
+          npm test -w @tape/daemon
+          wait "$WARM_PID" || true
 
       - name: Run extension e2e tests
         run: npm run test:e2e -w @tape/daemon

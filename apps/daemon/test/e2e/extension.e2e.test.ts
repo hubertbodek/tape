@@ -82,9 +82,15 @@ async function startSession(): Promise<Session> {
       daemon,
       context,
       async close() {
-        await session.context.close();
-        await session.daemon.close();
-        await rm(work, { recursive: true, force: true });
+        try {
+          await session.context.close();
+        } finally {
+          try {
+            await session.daemon.close();
+          } finally {
+            await rm(work, { recursive: true, force: true });
+          }
+        }
       },
     };
     return session;
