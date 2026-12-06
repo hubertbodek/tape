@@ -1,6 +1,6 @@
 // The tape strip: the whole recording on one ruler, one track per source, with the playhead in lamp red.
 // The current time sits in the corner above the track names. Clicking or dragging seeks the video; the arrow keys step five seconds.
-import { memo, useMemo, useRef, type KeyboardEvent, type PointerEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { cn } from "@/lib/utils";
 import type { IndexedEvent, TranscriptSegment } from "../api.ts";
 import { clock } from "../format.ts";
@@ -9,7 +9,9 @@ const TRACKS = ["voice", "clicks", "network", "console"] as const;
 type Track = (typeof TRACKS)[number];
 type Mark = { ms: number; endMs?: number; tone: "fg" | "muted" | "bad" | "warn"; title: string };
 
-const STEPS_S = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800];
+const STEPS_S = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
+/** Room one ruler label needs ("1:30:00" in type-tag plus its padding), so labels never run into each other. */
+const LABEL_PX = 64;
 const pct = (ms: number, total: number) => `${Math.min(100, Math.max(0, (ms / total) * 100))}%`;
 
 function marksFor(events: IndexedEvent[], transcript: TranscriptSegment[]): Record<Track, Mark[]> {
@@ -18,6 +20,7 @@ function marksFor(events: IndexedEvent[], transcript: TranscriptSegment[]): Reco
   for (const e of events) {
     if (e.kind === "click") out.clicks.push({ ms: e.ms, tone: "fg", title: `click ${e.text || e.selector}` });
     else if (e.kind === "input") out.clicks.push({ ms: e.ms, tone: "muted", title: `input ${e.selector}` });
+    else if (e.kind === "tab" && !e.initial) out.clicks.push({ ms: e.ms, tone: "muted", title: `tab ${e.title || e.url}` });
     else if (e.kind === "network") {
       const bad = !!e.error || e.status === 0 || (e.status ?? 0) >= 400;
       const api = ["fetch", "xhr", "document", "websocket"].includes(e.resourceType);
@@ -79,7 +82,16 @@ export function TapeStrip({
   const area = useRef<HTMLDivElement>(null);
   const total = Math.max(1000, durationMs);
   const marks = useMemo(() => marksFor(events, transcript), [events, transcript]);
-  const step = (STEPS_S.find((s) => total / 1000 / s <= 8) ?? 3600) * 1000;
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([entry]) => setWidth(entry!.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const maxLabels = width ? Math.max(2, Math.min(8, Math.floor(width / LABEL_PX))) : 8;
+  const step = (STEPS_S.find((s) => total / 1000 / s <= maxLabels) ?? 14_400) * 1000;
   const ticks = useMemo(() => {
     const out: number[] = [];
     for (let t = 0; t < total; t += step) out.push(t);
@@ -140,7 +152,7 @@ export function TapeStrip({
               className="absolute inset-y-0 border-l border-border pl-1 type-tag leading-5 text-muted-foreground"
               style={{ left: pct(t, total) }}
             >
-              {t > 0 && t / total < 0.94 ? clock(t) : ""}
+              {t > 0 && (1 - t / total) * (width || 1000) >= LABEL_PX ? clock(t) : ""}
             </span>
           ))}
         </div>

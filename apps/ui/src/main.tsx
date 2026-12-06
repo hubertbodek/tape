@@ -8,6 +8,8 @@ import { useRoute } from "./router.tsx";
 import { Library } from "./views/Library.tsx";
 import { Recording } from "./views/Recording.tsx";
 
+const DataToggle = import.meta.env.DEV ? (await import("./dev/DataToggle.tsx")).DataToggle : null;
+
 function App() {
   const route = useRoute();
   switch (route.name) {
@@ -34,6 +36,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <Toaster>
       <App />
+      {DataToggle && <DataToggle />}
     </Toaster>
   </StrictMode>,
 );
