@@ -550,8 +550,10 @@ try {
   const freshDir = join(runDir, "fresh");
   await mkdir(join(freshDir, "home"), { recursive: true });
   await mkdir(join(freshDir, "fake-home"), { recursive: true });
+  // A release app gets lib.sh's launchd-like environment: nothing inherited, PATH of its own bin and the
+  // system folders. The checkout's daemon inherits this shell's environment, as launch.sh gives it.
   const freshEnv: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...(RES ? { USER: process.env.USER, TMPDIR: process.env.TMPDIR ?? "/tmp" } : process.env),
     HOME: join(freshDir, "fake-home"),
     TAPE_HOME: join(freshDir, "home"),
     TAPE_PORT: String(freshPort),
@@ -560,15 +562,19 @@ try {
     TAPE_WHISPER_MODEL_SHA256: sha(MODEL),
     TAPE_VAD_MODEL_URL: `${MODELS}/vad.bin`,
     TAPE_VAD_MODEL_SHA256: sha(VAD),
-    // A release app gets launch.sh's PATH: its own bin and the system folders, no Homebrew.
     PATH: RES ? `${RES}/bin:/usr/bin:/bin:/usr/sbin:/sbin` : `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`,
   };
   delete freshEnv.TAPE_WHISPER_MODEL;
   delete freshEnv.TAPE_VAD_MODEL;
   const freshLog = (await import("node:fs")).createWriteStream(join(freshDir, "daemon.log"));
-  // The same daemon the run proves: the release app's bundled Node and daemon/main.mjs, or the checkout's.
+  // The same daemon the run proves: the release app's bundled Node and daemon/main.mjs in the sandbox that
+  // hides Homebrew (so the waiting transcript is made by the bundled whisper-cli), or the checkout's.
   fresh = RES
-    ? spawn(join(RES, "bin", "node"), [join(RES, "daemon", "main.mjs")], { cwd: RES, env: freshEnv, stdio: ["ignore", "pipe", "pipe"] })
+    ? spawn("/usr/bin/sandbox-exec", ["-f", SANDBOX, join(RES, "bin", "node"), join(RES, "daemon", "main.mjs")], {
+        cwd: RES,
+        env: freshEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+      })
     : spawn(process.execPath, [join(REPO, "apps", "daemon", "src", "daemon", "main.ts")], {
         env: freshEnv,
         stdio: ["ignore", "pipe", "pipe"],
@@ -771,6 +777,15 @@ try {
       env1.includes("ffmpeg/"),
     env1,
   );
+  if (RES) {
+    // The release daemon finds the bundled tools first (#16), with Homebrew hidden by the sandbox.
+    const report = await api<{ tools: { name: string; path: string | null }[] }>("/api/setup");
+    check(
+      "doctor on a release app: ffmpeg, ffprobe and whisper-cli are found in the bundle's Contents/Resources/bin",
+      report.tools.length === 3 && report.tools.every((t) => t.path?.endsWith(`/Contents/Resources/bin/${t.name}`)),
+      JSON.stringify(report.tools),
+    );
+  }
   await doctor.getByRole("button", { name: "Connect agent…" }).click();
   await doctor.getByRole("tab", { name: /Claude Desktop/ }).click();
   await doctor.getByRole("button", { name: "Add to Claude Desktop" }).click();
@@ -781,19 +796,23 @@ try {
     .waitFor({ timeout: 10_000 })
     .catch(() => {});
   const desktopConfig = join(runDir, "fake-home", "Library", "Application Support", "Claude", "claude_desktop_config.json");
+  const desktopTape = existsSync(desktopConfig)
+    ? (JSON.parse(await readFile(desktopConfig, "utf8")) as { mcpServers?: { tape?: { command: string; args: string[] } } }).mcpServers
+        ?.tape
+    : undefined;
   check(
-    "doctor step 4: Connect agent… → Add registers Tape (in the run's fake HOME) and the step turns done",
+    "doctor step 4: Connect agent… → Add registers the stable launcher (in the run's fake HOME) and the step turns done",
     (await doctor.getByTestId("setup-agent").getAttribute("data-done")) === "true" &&
-      existsSync(desktopConfig) &&
-      !!JSON.parse(await readFile(desktopConfig, "utf8")).mcpServers?.tape,
-    await doctor.getByTestId("setup-agent").textContent(),
+      desktopTape?.command === "/bin/sh" &&
+      JSON.stringify(desktopTape.args) === JSON.stringify([LAUNCHER]),
+    `${await doctor.getByTestId("setup-agent").textContent()} ${JSON.stringify(desktopTape)}`,
   );
   await doctor.screenshot({ path: join(EVIDENCE, "ui", "doctor.png"), fullPage: true });
   await doctor.close();
 
   await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${link}\n`);
 
-  // 11. Against a release app: Connect Agent → Add, then the person moves Tape.app to another folder
+  // 14. Against a release app: Connect Agent → Add, then the person moves Tape.app to another folder
   //     and opens it. The agent's registration must keep working without registering again.
   if (RES) {
     const install = await api<{ connection: string }>("/api/agents/cursor/install", { method: "POST" });
