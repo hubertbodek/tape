@@ -1,17 +1,18 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LinkIcon, SearchIcon } from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Item } from "@/components/ui/item";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { api, useRecordingStream, type IndexedEvent, type Recording as Meta, type TranscriptSegment } from "../api.ts";
-import { clock } from "../format.ts";
+import { clock, count } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { native } from "../native.ts";
 import { TapeStrip } from "./TapeStrip.tsx";
@@ -132,10 +133,16 @@ export function Recording({ id }: { id: string }) {
   }
 
   const playable = meta && (meta.status === "ready" || meta.status === "processing");
+  // Math.max(...events) overflows the call stack past ~100k arguments; a long recording can have that many events.
+  const lastMs = () =>
+    Math.max(
+      events.reduce((m, e) => Math.max(m, e.ms), 0),
+      transcript.reduce((m, s) => Math.max(m, s.endMs), 0),
+    );
   return (
     <div className="flex h-svh flex-col max-[900px]:h-auto">
       <Header>
-        <span className="truncate type-code text-muted-foreground">{id}</span>
+        <span className="min-w-0 truncate type-code text-muted-foreground">{id}</span>
         <span className="flex-1" />
         {meta && meta.status !== "ready" && (
           <Badge variant={meta.status === "processing" ? "warning" : meta.status === "recording" ? "record" : "destructive"}>
@@ -151,7 +158,9 @@ export function Recording({ id }: { id: string }) {
           }}
         >
           <LinkIcon data-icon="inline-start" />
-          Copy link for agent
+          <span>
+            Copy link<span className="max-sm:hidden"> for agent</span>
+          </span>
         </Button>
       </Header>
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_460px] max-[900px]:grid-cols-1">
@@ -162,24 +171,36 @@ export function Recording({ id }: { id: string }) {
               <Facts meta={meta} />
             </div>
           )}
-          <video
-            ref={video}
-            controls
-            preload="metadata"
-            playsInline
-            className="max-h-[calc(100svh-330px)] min-h-48 w-full bg-black"
-            src={playable ? api.videoUrl(id) : undefined}
-            poster={playable ? api.posterUrl(id) : undefined}
-            onTimeUpdate={(e) => setNowMs(e.currentTarget.currentTime * 1000)}
-          />
-          {playable && (
-            <TapeStrip
-              durationMs={meta.durationMs ?? Math.max(0, ...events.map((e) => e.ms), ...transcript.map((s) => s.endMs))}
-              events={events}
-              transcript={transcript}
-              nowMs={nowMs}
-              onSeek={seekTo}
+          {meta?.status === "failed" && (
+            <Alert variant="destructive">
+              <AlertTitle>This recording failed</AlertTitle>
+              <AlertDescription className="wrap-anywhere">{meta.error || "The daemon did not record a reason."}</AlertDescription>
+            </Alert>
+          )}
+          {meta?.transcript?.status === "failed" && meta.transcript.error && (
+            <Alert>
+              <AlertTitle>Transcription failed</AlertTitle>
+              <AlertDescription className="wrap-anywhere">{meta.transcript.error}</AlertDescription>
+            </Alert>
+          )}
+          {meta?.status === "recording" ? (
+            <div className="flex min-h-48 items-center justify-center border border-dashed p-6 text-center type-body-sm text-muted-foreground">
+              Recording in progress. The video appears here when it stops.
+            </div>
+          ) : meta?.status === "failed" ? null : (
+            <video
+              ref={video}
+              controls
+              preload="metadata"
+              playsInline
+              className="max-h-[calc(100svh-330px)] min-h-48 w-full bg-black"
+              src={playable ? api.videoUrl(id) : undefined}
+              poster={playable ? api.posterUrl(id) : undefined}
+              onTimeUpdate={(e) => setNowMs(e.currentTarget.currentTime * 1000)}
             />
+          )}
+          {playable && (
+            <TapeStrip durationMs={meta.durationMs ?? lastMs()} events={events} transcript={transcript} nowMs={nowMs} onSeek={seekTo} />
           )}
           <Card size="sm">
             <CardContent className="flex min-h-6 flex-col gap-0.5">
@@ -190,11 +211,15 @@ export function Recording({ id }: { id: string }) {
         </section>
         <aside className="flex min-h-0 flex-col border-l bg-card max-[900px]:h-[70vh] max-[900px]:border-t max-[900px]:border-l-0">
           <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-h-0 flex-1 gap-0">
-            <TabsList variant="line" aria-label="Events" className="h-10! w-full justify-start border-b px-2.5">
+            <TabsList
+              variant="line"
+              aria-label="Events"
+              className="h-10! w-full shrink-0 justify-start overflow-x-auto overflow-y-hidden border-b px-2.5 [scrollbar-width:none]"
+            >
               {TABS.map((t) => (
-                <TabsTrigger key={t.id} value={t.id}>
+                <TabsTrigger key={t.id} value={t.id} className="flex-none">
                   {t.label}
-                  {counts[t.id] > 0 && <span className="type-tag text-muted-foreground">{counts[t.id]}</span>}
+                  {counts[t.id] > 0 && <span className="type-tag text-muted-foreground">{count(counts[t.id])}</span>}
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -216,7 +241,9 @@ export function Recording({ id }: { id: string }) {
                 {t.id === tab && rows.length === 0 && (
                   <Empty>
                     <EmptyHeader>
-                      <EmptyDescription>Nothing here.</EmptyDescription>
+                      <EmptyDescription className="wrap-anywhere">
+                        {needle.trim() ? `No ${t.label.toLowerCase()} events match “${needle.trim()}”.` : "Nothing here."}
+                      </EmptyDescription>
                     </EmptyHeader>
                   </Empty>
                 )}
@@ -242,14 +269,17 @@ function TitleInput({ meta, onSaved }: { meta: Meta; onSaved: () => void }) {
     if (!focused) setValue(meta.title ?? "");
   }, [meta.title, focused]);
   return (
-    <Input
+    // A textarea that grows with its text, so a 200-character title reads in full. Enter still saves; newlines never get in.
+    <Textarea
       aria-label="Recording title"
       placeholder="Untitled recording"
-      className="-ml-2 h-auto border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input dark:bg-transparent"
+      rows={1}
+      dir="auto"
+      className="-ml-2 min-h-0 resize-none border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input md:type-title! dark:bg-transparent"
       maxLength={200}
       value={value}
       onFocus={() => setFocused(true)}
-      onChange={(e) => setValue(e.target.value)}
+      onChange={(e) => setValue(e.target.value.replace(/\s*\n\s*/g, " "))}
       onBlur={async () => {
         setFocused(false);
         if (value === (meta.title ?? "")) return;
@@ -257,7 +287,10 @@ function TitleInput({ meta, onSaved }: { meta: Meta; onSaved: () => void }) {
         onSaved();
       }}
       onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Enter") {
+          e.preventDefault();
+          e.currentTarget.blur();
+        }
       }}
     />
   );
@@ -290,7 +323,14 @@ const EventRow = memo(function EventRow({ e, now, open, onSeek }: { e: Row; now:
           ? "text-warning"
           : "text-muted-foreground";
   return (
-    <div data-event={e.kind} className={cn("border-b", now && "bg-record/10 shadow-[inset_2px_0_0_var(--record)]")}>
+    // content-visibility skips layout and paint for rows off screen: a long recording has thousands of them.
+    <div
+      data-event={e.kind}
+      className={cn(
+        "border-b [contain-intrinsic-size:auto_31px] [content-visibility:auto]",
+        now && "bg-record/10 shadow-[inset_2px_0_0_var(--record)]",
+      )}
+    >
       <Item
         size="xs"
         render={<button type="button" aria-expanded={canOpen(e) ? open : undefined} onClick={() => onSeek(e)} />}
@@ -299,8 +339,11 @@ const EventRow = memo(function EventRow({ e, now, open, onSeek }: { e: Row; now:
         <span className="type-tag text-muted-foreground" title={e.index != null ? `#${e.index}` : undefined}>
           {clock(e.ms)}
         </span>
-        <span className={cn("type-tag", tone)}>{kindLabel(e)}</span>
-        <span className={cn("type-body-sm wrap-anywhere", e.kind === "say" && "italic")}>
+        <span className={cn("truncate type-tag", tone)} title={kindTitle(e)}>
+          {kindLabel(e)}
+        </span>
+        {/* Clamped: the full URL, message or selector is one click away in the detail below. */}
+        <span className={cn("type-body-sm wrap-anywhere", e.kind === "say" ? "italic" : canOpen(e) && !open && "line-clamp-3")}>
           <Summary e={e} />
         </span>
       </Item>
@@ -313,16 +356,34 @@ const EventRow = memo(function EventRow({ e, now, open, onSeek }: { e: Row; now:
   );
 });
 
+// Chrome's resource types run up to 18 characters ("cspviolationreport"); the kind column fits about eight.
+const RESOURCE_LABEL: Record<string, string> = {
+  document: "page",
+  stylesheet: "css",
+  eventsource: "sse",
+  websocket: "ws",
+  cspviolationreport: "csp",
+  signedexchange: "sxg",
+  preflight: "cors",
+  texttrack: "vtt",
+};
+
+function kindTitle(e: Row): string | undefined {
+  return e.kind === "network" ? e.resourceType : undefined;
+}
+
 function kindLabel(e: Row): string {
   switch (e.kind) {
     case "say":
       return "voice";
     case "network":
-      return e.resourceType === "document" ? "page" : e.resourceType;
+      return RESOURCE_LABEL[e.resourceType] ?? e.resourceType;
     case "console":
       return e.level;
     case "navigation":
       return "nav";
+    case "tab":
+      return "tab";
     default:
       return e.kind;
   }
@@ -352,6 +413,14 @@ function Summary({ e }: { e: Row }) {
       return <>{e.message.slice(0, 400)}</>;
     case "navigation":
       return <span className="type-code">{e.url}</span>;
+    case "tab":
+      return (
+        <>
+          {e.initial ? "On " : "Switched to "}
+          {e.title ? `“${e.title}” ` : ""}
+          <span className="type-code text-muted-foreground">{shortUrl(e.url)}</span>
+        </>
+      );
     case "click":
       return (
         <>
@@ -394,16 +463,21 @@ function pretty(body?: string) {
   }
 }
 
+function status(e: Extract<IndexedEvent, { kind: "network" }>): string {
+  if (e.error) return `failed: ${e.error}`;
+  // No status and no error: the request was still open when the recording stopped (a stream, a long poll).
+  const head = e.status != null ? [e.status, e.statusText].filter(Boolean).join(" ") : "no response before the recording stopped";
+  return [head, e.durationMs != null && `${Math.round(e.durationMs)} ms`, e.resourceType].filter(Boolean).join(" · ");
+}
+
 function Detail({ e }: { e: IndexedEvent }) {
   if (e.kind === "network") {
     return (
       <>
         <Block title="URL">{`${e.method} ${e.url}`}</Block>
-        <Block title="Status">
-          {e.error ? `failed: ${e.error}` : `${e.status} ${e.statusText || ""} · ${Math.round(e.durationMs ?? 0)} ms · ${e.resourceType}`}
-        </Block>
+        <Block title="Status">{status(e)}</Block>
         <Block title="Request body">{pretty(e.requestBody)}</Block>
-        <Block title="Response body">{pretty(e.responseBody)}</Block>
+        <Block title={e.responseBodyTruncated ? "Response body (truncated)" : "Response body"}>{pretty(e.responseBody)}</Block>
         <Block title="Request headers">{headers(e.requestHeaders)}</Block>
         <Block title="Response headers">{headers(e.responseHeaders)}</Block>
       </>
