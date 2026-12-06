@@ -93,6 +93,8 @@
 }
 
 @theme inline {
+  /* Strong ease-out for UI motion: starts fast, so a press or an opening feels immediate. */
+  --ease-ui: cubic-bezier(0.23, 1, 0.32, 1);
   --color-record: var(--record);
   --color-record-foreground: var(--record-foreground);
   --color-success: var(--success);

@@ -882,6 +882,29 @@ try {
   if (await failedRow.count()) await failedRow.locator("button").first().click();
   await viewer.waitForTimeout(500);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording.png") });
+
+  // The playhead follows playback every frame. Driven by timeupdate it stepped about four times a second.
+  const playhead = await viewer.evaluate(async () => {
+    const video = document.querySelector("video")!;
+    video.muted = true;
+    video.currentTime = 0;
+    await video.play();
+    const head = document.querySelector("[role=slider] .bg-record")!.parentElement!;
+    const seen: string[] = [];
+    const start = performance.now();
+    await new Promise<void>((done) => {
+      const tick = () => {
+        seen.push(getComputedStyle(head).transform);
+        if (performance.now() - start < 1500) requestAnimationFrame(tick);
+        else done();
+      };
+      requestAnimationFrame(tick);
+    });
+    video.pause();
+    return { frames: seen.length, positions: new Set(seen).size };
+  });
+  check("playhead moves every frame during playback", playhead.positions >= Math.min(20, playhead.frames * 0.5), JSON.stringify(playhead));
+
   streams = 0;
   await viewer.goto(`http://localhost:${PORT}/`);
   const card = viewer.locator(`a[href="/r/${created.id}"]`);
@@ -908,6 +931,25 @@ try {
   check("library shows a rename without a reload", liveInLibrary, await card.textContent());
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "library.png") });
 
+  // Copy link confirms on the button itself, and the link really lands on the clipboard.
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: `http://localhost:${PORT}` });
+  const copyButton = viewer.getByRole("button", { name: "Copy link for an agent" }).first();
+  await copyButton.click();
+  const confirmed = await copyButton
+    .getByText("Copied", { exact: true })
+    .waitFor({ state: "visible", timeout: 2_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  const clipboard = await viewer.evaluate(() => navigator.clipboard.readText()).catch((err: Error) => `error: ${err.message}`);
+  check(
+    "library Copy link confirms on the button and copies the link",
+    confirmed && clipboard === link,
+    JSON.stringify({ confirmed, clipboard }),
+  );
+  await viewer.screenshot({ path: join(EVIDENCE, "ui", "library-copied.png") });
+
   // Local AI titles dialog: status, privacy note, and agent setup prompt (plus 1-click pull when Ollama runs).
   const titlesBtn = viewer.getByRole("button", { name: /titles/i });
   await titlesBtn.click();
@@ -925,10 +967,29 @@ try {
     dialogLoaded && dialogText.includes("public weights only") && /Apple FoundationModels|Local Ollama|Basic fallback/.test(dialogText),
     dialogText.slice(0, 240),
   );
-  // Wait for the dialog's 100ms fade-in animation to finish before screenshotting.
+  // Wait for the dialog's open animation to finish before screenshotting.
   await titlesDialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {}))));
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "titles.png") });
   check("Local AI titles dialog shares the page's one /api/stream", streams === 1, `${streams} stream requests`);
+  // Without an AI engine the dialog offers the setup prompt; Copy prompt confirms on the button and copies it.
+  const titleStatus = await api<{ setup: { agentPrompt: string } }>("/api/titles");
+  const copyPrompt = titlesDialog.getByRole("button", { name: "Copy prompt" });
+  if (await copyPrompt.count()) {
+    await copyPrompt.click();
+    const promptConfirmed = await copyPrompt
+      .getByText("Copied", { exact: true })
+      .waitFor({ state: "visible", timeout: 2_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    const promptClip = await viewer.evaluate(() => navigator.clipboard.readText()).catch((err: Error) => `error: ${err.message}`);
+    check(
+      "Local AI titles Copy prompt confirms on the button and copies the setup prompt",
+      promptConfirmed && promptClip === titleStatus.setup.agentPrompt,
+      JSON.stringify({ promptConfirmed, promptClip: promptClip.slice(0, 80) }),
+    );
+  } else console.log("Local AI titles: an AI engine is active, so there is no setup prompt to copy");
   await titlesDialog.getByRole("button", { name: "Done" }).click();
   await titlesDialog.waitFor({ state: "hidden", timeout: 5_000 });
 

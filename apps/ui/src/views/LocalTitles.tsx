@@ -1,15 +1,14 @@
 import { useState } from "react";
-import { CopyIcon, DownloadIcon, MinusIcon, PlusIcon, RefreshCwIcon, ShieldCheckIcon } from "lucide-react";
+import { DownloadIcon, MinusIcon, PlusIcon, RefreshCwIcon, ShieldCheckIcon } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
 import { Spinner } from "@/components/ui/spinner";
-import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import type { TitleStatus } from "../api.ts";
-import { native } from "../native.ts";
+import { CopyButton } from "../CopyButton.tsx";
 import { useTitleModelPull, useTitles } from "../queries.ts";
 
 /** Local AI title setup: shows active on-device engine, 1-click Ollama pull, and agent setup prompt. */
@@ -47,11 +46,6 @@ function LocalTitlesBody() {
   const [terminalOpen, setTerminalOpen] = useState(false);
   const status = titles.data;
   const error = pull.error?.message ?? (titles.isRefetchError ? titles.error.message : null);
-
-  const copy = async (text: string, label = "Copied") => {
-    await native.copy(text);
-    toast.success(label);
-  };
 
   if (!status) {
     return (
@@ -144,15 +138,9 @@ function LocalTitlesBody() {
             <pre className="border bg-muted/50 py-2.5 pr-24 pl-3 type-code whitespace-pre-wrap wrap-anywhere">
               {status.setup.agentPrompt}
             </pre>
-            <Button
-              variant="outline"
-              size="xs"
-              className="absolute top-1.5 right-1.5"
-              onClick={() => copy(status.setup.agentPrompt, "Setup prompt copied")}
-            >
-              <CopyIcon data-icon="inline-start" />
+            <CopyButton text={status.setup.agentPrompt} variant="outline" size="xs" className="absolute top-1.5 right-1.5">
               Copy prompt
-            </Button>
+            </CopyButton>
           </div>
 
           <Collapsible open={terminalOpen} onOpenChange={setTerminalOpen} className="border">
@@ -165,15 +153,9 @@ function LocalTitlesBody() {
                 <pre className="border bg-muted/50 py-2.5 pr-20 pl-3 type-code whitespace-pre-wrap wrap-anywhere">
                   {status.setup.command}
                 </pre>
-                <Button
-                  variant="outline"
-                  size="xs"
-                  className="absolute top-1.5 right-1.5"
-                  onClick={() => copy(status.setup.command, "Command copied")}
-                >
-                  <CopyIcon data-icon="inline-start" />
+                <CopyButton text={status.setup.command} variant="outline" size="xs" className="absolute top-1.5 right-1.5">
                   Copy
-                </Button>
+                </CopyButton>
               </div>
             </CollapsibleContent>
           </Collapsible>
