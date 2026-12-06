@@ -74,7 +74,9 @@ function TabsContent({
 }: React.ComponentProps<typeof TabsPrimitive.TabsPanel>) {
   return (
     <TabsPrimitive.TabsPanel
-      className={cn("flex-1 text-xs/relaxed outline-none", className)}
+      // The outgoing panel stays mounted for a frame with data-ending-style (for exit transitions, which Tape does not
+      // use). Left visible, it splits the space with the incoming panel and the content jumps; hide it at once.
+      className={cn("flex-1 text-xs/relaxed outline-none data-ending-style:hidden", className)}
       {...props}
     />
   )

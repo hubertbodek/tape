@@ -907,6 +907,63 @@ try {
     fullPage: true,
   });
 
+  // 10c. A cold load on Slow 4G (DevTools' preset), cache disabled: each page must hold still while its data,
+  //      fonts and video arrive. Sums the Layout Instability API's layout-shift entries, as CLS does.
+  const coldLoadCls = async (path: string, ready: string, base = `http://localhost:${PORT}`, width = 1440) => {
+    const slow = await context.newPage();
+    await slow.setViewportSize({ width, height: 900 });
+    const cdp = await context.newCDPSession(slow);
+    await cdp.send("Network.enable");
+    await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+    await cdp.send("Network.emulateNetworkConditions", {
+      offline: false,
+      latency: 562.5,
+      downloadThroughput: (1.6 * 1024 * 1024 * 0.9) / 8,
+      uploadThroughput: (750 * 1024 * 0.9) / 8,
+    });
+    await slow.addInitScript(() => {
+      const w = window as unknown as { __cls: number; __shifts: string[] };
+      w.__cls = 0;
+      w.__shifts = [];
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries() as unknown as {
+          value: number;
+          hadRecentInput: boolean;
+          sources: { node?: Node }[];
+        }[]) {
+          if (e.hadRecentInput) continue;
+          w.__cls += e.value;
+          const nodes = e.sources.map((s) => {
+            const el = s.node as Element | undefined;
+            return el?.tagName
+              ? `${el.tagName.toLowerCase()}${el.getAttribute("data-slot") ? `[${el.getAttribute("data-slot")}]` : ""}`
+              : "?";
+          });
+          w.__shifts.push(`${e.value.toFixed(4)} ${nodes.join(",")}`);
+        }
+      }).observe({ type: "layout-shift", buffered: true });
+    });
+    await slow.goto(`${base}${path}`);
+    await slow.locator(ready).first().waitFor({ timeout: 60_000 });
+    await slow.waitForTimeout(3000);
+    const result = await slow.evaluate(() => {
+      const w = window as unknown as { __cls: number; __shifts: string[] };
+      return { cls: w.__cls, shifts: w.__shifts };
+    });
+    await slow.close();
+    return result;
+  };
+  // The viewer may shift by a sliver when the video is not 16:10 (the placeholder's shape before meta arrives);
+  // pages without media hold still.
+  const clsCheck = async (name: string, path: string, ready: string, max: number, base?: string, width?: number) => {
+    const { cls, shifts } = await coldLoadCls(path, ready, base, width);
+    check(`${name} loads on Slow 4G with CLS < ${max}`, cls < max, `CLS ${cls.toFixed(4)}${shifts.length ? `; ${shifts.join("; ")}` : ""}`);
+  };
+  await clsCheck("viewer /r/<id>", `/r/${created.id}`, "[data-event]", 0.05);
+  await clsCheck("library /", "/", `a[href="/r/${created.id}"]`, 0.01);
+  await clsCheck("setup /setup", "/setup", "[data-model='whisper']", 0.01);
+  await clsCheck("doctor /doctor", "/doctor", "[data-testid='setup-extension'][data-done='true']", 0.01);
+
   // 11. First run on a fresh Mac: a second isolated daemon with an empty TAPE_HOME and HOME, its model
   //     URLs pointed at a local fixture (never the 1.6 GB download). The setup screen downloads through
   //     a checksum failure, an interrupted connection and a resume; a recording made before the model
@@ -1042,6 +1099,15 @@ try {
       transcript: earlyMeta.transcript,
     }),
   );
+
+  // The first-run screens must hold still too: the library's setup banner and the setup steps, with no model
+  // and no extension connected to this daemon, both wait on /api/setup.
+  for (const [name, path, ready] of [
+    ["library on a fresh Mac (setup banner)", "/", `a[href="/r/${early.id}"]`],
+    ["setup on a fresh Mac (nothing done)", "/setup", "[data-model='whisper']"],
+  ] as const) {
+    for (const width of [1440, 390]) await clsCheck(`${name} at ${width}px`, path, ready, 0.01, `http://localhost:${freshPort}`, width);
+  }
 
   const setup = await context.newPage();
   await setup.setViewportSize({ width: 1100, height: 1000 });

@@ -115,35 +115,46 @@ export function Setup({ doctor }: { doctor: boolean }) {
           </Alert>
         )}
 
-        <ol className="flex flex-col gap-4">
-          <Step n={1} done={modelDone} loading={!report} title="Transcription model" testId="setup-model">
-            {report && <ModelStep models={report.models} />}
-          </Step>
-          {/* In a browser the permissions are unknown, so no badge rather than a To do that cannot be cleared there. */}
-          <Step n={2} done={permsDone} loading={!perms} title="Microphone and screen recording" testId="setup-permissions">
-            <PermissionsStep perms={perms} onPerms={setPerms} />
-          </Step>
-          <Step n={3} done={extensionDone} loading={!report} title="Browser extension" testId="setup-extension">
-            {report && <ExtensionStep report={report} />}
-          </Step>
-          <Step n={4} done={agentDone} loading={!agents} title="Connect an agent" testId="setup-agent">
-            <p className="text-muted-foreground">
-              {agentDone
-                ? `Connected to ${connectedAgents.map((a) => a.name).join(", ")}. Paste a recording link into it and ask what went wrong.`
-                : "Agents read recordings through Tape's MCP server. Tape can add it to Claude Code, Claude Desktop, Codex, Cursor and VS Code."}
+        {/* Steps 1 and 3 take their height from the report (model rows, the extension's instructions) and the
+            badges from all three sources, so the list waits for them instead of growing under the reader. */}
+        {report && agents && perms !== undefined ? (
+          <ol className="flex flex-col gap-4">
+            <Step n={1} done={modelDone} title="Transcription model" testId="setup-model">
+              <ModelStep models={report.models} />
+            </Step>
+            {/* In a browser the permissions are unknown, so no badge rather than a To do that cannot be cleared there. */}
+            <Step n={2} done={permsDone} loading={!perms} title="Microphone and screen recording" testId="setup-permissions">
+              <PermissionsStep perms={perms} onPerms={setPerms} />
+            </Step>
+            <Step n={3} done={extensionDone} title="Browser extension" testId="setup-extension">
+              <ExtensionStep report={report} />
+            </Step>
+            <Step n={4} done={agentDone} title="Connect an agent" testId="setup-agent">
+              <p className="text-muted-foreground">
+                {agentDone
+                  ? `Connected to ${connectedAgents.map((a) => a.name).join(", ")}. Paste a recording link into it and ask what went wrong.`
+                  : "Agents read recordings through Tape's MCP server. Tape can add it to Claude Code, Claude Desktop, Codex, Cursor and VS Code."}
+              </p>
+              <div>
+                <Button variant={agentDone ? "outline" : "default"} onClick={() => setConnectOpen(true)}>
+                  <PlugIcon data-icon="inline-start" />
+                  {agentDone ? "Connect another agent…" : "Connect agent…"}
+                </Button>
+              </div>
+            </Step>
+          </ol>
+        ) : (
+          !error && (
+            // Shown only when the daemon is slow to answer (a local one answers before this fades in).
+            <p data-testid="setup-loading" className="animate-in fill-mode-backwards fade-in delay-500 type-body-sm text-muted-foreground">
+              Checking this Mac…
             </p>
-            <div>
-              <Button variant={agentDone ? "outline" : "default"} onClick={() => setConnectOpen(true)}>
-                <PlugIcon data-icon="inline-start" />
-                {agentDone ? "Connect another agent…" : "Connect agent…"}
-              </Button>
-            </div>
-          </Step>
-        </ol>
+          )
+        )}
 
-        {report && (doctor || missingTools.length > 0) && <Environment report={report} />}
+        {report && agents && perms !== undefined && (doctor || missingTools.length > 0) && <Environment report={report} />}
 
-        {!doctor && (
+        {!doctor && report && agents && perms !== undefined && (
           <div className="flex items-center gap-3 border-t pt-5">
             <p className="flex-1 type-body-sm text-muted-foreground">
               {allDone ? (

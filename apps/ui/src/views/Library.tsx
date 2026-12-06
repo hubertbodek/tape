@@ -11,7 +11,7 @@ import { TapeMark } from "../brand.tsx";
 import { clock, language, when } from "../format.ts";
 import { Header, RecordButton } from "../Header.tsx";
 import { native } from "../native.ts";
-import { useHealth, useRecordings } from "../queries.ts";
+import { useHealth, useRecordings, useSetupReport } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
 import { SetupBanner } from "./Setup.tsx";
@@ -19,6 +19,7 @@ import { SetupBanner } from "./Setup.tsx";
 export function Library({ connect = false }: { connect?: boolean }) {
   const list = useRecordings();
   const health = useHealth();
+  const setupPending = useSetupReport().isPending;
 
   const browsers = health?.extensions ?? [];
   const browserLine = browsers.length ? `Browser: ${browsers.map((e) => e.name).join(", ")}` : "No browser extension connected";
@@ -44,7 +45,9 @@ export function Library({ connect = false }: { connect?: boolean }) {
           Give an agent a link; it reads the video, your voiceover and the browser's network and console over MCP.
         </p>
         <SetupBanner />
-        {list && !list.length ? (
+        {/* The banner sits above the list, so nothing renders under the heading until /api/setup has answered:
+            skeletons drawn first would be pushed down by the banner. */}
+        {setupPending ? null : list && !list.length ? (
           <Empty className="mt-6 border bg-card py-16">
             <EmptyHeader>
               <EmptyMedia className="text-[40px] text-foreground">
@@ -137,9 +140,14 @@ function CardSkeleton() {
   return (
     <Card size="sm" className="pt-0">
       <Skeleton className="aspect-video" />
+      {/* Line boxes at the loaded card's heights (title 20px, date 18px), so the grid does not grow when cards arrive. */}
       <CardHeader>
-        <Skeleton className="h-4 w-2/3" />
-        <Skeleton className="h-3 w-1/3" />
+        <div className="flex h-5 items-center">
+          <Skeleton className="h-4 w-2/3" />
+        </div>
+        <div className="flex h-[18px] items-center">
+          <Skeleton className="h-3 w-1/3" />
+        </div>
       </CardHeader>
     </Card>
   );
