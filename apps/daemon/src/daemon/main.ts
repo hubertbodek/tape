@@ -18,18 +18,20 @@ function portTaken(): Promise<boolean> {
   });
 }
 
-// The release app ships its extension in the bundle; the browser loads a copy from the support
-// folder. After an app update the copy is replaced and stamped with the new hash, and the extension
-// reloads itself when the daemon's hello carries that hash. Checkouts sync through `npm run tape:use`.
+// The browser loads the extension unpacked from <TAPE_HOME>/extension, the folder the setup screen shows.
+// Release: the app ships it in the bundle; after an app update the copy is replaced and stamped with the
+// new hash, and the extension reloads itself when the daemon's hello carries that hash.
+// Checkout: `npm run tape:use` keeps the copy in sync; the daemon only creates it when it is missing
+// (a fresh home, an isolated run).
 // The copy is complete before the daemon listens, so no hello can make the extension reload into
 // half-copied files; when another daemon holds the port, its copy is left alone.
-if (RELEASE && !(await portTaken())) {
-  const dest = join(tapeHome(), "extension");
+const extensionCopy = join(tapeHome(), "extension");
+if ((RELEASE || (!existsSync(extensionCopy) && existsSync(EXTENSION_DIR))) && !(await portTaken())) {
   try {
-    const { hash, copied } = await syncExtensionIfChanged(EXTENSION_DIR, dest);
-    if (copied) console.log(`[tape] extension ${hash} copied to ${dest}`);
+    const { hash, copied } = await syncExtensionIfChanged(EXTENSION_DIR, extensionCopy);
+    if (copied) console.log(`[tape] extension ${hash} copied to ${extensionCopy}`);
   } catch (err) {
-    console.error(`[tape] could not copy the extension to ${dest}: ${(err as Error).message}`);
+    console.error(`[tape] could not copy the extension to ${extensionCopy}: ${(err as Error).message}`);
   }
 }
 

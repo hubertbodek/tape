@@ -1,14 +1,14 @@
 import { createReadStream, existsSync } from "node:fs";
-import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { mkdir, rename, stat } from "node:fs/promises";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { extractFrame, findTool, type FrameSize } from "../core/media.ts";
 import { createModels, type ModelsOptions, type ModelState } from "../core/models.ts";
 import { processRecording, type ProcessOptions } from "../core/process.ts";
-import { checkoutInfo, extensionHash, syncExtension, type CheckoutInfo } from "../core/checkout.ts";
-import { EXTENSION_DIR, RELEASE, UI_DIR as BUILT_UI_DIR } from "../core/layout.ts";
+import { checkoutInfo, extensionHash, type CheckoutInfo } from "../core/checkout.ts";
+import { RELEASE, UI_DIR as BUILT_UI_DIR } from "../core/layout.ts";
 import { recordingLink, RecordingStore } from "../core/store.ts";
 import type { CapturedEvent, CaptureScope, CaptureSource, RecordingMeta, SetupReport } from "../core/types.ts";
 import { createAgents, type AgentOptions } from "./agents.ts";
@@ -39,7 +39,7 @@ export interface DaemonOptions {
   extensionHash?: string;
   /** Model downloads (tests point them at a temp dir and a local fixture server). Default: <home>/models. */
   models?: Partial<ModelsOptions>;
-  /** The folder the browser loads the extension from. Default: <home>/extension, copied from apps/extension when missing. */
+  /** The folder the browser loads the extension from (daemon/main.ts copies it there before listening). Default: <home>/extension. */
   extensionFolder?: string;
 }
 
@@ -177,7 +177,6 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   });
   let sweep: Promise<void> = Promise.resolve();
   let closing = false;
-  let extensionCopy: Promise<void> | null = null;
 
   const clients = new Set<ExtensionClient>();
   const sseClients = new Set<ServerResponse>();
@@ -236,25 +235,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       .catch((err: Error) => log(`model download: ${err.message}`));
   }
 
-  /** Copies apps/extension to the folder the browser loads, once, through a temp folder so a half copy never shows. */
-  function copyExtension(): Promise<void> {
-    const tmp = `${extensionFolder}.tmp-${process.pid}`;
-    extensionCopy ??= (async () => {
-      await rm(tmp, { recursive: true, force: true });
-      await syncExtension(EXTENSION_DIR, tmp);
-      await rename(tmp, extensionFolder);
-    })()
-      .catch(async (err: Error) => {
-        log(`extension copy: ${err.message}`);
-        await rm(tmp, { recursive: true, force: true }).catch(() => {});
-      })
-      .finally(() => (extensionCopy = null));
-    return extensionCopy;
-  }
-
   /** What the setup screen and the doctor show. Permissions are the app's to report; agents have their own endpoint. */
   async function setupReport(): Promise<SetupReport> {
-    if (!existsSync(extensionFolder) && existsSync(EXTENSION_DIR)) await copyExtension();
     const tool = (name: string, env: string) => {
       const p = findTool(name, env);
       return { name, path: existsSync(p) ? p : null };

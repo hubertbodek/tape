@@ -289,16 +289,18 @@ describe("GET /api/setup", () => {
     await rm(home, { recursive: true, force: true });
   });
 
-  it("reports models, the extension folder (copied when missing), tools and the daemon", async () => {
-    const report = (await (await fetch(`${daemon.url}/api/setup`)).json()) as Record<string, any>;
+  it("reports models, the extension folder, tools and the daemon", async () => {
+    // daemon/main.ts copies the extension before listening; a daemon without that copy reports no folder.
+    let report = (await (await fetch(`${daemon.url}/api/setup`)).json()) as Record<string, any>;
+    expect(report.extension).toEqual({ connected: [], folder: null });
+    await mkdir(join(home, "extension"));
+    report = (await (await fetch(`${daemon.url}/api/setup`)).json()) as Record<string, any>;
     expect(report.models.map((m: { id: string; status: string }) => [m.id, m.status])).toEqual([
       ["whisper", "missing"],
       ["vad", "missing"],
     ]);
     expect(report.downloading).toBe(false);
     expect(report.extension).toEqual({ connected: [], folder: join(home, "extension") });
-    expect(existsSync(join(home, "extension", "manifest.json"))).toBe(true);
-    expect(existsSync(join(home, "extension", "version.json"))).toBe(true);
     expect(report.tools.map((t: { name: string }) => t.name)).toEqual(["ffmpeg", "ffprobe", "whisper-cli"]);
     expect(report.daemon).toMatchObject({ url: daemon.url, home });
   });

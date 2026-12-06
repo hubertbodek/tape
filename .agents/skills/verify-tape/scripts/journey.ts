@@ -560,15 +560,19 @@ try {
     TAPE_WHISPER_MODEL_SHA256: sha(MODEL),
     TAPE_VAD_MODEL_URL: `${MODELS}/vad.bin`,
     TAPE_VAD_MODEL_SHA256: sha(VAD),
-    PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`,
+    // A release app gets launch.sh's PATH: its own bin and the system folders, no Homebrew.
+    PATH: RES ? `${RES}/bin:/usr/bin:/bin:/usr/sbin:/sbin` : `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`,
   };
   delete freshEnv.TAPE_WHISPER_MODEL;
   delete freshEnv.TAPE_VAD_MODEL;
   const freshLog = (await import("node:fs")).createWriteStream(join(freshDir, "daemon.log"));
-  fresh = spawn(process.execPath, [join(REPO, "apps", "daemon", "src", "daemon", "main.ts")], {
-    env: freshEnv,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  // The same daemon the run proves: the release app's bundled Node and daemon/main.mjs, or the checkout's.
+  fresh = RES
+    ? spawn(join(RES, "bin", "node"), [join(RES, "daemon", "main.mjs")], { cwd: RES, env: freshEnv, stdio: ["ignore", "pipe", "pipe"] })
+    : spawn(process.execPath, [join(REPO, "apps", "daemon", "src", "daemon", "main.ts")], {
+        env: freshEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
   fresh.stdout!.pipe(freshLog);
   fresh.stderr!.pipe(freshLog);
   for (let end = Date.now() + 10_000; Date.now() < end; await sleep(100)) {
