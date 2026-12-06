@@ -3,7 +3,7 @@
 ## Sub-features
 
 - `list_recordings`: newest first, with links on the configured base (`TAPE_URL` / `TAPE_PORT`).
-- `get_recording`: accepts an id or a link ending in `/r/<id>`; one timeline of voiceover, navigations, clicks, typing, API calls and console errors as `[M:SS #index]`; a header with screen size, capture scope, browser, transcript status.
+- `get_recording`: accepts an id or a link ending in `/r/<id>`; one timeline of voiceover, navigations, tab switches, clicks, typing, API calls and console errors as `[M:SS #index]`; a header with screen size, capture scope, browser, transcript status.
 - `get_frames`: `overview` grid (12 cells), `at` timestamps, `window` with `count`; `size` small/medium/large/full; `region` crop; `saveTo` writes JPEGs; max 30 frames; refuses while `status: "recording"`.
 - `get_transcript`: `vtt` / `text` / `json`; "still being made" while pending.
 - `get_network`: filters `statusCode` (`5xx`, `failed`), `method`, `host`, `contentType`, `index`, `fromMs`/`toMs`; failed requests carry bodies by default; `headers: true`.

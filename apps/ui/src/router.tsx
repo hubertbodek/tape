@@ -17,8 +17,16 @@ export function parse(pathname: string): Route {
 
 const NAV_EVENT = "tape:navigate";
 
+/** On the dev server, keeps the `?data=` fixture choice (src/dev) across in-app navigation. */
+function keepDevQuery(to: string): string {
+  if (!import.meta.env.DEV || to.includes("?")) return to;
+  const data = new URLSearchParams(location.search).get("data");
+  return data ? `${to}?data=${encodeURIComponent(data)}` : to;
+}
+
 export function navigate(to: string) {
-  if (to === location.pathname) return;
+  to = keepDevQuery(to);
+  if (to === location.pathname + location.search) return;
   history.pushState(null, "", to);
   window.dispatchEvent(new Event(NAV_EVENT));
   window.scrollTo(0, 0);
@@ -46,5 +54,5 @@ export function Link({ href, onClick, ...rest }: AnchorHTMLAttributes<HTMLAnchor
     e.preventDefault();
     navigate(href);
   }
-  return <a href={href} onClick={handle} {...rest} />;
+  return <a href={keepDevQuery(href)} onClick={handle} {...rest} />;
 }

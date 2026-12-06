@@ -13,6 +13,7 @@ import { RELEASE, UI_DIR as BUILT_UI_DIR } from "../core/layout.ts";
 import { recordingLink, RecordingStore } from "../core/store.ts";
 import type { CapturedEvent, CaptureScope, CaptureSource, RecordingMeta, SetupReport } from "../core/types.ts";
 import { createAgents, type AgentOptions } from "./agents.ts";
+import { appOwningPort, browserLabel } from "./peer.ts";
 import { sanitizeEvents } from "./sanitize.ts";
 
 /** The built React UI (apps/ui/dist, or ui/ in the release bundle). TAPE_UI_DIR overrides it. */
@@ -42,11 +43,15 @@ export interface DaemonOptions {
   models?: Partial<ModelsOptions>;
   /** The folder the browser loads the extension from (daemon/main.ts copies it there before listening). Default: <home>/extension. */
   extensionFolder?: string;
+  /** Names the app behind an extension connection from its port (tests stub it). Defaults to asking macOS. */
+  browserApp?: (remotePort: number) => Promise<string | undefined>;
 }
 
 interface ExtensionClient {
   ws: WebSocket;
   source?: CaptureSource;
+  /** Settles once the hello's source is named, so events never carry a half-named source. */
+  named?: Promise<void>;
   alive: boolean;
 }
 
@@ -484,8 +489,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
   });
 
-  wss.on("connection", (ws: WebSocket) => {
+  const browserApp = opts.browserApp ?? appOwningPort;
+  wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
     const client: ExtensionClient = { ws, alive: true };
+    const appName = browserApp(req.socket.remotePort ?? 0).catch(() => undefined);
     clients.add(client);
     ws.send(
       JSON.stringify({
@@ -506,16 +513,23 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       }
       try {
         if (msg.type === "hello" && msg.source) {
-          const { version, build } = msg.source;
-          client.source = {
-            id: String(msg.source.id).slice(0, 64),
-            name: String(msg.source.name).slice(0, 80),
-            kind: String(msg.source.kind ?? "chromium").slice(0, 20),
-            ...(typeof version === "string" && { version: version.slice(0, 40) }),
-            ...(typeof build === "string" && { build: build.slice(0, 40) }),
-          };
-          log(`extension connected: ${client.source.name}`);
+          const source = msg.source;
+          const { version, build } = source;
+          client.named = (async () => {
+            const reported = String(source.name).slice(0, 80);
+            const app = await appName;
+            client.source = {
+              id: String(source.id).slice(0, 64),
+              name: app ? browserLabel(app, reported).slice(0, 80) : reported,
+              kind: String(source.kind ?? "chromium").slice(0, 20),
+              ...(typeof version === "string" && { version: version.slice(0, 40) }),
+              ...(typeof build === "string" && { build: build.slice(0, 40) }),
+            };
+          })();
+          await client.named;
+          log(`extension connected: ${client.source!.name}`);
         } else if (msg.type === "events" && msg.recordingId && Array.isArray(msg.events)) {
+          await client.named;
           await addEvents(msg.recordingId, msg.events, client.source);
         }
       } catch (err) {
