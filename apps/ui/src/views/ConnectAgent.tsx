@@ -157,8 +157,8 @@ function AgentSteps({
 
       <Step done={connected} title={agent.id === "other" ? "Add Tape to your agent" : `Connect to ${agent.name}`}>
         {agent.id !== "other" && (
-          <Item variant="outline" className="bg-muted/30">
-            <ItemContent className="min-w-0">
+          <Item variant="outline" className="flex-wrap bg-muted/30">
+            <ItemContent className="min-w-48">
               <ItemTitle className="line-clamp-none">{installLine(agent)}</ItemTitle>
               {agent.connection === "stale" && agent.current && (
                 <ItemDescription>
@@ -191,7 +191,7 @@ function AgentSteps({
                 "Run in a terminal:"
               ) : agent.manual.file ? (
                 <>
-                  Add to <code>{tilde(agent.manual.file)}</code>:
+                  Add to <code className="wrap-anywhere">{tilde(agent.manual.file)}</code>:
                 </>
               ) : (
                 "Most agents take this shape:"
