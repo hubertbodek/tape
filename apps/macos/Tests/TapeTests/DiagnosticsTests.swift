@@ -27,7 +27,7 @@ final class DiagnosticsTests: XCTestCase {
 
     /// The log's byte window as one line must not take seconds (every pattern starts at the edge of a run).
     func testRedactionTakesLinearTime() {
-        for unit in ["a", "a-", "a.", "ab12", "%41", "~/x ", "\"", "token", "token-", "pwd", "auth-", "Bearer ", "'/Users/jane/x "] {
+        for unit in ["a", "a-", "a.", "ab12", "%41", "~/x ", "\"", "token", "token-", "pwd", "auth-", "Bearer ", "'/Users/jane/x ", "'~/a's ", "~/a'b "] {
             let line = String(repeating: unit, count: 48 * 1024 / unit.count)
             let start = Date()
             _ = Diagnostics.redact(line, home: "/Users/jane")

@@ -67,6 +67,9 @@ const SECRETS = [
   "Tape 2",
   "app.bak",
   "Doe interview",
+  "'s Files",
+  "'s notes",
+  "'s Tools",
 ];
 
 describe("redact", () => {
@@ -79,7 +82,23 @@ describe("redact", () => {
   }
 
   it("takes linear time on a long line (the log's byte window as one line)", () => {
-    for (const unit of ["a", "a-", "a.", "ab12", "%41", "~/x ", '"', "token", "token-", "pwd", "auth-", "Bearer ", "'/Users/jane/x "]) {
+    for (const unit of [
+      "a",
+      "a-",
+      "a.",
+      "ab12",
+      "%41",
+      "~/x ",
+      '"',
+      "token",
+      "token-",
+      "pwd",
+      "auth-",
+      "Bearer ",
+      "'/Users/jane/x ",
+      "'~/a's ",
+      "~/a'b ",
+    ]) {
       const line = unit.repeat(Math.ceil((48 * 1024) / unit.length));
       const t = performance.now();
       redact(line, "/Users/jane");

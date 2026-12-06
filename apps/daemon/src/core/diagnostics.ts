@@ -59,13 +59,14 @@ export function redact(text: string, home: string = homedir()): string {
   // Last, what lies under a home: it names the user's own files; only Tape's own folders stay. A quoted path goes whole.
   // Unquoted, folder names may hold spaces and brackets, so the path goes on through a space or a ")" while the next word
   // still has a "/" in it (and does not start another path); it stops at a quote, colon, comma or the end of the line,
-  // and the error text after it stays. Placeholders inside it go with it.
+  // and the error text after it stays. An apostrophe inside a word (Jane's Files) is part of the path. Placeholders
+  // inside it go with it.
   out = out.replace(
-    /(["'])(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[/\r\n"'`<>:;,]|(?![^\r\n])|[ \t.)](?![^ \t\r\n"'`<>:;,]{0,255}\/)))[^"'\r\n]*\1/g,
+    /(["'])(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[/\r\n"'`<>:;,]|(?![^\r\n])|[ \t.)](?![^ \t\r\n"'`<>:;,]{0,255}\/)))(?:[^"'\r\n]|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9]))*\1/g,
     "$1$2/<path>$1",
   );
   out = out.replace(
-    /(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[/\r\n"'`<>:;,]|(?![^\r\n])|[ \t.)](?![^ \t\r\n"'`<>:;,]{0,255}\/)))(?:[^ \t\r\n"'`<>:;,)]|<(?:redacted|email|user)>|[ \t](?![/~])(?=[^ \t\r\n"'`<>:;,]{0,255}\/)|\)(?=[^ \t\r\n"'`<>:;,]{0,255}\/|[ \t](?![/~])[^ \t\r\n"'`<>:;,]{0,255}\/))+/g,
+    /(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[/\r\n"'`<>:;,]|(?![^\r\n])|[ \t.)](?![^ \t\r\n"'`<>:;,]{0,255}\/)))(?:[^ \t\r\n"'`<>:;,)]|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9])|<(?:redacted|email|user)>|[ \t](?![/~])(?=[^ \t\r\n"'`<>:;,]{0,255}\/)|\)(?=[^ \t\r\n"'`<>:;,]{0,255}\/|[ \t](?![/~])[^ \t\r\n"'`<>:;,]{0,255}\/))+/g,
     "$1/<path>",
   );
   return out;

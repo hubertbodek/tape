@@ -127,6 +127,11 @@
       "expected": "~/<path>\n~/<path>\n~/<path>\n~/<path>\nopen '~/<path>'"
     },
     {
+      "name": "an apostrophe inside a folder name",
+      "input": "Data: \"/Users/jane/Jane's Files/tape-data\"\nENOENT: open '/Users/jane/Desktop/Jane's notes/a.txt' failed\nspawn /Users/jane/Jane's Tools/ffmpeg ENOENT\nopen '~/a' and '~/b' done",
+      "expected": "Data: \"~/<path>\"\nENOENT: open '~/<path>' failed\nspawn ~/<path> ENOENT\nopen '~/<path>' and '~/<path>' done"
+    },
+    {
       "name": "what a bug report needs stays",
       "input": "recording k3x9 failed: ffmpeg exited 1; extension connected: Helium 141; refused a socket from chrome-extension://eadginnlmnbjmbijlfekmiejefbhecfa (host localhost:47823); build 1a2b3c4d5e6f; /opt/homebrew/bin/whisper-cli; ggml-large-v3-turbo.bin",
       "expected": "recording k3x9 failed: ffmpeg exited 1; extension connected: Helium 141; refused a socket from chrome-extension://eadginnlmnbjmbijlfekmiejefbhecfa (host localhost:47823); build 1a2b3c4d5e6f; /opt/homebrew/bin/whisper-cli; ggml-large-v3-turbo.bin"
