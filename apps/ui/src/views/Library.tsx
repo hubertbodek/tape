@@ -7,13 +7,14 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
-import { api, useRecordingStream, type Recording } from "../api.ts";
+import { api, useRecordingStream, useRemovedStream, type Recording } from "../api.ts";
 import { TapeMark } from "../brand.tsx";
 import { clock, language, when } from "../format.ts";
 import { Header, RecordButton, useHealth } from "../Header.tsx";
 import { native } from "../native.ts";
 import { Link, navigate } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
+import { RetentionNotice } from "./Settings.tsx";
 import { SetupBanner } from "./Setup.tsx";
 
 export function Library({ connect = false }: { connect?: boolean }) {
@@ -24,6 +25,7 @@ export function Library({ connect = false }: { connect?: boolean }) {
   }, []);
   useEffect(load, [load]);
   useRecordingStream(load);
+  useRemovedStream(load);
   useEffect(() => {
     document.title = "Tape";
   }, []);
@@ -51,6 +53,7 @@ export function Library({ connect = false }: { connect?: boolean }) {
           Give an agent a link; it reads the video, your voiceover and the browser's network and console over MCP.
         </p>
         <SetupBanner />
+        <RetentionNotice />
         {list && !list.length ? (
           <Empty className="mt-6 border bg-card py-16">
             <EmptyHeader>

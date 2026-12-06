@@ -1,8 +1,28 @@
 // Typed access to the daemon's HTTP API. Shapes come from the daemon package, so the two cannot drift.
 import { useEffect, useRef } from "react";
-import type { AgentStatus, IndexedEvent, ModelState, RecordingMeta, SetupReport, TranscriptSegment } from "@tape/daemon/types";
+import type {
+  AgentStatus,
+  IndexedEvent,
+  ModelState,
+  RecordingMeta,
+  RetentionDays,
+  SettingsPatch,
+  SetupReport,
+  TapeSettings,
+  TranscriptSegment,
+} from "@tape/daemon/types";
 
-export type { AgentStatus, IndexedEvent, ModelState, RecordingMeta, SetupReport, TranscriptSegment };
+export type {
+  AgentStatus,
+  IndexedEvent,
+  ModelState,
+  RecordingMeta,
+  RetentionDays,
+  SettingsPatch,
+  SetupReport,
+  TapeSettings,
+  TranscriptSegment,
+};
 export type Recording = RecordingMeta & { link: string };
 
 export interface Health {
@@ -36,6 +56,9 @@ const daemonApi = {
     fetch(`/api/recordings/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) }),
   agents: () => get<AgentList>("/api/agents"),
   setup: () => get<SetupReport>("/api/setup"),
+  settings: () => get<TapeSettings>("/api/settings"),
+  saveSettings: (patch: SettingsPatch) =>
+    get<TapeSettings>("/api/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) }),
   /** The daemon's part of Copy Diagnostics, redacted, as plain text. */
   diagnostics: async () => {
     const res = await fetch("/api/diagnostics");
@@ -58,8 +81,10 @@ const fixtureMode = !!dev?.dataset;
 interface StreamEvents {
   recording: RecordingMeta;
   models: ModelState[];
+  /** Recordings that left the library: deleted, or moved to the Trash by data retention. */
+  removed: { ids: string[] };
 }
-const STREAM_EVENTS = ["recording", "models"] as const satisfies (keyof StreamEvents)[];
+const STREAM_EVENTS = ["recording", "models", "removed"] as const satisfies (keyof StreamEvents)[];
 
 // One /api/stream per page, shared by every hook. The daemon speaks HTTP/1.1, where a browser opens at
 // most six connections per host; a stream per hook would let a couple of open tabs starve the rest.
@@ -102,4 +127,9 @@ export function useModelStream(onModels: (models: ModelState[]) => void) {
 /** Calls `onRecording` whenever any recording changes (started, stopped, processed, renamed). */
 export function useRecordingStream(onRecording: (meta: RecordingMeta) => void) {
   useStream("recording", onRecording);
+}
+
+/** Calls `onRemoved` when recordings leave the library (Delete, or data retention). */
+export function useRemovedStream(onRemoved: (ids: string[]) => void) {
+  useStream("removed", (data) => onRemoved(data.ids));
 }

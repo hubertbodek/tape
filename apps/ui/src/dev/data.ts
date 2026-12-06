@@ -40,8 +40,10 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
             800,
           )
         : later({ ...(f.agents.agents.find((a) => a.id === id) as AgentStatus), connection: "connected" }, 800),
-    // No fixtures for these yet: setup, model downloads and diagnostics still talk to the daemon.
+    // No fixtures for these yet: setup, settings, model downloads and diagnostics still talk to the daemon.
     setup: real.setup,
+    settings: real.settings,
+    saveSettings: real.saveSettings,
     downloadModels: real.downloadModels,
     pauseModels: real.pauseModels,
     diagnostics: real.diagnostics,

@@ -163,6 +163,7 @@ const context = await chromium.launchPersistentContext(join(runDir, "chromium-pr
 let exitCode = 0;
 let fresh: ChildProcess | undefined;
 let storeDaemonProc: ChildProcess | undefined;
+let retentionProc: ChildProcess | undefined;
 let models: ReturnType<typeof createServer> | undefined;
 try {
   if (RES) {
@@ -1165,6 +1166,235 @@ try {
     JSON.stringify({ storeExtStatus, apiStoreUrl: storeSetup.extension.storeUrl, storeHref, hasCopyLink, hasFallbackSummary }),
   );
 
+  // 14b. Data retention (#58). A library an older Tape left behind: copies of this run's recording, one made 30 days
+  //     ago and one today, and no settings.json. Age only comes from time passing, so the copies' createdAt is set
+  //     back; the rest is the product's own path: the daemon starting, the library's notice, Settings, Save, and
+  //     an agent listing recordings. Under a TAPE_HOME the Trash is a `<id>.deleted-<ms>` folder next to it.
+  const RET_DAY = 86_400_000;
+  const retDir = join(runDir, "retention");
+  const retHome = join(retDir, "home");
+  const retRecordings = join(retHome, "recordings");
+  await mkdir(retRecordings, { recursive: true });
+  await mkdir(join(retDir, "fake-home"), { recursive: true });
+  const seed = async (id: string, daysAgo: number) => {
+    const to = join(retRecordings, id);
+    await cp(dir, to, { recursive: true });
+    const m = JSON.parse(await readFile(join(to, "meta.json"), "utf8"));
+    const createdAt = new Date(Date.now() - daysAgo * RET_DAY).toISOString();
+    await writeFile(join(to, "meta.json"), JSON.stringify({ ...m, id, createdAt, title: `${daysAgo} days old` }, null, 2));
+  };
+  const retPort = await new Promise<number>((resolvePort) => {
+    const s = createNetServer().listen(0, "127.0.0.1", () => {
+      const a = s.address();
+      s.close(() => resolvePort(typeof a === "object" && a ? a.port : 0));
+    });
+  });
+  const RET = `http://127.0.0.1:${retPort}`;
+  const retEnv: NodeJS.ProcessEnv = {
+    ...(RES ? { USER: process.env.USER, TMPDIR: process.env.TMPDIR ?? "/tmp" } : process.env),
+    HOME: join(retDir, "fake-home"),
+    TAPE_HOME: retHome,
+    TAPE_PORT: String(retPort),
+    TAPE_URL: `http://localhost:${retPort}`,
+    PATH: RES ? `${HELPERS}:/usr/bin:/bin:/usr/sbin:/sbin` : `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`,
+  };
+  const retAnswers = (base: string) =>
+    fetch(`${base}/api/health`).then(
+      (r) => r.ok,
+      () => false,
+    );
+  let retStarts = 0;
+  const startRetention = async () => {
+    const log = (await import("node:fs")).createWriteStream(join(retDir, `daemon-${++retStarts}.log`));
+    retentionProc = RES
+      ? spawn("/usr/bin/sandbox-exec", ["-f", SANDBOX, join(HELPERS, "node"), join(RES, "daemon", "main.mjs")], {
+          cwd: RES,
+          env: retEnv,
+          stdio: ["ignore", "pipe", "pipe"],
+        })
+      : spawn(process.execPath, [join(REPO, "apps", "daemon", "src", "daemon", "main.ts")], {
+          env: retEnv,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+    retentionProc.stdout!.pipe(log);
+    retentionProc.stderr!.pipe(log);
+    for (let end = Date.now() + 10_000; !(await retAnswers(RET)) && Date.now() < end; await sleep(100));
+    await sleep(1500); // the start pass runs right after the daemon listens
+  };
+  const stopRetention = async () => {
+    retentionProc?.kill("SIGTERM");
+    for (let end = Date.now() + 15_000; (await retAnswers(RET)) && Date.now() < end; await sleep(200));
+    retentionProc?.kill("SIGKILL");
+    retentionProc = undefined;
+  };
+  const retIds = () => readdir(retRecordings).then((n) => n.filter((x) => /^[a-z0-9]{6,32}$/.test(x)).sort());
+  const retTrashed = (id: string) => readdir(retRecordings).then((n) => n.some((x) => x.startsWith(`${id}.deleted-`)));
+  const retSettings = () =>
+    readFile(join(retHome, "settings.json"), "utf8").then(
+      (t) => JSON.parse(t) as Record<string, unknown>,
+      () => null,
+    );
+  const waitFor = async (cond: () => Promise<boolean>, ms = 10_000) => {
+    for (let end = Date.now() + ms; !(await cond()) && Date.now() < end; await sleep(200));
+    return cond();
+  };
+
+  await seed("retold30", 30);
+  await seed("retnew00", 0);
+  await startRetention();
+  const upgraded = await retSettings();
+  const graceDays = upgraded?.retentionStartsAt ? (Date.parse(String(upgraded.retentionStartsAt)) - Date.now()) / RET_DAY : 0;
+  check(
+    "retention: an upgraded library is not cleaned on its first start; settings.json holds 2 weeks and 7 days' grace",
+    JSON.stringify(await retIds()) === JSON.stringify(["retnew00", "retold30"]) &&
+      upgraded?.retentionDays === 14 &&
+      graceDays > 6.9 &&
+      graceDays <= 7,
+    JSON.stringify({ ids: await retIds(), settings: upgraded }),
+  );
+
+  const retPage = await context.newPage();
+  await retPage.setViewportSize({ width: 1280, height: 900 });
+  await retPage.goto(`http://localhost:${retPort}/`);
+  const notice = retPage.getByTestId("retention-notice");
+  const noticeShown = await notice.waitFor({ timeout: 10_000 }).then(
+    () => true,
+    () => false,
+  );
+  const noticeText = noticeShown ? ((await notice.textContent()) ?? "") : "";
+  await retPage.screenshot({ path: join(EVIDENCE, "ui", "retention-notice.png") });
+  // The date follows the browser's locale ("December 13", "13 grudnia"): match the day of the grace period's end.
+  const graceDay = upgraded?.retentionStartsAt ? new Date(String(upgraded.retentionStartsAt)).getDate() : -1;
+  check(
+    "retention: the library shows the upgrade notice with how many recordings go to the Trash and when, linking to Settings",
+    /Tape now clears recordings after 2 weeks/.test(noticeText) &&
+      new RegExp(`1 recording will be moved to the Trash on [^.]*\\b${graceDay}\\b`).test(noticeText) &&
+      (await notice.getByRole("link", { name: "Change this in Settings" }).count()) === 1,
+    noticeText,
+  );
+
+  if (noticeShown) await notice.getByRole("link", { name: "Change this in Settings" }).click();
+  else await retPage.goto(`http://localhost:${retPort}/settings`);
+  const retention = retPage.getByTestId("settings-retention");
+  await retention.waitFor({ timeout: 10_000 }).catch(() => {});
+  await retPage
+    .locator("[data-retention='14'] input:checked")
+    .waitFor({ timeout: 5_000 })
+    .catch(() => {});
+  const defaultChecked = (await retPage.locator("[data-retention='14'] input:checked").count()) === 1;
+  await retPage
+    .locator("[data-retention='7']")
+    .click({ timeout: 5_000 })
+    .catch(() => {});
+  const preview =
+    (await retPage
+      .getByTestId("retention-preview")
+      .textContent({ timeout: 5_000 })
+      .catch(() => "")) ?? "";
+  await retPage.screenshot({ path: join(EVIDENCE, "ui", "settings-retention.png"), fullPage: true });
+  await retPage
+    .getByRole("button", { name: "Save" })
+    .click({ timeout: 5_000 })
+    .catch(() => {});
+  const movedOnSave = await waitFor(async () => (await retTrashed("retold30")) && !(await retIds()).includes("retold30"));
+  const listedAfterSave = await api<{ id: string }[]>("/api/recordings", undefined, RET).catch(() => []);
+  check(
+    "retention: Settings (reached from the notice) shows 2 weeks; choosing 1 week previews the move and Save moves the 30-day-old recording to the Trash",
+    retPage.url().endsWith("/settings") &&
+      defaultChecked &&
+      preview.includes("Saving moves 1 recording older than 1 week to the Trash now.") &&
+      movedOnSave &&
+      JSON.stringify(listedAfterSave.map((r) => r.id)) === JSON.stringify(["retnew00"]) &&
+      JSON.stringify(await retSettings()) === JSON.stringify({ retentionDays: 7 }),
+    JSON.stringify({
+      url: retPage.url(),
+      defaultChecked,
+      preview,
+      movedOnSave,
+      listed: listedAfterSave.map((r) => r.id),
+      settings: await retSettings(),
+    }),
+  );
+
+  // Back in the library through the header: the recording is gone and so is the notice.
+  await retPage
+    .getByRole("link", { name: "Tape, all recordings" })
+    .click({ timeout: 5_000 })
+    .catch(() => {});
+  await retPage
+    .locator("a[href='/r/retnew00']")
+    .waitFor({ timeout: 10_000 })
+    .catch(() => {});
+  const libraryAfter = {
+    kept: await retPage.locator("a[href='/r/retnew00']").count(),
+    gone: await retPage.locator("a[href='/r/retold30']").count(),
+    notice: await retPage.getByTestId("retention-notice").count(),
+    settingsLink: await retPage.getByRole("link", { name: "Settings" }).count(),
+  };
+  await retPage.screenshot({ path: join(EVIDENCE, "ui", "retention-library-after.png") });
+  check(
+    "retention: the library no longer lists the moved recording, the notice is gone, and the header links to Settings",
+    libraryAfter.kept === 1 && libraryAfter.gone === 0 && libraryAfter.notice === 0 && libraryAfter.settingsLink === 1,
+    JSON.stringify(libraryAfter),
+  );
+
+  // An agent's list_recordings reads the library directly: the moved recording is not in it.
+  const retMcp = new Client({ name: "verify-tape-retention", version: "1" });
+  await retMcp.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [join(REPO, "apps", "daemon", "src", "mcp", "main.ts")],
+      env: { TAPE_HOME: retHome, TAPE_PORT: String(retPort), TAPE_URL: `http://localhost:${retPort}` },
+    }),
+  );
+  const retList = (
+    (await retMcp.callTool({ name: "list_recordings", arguments: {} })) as { content: Array<{ type: string; text?: string }> }
+  ).content
+    .map((c) => c.text ?? "")
+    .join("\n");
+  await retMcp.close();
+  await writeFile(join(EVIDENCE, "mcp", "list_recordings-retention.txt"), retList + "\n");
+  check(
+    "retention: MCP list_recordings no longer lists the moved recording",
+    retList.includes("retnew00") && !retList.includes("retold30"),
+    retList,
+  );
+
+  // On the next start, with 1 week chosen: a 10-day-old recording goes to the Trash without anyone opening Tape.
+  await retPage.close();
+  await stopRetention();
+  await seed("retold10", 10);
+  await startRetention();
+  const movedOnStart = await waitFor(async () => (await retTrashed("retold10")) && !(await retIds()).includes("retold10"));
+  check(
+    "retention: on daemon start, a recording past the limit (10 days, 1 week chosen) goes to the Trash; today's stays",
+    movedOnStart && JSON.stringify(await retIds()) === JSON.stringify(["retnew00"]),
+    JSON.stringify({ movedOnStart, ids: await retIds() }),
+  );
+
+  // Never, chosen in Settings, keeps even a 400-day-old recording across a restart.
+  const neverPage = await context.newPage();
+  await neverPage.goto(`http://localhost:${retPort}/settings`);
+  await neverPage
+    .locator("[data-retention='never']")
+    .click({ timeout: 10_000 })
+    .catch(() => {});
+  await neverPage
+    .getByRole("button", { name: "Save" })
+    .click({ timeout: 5_000 })
+    .catch(() => {});
+  const neverSaved = await waitFor(async () => (await retSettings())?.retentionDays === null);
+  await neverPage.close();
+  await stopRetention();
+  await seed("retold400", 400);
+  await startRetention();
+  check(
+    "retention: with Never saved in Settings, a 400-day-old recording survives a restart",
+    neverSaved && JSON.stringify(await retIds()) === JSON.stringify(["retnew00", "retold400"]),
+    JSON.stringify({ neverSaved, ids: await retIds(), settings: await retSettings() }),
+  );
+  await stopRetention();
+
   await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${link}\n`);
 
   // 14. Against a release app: Connect Agent → Add, then the person moves Tape.app to another folder
@@ -1239,6 +1469,7 @@ try {
   models?.close();
   fresh?.kill("SIGTERM");
   storeDaemonProc?.kill("SIGTERM");
+  retentionProc?.kill("SIGTERM");
   const failed = checks.filter((c) => !c.ok);
   exitCode = failed.length ? 1 : 0;
   await writeFile(

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { SquareIcon } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { SettingsIcon, SquareIcon } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, useRecordingStream, type Health } from "./api.ts";
@@ -74,6 +74,14 @@ export function Header({ children }: { children?: ReactNode }) {
         <TapeLogo />
       </Link>
       {children}
+      <Link
+        href="/settings"
+        aria-label="Settings"
+        title="Settings"
+        className={`ml-auto ${buttonVariants({ variant: "ghost", size: "icon" })}`}
+      >
+        <SettingsIcon />
+      </Link>
     </header>
   );
 }

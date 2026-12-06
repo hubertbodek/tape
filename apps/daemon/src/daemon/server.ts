@@ -12,8 +12,9 @@ import { checkoutInfo, extensionHash, type CheckoutInfo } from "../core/checkout
 import { allowedExtensionOrigins, chromeWebStoreUrl, EXTENSION_IDS, resolveChromeWebStoreId } from "../core/extension.ts";
 import pkg from "../../package.json" with { type: "json" };
 import { RELEASE, UI_DIR as BUILT_UI_DIR } from "../core/layout.ts";
+import { applyPatch, DAY_MS, expired, loadSettings, retentionActive, saveSettings, settingsView } from "../core/retention.ts";
 import { recordingLink, RecordingStore } from "../core/store.ts";
-import type { CapturedEvent, CaptureScope, CaptureSource, RecordingMeta, SetupReport } from "../core/types.ts";
+import type { CapturedEvent, CaptureScope, CaptureSource, RecordingMeta, SetupReport, TapeSettings } from "../core/types.ts";
 import { createAgents, type AgentOptions } from "./agents.ts";
 import { appOwningPort, browserLabel } from "./peer.ts";
 import { sanitizeEvents } from "./sanitize.ts";
@@ -49,6 +50,15 @@ export interface DaemonOptions {
   onShutdown?: () => void;
   /** Names the app behind an extension connection from its port (tests stub it). Defaults to asking macOS. */
   browserApp?: (remotePort: number) => Promise<string | undefined>;
+  /**
+   * Where deleted and expired recordings go. Default: ~/.Trash, or a `<id>.deleted-<ms>` folder next to the
+   * recording under a TAPE_HOME (an isolated run) or when there is no Trash. Tests point it at a temp folder.
+   */
+  trashDir?: string;
+  /** The clock data retention measures age with (tests move it forward). */
+  now?: () => number;
+  /** How often to check whether a day passed since the last retention pass. Default: hourly. */
+  retentionCheckMs?: number;
 }
 
 interface ExtensionClient {
@@ -68,6 +78,8 @@ export interface Daemon {
   extensions(): CaptureSource[];
   /** Resolves when processing of `id` finished (for tests). */
   processed(id: string): Promise<RecordingMeta>;
+  /** Runs a data retention pass now; resolves with the ids moved to the Trash (for tests). */
+  applyRetention(): Promise<string[]>;
   close(): Promise<void>;
 }
 
@@ -178,6 +190,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   });
   let sweep: Promise<void> = Promise.resolve();
   let closing = false;
+  const now = opts.now ?? Date.now;
+  const trashRoot = opts.trashDir ?? (process.env.TAPE_HOME ? null : join(homedir(), ".Trash"));
+  let settings = await loadSettings(home, async () => (await store.list()).length > 0, now());
+  /** When the last retention pass ran; about once a day after that. */
+  let lastRetention = 0;
 
   const clients = new Set<ExtensionClient>();
   const sseClients = new Set<ServerResponse>();
@@ -190,13 +207,23 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const processing = new Map<string, Promise<RecordingMeta>>();
   /** Jobs still running (ffprobe, the poster, whisper-cli); /api/health reports how many. */
   const running = new Set<Promise<RecordingMeta>>();
+  /** Recordings with a job running; data retention leaves them alone. */
+  const busy = new Map<string, number>();
   let port = opts.port ?? 0;
 
   /** Records a processing job for `processed()` and counts it until it settles. */
   function track(id: string, job: Promise<RecordingMeta>): Promise<RecordingMeta> {
     processing.set(id, job);
     running.add(job);
-    job.finally(() => running.delete(job)).catch(() => {});
+    busy.set(id, (busy.get(id) ?? 0) + 1);
+    job
+      .finally(() => {
+        running.delete(job);
+        const left = (busy.get(id) ?? 1) - 1;
+        if (left > 0) busy.set(id, left);
+        else busy.delete(id);
+      })
+      .catch(() => {});
     return job;
   }
 
@@ -207,6 +234,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
 
   function broadcastUi(meta: RecordingMeta) {
     const data = `event: recording\ndata: ${JSON.stringify(meta)}\n\n`;
+    for (const res of sseClients) res.write(data);
+  }
+
+  function broadcastRemoved(ids: string[]) {
+    const data = `event: removed\ndata: ${JSON.stringify({ ids })}\n\n`;
     for (const res of sseClients) res.write(data);
   }
 
@@ -237,6 +269,46 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         }
       })
       .catch((err: Error) => log(`transcribing waiting recordings: ${err.message}`));
+  }
+
+  /**
+   * Data retention: moves recordings past the limit to the Trash, the way Delete does. Never the running
+   * recording, one that is processing, or anything before an upgraded library's grace period ends. Runs in
+   * the same queue as the waiting-transcript pass, so the two never touch one recording at once.
+   */
+  function applyRetention(): Promise<string[]> {
+    const pass = sweep.then(async () => {
+      const at = now();
+      if (closing || !retentionActive(settings, at)) return [];
+      lastRetention = at;
+      const gone: string[] = [];
+      for (const meta of expired(await store.list(), settings.retentionDays, at)) {
+        if (closing) break;
+        if (meta.id === activeId || busy.has(meta.id)) continue;
+        try {
+          await trash(meta.id);
+          gone.push(meta.id);
+        } catch (err) {
+          log(`retention: could not move ${meta.id} to the Trash: ${(err as Error).message}`);
+        }
+      }
+      if (gone.length) {
+        log(
+          `retention: moved ${gone.length} recording${gone.length === 1 ? "" : "s"} older than ${settings.retentionDays} days to the Trash`,
+        );
+        broadcastRemoved(gone);
+      }
+      return gone;
+    });
+    sweep = pass.then(
+      () => {},
+      (err: Error) => log(`retention: ${err.message}`),
+    );
+    return pass.catch(() => []);
+  }
+
+  async function currentSettings(): Promise<TapeSettings> {
+    return settingsView(settings, await store.list(), now());
   }
 
   function startDownload() {
@@ -359,8 +431,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   async function trash(id: string) {
     const dir = store.dir(id);
     if (!existsSync(dir)) return;
-    const trashDir = join(homedir(), ".Trash");
-    const target = existsSync(trashDir) && !process.env.TAPE_HOME ? join(trashDir, `tape-${id}`) : `${dir}.deleted-${Date.now()}`;
+    const target = trashRoot && existsSync(trashRoot) ? join(trashRoot, `tape-${id}`) : `${dir}.deleted-${Date.now()}`;
     await rename(dir, target);
   }
 
@@ -397,6 +468,18 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         return;
       }
       if (path === "/api/setup" && method === "GET") return json(res, 200, await setupReport());
+      if (path === "/api/settings" && method === "GET") return json(res, 200, await currentSettings());
+      if (path === "/api/settings" && method === "PUT") {
+        const next = applyPatch(settings, await readBody(req, 64 * 1024));
+        const changed = next.retentionDays !== settings.retentionDays || next.retentionStartsAt !== settings.retentionStartsAt;
+        await saveSettings(home, next);
+        settings = next;
+        if (changed) {
+          log(`retention set to ${next.retentionDays === null ? "never" : `${next.retentionDays} days`}`);
+          void applyRetention(); // a shorter limit applies now, not tomorrow
+        }
+        return json(res, 200, await currentSettings());
+      }
       if (path === "/api/models/download" && method === "POST") {
         startDownload();
         return json(res, 202, await models.states());
@@ -450,6 +533,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         if (!sub && method === "DELETE") {
           if (activeId === id) return json(res, 409, { error: "stop the recording first" });
           await trash(id);
+          broadcastRemoved([id]);
           return json(res, 200, { ok: true });
         }
         if (sub === "stop" && method === "POST") return json(res, 200, await stopRecording(id, (await readBody(req)) as never));
@@ -479,7 +563,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       }
 
       // UI: a single-page app; the client routes / and /r/<id>.
-      if (["/", "/index.html", "/connect", "/setup", "/doctor"].includes(path) || /^\/r\/[a-z0-9]+\/?$/.test(path)) {
+      if (["/", "/index.html", "/connect", "/setup", "/doctor", "/settings"].includes(path) || /^\/r\/[a-z0-9]+\/?$/.test(path)) {
         const index = join(UI_DIR, "index.html");
         if (existsSync(index)) return sendFile(req, res, index);
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
@@ -574,6 +658,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     });
   });
 
+  // Data retention about once a day. Checked hourly against the wall clock: a timer's clock stops while
+  // the Mac sleeps, so a 24-hour timer could take days.
+  const retentionTimer = setInterval(() => {
+    if (now() - lastRetention >= DAY_MS - 3_600_000) void applyRetention();
+  }, opts.retentionCheckMs ?? 3_600_000);
+  retentionTimer.unref();
+
   // Keeps the extension's service worker awake and drops dead sockets.
   const heartbeat = setInterval(() => {
     for (const c of clients) {
@@ -596,6 +687,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   port = typeof addr === "object" && addr ? addr.port : port;
   // A JSON string, so diagnostics hide a data folder whose name has spaces or quotes whole.
   log(`listening on http://localhost:${port}  (data: ${JSON.stringify(store.root)})`);
+  if (settings.retentionStartsAt && !retentionActive(settings, now()))
+    log(`retention: this library predates it; nothing is cleared before ${settings.retentionStartsAt}`);
+  // Before the waiting-transcript pass, so a recording about to expire is not transcribed first.
+  void applyRetention();
   transcribeWaiting();
 
   return {
@@ -611,8 +706,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       if (!job) throw new Error(`no processing job for ${id}`);
       return job;
     },
+    applyRetention,
     close: async () => {
       clearInterval(heartbeat);
+      clearInterval(retentionTimer);
       closing = true; // the waiting-transcript pass stops after its current recording
       await models.pause();
       for (const c of clients) c.ws.terminate();

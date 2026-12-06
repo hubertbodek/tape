@@ -42,6 +42,7 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     }
 
     @objc func reload(_ sender: Any?) { webView?.reload() }
+    @objc func openSettings(_ sender: Any?) { show(path: "/settings") }
     @objc func goBack(_ sender: Any?) { webView?.goBack() }
     @objc func goForward(_ sender: Any?) { webView?.goForward() }
 
@@ -273,6 +274,8 @@ enum MainMenu {
 
         let app = NSMenu()
         app.addItem(withTitle: "About Tape", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        app.addItem(withTitle: "Settings…", action: #selector(MainWindow.openSettings(_:)), keyEquivalent: ",").target = window
         app.addItem(.separator())
         app.addItem(withTitle: "Hide Tape", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let others = app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")

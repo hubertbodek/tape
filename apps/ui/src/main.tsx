@@ -7,6 +7,7 @@ import { Header } from "./Header.tsx";
 import { useRoute } from "./router.tsx";
 import { Library } from "./views/Library.tsx";
 import { Recording } from "./views/Recording.tsx";
+import { Settings } from "./views/Settings.tsx";
 import { Setup } from "./views/Setup.tsx";
 
 const DataToggle = import.meta.env.DEV ? (await import("./dev/DataToggle.tsx")).DataToggle : null;
@@ -20,6 +21,8 @@ function App() {
       return <Recording key={route.id} id={route.id} />;
     case "setup":
       return <Setup doctor={route.doctor} />;
+    case "settings":
+      return <Settings />;
     case "notFound":
       return (
         <>
