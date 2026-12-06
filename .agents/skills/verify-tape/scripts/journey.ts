@@ -856,6 +856,29 @@ try {
   if (await failedRow.count()) await failedRow.locator("button").first().click();
   await viewer.waitForTimeout(500);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording.png") });
+
+  // The playhead follows playback every frame. Driven by timeupdate it stepped about four times a second.
+  const playhead = await viewer.evaluate(async () => {
+    const video = document.querySelector("video")!;
+    video.muted = true;
+    video.currentTime = 0;
+    await video.play();
+    const head = document.querySelector("[role=slider] .bg-record")!.parentElement!;
+    const seen: string[] = [];
+    const start = performance.now();
+    await new Promise<void>((done) => {
+      const tick = () => {
+        seen.push(getComputedStyle(head).transform);
+        if (performance.now() - start < 1500) requestAnimationFrame(tick);
+        else done();
+      };
+      requestAnimationFrame(tick);
+    });
+    video.pause();
+    return { frames: seen.length, positions: new Set(seen).size };
+  });
+  check("playhead moves every frame during playback", playhead.positions >= Math.min(20, playhead.frames * 0.5), JSON.stringify(playhead));
+
   streams = 0;
   await viewer.goto(`http://localhost:${PORT}/`);
   const card = viewer.locator(`a[href="/r/${created.id}"]`);
@@ -881,6 +904,25 @@ try {
     );
   check("library shows a rename without a reload", liveInLibrary, await card.textContent());
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "library.png") });
+
+  // Copy link confirms on the button itself, and the link really lands on the clipboard.
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: `http://localhost:${PORT}` });
+  const copyButton = viewer.getByRole("button", { name: "Copy link for an agent" }).first();
+  await copyButton.click();
+  const confirmed = await copyButton
+    .getByText("Copied", { exact: true })
+    .waitFor({ state: "visible", timeout: 2_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  const clipboard = await viewer.evaluate(() => navigator.clipboard.readText()).catch((err: Error) => `error: ${err.message}`);
+  check(
+    "library Copy link confirms on the button and copies the link",
+    confirmed && clipboard === link,
+    JSON.stringify({ confirmed, clipboard }),
+  );
+  await viewer.screenshot({ path: join(EVIDENCE, "ui", "library-copied.png") });
 
   // 10b. The narrowest phone width: nothing may push the page sideways or clip a card.
   await viewer.setViewportSize({ width: 320, height: 700 });

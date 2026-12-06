@@ -1,16 +1,15 @@
-import { CopyIcon, PlugIcon } from "lucide-react";
+import { PlugIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
-import { toast } from "@/components/ui/toast";
 import { api, type Recording } from "../api.ts";
 import { TapeMark } from "../brand.tsx";
+import { CopyButton } from "../CopyButton.tsx";
 import { clock, language, when } from "../format.ts";
 import { Header, RecordButton } from "../Header.tsx";
-import { native } from "../native.ts";
 import { useHealth, useRecordings, useSettings, useSetupReport } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
@@ -122,19 +121,9 @@ function RecordingCard({ r }: { r: Recording }) {
         )}
         <CardAction className="flex items-center gap-2">
           {!ready && <Badge variant={STATUS_VARIANT[r.status]}>{r.status}</Badge>}
-          <Button
-            variant="outline"
-            size="sm"
-            className="relative"
-            aria-label="Copy link for an agent"
-            onClick={async () => {
-              await native.copy(r.link);
-              toast.success("Link copied");
-            }}
-          >
-            <CopyIcon data-icon="inline-start" />
+          <CopyButton text={r.link} variant="outline" size="sm" className="relative" aria-label="Copy link for an agent">
             Copy link
-          </Button>
+          </CopyButton>
         </CardAction>
       </CardHeader>
     </Card>
