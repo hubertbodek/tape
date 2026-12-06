@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import pkg from "../../package.json" with { type: "json" };
 import { z } from "zod";
 import { clock } from "../core/format.ts";
 import { evenlySpaced, extractFrame, mapLimit, overviewGrid, type FrameSize } from "../core/media.ts";
@@ -43,7 +44,7 @@ const networkArgs = {
 
 export function createServer(store = new RecordingStore()): McpServer {
   const server = new McpServer(
-    { name: "tape", version: "0.1.0" },
+    { name: "tape", version: pkg.version },
     {
       instructions: [
         "Tape recordings are the user's screen recordings with their spoken voiceover and the browser's network and console captured alongside.",

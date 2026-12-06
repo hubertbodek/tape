@@ -27,6 +27,28 @@ struct Health: Decodable {
     let recording: String?
     let extensions: [Source]
     let checkout: Checkout?
+    /// Tape's version (absent on daemons older than auto-updates).
+    let version: String?
+    /// Stopped recordings still processing (absent on daemons older than auto-updates).
+    let processing: Int?
+}
+
+/// The part of GET /api/setup the app acts on (SetupReport in apps/daemon/src/core/types.ts).
+struct SetupSummary: Decodable {
+    struct Model: Decodable {
+        let id: String
+        let required: Bool
+        let status: String
+    }
+    struct Tool: Decodable {
+        let name: String
+        let path: String?
+    }
+    let models: [Model]
+    let tools: [Tool]
+
+    /// Transcription or processing cannot work yet.
+    var missing: Bool { models.contains { $0.required && $0.status != "present" } || tools.contains { $0.path == nil } }
 }
 
 /// Talks to the Node daemon that stores recordings, serves the viewer and the browser extension.
@@ -49,12 +71,71 @@ final class Daemon {
         return try? JSONDecoder().decode(Health.self, from: data)
     }
 
+    /// How the app starts the daemon: from a checkout in dev builds (TapeNode + TapeRoot in Info.plist,
+    /// written by build.sh), from Contents/Helpers and Contents/Resources in release builds.
+    struct Launch: Equatable {
+        let node: String
+        let script: String
+        let directory: String
+        /// The checkout link the daemon registers MCP servers under; nil for the bundled daemon.
+        let root: String?
+        /// Prepended to PATH: the bundle's own tools first, then Homebrew's (ffmpeg, whisper-cli).
+        let path: String
+
+        static func pick(info: [String: Any], resources: String?, exists: (String) -> Bool) -> Launch? {
+            let brew = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+            if let node = info["TapeNode"] as? String, let root = info["TapeRoot"] as? String {
+                return Launch(node: node, script: "\(root)/apps/daemon/src/daemon/main.ts", directory: root, root: root, path: brew)
+            }
+            guard let res = resources else { return nil }
+            let helpers = URL(fileURLWithPath: res).deletingLastPathComponent().appendingPathComponent("Helpers").path
+            let node = "\(helpers)/node", script = "\(res)/daemon/main.mjs"
+            guard exists(node), exists(script) else { return nil }
+            return Launch(node: node, script: script, directory: res, root: nil, path: "\(helpers):" + brew)
+        }
+    }
+
+    /// Whether this app replaces the running daemon instead of using it: a bundled daemon (no
+    /// checkout) of another Tape version, as an update leaves behind when the old app could not stop
+    /// it (crash, force quit, or a slow exit). A dev build never replaces a daemon. One that is
+    /// recording is replaced once it stops (replace and the daemon itself refuse until then).
+    static func outdated(_ health: Health, launch: Launch?, appVersion: String?) -> Bool {
+        guard let launch, launch.root == nil else { return false }
+        return health.checkout == nil && health.version != appVersion
+    }
+
+    private var starting: Task<String?, Never>?
+    /// Replacing happens at launch (retried until it works): later, another copy of Tape of another
+    /// version may run, and the two would keep stopping each other's daemon.
+    private var mayReplace = true
+
     /// Ensures a daemon is answering. Returns an error message for the menu if it cannot.
-    func ensureRunning() async -> String? {
-        if await health() != nil { return nil }
+    /// Callers that overlap (launch, a tape:// link, the menu) share one start, so two daemons never
+    /// race for the port or for the extension copy.
+    @MainActor func ensureRunning() async -> String? {
+        if let starting { return await starting.value }
+        let task = Task { await self.startIfNeeded() }
+        starting = task
+        let result = await task.value
+        starting = nil
+        return result
+    }
+
+    private func startIfNeeded() async -> String? {
         let info = Bundle.main.infoDictionary ?? [:]
-        guard let node = info["TapeNode"] as? String, let root = info["TapeRoot"] as? String else {
-            return "Daemon not running and no TapeNode/TapeRoot in Info.plist"
+        let launch = Launch.pick(info: info, resources: Bundle.main.resourcePath, exists: FileManager.default.fileExists(atPath:))
+        if let running = await health() {
+            guard mayReplace, Self.outdated(running, launch: launch, appVersion: info["CFBundleShortVersionString"] as? String) else {
+                mayReplace = false
+                return nil
+            }
+            // On failure (or while it records) the menu shows why, and the next call (menu, recording) tries again.
+            if running.recording != nil { return Self.recordingMessage(version: running.version) }
+            if let err = await replace(version: running.version) { return err }
+        }
+        mayReplace = false
+        guard let launch else {
+            return "Daemon not running: no TapeNode/TapeRoot in Info.plist and no daemon in Contents/Resources"
         }
         let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Tape")
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
@@ -64,13 +145,13 @@ final class Daemon {
         log?.seekToEndOfFile()
 
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: node)
-        p.arguments = ["\(root)/apps/daemon/src/daemon/main.ts"]
-        p.currentDirectoryURL = URL(fileURLWithPath: root)
+        p.executableURL = URL(fileURLWithPath: launch.node)
+        p.arguments = [launch.script]
+        p.currentDirectoryURL = URL(fileURLWithPath: launch.directory)
         var env = ProcessInfo.processInfo.environment
-        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + (env["PATH"] ?? "")
+        env["PATH"] = launch.path + ":" + (env["PATH"] ?? "")
         // The stable link to the live checkout; the daemon registers MCP servers with paths under it.
-        env["TAPE_ROOT"] = root
+        env["TAPE_ROOT"] = launch.root
         p.environment = env
         p.standardOutput = log
         p.standardError = log
@@ -85,6 +166,49 @@ final class Daemon {
             if await health() != nil { return nil }
         }
         return "Daemon did not start; see ~/Library/Logs/Tape/daemon.log"
+    }
+
+    /// Asks an outdated daemon to stop (POST /api/shutdown; it refuses during a recording) and
+    /// waits until the port is free. It stops listening at once and finishes processing in the background.
+    private func replace(version: String?) async -> String? {
+        let name = version.map { "Tape \($0)'s daemon" } ?? "an older Tape's daemon"
+        NSLog("Tape: stopping \(name)")
+        do {
+            let _: [String: AnyDecodable] = try await post("api/shutdown", body: [:])
+        } catch let error as NSError where error.code == 409 {
+            return Self.recordingMessage(version: version)
+        } catch let error as NSError where error.code == 404 {
+            return "Quit \(name) (node in Activity Monitor), then reopen Tape"
+        } catch {
+            return "Could not stop \(name): \(error.localizedDescription); quit it and reopen Tape"
+        }
+        for _ in 0 ..< 100 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            if await health() == nil { return nil }
+        }
+        return "Could not stop \(name): it keeps answering; quit it and reopen Tape"
+    }
+
+    private static func recordingMessage(version: String?) -> String {
+        "\(version.map { "Tape \($0)'s daemon" } ?? "An older Tape's daemon") is recording; Tape switches to its own daemon once it stops (or quit it: node in Activity Monitor)"
+    }
+
+    /// Returns once the daemon has no stopped recording left to process, stops answering, or after
+    /// `timeout`: an update's relaunch waits for this, since Sparkle replaces the bundle whose
+    /// ffprobe, ffmpeg and whisper-cli the processing runs.
+    func waitUntilIdle() async {
+        await Self.waitUntilIdle(processing: { await self.health().map { $0.processing ?? 0 } })
+    }
+
+    static func waitUntilIdle(
+        timeout: TimeInterval = 30 * 60,
+        poll: UInt64 = 1_000_000_000,
+        processing: () async -> Int?
+    ) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline, let jobs = await processing(), jobs > 0 {
+            try? await Task.sleep(nanoseconds: poll)
+        }
     }
 
     func stopChild() {
@@ -106,6 +230,20 @@ final class Daemon {
             body["hasAudio"] = r.hasAudio
         }
         let _: [String: AnyDecodable] = try await post("api/recordings/\(id)/stop", body: body)
+    }
+
+    func setup() async -> SetupSummary? {
+        guard let (data, _) = try? await session.data(from: base.appendingPathComponent("api/setup")) else { return nil }
+        return try? JSONDecoder().decode(SetupSummary.self, from: data)
+    }
+
+    /// The daemon's part of Copy Diagnostics, already redacted; nil when it does not answer.
+    func diagnostics() async -> String? {
+        var req = URLRequest(url: base.appendingPathComponent("api/diagnostics"))
+        req.timeoutInterval = 10
+        guard let (data, response) = try? await session.data(for: req),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 
     func recent(limit: Int = 5) async -> [RecordingSummary] {

@@ -22,8 +22,13 @@
     "format:check": "oxfmt --check",
     "tape:use": "./scripts/tape-use.sh",
     "app:build": "./scripts/tape-use.sh --rebuild",
+    "extension:pack": "node scripts/pack-extension.mts",
     "daemon": "npm run start -w @tape/daemon",
-    "mcp": "npm run mcp -w @tape/daemon"
+    "mcp": "npm run mcp -w @tape/daemon",
+    "version:set": "node scripts/version.mts set",
+    "version:check": "node scripts/version.mts check",
+    "notices:generate": "node scripts/third-party-notices.mts",
+    "notices:check": "node scripts/third-party-notices.mts --check"
   },
   "devDependencies": {
     "oxfmt": "0.81.0",

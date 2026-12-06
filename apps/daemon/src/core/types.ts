@@ -19,7 +19,8 @@ export interface RecordingMeta {
   error?: string;
   video?: { file: string; width?: number; height?: number; hasAudio?: boolean };
   transcript?: {
-    status: "pending" | "done" | "failed" | "none";
+    /** "waiting": the whisper model is not downloaded yet; the daemon transcribes once it is. */
+    status: "pending" | "waiting" | "done" | "failed" | "none";
     language?: string;
     model?: string;
     error?: string;
@@ -37,6 +38,9 @@ export interface CaptureSource {
   id: string;
   name: string; // e.g. "Helium 141"
   kind: string; // "chromium"
+  /** The Tape extension's manifest version, and the hash of its files when loaded from Tape's copy (version.json). */
+  version?: string;
+  build?: string;
 }
 
 interface EventBase {
@@ -137,4 +141,38 @@ export interface AgentStatus {
   /** What to do after installing, e.g. restart the app. */
   afterInstall?: string;
   manual: { kind: "command" | "json"; text: string; file?: string };
+}
+
+export type ModelId = "whisper" | "vad";
+export type ModelStatus = "missing" | "downloading" | "verifying" | "present" | "failed";
+
+export interface ModelState {
+  id: ModelId;
+  label: string;
+  file: string;
+  /** Transcription needs it; the VAD model only sharpens timestamps. */
+  required: boolean;
+  status: ModelStatus;
+  /** Where the file is (present) or will be written. */
+  path: string;
+  /** Bytes on disk so far, counting a partial download that the next start resumes. */
+  bytes: number;
+  total?: number;
+  error?: string;
+}
+
+/** GET /api/setup: what the setup screen and the doctor check on the daemon's side. */
+export interface SetupReport {
+  models: ModelState[];
+  downloading: boolean;
+  extension: {
+    connected: CaptureSource[];
+    /** The folder to load unpacked in the browser; null when the daemon has no extension to copy there. */
+    folder: string | null;
+    /** Chrome Web Store listing URL once published (#22); null while unpacked loading is the default. */
+    storeUrl: string | null;
+  };
+  /** Command-line tools processing needs; path null when not found. */
+  tools: { name: string; path: string | null }[];
+  daemon: { url: string; home: string; checkout?: { path: string; branch?: string; commit?: string } };
 }
