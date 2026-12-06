@@ -7,6 +7,8 @@
 
 Record your screen while you talk. Tape saves the video, transcribes your voice on this Mac, and captures the browser's network requests and console alongside. You hand an agent the link; it reads everything over MCP.
 
+**[hubertbodek.github.io/tape](https://hubertbodek.github.io/tape/)** · [Download](https://github.com/hubertbodek/tape/releases)
+
 ```
 macOS app (Swift)        ──HTTP──▶  daemon (Node, :47823)  ◀──WebSocket──  browser extension (MV3)
  menu bar, hotkey,                   stores recordings,                     fetch/XHR with bodies,
