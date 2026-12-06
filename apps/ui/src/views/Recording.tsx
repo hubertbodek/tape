@@ -56,6 +56,7 @@ export function Recording({ id }: { id: string }) {
   const [needle, setNeedle] = useState("");
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [nowMs, setNowMs] = useState(0);
+  const [videoMs, setVideoMs] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -115,7 +116,8 @@ export function Recording({ id }: { id: string }) {
       events.reduce((m, e) => Math.max(m, e.ms), 0),
       transcript.reduce((m, s) => Math.max(m, s.endMs), 0),
     );
-  const durationMs = meta?.durationMs ?? lastMs();
+  // While processing, meta has no duration yet; the video's own keeps the whole clip reachable from the TapeStrip.
+  const durationMs = meta?.durationMs ?? (videoMs || lastMs());
   const player = usePlayer(video, stage);
   const seekBy = useCallback(
     (by: number) => {
@@ -166,6 +168,7 @@ export function Recording({ id }: { id: string }) {
         )}
         <Button
           disabled={!meta}
+          onMouseDown={noFocusOnPress}
           onClick={async () => {
             if (!meta) return;
             await native.copy(meta.link);
@@ -217,6 +220,7 @@ export function Recording({ id }: { id: string }) {
                 poster={playable ? api.posterUrl(id) : undefined}
                 onClick={player.toggle}
                 onTimeUpdate={(e) => setNowMs(e.currentTarget.currentTime * 1000)}
+                onDurationChange={(e) => Number.isFinite(e.currentTarget.duration) && setVideoMs(e.currentTarget.duration * 1000)}
                 {...player.videoProps}
               />
               {playable && (
