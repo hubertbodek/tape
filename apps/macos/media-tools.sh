@@ -45,7 +45,7 @@ WHISPER_FLAGS=(
   -DWHISPER_BUILD_IS_DEV=OFF -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF
   -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_BLAS=ON -DGGML_ACCELERATE=ON
   -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF -DWHISPER_COREML=OFF
-  -DWHISPER_COMMON_FFMPEG=OFF -DGGML_LLAMAFILE=OFF "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local"
+  -DWHISPER_COMMON_FFMPEG=OFF -DGGML_LLAMAFILE=OFF -DGGML_CPU_KLEIDIAI=OFF "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local"
 )
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -58,13 +58,16 @@ CMAKE="$(command -v cmake)" || { echo "error: cmake is missing (brew install cma
 # Builds, and the toolchain probes below, see only system tools (and cmake, by its path) and none of
 # the caller's environment: no Homebrew pkg-config, libraries, compilers, SDKROOT or flags.
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-CLEAN=(env -i HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" PATH="$PATH")
+# DEVELOPER_DIR passes through: it is how a CI job picks its Xcode. SDKROOT is set to the macOS
+# SDK: without it Apple's clang also searches /usr/local/include and /usr/local/lib.
+CLEAN=(env -i HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" PATH="$PATH" ${DEVELOPER_DIR:+DEVELOPER_DIR=$DEVELOPER_DIR})
+CLEAN+=(SDKROOT="$("${CLEAN[@]}" xcrun --sdk macosx --show-sdk-path)")
 # The recipe and the toolchain that builds it: a new Xcode, SDK or cmake builds afresh too.
 OUT="$CACHE/$({
   cat "$HERE/media-tools.sh"
   "${CLEAN[@]}" xcrun --show-sdk-version
   "${CLEAN[@]}" clang --version | head -1
-  "$CMAKE" --version | head -1
+  "${CLEAN[@]}" "$CMAKE" --version | head -1
 } | shasum -a 256 | cut -c1-16)"
 
 # verify <dir>: complete, arm64, system libraries and frameworks only (it must run on a Mac with
@@ -160,11 +163,10 @@ step whisper-build "$CMAKE" --build "$WORK/whisper-build" --config Release -j "$
 cp "$WORK/whisper-build/bin/whisper-cli" "$STAGE/bin/"
 strip -x "$STAGE/bin/whisper-cli"
 cp "$WORK/whisper.cpp-$WHISPER_VERSION/LICENSE" "$STAGE/licenses/whisper.cpp-LICENSE"
-# The embedded Metal kernels carry one notice of their own.
-{
-  print "\nggml/src/ggml-metal/kernels/rope.metal:"
-  grep -h "Quesnelle" "$WORK/whisper.cpp-$WHISPER_VERSION/ggml/src/ggml-metal/kernels/rope.metal" | sed 's|^// *||'
-} >>"$STAGE/licenses/whisper.cpp-LICENSE"
+# YaRN code (ggml/src/ggml-cpu/ops.cpp, ggml/src/ggml-metal/kernels/rope.metal) carries a notice of its own.
+YARN="$(grep -h "Quesnelle" "$WORK/whisper.cpp-$WHISPER_VERSION/ggml/src/ggml-metal/kernels/rope.metal" | sed 's|^// *||')" ||
+  { echo "error: the YaRN notice is no longer in rope.metal; update media-tools.sh" >&2; exit 1; }
+print "\nYaRN (ggml/src/ggml-cpu/ops.cpp, ggml/src/ggml-metal/kernels/rope.metal):\n$YARN" >>"$STAGE/licenses/whisper.cpp-LICENSE"
 
 problem="$(verify "$STAGE")" || { echo "error: $problem" >&2; exit 1; }
 # rename(2) publishes the whole folder at once and fails when another build published first; that
