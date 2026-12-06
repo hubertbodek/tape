@@ -1,5 +1,6 @@
 import { copyFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { request } from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -8,7 +9,7 @@ import { extractFrame, overviewGrid, probe } from "../src/core/media.ts";
 import { processRecording } from "../src/core/process.ts";
 import { RecordingStore } from "../src/core/store.ts";
 import { modelPath } from "../src/core/transcribe.ts";
-import { startDaemon, type Daemon } from "../src/daemon/server.ts";
+import { EXTENSION_IDS, startDaemon, type Daemon } from "../src/daemon/server.ts";
 import { createServer } from "../src/mcp/server.ts";
 import { fixtureVideo, jpegSize, sampleEvents, silentVideo, tempHome } from "./helpers.ts";
 
@@ -134,6 +135,7 @@ describe("recording → MCP", () => {
 describe("daemon", () => {
   let daemon: Daemon;
   beforeAll(async () => {
+    delete process.env.TAPE_EXTENSION_IDS; // a developer's own override must not widen what these tests expect
     daemon = await startDaemon({
       store: new RecordingStore(await tempHome()),
       port: 0,
@@ -146,7 +148,7 @@ describe("daemon", () => {
 
   function connectExtension(): Promise<{ ws: WebSocket; messages: Array<Record<string, unknown>> }> {
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${daemon.port}/ext`, { origin: "chrome-extension://testext" });
+      const ws = new WebSocket(`ws://127.0.0.1:${daemon.port}/ext`, { origin: `chrome-extension://${EXTENSION_IDS[0]}` });
       const messages: Array<Record<string, unknown>> = [];
       ws.on("message", (d) => messages.push(JSON.parse(d.toString())));
       ws.on("open", () => {
@@ -174,7 +176,7 @@ describe("daemon", () => {
       browserApp: async (port) => (port > 0 ? "Helium" : undefined),
     });
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${named.port}/ext`, { origin: "chrome-extension://testext" });
+      const ws = new WebSocket(`ws://127.0.0.1:${named.port}/ext`, { origin: `chrome-extension://${EXTENSION_IDS[0]}` });
       await new Promise((r) => ws.on("open", r));
       ws.send(JSON.stringify({ type: "hello", source: { id: "ext2", name: "Google Chrome 148", kind: "chromium" } }));
       await until(() => named.extensions().length === 1);
@@ -270,5 +272,59 @@ describe("daemon", () => {
         ws.on("error", reject);
       }),
     ).rejects.toThrow();
+  });
+
+  /** Status of a plain HTTP request or a WebSocket upgrade (101 when it went through). */
+  function status(port: number, path: string, headers: Record<string, string>, method = "GET", upgrade = path === "/ext"): Promise<number> {
+    const ws = {
+      connection: "Upgrade",
+      upgrade: "websocket",
+      "sec-websocket-version": "13",
+      "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+    };
+    return new Promise((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port, path, method, headers: { ...(upgrade ? ws : {}), ...headers } });
+      req.on("upgrade", (res, socket) => {
+        socket.destroy();
+        resolve(res.statusCode!);
+      });
+      req.on("response", (res) => {
+        res.resume();
+        resolve(res.statusCode!);
+      });
+      req.on("error", reject);
+      req.end();
+    });
+  }
+
+  it("refuses requests addressed to another host name (DNS rebinding)", async () => {
+    const p = daemon.port;
+    expect(await status(p, "/api/recordings", { host: `evil.example:${p}` })).toBe(403);
+    expect(await status(p, "/api/recordings", { host: `evil.example:${p}` }, "HEAD")).toBe(403);
+    expect(await status(p, "/other", { host: `evil.example:${p}` }, "GET", true)).toBe(403);
+    expect(await status(p, "/ext", { host: `evil.example:${p}` })).toBe(403);
+    expect(await status(p, "/ext", { host: `evil.example:${p}`, origin: `chrome-extension://${EXTENSION_IDS[0]}` })).toBe(403);
+    expect(await status(p, "/api/recordings", { host: `localhost:${p}` })).toBe(200);
+    expect(await status(p, "/api/recordings", { host: `127.0.0.1:${p}` })).toBe(200);
+    expect(await status(p, "/ext", { host: `localhost:${p}`, origin: `chrome-extension://${EXTENSION_IDS[0]}` })).toBe(101);
+    expect(await status(p, "/ext", { host: `127.0.0.1:${p}` })).toBe(101);
+  });
+
+  it("accepts only the pinned extension, plus IDs from TAPE_EXTENSION_IDS", async () => {
+    const p = daemon.port;
+    const other = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+    expect(await status(p, "/ext", { host: `127.0.0.1:${p}`, origin: other })).toBe(403);
+    expect(await status(p, "/api/recordings/nope/process", { host: `127.0.0.1:${p}`, origin: other }, "POST")).toBe(403);
+
+    process.env.TAPE_EXTENSION_IDS = " abcdefghijklmnopabcdefghijklmnop ,";
+    const dev = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, log: () => {} }).finally(
+      () => delete process.env.TAPE_EXTENSION_IDS,
+    );
+    try {
+      expect(await status(dev.port, "/ext", { host: `127.0.0.1:${dev.port}`, origin: other })).toBe(101);
+      expect(await status(dev.port, "/ext", { host: `127.0.0.1:${dev.port}`, origin: `chrome-extension://${EXTENSION_IDS[0]}` })).toBe(101);
+    } finally {
+      await dev.close();
+    }
   });
 });

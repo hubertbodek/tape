@@ -121,11 +121,32 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, file: string,
   createReadStream(file).pipe(res);
 }
 
+/**
+ * Extensions allowed to connect. Chrome derives the first from the `key` in
+ * apps/extension/manifest.json, so every unpacked copy of it gets this ID. TAPE_EXTENSION_IDS
+ * (comma-separated) adds more, e.g. a copy loaded without that key.
+ */
+export const EXTENSION_IDS: readonly string[] = ["eadginnlmnbjmbijlfekmiejefbhecfa"];
+
+function extensionOrigins(): Set<string> {
+  const extra = (process.env.TAPE_EXTENSION_IDS ?? "").split(",").map((id) => id.trim());
+  return new Set([...EXTENSION_IDS, ...extra].filter(Boolean).map((id) => `chrome-extension://${id}`));
+}
+
+/**
+ * A page that rebinds its own hostname to 127.0.0.1 becomes same-origin with the daemon; its
+ * requests still carry that hostname in Host, so only our own names are served.
+ */
+function trustedHost(req: IncomingMessage, selfPort: number): boolean {
+  const host = req.headers.host?.toLowerCase();
+  return host === `localhost:${selfPort}` || host === `127.0.0.1:${selfPort}`;
+}
+
 /** Pages on other sites must not be able to start or delete recordings through the browser. */
-function trustedOrigin(req: IncomingMessage, selfPort: number): boolean {
+function trustedOrigin(req: IncomingMessage, selfPort: number, extensions: Set<string>): boolean {
   const origin = req.headers.origin;
   if (!origin) return true; // curl, the macOS app, tests
-  if (origin.startsWith("chrome-extension://")) return true;
+  if (extensions.has(origin)) return true;
   return origin === `http://localhost:${selfPort}` || origin === `http://127.0.0.1:${selfPort}`;
 }
 
@@ -135,6 +156,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const flushMs = opts.flushMs ?? 1500;
   const agents = createAgents(opts.agents);
   const checkout = opts.checkout ?? checkoutInfo();
+  const extensions = extensionOrigins();
   let extension = opts.extensionHash;
   if (extension === undefined) {
     try {
@@ -234,11 +256,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   }
 
   const server = createHttpServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", "http://localhost");
-    const path = url.pathname;
+    if (!trustedHost(req, port)) return json(res, 403, { error: "forbidden host" });
     const method = req.method ?? "GET";
+    let path = req.url ?? "/";
     try {
-      if (method !== "GET" && method !== "HEAD" && !trustedOrigin(req, port)) return json(res, 403, { error: "forbidden origin" });
+      const url = new URL(req.url ?? "/", "http://localhost");
+      path = url.pathname;
+      if (method !== "GET" && method !== "HEAD" && !trustedOrigin(req, port, extensions))
+        return json(res, 403, { error: "forbidden origin" });
 
       if (path === "/api/health") {
         return json(res, 200, {
@@ -352,9 +377,21 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   });
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
+  const refusedOrigins = new Set<string>();
   server.on("upgrade", (req, socket, head) => {
+    // Node drops its own error handler on upgrade; a client that hangs up mid-reply must not crash us.
+    socket.on("error", () => socket.destroy());
+    // Only our extension (or a client without an Origin, like tests) may open the socket.
     const origin = req.headers.origin;
-    if (req.url !== "/ext" || (origin && !origin.startsWith("chrome-extension://"))) {
+    if (!trustedHost(req, port) || (origin && !extensions.has(origin))) {
+      if (origin && !refusedOrigins.has(origin) && refusedOrigins.size < 20) {
+        refusedOrigins.add(origin);
+        log(`refused a socket from ${origin} (host ${req.headers.host}); only Tape's extension may connect, see TAPE_EXTENSION_IDS`);
+      }
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", () => socket.destroy());
+      return;
+    }
+    if (req.url !== "/ext") {
       socket.destroy();
       return;
     }
