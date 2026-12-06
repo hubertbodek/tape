@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
 import { CheckIcon, CopyIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -11,6 +12,7 @@ import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { api, type AgentList, type AgentStatus } from "../api.ts";
 import { native } from "../native.ts";
+import { keys, useAgents } from "../queries.ts";
 
 const PROMPTS = [
   "List my recent Tape recordings",
@@ -51,22 +53,18 @@ export function ConnectAgent({ open, onClose }: { open: boolean; onClose: () => 
 }
 
 function ConnectBody() {
-  const [data, setData] = useState<AgentList | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const qc = useQueryClient();
+  const { data, error } = useAgents();
   const [selected, setSelected] = useState<string>("claude-code");
 
-  const load = useCallback(() => {
-    api.agents().then(setData, (err: Error) => setError(err.message));
-  }, []);
-  useEffect(load, [load]);
+  const replace = (next: AgentStatus) =>
+    qc.setQueryData<AgentList>(keys.agents, (d) => d && { ...d, agents: d.agents.map((a) => (a.id === next.id ? next : a)) });
 
-  const replace = (next: AgentStatus) => setData((d) => d && { ...d, agents: d.agents.map((a) => (a.id === next.id ? next : a)) });
-
-  if (error) {
+  if (error && !data) {
     return (
       <div className="flex-1 p-6">
         <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription>{error.message}</AlertDescription>
         </Alert>
       </div>
     );

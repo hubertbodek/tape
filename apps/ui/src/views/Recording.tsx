@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { LinkIcon, SearchIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -11,10 +11,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-import { api, useRecordingStream, type IndexedEvent, type Recording as Meta, type TranscriptSegment } from "../api.ts";
+import { api, type IndexedEvent, type Recording as Meta, type TranscriptSegment } from "../api.ts";
 import { clock, count } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { native } from "../native.ts";
+import { useEvents, useRecording, useRename, useTranscript } from "../queries.ts";
 import { TapeStrip } from "./TapeStrip.tsx";
 
 type Tab = "timeline" | "network" | "console" | "transcript";
@@ -33,6 +34,10 @@ const failed = (e: Row) => e.kind === "network" && (!!e.error || e.status === 0 
 const keyOf = (e: Row) => (e.kind === "say" ? `s${e.ms}` : `e${e.index}`);
 const canOpen = (e: Row) => e.kind === "network" || e.kind === "console" || e.kind === "click" || e.kind === "input";
 
+// Stable empties, so the memos below do not recompute on every render while the lists load.
+const NO_EVENTS: IndexedEvent[] = [];
+const NO_SEGMENTS: TranscriptSegment[] = [];
+
 function rowsFor(tab: Tab, events: IndexedEvent[], transcript: TranscriptSegment[]): Row[] {
   const say: SayRow[] = transcript.map((s) => ({ kind: "say", ms: s.startMs, end: s.endMs, text: s.text }));
   if (tab === "transcript") return say;
@@ -46,36 +51,15 @@ function rowsFor(tab: Tab, events: IndexedEvent[], transcript: TranscriptSegment
 
 export function Recording({ id }: { id: string }) {
   const video = useRef<HTMLVideoElement>(null);
-  const [meta, setMeta] = useState<Meta | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [events, setEvents] = useState<IndexedEvent[]>([]);
-  const [transcript, setTranscript] = useState<TranscriptSegment[]>([]);
+  // Meta, events and transcript load in parallel; the daemon stream refetches them when the recording changes.
+  const metaQuery = useRecording(id);
+  const meta = metaQuery.data ?? null;
+  const events = useEvents(id).data ?? NO_EVENTS;
+  const transcript = useTranscript(id).data ?? NO_SEGMENTS;
   const [tab, setTab] = useState<Tab>("timeline");
   const [needle, setNeedle] = useState("");
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [nowMs, setNowMs] = useState(0);
-
-  const load = useCallback(async () => {
-    try {
-      const m = await api.recording(id);
-      setMeta(m);
-      const [ev, tr] = await Promise.all([api.events(id), api.transcript(id)]);
-      setEvents(ev);
-      setTranscript(tr);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }, [id]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-  useRecordingStream((m) => {
-    if (m.id === id) load();
-  });
-  useEffect(() => {
-    if (meta) document.title = `${meta.title || "Recording"} · Tape`;
-  }, [meta]);
 
   const counts = useMemo(
     () => ({
@@ -118,14 +102,15 @@ export function Recording({ id }: { id: string }) {
     }
   }, []);
 
-  if (error && !meta) {
+  if (metaQuery.isError && !meta) {
     return (
       <>
+        <title>Recording unavailable · Tape</title>
         <Header />
         <Empty>
           <EmptyHeader>
             <EmptyTitle>Recording unavailable</EmptyTitle>
-            <EmptyDescription>{error}</EmptyDescription>
+            <EmptyDescription>{metaQuery.error.message}</EmptyDescription>
           </EmptyHeader>
         </Empty>
       </>
@@ -141,6 +126,7 @@ export function Recording({ id }: { id: string }) {
     );
   return (
     <div className="flex h-svh flex-col max-[900px]:h-auto">
+      <title>{meta ? `${meta.title || "Recording"} · Tape` : "Tape"}</title>
       <Header>
         <span className="min-w-0 truncate type-code text-muted-foreground">{id}</span>
         <span className="flex-1" />
@@ -167,7 +153,7 @@ export function Recording({ id }: { id: string }) {
         <section className="flex flex-col gap-3 overflow-auto px-5 py-4.5">
           {meta && (
             <div className="flex flex-col gap-1">
-              <TitleInput meta={meta} onSaved={() => toast.success("Title saved")} />
+              <TitleInput meta={meta} />
               <Facts meta={meta} />
             </div>
           )}
@@ -262,12 +248,23 @@ export function Recording({ id }: { id: string }) {
   );
 }
 
-function TitleInput({ meta, onSaved }: { meta: Meta; onSaved: () => void }) {
-  const [value, setValue] = useState(meta.title ?? "");
-  const [focused, setFocused] = useState(false);
-  useEffect(() => {
-    if (!focused) setValue(meta.title ?? "");
-  }, [meta.title, focused]);
+function TitleInput({ meta }: { meta: Meta }) {
+  const rename = useRename(meta.id);
+  const saved = meta.title ?? "";
+  // Only an edit in progress lives here. Otherwise the field shows the cached title, so a rename made elsewhere
+  // (an agent, another window) appears as it lands. The draft stays until the save settles, so the field never
+  // flashes the old title.
+  const [draft, setDraft] = useState<string | null>(null);
+  function commit() {
+    if (draft === null || draft === saved) return setDraft(null);
+    const title = draft;
+    rename.mutate(title, {
+      onSuccess: () => toast.success("Title saved"),
+      onError: (err) => toast.error(`Title not saved: ${err.message}`),
+      // A new edit started while this one saved keeps its draft.
+      onSettled: () => setDraft((d) => (d === title ? null : d)),
+    });
+  }
   return (
     // A textarea that grows with its text, so a 200-character title reads in full. Enter still saves; newlines never get in.
     <Textarea
@@ -277,15 +274,10 @@ function TitleInput({ meta, onSaved }: { meta: Meta; onSaved: () => void }) {
       dir="auto"
       className="-ml-2 min-h-0 resize-none border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input md:type-title! dark:bg-transparent"
       maxLength={200}
-      value={value}
-      onFocus={() => setFocused(true)}
-      onChange={(e) => setValue(e.target.value.replace(/\s*\n\s*/g, " "))}
-      onBlur={async () => {
-        setFocused(false);
-        if (value === (meta.title ?? "")) return;
-        await api.rename(meta.id, value);
-        onSaved();
-      }}
+      value={draft ?? saved}
+      onFocus={() => setDraft((d) => d ?? saved)}
+      onChange={(e) => setDraft(e.target.value.replace(/\s*\n\s*/g, " "))}
+      onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
           e.preventDefault();

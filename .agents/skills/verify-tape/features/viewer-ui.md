@@ -3,7 +3,7 @@
 ## Sub-features
 
 - Library `/`: heading "Recordings", cards with poster, duration badge, title (or "Untitled recording"), date and "<lang> transcript", status badge when not ready, **Copy link** button; header shows "Browser: <name>" or "No browser extension connected"; **Connect agent** button; empty state with ⌃⌥⌘R hint.
-- Live updates through Server-Sent Events (`/api/stream`): new, stopped, processed and renamed recordings appear without reload.
+- Live updates through Server-Sent Events (`/api/stream`): new, stopped, processed and renamed recordings appear without reload. The page holds one stream connection (`useDaemonStream` in `apps/ui/src/queries.ts`), which invalidates the TanStack Query cache.
 - Recording `/r/<id>`: video with poster, editable title (saved on blur/Enter via `PATCH`), Voiceover card synced to playback, facts line (date, duration, size, microphone, transcript, browser), **Copy link for agent**.
 - Event panel: tabs Timeline / Network / Console / Transcript with counts, **Filter…** box, rows that seek the video and expand to URL, status, bodies and headers.
 - Connect agent `/connect`: agent list with **Add**, manual command/JSON.
@@ -35,7 +35,7 @@ Selectors (from `apps/ui/src`):
 | Title            | `getByRole("textbox", { name: "Recording title" })`                                                                 |
 | Video            | `video` (seek with `currentTime`)                                                                                   |
 
-`journey.ts` checks: rows render on `/r/<id>`, a network row with "500" exists and expands, the library lists exactly one card for the recording, and at 320px the card stays inside its column and `/r/<id>` has no horizontal overflow. Screenshots: `$RUN/evidence/ui/recording.png`, `library.png`, `recording-320.png`, `library-320.png`.
+`journey.ts` checks: rows render on `/r/<id>`, a network row with "500" exists and expands, each page opens exactly one `/api/stream` request, a `PATCH` rename shows up in the open viewer (field and tab title) and library without a reload, a rename typed in the viewer saves to the daemon and stays in the field, the library lists exactly one card for the recording, and at 320px the card stays inside its column and `/r/<id>` has no horizontal overflow. Screenshots: `$RUN/evidence/ui/recording.png`, `library.png`, `recording-320.png`, `library-320.png`.
 
 ## Worst-case data on the dev server
 

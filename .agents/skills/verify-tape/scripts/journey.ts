@@ -382,17 +382,61 @@ try {
 
   // 10. The viewer, as a person opens the pasted link.
   const viewer = await context.newPage();
+  // Every EventSource holds one of the six connections a browser allows per host, across all its tabs, so a page
+  // opens one stream, not one per component.
+  let streams = 0;
+  viewer.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/stream") streams++;
+  });
   await viewer.setViewportSize({ width: 1440, height: 900 });
   await viewer.goto(`http://localhost:${PORT}/r/${created.id}`);
   await viewer.locator("[data-event]").first().waitFor({ timeout: 10_000 });
   const rows = await viewer.locator("[data-event]").count();
   check("viewer /r/<id> renders event rows", rows > 0, rows);
+  await viewer.waitForTimeout(1000);
+  check("viewer /r/<id> opens one /api/stream connection", streams === 1, `${streams} stream requests`);
+
+  // A rename from outside the page (an agent, another window) reaches the open viewer through the stream.
+  const title = viewer.getByRole("textbox", { name: "Recording title" });
+  const outside = `Renamed outside ${created.id}`;
+  await api(`/api/recordings/${created.id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: outside }),
+  });
+  const liveInViewer = await viewer
+    .waitForFunction(
+      (t) => (document.querySelector("textarea[aria-label='Recording title']") as HTMLTextAreaElement)?.value === t,
+      outside,
+      {
+        timeout: 5000,
+      },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+  check("viewer shows an outside rename without a reload", liveInViewer, await title.inputValue());
+  check("viewer tab title follows the rename", (await viewer.title()) === `${outside} · Tape`, await viewer.title());
+
+  // Renaming in the viewer saves through PATCH and keeps the typed title on screen.
+  const typed = `Renamed in viewer ${created.id}`;
+  await title.fill(typed);
+  await title.press("Enter");
+  let saved: string | undefined;
+  for (let i = 0; i < 25 && saved !== typed; i++) {
+    await sleep(200);
+    saved = (await api<{ title?: string }>(`/api/recordings/${created.id}`)).title;
+  }
+  check("viewer rename saves to the daemon", saved === typed, saved);
+  check("viewer keeps the saved title in the field", (await title.inputValue()) === typed, await title.inputValue());
   const failedRow = viewer.locator("[data-event='network']", { hasText: "500" }).first();
   check("viewer shows the 500 request", (await failedRow.count()) > 0);
   check("viewer shows the tab switch", (await viewer.locator("[data-event='tab']", { hasText: "Switched to" }).count()) > 0);
   if (await failedRow.count()) await failedRow.locator("button").first().click();
   await viewer.waitForTimeout(500);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording.png") });
+  streams = 0;
   await viewer.goto(`http://localhost:${PORT}/`);
   const card = viewer.locator(`a[href="/r/${created.id}"]`);
   const listedInLibrary = await card.waitFor({ timeout: 10_000 }).then(
@@ -400,6 +444,22 @@ try {
     () => false,
   );
   check("library lists the recording", listedInLibrary && (await card.count()) === 1);
+  await viewer.waitForTimeout(1000);
+  check("library opens one /api/stream connection", streams === 1, `${streams} stream requests`);
+  const liveTitle = `Listed live ${created.id}`;
+  await api(`/api/recordings/${created.id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: liveTitle }),
+  });
+  const liveInLibrary = await card
+    .filter({ hasText: liveTitle })
+    .waitFor({ timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  check("library shows a rename without a reload", liveInLibrary, await card.textContent());
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "library.png") });
 
   // 11. The narrowest phone width: nothing may push the page sideways or clip a card.

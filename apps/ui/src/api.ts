@@ -1,5 +1,5 @@
 // Typed access to the daemon's HTTP API. Shapes come from the daemon package, so the two cannot drift.
-import { useEffect, useRef } from "react";
+// Components read through the hooks in queries.ts, not through `api` directly.
 import type { AgentStatus, IndexedEvent, RecordingMeta, TranscriptSegment } from "@tape/daemon/types";
 
 export type { AgentStatus, IndexedEvent, RecordingMeta, TranscriptSegment };
@@ -26,15 +26,20 @@ async function get<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+// Reads take an AbortSignal, so a request TanStack Query supersedes also stops on the wire.
 const daemonApi = {
-  health: () => get<Health>("/api/health"),
-  recordings: () => get<Recording[]>("/api/recordings"),
-  recording: (id: string) => get<Recording>(`/api/recordings/${id}`),
-  events: (id: string) => get<IndexedEvent[]>(`/api/recordings/${id}/events`),
-  transcript: (id: string) => get<TranscriptSegment[]>(`/api/recordings/${id}/transcript`),
+  health: (signal?: AbortSignal) => get<Health>("/api/health", { signal }),
+  recordings: (signal?: AbortSignal) => get<Recording[]>("/api/recordings", { signal }),
+  recording: (id: string, signal?: AbortSignal) => get<Recording>(`/api/recordings/${id}`, { signal }),
+  events: (id: string, signal?: AbortSignal) => get<IndexedEvent[]>(`/api/recordings/${id}/events`, { signal }),
+  transcript: (id: string, signal?: AbortSignal) => get<TranscriptSegment[]>(`/api/recordings/${id}/transcript`, { signal }),
   rename: (id: string, title: string) =>
-    fetch(`/api/recordings/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) }),
-  agents: () => get<AgentList>("/api/agents"),
+    get<RecordingMeta>(`/api/recordings/${id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title }),
+    }),
+  agents: (signal?: AbortSignal) => get<AgentList>("/api/agents", { signal }),
   installAgent: (id: string) => get<AgentStatus>(`/api/agents/${id}/install`, { method: "POST" }),
   videoUrl: (id: string) => `/api/recordings/${id}/video`,
   posterUrl: (id: string) => `/api/recordings/${id}/poster.jpg`,
@@ -43,16 +48,5 @@ const daemonApi = {
 // On the dev server, `?data=<name>` swaps the daemon for a fixture (src/dev). The branch is dropped from production builds.
 const dev = import.meta.env.DEV ? (await import("./dev/data.ts")).withFixtures(daemonApi) : null;
 export const api: typeof daemonApi = dev?.api ?? daemonApi;
-const fixtureMode = !!dev?.dataset;
-
-/** Calls `onRecording` whenever any recording changes (started, stopped, processed, renamed). */
-export function useRecordingStream(onRecording: (meta: RecordingMeta) => void) {
-  const handler = useRef(onRecording);
-  handler.current = onRecording;
-  useEffect(() => {
-    if (fixtureMode) return;
-    const es = new EventSource("/api/stream");
-    es.addEventListener("recording", (e) => handler.current(JSON.parse((e as MessageEvent).data)));
-    return () => es.close();
-  }, []);
-}
+/** True while a fixture stands in for the daemon: there is no daemon stream to listen to. */
+export const fixtureMode = !!dev?.dataset;
