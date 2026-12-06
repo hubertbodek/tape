@@ -25,6 +25,7 @@ esac
 # https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt; update both together.
 NODE_VERSION=24.23.0
 NODE_SHA256=4826b81554389e505b393282725544a0dbf3604701d6a1f3701810632200c017
+
 if [[ "$MODE" == release ]]; then
   SRC="$HERE"
   REPO="$(cd "$HERE/../.." && pwd)"

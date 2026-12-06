@@ -1,8 +1,8 @@
 name: Release
 
 # A tag v<version> builds Tape.app with `build.sh --release`, packs Tape-<version>.dmg, signs the app
-# with the release identity and drafts a GitHub Release with the DMG, its SHA-256 sum and the notes
-# from CHANGELOG.md. A person publishes the draft. Run by hand, it builds the DMG as a workflow
+# with the release identity and drafts a GitHub Release with the DMG, the FFmpeg source it ships
+# (LGPL), SHA256SUMS for both and the notes from CHANGELOG.md. A person publishes the draft. Run by hand, it builds the DMG as a workflow
 # artifact only. How to cut a release: apps/macos/RELEASE.md.
 on:
   push:
@@ -64,7 +64,12 @@ jobs:
       # image update would restore a build the script no longer uses and rebuild on every run.
       - name: Read the toolchain
         id: toolchain
-        run: echo "hash=$({ xcrun --sdk macosx --show-sdk-version; clang --version | head -1; cmake --version | head -1; } | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+        run: |
+          SDK="$(xcrun --sdk macosx --show-sdk-version)"
+          CC="$(clang --version | head -1)"
+          CMAKE="$(cmake --version | head -1)"
+          [[ -n "$SDK" && -n "$CC" && -n "$CMAKE" ]] || { echo "::error::could not read the SDK, clang or cmake version"; exit 1; }
+          echo "hash=$(printf '%s\n' "$SDK" "$CC" "$CMAKE" | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
 
       # What build.sh --release downloads and builds: Node, and ffmpeg, ffprobe and whisper-cli with
       # their source tarballs (media-tools.sh). Both scripts check every download against its pinned
@@ -144,13 +149,13 @@ jobs:
 
       # LGPL: every release that ships the app carries the FFmpeg source it was built from
       # (the app's licenses/ffmpeg-NOTICE.txt points here). media-tools.sh keeps the checked tarball.
-      - name: Add the FFmpeg source
+      - name: Add the FFmpeg source and SHA256SUMS
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           eval "$(grep -E '^FFMPEG_(VERSION|URL|SHA256)=' apps/macos/media-tools.sh)"
           SRC="$HOME/Library/Caches/Tape/media-tools/src/ffmpeg-$FFMPEG_VERSION.tar.xz"
-          [[ -f "$SRC" ]] || curl -fsSL -o "$SRC" "$FFMPEG_URL"
+          [[ -f "$SRC" ]] || curl -fsSL --create-dirs -o "$SRC" "$FFMPEG_URL"
           GOT="$(shasum -a 256 "$SRC" | cut -d' ' -f1)"
           [[ "$GOT" == "$FFMPEG_SHA256" ]] || { echo "::error::$SRC has checksum $GOT, expected $FFMPEG_SHA256"; exit 1; }
           cp "$SRC" "$RUNNER_TEMP/out/"
