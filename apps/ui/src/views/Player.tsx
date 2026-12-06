@@ -193,6 +193,7 @@ export function useView() {
   // Leaving the viewer in full screen leaves full screen too.
   useEffect(
     () => () => {
+      current.current = "default"; // a request still pending when the viewer goes away exits once it lands
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     },
     [],
@@ -204,7 +205,10 @@ export function useView() {
     if (to === from) return;
     if (to === "full") {
       back.current = from;
-      document.documentElement.requestFullscreen?.().catch(() => {});
+      document.documentElement
+        .requestFullscreen?.()
+        .then(() => (current.current === "full" ? undefined : document.exitFullscreen()))
+        .catch(() => {});
     } else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     current.current = to;
     setModeState(to);
@@ -259,7 +263,7 @@ export function useIdle(active: boolean) {
     if (!active) return;
     // The controls stay while the speed menu is open or a control has keyboard focus.
     const rest = () => {
-      if (document.querySelector(".v-ctl :focus-visible, [role=menu]")) t = setTimeout(rest, 2600);
+      if (document.querySelector(".v-ctl :focus-visible, .v-topbar :focus-visible, [role=menu]")) t = setTimeout(rest, 2600);
       else setIdle(true);
     };
     let t = setTimeout(rest, 2600);
@@ -502,6 +506,7 @@ export function Transport({
               role="radio"
               aria-label={b.label}
               aria-checked={view.tape === b.size}
+              tabIndex={view.tape === b.size ? 0 : -1}
               className={KEY_BUTTON}
               onClick={() => view.setTape(b.size)}
             >
@@ -554,8 +559,11 @@ export function Transport({
 }
 
 function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => void }) {
+  // After a pick with the mouse no focus goes back to the button, so Space plays instead of reopening the menu.
+  // Closed from the keyboard (Enter, Esc), focus returns to the button as usual.
+  const [finalFocus, setFinalFocus] = useState<"trigger" | "none">("trigger");
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={(open) => open && setFinalFocus("trigger")}>
       <Tooltip>
         <TooltipTrigger
           render={
@@ -573,13 +581,18 @@ function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => v
           <Kbd>&gt;</Kbd>
         </TooltipContent>
       </Tooltip>
-      {/* No focus back on the button after a pick: Space must play, not reopen the menu. */}
-      <DropdownMenuContent side="top" align="end" finalFocus="none" className="w-36">
+      <DropdownMenuContent side="top" align="end" finalFocus={finalFocus} className="w-36">
         <DropdownMenuGroup>
           <DropdownMenuLabel className="type-label">Speed</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={String(rate)} onValueChange={(v) => onRate(Number(v))}>
             {RATES.map((r) => (
-              <DropdownMenuRadioItem key={r} value={String(r)} closeOnSelect className="type-code">
+              <DropdownMenuRadioItem
+                key={r}
+                value={String(r)}
+                closeOnSelect
+                className="type-code"
+                onPointerDown={() => setFinalFocus("none")}
+              >
                 {r}×
               </DropdownMenuRadioItem>
             ))}
@@ -597,8 +610,10 @@ function radioKeys(view: View) {
     if (!by || e.shiftKey) return;
     e.preventDefault();
     const sizes = SIZE_BUTTONS.map((b) => b.size);
-    const next = sizes[(sizes.indexOf(view.tape) + by + sizes.length) % sizes.length]!;
+    const radios = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=radio]")];
+    const from = radios.indexOf(document.activeElement as HTMLElement);
+    const next = sizes[((from < 0 ? sizes.indexOf(view.tape) : from) + by + sizes.length) % sizes.length]!;
     view.setTape(next);
-    e.currentTarget.querySelectorAll<HTMLElement>("[role=radio]")[sizes.indexOf(next)]?.focus();
+    radios[sizes.indexOf(next)]?.focus();
   };
 }

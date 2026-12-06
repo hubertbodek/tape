@@ -194,7 +194,7 @@ export function Recording({ id }: { id: string }) {
     player.changeVolume(v.volume + by);
     return `Volume ${Math.round(v.volume * 100)}%`;
   }
-  /** Zoom keys act on the expanded tape only, so it never opens already zoomed. 0 fits the whole recording. */
+  /** Zoom keys act on the expanded tape only. 0 fits the whole recording. */
   function zoomBy(by: number) {
     if (view.tape !== "expanded") return;
     view.setZoom((z) => (by ? z * by : 1));

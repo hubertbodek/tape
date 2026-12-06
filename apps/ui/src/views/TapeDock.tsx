@@ -389,7 +389,7 @@ export function TapeDock({
                   "absolute top-[5px] h-3 w-px",
                   m.tone === "click" ? "bg-foreground" : m.tone === "bad" ? "bg-destructive" : "bg-muted-foreground/60",
                 )}
-                style={{ left: `${m.at}%` }}
+                style={{ left: `min(${m.at}%, 100% - 1px)` }}
               />
             ))}
             {canvasW > 0 && (

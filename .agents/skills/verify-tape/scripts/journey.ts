@@ -549,6 +549,15 @@ try {
   const pickSpace = { played: !(await key("Space")).paused, menu: await viewer.getByRole("menu").count() };
   await key("k");
   check("player: Space plays right after picking a speed in the menu", pickSpace.played && pickSpace.menu === 0, JSON.stringify(pickSpace));
+  // From the keyboard, focus goes back to the speed button when the menu closes.
+  await viewer.getByRole("button", { name: /^Playback speed/ }).focus();
+  await viewer.keyboard.press("Enter");
+  await viewer.getByRole("menu").waitFor({ timeout: 2000 });
+  await viewer.keyboard.press("Escape");
+  await viewer.getByRole("menu").waitFor({ state: "hidden", timeout: 2000 });
+  const menuFocus = (await state()).focus;
+  check("player: closing the speed menu with Esc returns focus to its button", !!menuFocus?.startsWith("Playback speed"), menuFocus);
+  await blur();
   for (const [name, box] of [
     ["filter", viewer.getByRole("textbox", { name: "Filter events" })],
     ["title", viewer.getByRole("textbox", { name: "Recording title" })],

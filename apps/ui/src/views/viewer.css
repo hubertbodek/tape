@@ -195,6 +195,7 @@
 /* Full screen with the tape collapsed: the controls float over the picture and hide when idle. */
 .viewer[data-mode="full"] {
   --ovh: 112px;
+  background: #000; /* full screen is all stage, in either theme */
 }
 .viewer[data-mode="full"][data-tape="tracks"] {
   --ovh: 252px;
@@ -210,6 +211,11 @@
 }
 .viewer[data-mode="full"]:not([data-tape="expanded"]) .v-transport {
   height: 44px;
+}
+@container (max-width: 520px) {
+  .viewer[data-mode="full"]:not([data-tape="expanded"]) .v-transport {
+    height: auto;
+  }
 }
 .viewer[data-mode="full"]:not([data-tape="expanded"]):not([data-idle]) .v-caption {
   bottom: max(16px, calc(var(--ovh) - (100svh - 100cqh) / 2));
@@ -253,6 +259,7 @@
   .viewer[data-mode="full"]:not([data-tape="expanded"]) > .v-ctl {
     grid-area: ctl;
     padding-top: 0;
+    background: var(--background); /* the dark token: .v-ctl carries .dark here, whatever the page theme */
   }
   .viewer[data-mode="full"]:not([data-tape="expanded"]):not([data-idle]) .v-caption {
     bottom: 16px;
