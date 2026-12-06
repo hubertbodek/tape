@@ -8,8 +8,10 @@ The dev build (`build.sh`, `npm run tape:use`) is unchanged: it writes `TapeNode
 
 ```
 Tape.app/Contents/
-  Info.plist                no TapeNode / TapeRoot / TapeBuildHash
+  Info.plist                no TapeNode / TapeRoot / TapeBuildHash; SUFeedURL and SUPublicEDKey (Updates)
   MacOS/Tape                the Swift app
+  Frameworks/
+    Sparkle.framework       auto-updates (in dev builds too, where it never starts), without its XPC services
   Resources/
     AppIcon.icns
     bin/node                Node (official darwin-arm64 build, keeps its own signature)
@@ -27,7 +29,7 @@ Tape.app/Contents/
 - **Node** is pinned in `build.sh` (`NODE_VERSION`, `NODE_SHA256`). The script downloads the tarball into `~/Library/Caches/Tape/node` and checks it against the pinned SHA-256 and the line in nodejs.org's `SHASUMS256.txt`. To bump Node, change both values together.
 - **Bundles** come from `apps/daemon/scripts/bundle.ts`. It defines `TAPE_RELEASE`, so `apps/daemon/src/core/layout.ts` resolves the UI, extension and MCP server relative to `Resources/` (one level above `daemon/`) instead of the checkout.
 - **Media tools** come from `apps/macos/media-tools.sh` (next section). `build.sh` copies them from its cache.
-- **Signing**: a local build is signed with the local identity from `signing.sh`, like the dev build; the release workflow signs with the release identity instead (`TAPE_SIGN_IDENTITY`, see [Signing identity](#signing-identity)). `bin/node` keeps the Node.js project's Developer ID signature; `bin/ffmpeg`, `bin/ffprobe` and `bin/whisper-cli` are signed with the app's identity (identifiers `app.tape.recorder.<tool>`).
+- **Signing**: a local build is signed with the local identity from `signing.sh`, like the dev build; the release workflow signs with the release identity instead (`TAPE_SIGN_IDENTITY`, see [Signing identity](#signing-identity)). `bin/node` keeps the Node.js project's Developer ID signature; `bin/ffmpeg`, `bin/ffprobe` and `bin/whisper-cli` are signed with the app's identity (identifiers `app.tape.recorder.<tool>`). Sparkle comes from SwiftPM signed ad hoc, so `build.sh` signs its `Autoupdate`, `Updater.app` and the framework with the same identity before the app.
 - **Version**: `CFBundleShortVersionString` and `CFBundleVersion` both come from the root `package.json` (see [Version](#version)); `CFBundleVersion` was `1` before. Sparkle (#21) compares `CFBundleVersion`, so it must keep growing.
 
 ## Media tools
@@ -82,11 +84,29 @@ Agents run `~/Library/Application Support/Tape/bin/tape-mcp`, a shell script tha
 
 ## For the next sub-issues
 
-- **Known gaps**: the app uses any daemon already answering on :47823, so after an update a previous version's daemon that outlived its app (crash, force quit) keeps running until it stops, and the extension is not updated until then. `bin/node` sits in `Resources`, as #15 asked; Apple expects helper executables in `Contents/MacOS` or `Contents/Helpers`, so check that before notarization (#20). Whether a downloaded (quarantined) app may run `bin/node` after **Open Anyway** is untested.
+- **Known gaps**: `bin/node` sits in `Resources`, as #15 asked; Apple expects helper executables in `Contents/MacOS` or `Contents/Helpers`, so check that before notarization (#20). Whether a downloaded (quarantined) app may run `bin/node` after **Open Anyway** is untested.
+
+## Updates
+
+Release builds update themselves with [Sparkle 2](https://sparkle-project.org) (`Sources/Tape/Updates.swift`). Dev builds (`TapeRoot` in `Info.plist`) have no feed and never start it.
+
+- **When**: a background check once a day (Sparkle's schedule, turned on at every launch, so it never asks), and **Check for Updates…** in the menu. A background check that finds an update makes that item read **Update Available…**; the window can open behind other apps, since Tape lives in the menu bar.
+- **Not during a recording** (`UpdateGate`): a check that falls in a recording is refused and runs when the recording stops; **Install and Relaunch** during a recording waits for its end; the menu item is disabled while recording; once the relaunch is under way, no recording starts.
+- **The daemon after an update**: quitting stops the daemon the app started. The new app replaces a daemon that still answers if it is a bundled one (no `checkout` in `/api/health`) of another version, idle, and its `pid` is a Node process: SIGTERM, SIGKILL after 5 s, then it starts its own (`Daemon.outdated`). That covers a daemon left by a crash or a force quit. The new daemon copies the new extension before it listens. A dev build never replaces a daemon.
+- **Feed**: `https://github.com/hubertbodek/tape/releases/latest/download/appcast.xml` (`SPARKLE_FEED_URL` in `build.sh`). GitHub serves `releases/latest` from the newest published release only, so the appcast attached to a draft reaches nobody until the draft is published. Each release's appcast lists that release alone; Sparkle needs only the newest.
+- **Workflow**: the `appcast` job (macOS, no npm) signs the DMG with Sparkle's `sign_update` (pinned `SPARKLE_VERSION` / `SPARKLE_SHA256` in `release.yml`, the same release as `Package.swift`), and `scripts/appcast.mts` writes `appcast.xml` with the CHANGELOG notes. It fails unless the signature verifies against `SUPublicEDKey` in the DMG's app. The release job attaches `appcast.xml` to the draft; "Run workflow" leaves it as the `appcast-<version>` artifact.
+- **Trust**: Sparkle installs an update when its EdDSA signature verifies with the public key of the installed app, and the new app's code signature is valid. Nothing in this changes once builds are notarized (#20).
+
+### EdDSA key
+
+- Public key: `SPARKLE_PUBLIC_KEY` in `build.sh` (`svy0Tbxwf+uBL/X63blPE/IBl2pRy/QYL3kLMxPWtys=`).
+- Private key: the GitHub secret `TAPE_SPARKLE_ED_KEY` (base64 of the 32-byte Ed25519 seed, the format of Sparkle's `generate_keys -x`). The only other copy is next to the signing identity: `~/Library/Application Support/tape-release-signing/sparkle-ed25519-private-key` (and `sparkle-ed25519-public-key`). Never commit it.
+- To restore the secret: `gh secret set TAPE_SPARKLE_ED_KEY < "$HOME/Library/Application Support/tape-release-signing/sparkle-ed25519-private-key"`.
+- Losing it means installed apps take no further update: testers then download the next version by hand. Replacing it: a new key pair, both places above, and `SPARKLE_PUBLIC_KEY`; apps with the old key reject updates signed with the new one, so say so in the release notes.
 
 ## Verifying a release build
 
-`build.sh --release` checks the signature (`codesign --verify --strict --deep`) and unregisters the copy from Launch Services, since it has the installed app's bundle ID and `tape://` scheme.
+`build.sh --release` checks the signature (`codesign --verify --strict --deep`, which covers Sparkle.framework) and unregisters the copy from Launch Services, since it has the installed app's bundle ID and `tape://` scheme.
 
 Do not launch the release app on a Mac where Tape already runs: it uses port 47823 and the default library. Run its daemon isolated with the verify-tape skill instead:
 
@@ -117,7 +137,7 @@ To release:
 
 1. In a PR: `npm run version:set -- 0.2.0` (skip when the version is already the one to release), and in `CHANGELOG.md` rename `## [Unreleased]` to `## [0.2.0] - <date>` above a new empty `## [Unreleased]`.
 2. After it merges, tag the merge commit: `git tag v0.2.0 <commit> && git push origin v0.2.0`.
-3. Check the draft on GitHub Releases and publish it: the release job passed, the DMG, `ffmpeg-<version>.tar.xz` and `SHA256SUMS` are attached, `shasum -a 256 -c SHA256SUMS` passes on the downloaded files, and the notes read right.
+3. Check the draft on GitHub Releases and publish it: the release job passed, the DMG, `ffmpeg-<version>.tar.xz`, `SHA256SUMS` and `appcast.xml` are attached, `shasum -a 256 -c SHA256SUMS` passes on the downloaded files, and the notes read right. Publishing is what offers the update to installed apps (within a day, or at once from **Check for Updates…**).
 
 A wrong tag leaves at most a draft: `gh release delete v0.2.0 --cleanup-tag` removes both. When the version check failed, there is no draft; remove the tag with `git push --delete origin v0.2.0`. Either way, also `git tag -d v0.2.0`, or a later `git push --tags` brings it back.
 

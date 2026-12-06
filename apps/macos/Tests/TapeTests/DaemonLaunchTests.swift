@@ -28,3 +28,35 @@ final class DaemonLaunchTests: XCTestCase {
         XCTAssertNil(Daemon.Launch.pick(info: ["TapeNode": "/usr/bin/node"], resources: nil, exists: { _ in true }))
     }
 }
+
+final class OutdatedDaemonTests: XCTestCase {
+    let res = "/Applications/Tape.app/Contents/Resources"
+    var bundled: Daemon.Launch { Daemon.Launch.pick(info: [:], resources: res, exists: { _ in true })! }
+    var dev: Daemon.Launch { Daemon.Launch.pick(info: ["TapeNode": "/n", "TapeRoot": "/r"], resources: res, exists: { _ in true })! }
+
+    func health(version: String?, pid: Int32? = 4242, recording: String? = nil, checkout: Bool = false) -> Health {
+        Health(ok: true, recording: recording, extensions: [], checkout: checkout ? .init(path: "/r", branch: "main", commit: "abc1234") : nil, version: version, pid: pid)
+    }
+
+    func testReleaseAppReplacesTheBundledDaemonOfAnotherVersion() {
+        XCTAssertEqual(Daemon.outdated(health(version: "0.1.0"), launch: bundled, appVersion: "0.2.0"), 4242)
+        // A daemon from before auto-updates reports no version.
+        XCTAssertEqual(Daemon.outdated(health(version: nil), launch: bundled, appVersion: "0.2.0"), 4242)
+    }
+
+    func testKeepsTheDaemonOfItsOwnVersion() {
+        XCTAssertNil(Daemon.outdated(health(version: "0.2.0"), launch: bundled, appVersion: "0.2.0"))
+    }
+
+    func testNeverReplacesACheckoutDaemonOrFromADevBuild() {
+        XCTAssertNil(Daemon.outdated(health(version: "0.1.0", checkout: true), launch: bundled, appVersion: "0.2.0"))
+        XCTAssertNil(Daemon.outdated(health(version: "0.1.0"), launch: dev, appVersion: "0.2.0"))
+        XCTAssertNil(Daemon.outdated(health(version: "0.1.0"), launch: nil, appVersion: "0.2.0"))
+    }
+
+    func testNeverStopsARecordingOrAnUnknownProcess() {
+        XCTAssertNil(Daemon.outdated(health(version: "0.1.0", recording: "abc"), launch: bundled, appVersion: "0.2.0"))
+        XCTAssertNil(Daemon.outdated(health(version: "0.1.0", pid: nil), launch: bundled, appVersion: "0.2.0"))
+        XCTAssertNil(Daemon.outdated(health(version: "0.1.0", pid: 0), launch: bundled, appVersion: "0.2.0"))
+    }
+}

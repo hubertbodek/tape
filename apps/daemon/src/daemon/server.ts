@@ -9,6 +9,7 @@ import { createModels, type ModelsOptions, type ModelState } from "../core/model
 import { diagnosticsText, logFile, readTail } from "../core/diagnostics.ts";
 import { processRecording, type ProcessOptions } from "../core/process.ts";
 import { checkoutInfo, extensionHash, type CheckoutInfo } from "../core/checkout.ts";
+import pkg from "../../package.json" with { type: "json" };
 import { RELEASE, UI_DIR as BUILT_UI_DIR } from "../core/layout.ts";
 import { recordingLink, RecordingStore } from "../core/store.ts";
 import type { CapturedEvent, CaptureScope, CaptureSource, RecordingMeta, SetupReport } from "../core/types.ts";
@@ -255,7 +256,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   }
 
   function health() {
-    return { ok: true, recording: activeId, extensions: [...clients].map((c) => c.source).filter(Boolean), checkout, extension };
+    return {
+      ok: true,
+      recording: activeId,
+      extensions: [...clients].map((c) => c.source).filter(Boolean),
+      checkout,
+      extension,
+      // The app compares it with its own version to replace a daemon left from before an update.
+      version: pkg.version,
+    };
   }
 
   /** Copy Diagnostics: the setup report, health and the log's tail, redacted (core/diagnostics.ts). */

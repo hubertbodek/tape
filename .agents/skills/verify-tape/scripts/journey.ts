@@ -236,6 +236,15 @@ try {
     health = await api("/api/health");
   check("extension connects to the isolated daemon (GET /api/health lists it)", health.extensions.length > 0, JSON.stringify(health));
 
+  // After an update the release app replaces a bundled daemon of another version by this pid (Daemon.outdated).
+  const daemonVersion = JSON.parse(await readFile(join(REPO, "apps/daemon/package.json"), "utf8")).version;
+  const reported = await api<{ version?: string; pid?: number }>("/api/health");
+  check(
+    `/api/health reports Tape's version ${daemonVersion} and the daemon's pid`,
+    reported.version === daemonVersion && reported.pid === Number(env.TAPE_DAEMON_PID),
+    JSON.stringify({ version: reported.version, pid: reported.pid, daemonPid: env.TAPE_DAEMON_PID }),
+  );
+
   // The stale stamp makes the extension reload itself once on the daemon's hello, then reconnect;
   // the stamp on disk stays stale, so it must not reload again.
   const connects = async () => ((await readFile(join(runDir, "daemon.log"), "utf8")).match(/extension connected/g) ?? []).length;

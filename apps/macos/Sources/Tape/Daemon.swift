@@ -27,6 +27,9 @@ struct Health: Decodable {
     let recording: String?
     let extensions: [Source]
     let checkout: Checkout?
+    /// Tape's version and the daemon's pid (absent on daemons older than auto-updates).
+    let version: String?
+    let pid: Int32?
 }
 
 /// The part of GET /api/setup the app acts on (SetupReport in apps/daemon/src/core/types.ts).
@@ -90,6 +93,16 @@ final class Daemon {
         }
     }
 
+    /// The pid of a daemon this app replaces instead of using: a bundled daemon (no checkout) of
+    /// another Tape version, as an update leaves behind when the old app could not stop it (crash,
+    /// force quit, or a slow exit). A dev build never replaces a daemon, and nobody replaces one that
+    /// is recording.
+    static func outdated(_ health: Health, launch: Launch?, appVersion: String?) -> Int32? {
+        guard let launch, launch.root == nil, health.checkout == nil, health.recording == nil,
+              let pid = health.pid, pid > 0, health.version != appVersion else { return nil }
+        return pid
+    }
+
     private var starting: Task<String?, Never>?
 
     /// Ensures a daemon is answering. Returns an error message for the menu if it cannot.
@@ -105,12 +118,13 @@ final class Daemon {
     }
 
     private func startIfNeeded() async -> String? {
-        if await health() != nil { return nil }
-        guard let launch = Launch.pick(
-            info: Bundle.main.infoDictionary ?? [:],
-            resources: Bundle.main.resourcePath,
-            exists: FileManager.default.fileExists(atPath:)
-        ) else {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let launch = Launch.pick(info: info, resources: Bundle.main.resourcePath, exists: FileManager.default.fileExists(atPath:))
+        if let running = await health() {
+            guard let pid = Self.outdated(running, launch: launch, appVersion: info["CFBundleShortVersionString"] as? String) else { return nil }
+            if let err = await replace(pid: pid, version: running.version) { return err }
+        }
+        guard let launch else {
             return "Daemon not running: no TapeNode/TapeRoot in Info.plist and no daemon in Contents/Resources"
         }
         let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Tape")
@@ -142,6 +156,24 @@ final class Daemon {
             if await health() != nil { return nil }
         }
         return "Daemon did not start; see ~/Library/Logs/Tape/daemon.log"
+    }
+
+    /// Stops an outdated daemon (SIGTERM, SIGKILL after 5 s) and waits until the port is free.
+    private func replace(pid: Int32, version: String?) async -> String? {
+        // Only a Node process: the pid comes from whatever answers on the port.
+        var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0,
+              URL(fileURLWithPath: String(cString: buf)).lastPathComponent == "node" else {
+            return "Another program answers on port \(base.port ?? 0); quit it and reopen Tape"
+        }
+        NSLog("Tape: stopping the daemon of Tape \(version ?? "unknown") (pid \(pid))")
+        kill(pid, SIGTERM)
+        for i in 0 ..< 70 {
+            if i == 50 { kill(pid, SIGKILL) }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            if await health() == nil { return nil }
+        }
+        return "The daemon of Tape \(version ?? "unknown") (pid \(pid)) does not stop; quit it and reopen Tape"
     }
 
     func stopChild() {

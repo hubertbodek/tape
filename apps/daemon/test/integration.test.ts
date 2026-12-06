@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
+import pkg from "../package.json" with { type: "json" };
 import { extractFrame, overviewGrid, probe } from "../src/core/media.ts";
 import { processRecording } from "../src/core/process.ts";
 import { RecordingStore } from "../src/core/store.ts";
@@ -167,14 +168,21 @@ describe("daemon", () => {
     }
   };
 
-  it("tells the extension and /api/health which checkout and extension version it runs", async () => {
+  it("tells the extension and /api/health which checkout, extension version, Tape version and pid it runs", async () => {
     const ext = await connectExtension();
     await until(() => ext.messages.some((m) => m.type === "hello"));
     const hello = ext.messages.find((m) => m.type === "hello")!;
     expect(hello.extension).toMatch(/^[0-9a-f]{12}$/);
-    const health = (await (await fetch(`${daemon.url}/api/health`)).json()) as { checkout: { commit: string }; extension: string };
+    const health = (await (await fetch(`${daemon.url}/api/health`)).json()) as {
+      checkout: { commit: string };
+      extension: string;
+      version: string;
+      pid: number;
+    };
     expect(health.extension).toBe(hello.extension);
     expect(health.checkout.commit).toMatch(/^[0-9a-f]{7,}$/);
+    expect(health.version).toBe(pkg.version);
+    expect(health.pid).toBe(process.pid);
     ext.ws.close();
     await until(() => daemon.extensions().length === 0);
   });

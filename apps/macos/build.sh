@@ -25,6 +25,10 @@ esac
 # https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt; update both together.
 NODE_VERSION=24.23.0
 NODE_SHA256=4826b81554389e505b393282725544a0dbf3604701d6a1f3701810632200c017
+# Sparkle (release builds only, RELEASE.md → Updates): the appcast of the latest published release,
+# never a draft's, and the public half of the EdDSA key in the TAPE_SPARKLE_ED_KEY secret.
+SPARKLE_FEED_URL=https://github.com/hubertbodek/tape/releases/latest/download/appcast.xml
+SPARKLE_PUBLIC_KEY=svy0Tbxwf+uBL/X63blPE/IBl2pRy/QYL3kLMxPWtys=
 
 if [[ "$MODE" == release ]]; then
   SRC="$HERE"
@@ -78,7 +82,8 @@ fi
 
 cd "$SRC"
 swift build -c release
-BIN="$(swift build -c release --show-bin-path)/Tape"
+BIN_DIR="$(swift build -c release --show-bin-path)"
+BIN="$BIN_DIR/Tape"
 
 # Stage outside the repo: a Tape.app left in a worktree gets registered with Launch Services and
 # can end up answering tape:// links instead of the installed one.
@@ -86,8 +91,17 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 BUNDLE="$STAGE/Tape.app"
 RES="$BUNDLE/Contents/Resources"
-mkdir -p "$BUNDLE/Contents/MacOS" "$RES"
+mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Frameworks" "$RES"
 cp "$BIN" "$BUNDLE/Contents/MacOS/Tape"
+# Sparkle: the app links it in every build (a dev build never starts it). The SwiftPM copy is signed
+# ad hoc, so it gets this build's identity, inside out. Its XPC services are only for sandboxed apps.
+ditto "$BIN_DIR/Sparkle.framework" "$BUNDLE/Contents/Frameworks/Sparkle.framework"
+SPARKLE="$BUNDLE/Contents/Frameworks/Sparkle.framework"
+rm -rf "$SPARKLE/Versions/B/XPCServices" "$SPARKLE/XPCServices"
+# Autoupdate's ad hoc identifier carries a hash; Sparkle's own builds name it like this.
+codesign --force --sign "$IDENTITY" --identifier org.sparkle-project.Sparkle.Autoupdate "$SPARKLE/Versions/B/Autoupdate"
+codesign --force --sign "$IDENTITY" "$SPARKLE/Versions/B/Updater.app"
+codesign --force --sign "$IDENTITY" "$SPARKLE"
 # Rendered by assets/brand/render-icons.swift.
 cp "$SRC/Resources/AppIcon.icns" "$RES/AppIcon.icns"
 
@@ -134,7 +148,10 @@ if [[ "$MODE" == release ]]; then
   rsync -a --exclude '.*' --exclude '/version.json' "$REPO/apps/extension/" "$RES/extension/"
 
   DEV_KEYS=""
+  SPARKLE_KEYS="  <key>SUFeedURL</key><string>$SPARKLE_FEED_URL</string>
+  <key>SUPublicEDKey</key><string>$SPARKLE_PUBLIC_KEY</string>"
 else
+  SPARKLE_KEYS=""
   DEV_KEYS="  <key>TapeNode</key><string>$NODE</string>
   <key>TapeRoot</key><string>$LINK</string>
   <key>TapeBuildHash</key><string>$BUILD_HASH</string>"
@@ -159,6 +176,7 @@ cat > "$BUNDLE/Contents/Info.plist" <<PLIST
   <key>CFBundleURLTypes</key>
   <array><dict><key>CFBundleURLName</key><string>Tape</string><key>CFBundleURLSchemes</key><array><string>tape</string></array></dict></array>
 $DEV_KEYS
+$SPARKLE_KEYS
 </dict>
 </plist>
 PLIST
