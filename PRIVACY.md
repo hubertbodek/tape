@@ -33,7 +33,7 @@ When no recording is running, the extension's content scripts stay passive and c
 ## When and where the browser extension sends data
 
 - The extension connects only to the local Tape daemon on your own Mac at `ws://127.0.0.1:47823/ext`.
-- When it connects, it sends a `hello` message containing your browser name/version and a randomly generated local UUID (`sourceId`) stored in `chrome.storage.local`.
+- When it connects, it sends a `hello` message containing your browser name/version, extension version and build hash (if stamped), and a randomly generated local UUID (`sourceId`) stored in `chrome.storage.local`.
 - It sends captured page events over that local WebSocket only while the daemon reports an active recording. When recording stops or the WebSocket closes, the service worker immediately stops accepting or forwarding events and discards its unsent buffer (content scripts then turn off via `chrome.storage.onChanged`, and any late message is ignored).
 - The extension makes no requests to any remote server.
 

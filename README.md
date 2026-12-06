@@ -104,8 +104,8 @@ Read [PRIVACY.md](PRIVACY.md) for the full list of captured data, extension perm
 
 ## Bugs and security reports
 
-- **Check setup first.** Open menu bar → **Doctor…** (`http://localhost:47823/doctor`) to see missing models, permissions, extension status, and tool paths. Daemon logs live at `~/Library/Logs/Tape/daemon.log`.
-- **Report a bug.** Open an issue on [GitHub Issues](https://github.com/hubertbodek/tape/issues).
+- **Check setup first.** Open menu bar → **Doctor…** (`http://localhost:47823/doctor`) to see missing models, permissions, extension status, and tool paths.
+- **Report a bug.** Open menu bar → **Copy Diagnostics** (or press **Copy diagnostics** on the **Doctor…** page), review the copied block, and paste it into a [bug report on GitHub](https://github.com/hubertbodek/tape/issues/new/choose). Copy Diagnostics strips tokens, email addresses, and your username from the daemon log tail; do not paste raw `~/Library/Logs/Tape/daemon.log` into public issues.
 - **Report a security vulnerability.** Do not open a public issue. Follow [SECURITY.md](SECURITY.md) to report it privately through GitHub Private Vulnerability Reporting.
 
 ## Contributing and license

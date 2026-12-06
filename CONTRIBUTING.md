@@ -106,7 +106,7 @@ defaults delete app.tape.recorder uiURL   # back to the daemon's build (tape:use
 
 Open Web Inspector for the Tape window from **Safari → Develop → _your Mac_ → Tape**.
 
-The page communicates with the native Swift app through `window.webkit.messageHandlers.tape` (`apps/ui/src/native.ts`, `apps/macos/Sources/Tape/MainWindow.swift`) for recording toggle, permissions, copy, Finder reveal, and relaunch. Everything else uses the daemon's HTTP API, identical to running in a browser.
+The page communicates with the native Swift app through `window.webkit.messageHandlers.tape` (`apps/ui/src/native.ts`, `apps/macos/Sources/Tape/MainWindow.swift`) for recording toggle, permissions, copy, diagnostics, Finder reveal, and relaunch. Everything else uses the daemon's HTTP API, identical to running in a browser.
 
 ### Environment variables
 
@@ -121,6 +121,12 @@ The page communicates with the native Swift app through `window.webkit.messageHa
 | `TAPE_VAD_MODEL_URL` / `_SHA256`                | Override the Silero VAD model download source and checksum.                                          |
 | `TAPE_FFMPEG` / `TAPE_FFPROBE` / `TAPE_WHISPER` | Explicit paths to media binaries (take precedence over bundled tools and `PATH`).                    |
 | `TAPE_EXTENSION_IDS`                            | Comma-separated extra Chrome extension IDs allowed to connect to the daemon WebSocket and write API. |
+
+## Reporting bugs
+
+Use the issue templates on [GitHub](https://github.com/hubertbodek/tape/issues/new/choose) (defined in `.github/ISSUE_TEMPLATE/`). For bug reports, run menu bar → **Copy Diagnostics** (or press **Copy diagnostics** on the **Doctor…** page), check the copied text, and paste it into the **Diagnostics** field. Do not paste raw `~/Library/Logs/Tape/daemon.log`, which is not redacted.
+
+For security vulnerabilities, follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
 
 ## Verification and pull requests
 
