@@ -1,6 +1,6 @@
 ---
 name: verify-tape
-description: Prove a Tape change works in the running product, not only in tests: an isolated daemon, the real extension in Chromium, MCP over stdio and the viewer, with evidence kept on disk. Use before opening a PR or reporting done on a change to the daemon, extension, MCP server, transcription or viewer UI, and when asked to verify, demo or reproduce behaviour there.
+description: "Prove a Tape change works in the running product, not only in tests: an isolated daemon, the real extension in Chromium, MCP over stdio and the viewer, with evidence kept on disk. Use before opening a PR or reporting done on a change to the daemon, extension, MCP server, transcription or viewer UI, and when asked to verify, demo or reproduce behaviour there."
 ---
 
 # Verify Tape
@@ -42,7 +42,7 @@ $S/doctor.sh            # machine + repo prerequisites
 $S/doctor.sh "$RUN"     # plus this run's daemon: pid alive, health, isolated data root, UI served
 ```
 
-Read-only: changes, starts and kills nothing. Lines read `ok` / `WARN` / `FAIL`; exit 1 on any `FAIL`. It checks node ≥ 22.18, ffmpeg/ffprobe, whisper-cli and models, `say`, `node_modules`, `apps/ui/dist`, Playwright Chromium, and reports (never touches) the user's daemon on :47823. Fix every `FAIL` before driving; a `WARN` blocks only the feature it names (no whisper → transcription).
+Read-only: changes, starts and kills nothing. Lines read `ok` / `WARN` / `FAIL`; exit 1 on any `FAIL`. It checks node ≥ 22.23.4, ffmpeg/ffprobe, whisper-cli and models, `say`, `node_modules`, `apps/ui/dist`, Playwright Chromium, and reports (never touches) the user's daemon on :47823. Fix every `FAIL` before driving; a `WARN` blocks only the feature it names (no whisper → transcription).
 
 ## Drive
 

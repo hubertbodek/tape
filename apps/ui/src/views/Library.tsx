@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useState } from "react";
 import { PlugIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -6,32 +5,26 @@ import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/comp
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api, useRecordingStream, type Recording } from "../api.ts";
-import { CopyButton } from "../CopyButton.tsx";
+import { api, type Recording } from "../api.ts";
 import { TapeMark } from "../brand.tsx";
+import { CopyButton } from "../CopyButton.tsx";
 import { clock, language, when } from "../format.ts";
-import { Header, RecordButton, useHealth } from "../Header.tsx";
+import { Header, RecordButton } from "../Header.tsx";
+import { useHealth, useRecordings, useSetupReport } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
-import { SetupBanner, useSetupBanner } from "./Setup.tsx";
+import { SetupBanner } from "./Setup.tsx";
 
 export function Library({ connect = false }: { connect?: boolean }) {
-  const [list, setList] = useState<Recording[] | null>(null);
+  const list = useRecordings();
   const health = useHealth();
-  const setup = useSetupBanner();
-  const load = useCallback(() => {
-    api.recordings().then(setList, () => setList([]));
-  }, []);
-  useEffect(load, [load]);
-  useRecordingStream(load);
-  useEffect(() => {
-    document.title = "Tape";
-  }, []);
+  const setupPending = useSetupReport().isPending;
 
   const browsers = health?.extensions ?? [];
   const browserLine = browsers.length ? `Browser: ${browsers.map((e) => e.name).join(", ")}` : "No browser extension connected";
   return (
     <>
+      <title>Tape</title>
       <Header>
         <span className="flex-1" />
         {health && (
@@ -50,10 +43,10 @@ export function Library({ connect = false }: { connect?: boolean }) {
         <p className="type-body text-muted-foreground">
           Give an agent a link; it reads the video, your voiceover and the browser's network and console over MCP.
         </p>
-        <SetupBanner report={setup} />
+        <SetupBanner />
         {/* The banner sits above the list, so nothing renders under the heading until /api/setup has answered:
             skeletons drawn first would be pushed down by the banner. */}
-        {setup === undefined ? null : list && !list.length ? (
+        {setupPending ? null : list && !list.length ? (
           <Empty className="mt-6 border bg-card py-16">
             <EmptyHeader>
               <EmptyMedia className="text-[40px] text-foreground">

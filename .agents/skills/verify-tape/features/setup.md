@@ -24,6 +24,8 @@
 
 - A second daemon with an empty `TAPE_HOME` and `HOME` under `$RUN/fresh/` (with `TAPE_VERIFY_APP`, the app's bundled daemon in the no-Homebrew sandbox), `TAPE_WHISPER_MODEL` / `TAPE_VAD_MODEL` unset, and `TAPE_WHISPER_MODEL_URL` / `_SHA256` and `TAPE_VAD_MODEL_URL` / `_SHA256` pointed at a local fixture server (a 2 MB random "model" with Range support; modes corrupt → cut → ok).
 - Endpoints: `GET /api/setup` (`SetupReport`), `POST /api/models/download` (202, starts every missing model), `DELETE /api/models/download` (pause), SSE `event: models` on `/api/stream`.
+- The UI reads `/api/setup` through `useSetupReport` in `apps/ui/src/queries.ts` (polled every 2 s on `/setup`, not on the library banner); `event: models` writes into that cache. The journey checks `/setup` opens one `/api/stream`, and that a library tab left open drops its banner when the download finishes, which only the stream can do.
+- The fresh daemon is then restarted under an open library (11b): `meta.json` is edited while no daemon runs, and the page must show it after the stream reconnects, then take a live rename again.
 - The window's bridge is stood in for with `page.addInitScript` defining `window.tapeNative` and `webkit.messageHandlers.{tape,tapeQuery}`.
 
 | Target           | Selector                                                                                                 |
