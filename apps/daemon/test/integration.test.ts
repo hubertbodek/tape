@@ -167,6 +167,26 @@ describe("daemon", () => {
     }
   };
 
+  it("names the browser by the app that owns the connection, not by what the extension reports", async () => {
+    const named = await startDaemon({
+      store: new RecordingStore(await tempHome()),
+      port: 0,
+      process: { transcribe: false },
+      log: () => {},
+      browserApp: async (port) => (port > 0 ? "Helium" : undefined),
+    });
+    try {
+      const ws = new WebSocket(`ws://127.0.0.1:${named.port}/ext`, { origin: `chrome-extension://${EXTENSION_IDS[0]}` });
+      await new Promise((r) => ws.on("open", r));
+      ws.send(JSON.stringify({ type: "hello", source: { id: "ext2", name: "Google Chrome 148", kind: "chromium" } }));
+      await until(() => named.extensions().length === 1);
+      expect(named.extensions()[0]!.name).toBe("Helium 148");
+      ws.close();
+    } finally {
+      await named.close();
+    }
+  });
+
   it("tells the extension and /api/health which checkout and extension version it runs", async () => {
     const ext = await connectExtension();
     await until(() => ext.messages.some((m) => m.type === "hello"));
