@@ -708,6 +708,85 @@ try {
   const sideways = await viewer.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   check("viewer /r/<id> has no horizontal overflow at 320px", sideways <= 0, `${sideways}px wider than the viewport`);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-320.png"), fullPage: true });
+  // A browser tab has its own Back and Forward; the header shows them only in the Tape window.
+  check(
+    "header has no Back/Forward buttons in a browser tab",
+    (await viewer.getByRole("button", { name: /^(Back|Forward)$/ }).count()) === 0,
+  );
+
+  // 10c. Back and Forward in the Tape window's header. The page talks to a stand-in for the Swift bridge that
+  //      does what MainWindow.swift does: answers the "history" query and, on every change of canGoBack /
+  //      canGoForward (KVO there, the Navigation API here), dispatches `tape:history`. Clicking through the real
+  //      window, ⌘[ / ⌘] and the swipe are a human step.
+  const nav = await context.newPage();
+  await nav.setViewportSize({ width: 1280, height: 360 });
+  await nav.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    const n = w.navigation as EventTarget & { canGoBack: boolean; canGoForward: boolean };
+    const state = () => ({ canGoBack: n.canGoBack, canGoForward: n.canGoForward });
+    w.tapeNative = Object.freeze({ version: "journey" });
+    w.webkit = {
+      messageHandlers: {
+        tape: { postMessage: () => {} },
+        tapeQuery: {
+          postMessage: async (q: { type: string }) =>
+            q.type === "history" ? state() : q.type === "permissions" ? { microphone: "granted", screen: "granted" } : null,
+        },
+      },
+    };
+    n.addEventListener("currententrychange", () => window.dispatchEvent(new CustomEvent("tape:history", { detail: state() })));
+  });
+  const navBack = nav.getByRole("button", { name: "Back", exact: true });
+  const navForward = nav.getByRole("button", { name: "Forward", exact: true });
+  const navState = async () => ({
+    path: new URL(nav.url()).pathname,
+    back: await navBack.isEnabled({ timeout: 2_000 }).catch(() => null),
+    forward: await navForward.isEnabled({ timeout: 2_000 }).catch(() => null),
+    scrollY: await nav.evaluate(() => Math.round(window.scrollY)),
+  });
+  type NavState = Awaited<ReturnType<typeof navState>>;
+  const navSettles = async (ok: (s: NavState) => boolean) => {
+    let s = await navState();
+    for (const end = Date.now() + 5_000; !ok(s) && Date.now() < end; s = await navState()) await sleep(100);
+    return s;
+  };
+  await nav.goto(`http://localhost:${PORT}/`);
+  const navCard = nav.locator(`a[href="/r/${created.id}"]`);
+  await navCard.waitFor({ timeout: 10_000 });
+  const atStart = await navSettles((s) => s.back === false && s.forward === false);
+  // Scrolled down the library, so going back has a position to return to.
+  const listY = await nav.evaluate(() => {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    return Math.round(window.scrollY);
+  });
+  await navCard.click();
+  await nav.locator("[data-event]").first().waitFor({ timeout: 10_000 });
+  const onRecording = await navSettles((s) => s.back === true && s.forward === false);
+  await nav.screenshot({ path: join(EVIDENCE, "ui", "header-back-forward.png"), clip: { x: 0, y: 0, width: 1280, height: 120 } });
+  if (onRecording.back) await navBack.click();
+  const backInLibrary = await navSettles((s) => s.path === "/" && s.forward === true && s.scrollY === listY);
+  const libraryShown = await nav.getByRole("heading", { name: "Recordings" }).isVisible();
+  if (backInLibrary.forward) await navForward.click();
+  const forwardAgain = await navSettles((s) => s.path === `/r/${created.id}` && s.back === true && s.forward === false);
+  check(
+    "window header: Back/Forward follow the app's history state, Back returns to the library at its scroll position, Forward to the recording",
+    atStart.back === false &&
+      atStart.forward === false &&
+      listY > 0 &&
+      onRecording.path === `/r/${created.id}` &&
+      onRecording.back === true &&
+      onRecording.forward === false &&
+      backInLibrary.path === "/" &&
+      libraryShown &&
+      backInLibrary.back === false &&
+      backInLibrary.forward === true &&
+      backInLibrary.scrollY === listY &&
+      forwardAgain.path === `/r/${created.id}` &&
+      forwardAgain.back === true &&
+      forwardAgain.forward === false,
+    JSON.stringify({ atStart, listY, onRecording, backInLibrary, libraryShown, forwardAgain }),
+  );
+  await nav.close();
 
   // 11. First run on a fresh Mac: a second isolated daemon with an empty TAPE_HOME and HOME, its model
   //     URLs pointed at a local fixture (never the 1.6 GB download). The setup screen downloads through

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { SquareIcon } from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon, SquareIcon, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, useRecordingStream, type Health } from "./api.ts";
 import { TapeLogo } from "./brand.tsx";
 import { clock } from "./format.ts";
-import { isNative, native } from "./native.ts";
+import { isNative, native, useNativeHistory } from "./native.ts";
 import { Link } from "./router.tsx";
 
 /** Daemon health: which browsers are connected and whether a recording runs. */
@@ -70,11 +70,47 @@ export function Header({ children }: { children?: ReactNode }) {
       ref={ref}
       className="sticky top-0 z-10 flex h-13 shrink-0 items-center gap-3 border-b bg-background px-5 select-none titlebar:pl-[84px]"
     >
+      <HistoryButtons />
       <Link className="text-[19px] leading-none no-underline" href="/" aria-label="Tape, all recordings">
         <TapeLogo />
       </Link>
       {children}
     </header>
+  );
+}
+
+/**
+ * Back and Forward, next to the traffic lights. Only the Tape window: it has no browser chrome, while a browser
+ * tab has its own buttons. The app reports when each is possible; ⌘[ / ⌘] and the swipe go through it too.
+ */
+function HistoryButtons() {
+  const state = useNativeHistory();
+  if (!state) return null;
+  return (
+    <div className="-mx-1 flex items-center">
+      <HistoryButton label="Back" shortcut="[" icon={ChevronLeftIcon} enabled={state.canGoBack} onClick={() => history.back()} />
+      <HistoryButton label="Forward" shortcut="]" icon={ChevronRightIcon} enabled={state.canGoForward} onClick={() => history.forward()} />
+    </div>
+  );
+}
+
+function HistoryButton(props: { label: string; shortcut: string; icon: LucideIcon; enabled: boolean; onClick: () => void }) {
+  const Icon = props.icon;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<Button variant="ghost" size="icon-sm" aria-label={props.label} disabled={!props.enabled} onClick={props.onClick} />}
+      >
+        <Icon className="size-4.5" />
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {props.label}
+        <KbdGroup>
+          <Kbd>⌘</Kbd>
+          <Kbd>{props.shortcut}</Kbd>
+        </KbdGroup>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

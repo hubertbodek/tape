@@ -7,7 +7,8 @@
 - Recording `/r/<id>`: video with poster, editable title (saved on blur/Enter via `PATCH`), Voiceover card synced to playback, facts line (date, duration, size, microphone, transcript, browser), **Copy link for agent**.
 - Event panel: tabs Timeline / Network / Console / Transcript with counts, **Filter…** box, rows that seek the video and expand to URL, status, bodies and headers.
 - Connect agent `/connect`: agent list with **Add**, manual command/JSON.
-- The same build runs in a browser and in the Tape window (WKWebView); app-only controls (record button, native copy) appear only in the window.
+- The same build runs in a browser and in the Tape window (WKWebView); app-only controls (record button, native copy, header **Back** / **Forward**) appear only in the window.
+- Header **Back** / **Forward** (window only): enabled from the app's `canGoBack` / `canGoForward` (`tape:history` event + `history` query, `apps/ui/src/native.ts`); Back to the library returns to its scroll position.
 
 ## How to get to it (user POV)
 
@@ -35,7 +36,7 @@ Selectors (from `apps/ui/src`):
 | Title            | `getByRole("textbox", { name: "Recording title" })`                                                                 |
 | Video            | `video` (seek with `currentTime`)                                                                                   |
 
-`journey.ts` checks: rows render on `/r/<id>`, a network row with "500" exists and expands, the library lists exactly one card for the recording and opens exactly one `/api/stream` (every hook shares it; see `apps/ui/src/api.ts`), and at 320px the card stays inside its column and `/r/<id>` has no horizontal overflow. Screenshots: `$RUN/evidence/ui/recording.png`, `library.png`, `recording-320.png`, `library-320.png`.
+`journey.ts` checks: rows render on `/r/<id>`, a network row with "500" exists and expands, the library lists exactly one card for the recording and opens exactly one `/api/stream` (every hook shares it; see `apps/ui/src/api.ts`), and at 320px the card stays inside its column and `/r/<id>` has no horizontal overflow; the header shows no Back/Forward in a browser tab, and with a stand-in for the window's bridge (Navigation API in place of KVO) Back/Forward start disabled, Back from `/r/<id>` lands on the library at its scroll position and Forward returns (`header-back-forward.png`). Screenshots: `$RUN/evidence/ui/recording.png`, `library.png`, `recording-320.png`, `library-320.png`.
 
 ## Worst-case data on the dev server
 
