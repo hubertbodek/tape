@@ -1,0 +1,301 @@
+/*
+ * The recording viewer's layout: one grid with three zones (stage, side panel, tape) and three modes.
+ * Mode, panel and tape size are data attributes on .viewer, so switching them is a re-layout, never a remount:
+ * the <video> keeps playing. Design: docs/design/viewer-player (issue #9).
+ */
+.viewer {
+  height: 100svh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto 0 auto;
+  grid-template-areas: "hdr hdr" "title panel" "stage panel" "ctl panel" ". panel" "dock dock";
+}
+.viewer[data-mode="default"] {
+  grid-template-rows: auto auto minmax(0, auto) auto 1fr auto;
+}
+.viewer > .v-hdr {
+  grid-area: hdr;
+}
+.viewer > .v-title {
+  grid-area: title;
+}
+.viewer > .v-stage {
+  grid-area: stage;
+}
+.viewer > .v-ctl {
+  grid-area: ctl;
+}
+.viewer > .v-panel {
+  grid-area: panel;
+}
+.viewer > .v-dock {
+  grid-area: dock;
+}
+.viewer[data-panel="0"] > .v-panel,
+.viewer:not([data-tape="expanded"]) > .v-dock,
+.viewer[data-tape="expanded"] .v-tape {
+  display: none;
+}
+
+.v-title {
+  margin: 16px 20px 0;
+  min-width: 0;
+}
+
+/* ---------- stage ---------- */
+.v-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  background: #000;
+  container-type: size;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.viewer[data-mode="default"] > .v-stage {
+  margin: 12px 20px 0;
+  aspect-ratio: var(--ratio);
+  max-height: calc(100% - 12px);
+  background: transparent;
+}
+/* The picture: as large as the stage allows at the recording's own aspect ratio. Captions sit inside it. */
+.v-video {
+  position: relative;
+  width: min(100cqw, calc(100cqh * var(--ratio)));
+  aspect-ratio: var(--ratio);
+  container-type: size;
+  background: #000;
+}
+.viewer[data-mode="default"] .v-video {
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+}
+.v-video > video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  cursor: pointer;
+}
+.v-caption {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(86%, 720px);
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  background: rgb(10 10 10 / 0.92);
+  color: var(--foreground);
+  padding: 7px 12px;
+  z-index: 2;
+  pointer-events: none;
+}
+.v-hud {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgb(10 10 10 / 0.92);
+  color: var(--foreground);
+  padding: 6px 12px;
+  z-index: 4;
+  pointer-events: none;
+}
+.v-topbar {
+  display: none;
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 3;
+  padding: 14px 20px 44px;
+  align-items: center;
+  gap: 14px;
+  color: var(--foreground);
+  background: linear-gradient(to bottom, rgb(0 0 0 / 0.92), rgb(0 0 0 / 0.7) 40%, transparent);
+}
+.viewer[data-mode="full"] .v-topbar {
+  display: flex;
+}
+
+/* ---------- controls: transport and the compact tape ---------- */
+.v-ctl {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  container-type: inline-size;
+}
+.v-transport {
+  height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.viewer[data-tape="bar"] .v-tape {
+  order: -1;
+  margin-top: 10px;
+}
+.viewer[data-mode="full"][data-tape="bar"] .v-tape {
+  margin-top: 0;
+}
+@container (max-width: 880px) {
+  .v-stats {
+    display: none !important;
+  }
+}
+@container (max-width: 700px) {
+  .v-volume {
+    display: none !important;
+  }
+}
+/* Phones: the icon cluster wraps under play and time instead of pushing the page sideways. */
+@container (max-width: 520px) {
+  .v-transport {
+    height: auto;
+    flex-wrap: wrap;
+    padding-block: 8px;
+  }
+}
+
+.viewer[data-mode="default"] > .v-ctl {
+  margin: 0 20px 20px;
+}
+.viewer[data-mode="default"][data-tape="expanded"] > .v-ctl {
+  margin-bottom: 0;
+}
+.viewer[data-mode="default"][data-tape="bar"] > .v-ctl {
+  margin-bottom: 8px;
+}
+
+/* Theater: the title moves into the header, the stage goes black edge to edge. */
+.viewer[data-mode="theater"] > .v-title,
+.viewer[data-mode="full"] > .v-title,
+.viewer[data-mode="full"] > .v-hdr {
+  display: none;
+}
+.viewer[data-mode="theater"] > .v-ctl {
+  padding: 0 20px 16px;
+  border-top: 1px solid var(--border);
+}
+.viewer[data-mode="theater"]:is([data-tape="expanded"], [data-tape="bar"]) > .v-ctl {
+  padding-bottom: 0;
+}
+
+/* Full screen with the tape expanded: the controls sit between the picture and the dock. */
+.viewer[data-mode="full"][data-tape="expanded"] > .v-ctl {
+  background: var(--background);
+  padding: 0 20px;
+  border-top: 1px solid var(--border);
+}
+/* Full screen with the tape collapsed: the controls float over the picture and hide when idle. */
+.viewer[data-mode="full"] {
+  --ovh: 112px;
+  background: #000; /* full screen is all stage, in either theme */
+}
+.viewer[data-mode="full"][data-tape="tracks"] {
+  --ovh: 252px;
+}
+.viewer[data-mode="full"]:not([data-tape="expanded"]) > .v-ctl {
+  grid-area: stage;
+  align-self: end;
+  z-index: 3;
+  padding: 56px 20px 12px;
+  color: var(--foreground);
+  background: linear-gradient(to top, rgb(0 0 0 / 0.9), rgb(0 0 0 / 0.62) 52%, transparent);
+}
+.viewer[data-mode="full"]:not([data-tape="expanded"]) .v-transport {
+  height: 44px;
+}
+@container (max-width: 520px) {
+  .viewer[data-mode="full"]:not([data-tape="expanded"]) .v-transport {
+    height: auto;
+  }
+}
+/* The caption rides above the floating controls. A transform, so it never re-lays out the stage. */
+.viewer[data-mode="full"]:not([data-tape="expanded"]):not([data-idle]) .v-caption {
+  translate: 0 calc(-1 * max(0px, var(--ovh) - (100svh - 100cqh) / 2 - 16px));
+}
+/* Only hiding animates: it is the viewer acting on its own. A key or the pointer brings everything back at once. */
+.viewer[data-idle][data-mode="full"]:not([data-tape="expanded"]) > .v-ctl,
+.viewer[data-idle] .v-topbar {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms var(--ease-out);
+}
+.viewer[data-idle] .v-caption {
+  transition: translate 200ms var(--ease-in-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .viewer[data-idle] .v-caption {
+    transition: none;
+  }
+}
+/* Over the picture only: the panel and the expanded tape stay usable. */
+.viewer[data-idle][data-mode="full"] :is(.v-stage, .v-stage video) {
+  cursor: none;
+}
+
+/* ---------- side panel ---------- */
+.v-panel {
+  contain: size;
+  width: 460px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+  background: var(--card);
+}
+
+/* Tabs that don't fit scroll sideways; the edge with more behind it fades out. */
+.v-panel [data-more-end] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+}
+.v-panel [data-more-start] {
+  mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent);
+}
+.v-panel [data-more-start][data-more-end] {
+  mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+}
+
+/* ---------- narrow windows: one column, the page scrolls ---------- */
+@media (max-width: 900px) {
+  .viewer,
+  .viewer[data-mode] {
+    height: auto;
+    min-height: 100svh;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas: "hdr" "title" "stage" "ctl" "dock" "panel";
+    align-content: start;
+  }
+  /* Too narrow to float the wrapped controls over the picture: they sit under it, centred with it. */
+  .viewer[data-mode="full"] {
+    align-content: center;
+  }
+  .viewer[data-mode="full"]:not([data-tape="expanded"]) > .v-ctl {
+    grid-area: ctl;
+    padding-top: 0;
+    background: var(--background); /* the dark token: .v-ctl carries .dark here, whatever the page theme */
+  }
+  .viewer[data-mode="full"]:not([data-tape="expanded"]):not([data-idle]) .v-caption {
+    translate: none;
+  }
+  .viewer > .v-stage {
+    aspect-ratio: var(--ratio);
+    max-height: 80svh;
+  }
+  .viewer[data-mode="default"] > .v-stage {
+    max-height: 80svh;
+  }
+  .v-panel {
+    contain: none;
+    width: auto;
+    height: 70vh;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+}

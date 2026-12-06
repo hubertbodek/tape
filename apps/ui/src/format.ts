@@ -8,6 +8,9 @@ export function clock(ms: number | undefined): string {
   return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
 
+/** A recording's length: like `clock`, but a recording under a second reads 0:01, not 0:00. */
+export const durationClock = (ms: number | undefined): string => clock(ms && ms > 0 ? Math.max(ms, 1000) : ms);
+
 /** "Dec 5, 2:40 PM", with the year when it is not this year. */
 export function when(iso: string): string {
   const d = new Date(iso);

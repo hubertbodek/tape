@@ -500,7 +500,8 @@ try {
 
   // 5. Stand-in for ScreenCaptureKit + mic: a video covering the whole window, with a voiceover.
   const elapsedMs = Date.now() - created.startedAtMs;
-  const durationS = Math.max(6, Math.ceil(elapsedMs / 1000) + 1);
+  // At least 30 s, so the viewer's 5 s and 10 s seek checks land away from both ends.
+  const durationS = Math.max(30, Math.ceil(elapsedMs / 1000) + 1);
   const media = join(runDir, "media");
   const ff = ["-v", "error", "-y", "-f", "lavfi", "-i", `testsrc2=size=1280x720:rate=30:duration=${durationS}`];
   if (speech) {
@@ -885,6 +886,497 @@ try {
   const failedRow = viewer.locator("[data-event='network']", { hasText: "500" }).first();
   check("viewer shows the 500 request", (await failedRow.count()) > 0);
   check("viewer shows the tab switch", (await viewer.locator("[data-event='tab']", { hasText: "Switched to" }).count()) > 0);
+
+  // The player: no native controls; play/pause by button, click and keys; the TapeStrip is the seek bar.
+  const vid = viewer.locator("video");
+  const loaded = await vid.evaluate(
+    (v: HTMLVideoElement) =>
+      v.readyState >= 1 ||
+      new Promise<boolean>((r) => {
+        v.addEventListener("loadedmetadata", () => r(true), { once: true });
+        v.addEventListener("error", () => r(false), { once: true });
+        setTimeout(() => r(false), 10_000);
+      }),
+  );
+  check("player: the video loads", loaded);
+  const state = () =>
+    vid.evaluate((v: HTMLVideoElement) => ({
+      controls: v.controls,
+      paused: v.paused,
+      t: v.currentTime,
+      duration: v.duration,
+      muted: v.muted,
+      volume: v.volume,
+      rate: v.playbackRate,
+      fullscreen: !!document.fullscreenElement?.contains(v),
+      time: document.querySelector("[data-slot=time]")?.textContent ?? null,
+      focus: document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName,
+    }));
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.3;
+  const blur = () => viewer.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const key = async (k: string) => {
+    await viewer.keyboard.press(k);
+    await viewer.waitForTimeout(250);
+    return state();
+  };
+  let ps = await state();
+  check("player: the video has no native controls", ps.controls === false && ps.paused, JSON.stringify(ps));
+  await viewer.getByRole("button", { name: "Play", exact: true }).click();
+  await viewer.waitForTimeout(800);
+  ps = await state();
+  const pauseButton = await viewer.getByRole("button", { name: "Pause", exact: true }).count();
+  check("player: the Play button plays the video", !ps.paused && ps.t > 0 && pauseButton === 1, JSON.stringify({ ...ps, pauseButton }));
+  // While playing, the playhead moves every frame, not only on each timeupdate (about 4 a second).
+  const heads = await viewer.evaluate(
+    () =>
+      new Promise<number[]>((done) => {
+        const head = document.querySelector("[data-slot=playhead-time]")!.parentElement!;
+        const xs: number[] = [];
+        const tick = () => {
+          xs.push(head.getBoundingClientRect().left);
+          if (xs.length < 12) requestAnimationFrame(tick);
+          else done(xs);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+  check("player: the playhead moves every frame while playing", new Set(heads).size >= 8, JSON.stringify(heads));
+  // No blur: right after a click on a transport button, Space must still play and pause, not press that button again.
+  const captions = viewer.getByRole("button", { name: "Captions", exact: true });
+  const spacePaused = (await key("Space")).paused;
+  await captions.click();
+  const captionsOff = (await captions.getAttribute("aria-pressed")) === "false";
+  const afterClick = await key("Space");
+  const kPaused = (await key("k")).paused;
+  const kPlayed = !(await key("k")).paused;
+  await key("k");
+  await captions.click();
+  check(
+    "player: Space and K play and pause, also right after clicking a transport button",
+    spacePaused && captionsOff && !afterClick.paused && kPaused && kPlayed,
+    JSON.stringify({ spacePaused, captionsOff, afterClick, kPaused, kPlayed }),
+  );
+  await vid.click();
+  await viewer.waitForTimeout(250);
+  const clickPlayed = !(await state()).paused;
+  await vid.click();
+  await viewer.waitForTimeout(250);
+  const clickPaused = (await state()).paused;
+  check("player: clicking the video plays and pauses it", clickPlayed && clickPaused, JSON.stringify({ clickPlayed, clickPaused }));
+
+  const strip = viewer.getByRole("slider", { name: "Tape position" });
+  const box = (await strip.boundingBox())!;
+  const half = Math.max(1000, meta.durationMs) / 2000;
+  await viewer.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await viewer.waitForTimeout(250);
+  ps = await state();
+  const clockOf = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  check(
+    "player: clicking the TapeStrip seeks the video and the time readout",
+    near(ps.t, half) && !!ps.time?.startsWith(clockOf(ps.t)),
+    JSON.stringify({ ...ps, expected: half }),
+  );
+  // Focus is on the strip now: its own arrow handler steps 5 s, and the global one must not step again.
+  const stripStep = (await key("ArrowRight")).t - ps.t;
+  check(
+    "player: → on the focused TapeStrip steps 5 s once",
+    ps.focus === "Tape position" && near(stripStep, 5),
+    JSON.stringify({ stripStep, focus: ps.focus }),
+  );
+  await blur();
+  const steps = {
+    end: (await key("End")).t,
+    home: (await key("Home")).t,
+    right: (await key("ArrowRight")).t,
+    l: (await key("l")).t,
+    j: (await key("j")).t,
+  };
+  check(
+    "player: End and Home jump to the ends, → steps 5 s, L and J 10 s",
+    Math.abs(steps.end - ps.duration) < 0.5 && steps.home === 0 && near(steps.right, 5) && near(steps.l, 15) && near(steps.j, 5),
+    JSON.stringify({ ...steps, duration: ps.duration }),
+  );
+  // Clicking an event row seeks there and takes no focus (as in WebKit): the arrows step and Space plays.
+  const row = viewer.locator("[data-event='tab']", { hasText: "Switched to" }).first().locator("button");
+  await row.click();
+  await viewer.waitForTimeout(250);
+  const rowT = (await state()).t;
+  const rowStep = (await key("ArrowRight")).t - rowT;
+  const rowSpace = !(await key("Space")).paused;
+  await key("k");
+  check("player: → and Space work right after clicking an event row", near(rowStep, 5) && rowSpace, JSON.stringify({ rowStep, rowSpace }));
+  // Copy link sits in the header; after a click there Space must still reach the player.
+  await viewer.getByRole("button", { name: /^Copy link/ }).click();
+  const copySpace = !(await key("Space")).paused;
+  await key("k");
+  check("player: Space plays right after clicking Copy link", copySpace);
+  // Clicking a transport button while editing the title still saves the title and hands the keys back to the player.
+  // The rename steps above left a title, so select it first: the typed text replaces it.
+  await viewer.getByRole("textbox", { name: "Recording title" }).click();
+  await viewer.keyboard.press("ControlOrMeta+A");
+  await viewer.keyboard.type("Player check");
+  await viewer.getByRole("button", { name: "Play", exact: true }).click();
+  await viewer.waitForTimeout(500);
+  const savedTitle = (await api<{ title?: string }>(`/api/recordings/${created.id}`)).title;
+  const titleSpace = (await key("Space")).paused;
+  check(
+    "player: clicking Play while editing the title saves it, then Space pauses",
+    savedTitle === "Player check" && titleSpace,
+    JSON.stringify({ savedTitle, titleSpace }),
+  );
+  // The volume slider keeps focus after a click, and the player's letter keys must still work.
+  const volume = viewer.getByRole("slider", { name: "Volume" });
+  if (await volume.isEnabled()) await volume.focus();
+  else await blur();
+  const mOn = (await key("m")).muted;
+  const mOff = !(await key("m")).muted;
+  check("player: M mutes and unmutes", mOn && mOff, JSON.stringify({ mOn, mOff, slider: await volume.isEnabled() }));
+  await blur();
+  if (speech) {
+    const vol = { down: (await key("ArrowDown")).volume, up: (await key("ArrowUp")).volume };
+    check("player: ↓ and ↑ change the volume by 10%", Math.abs(vol.down - 0.9) < 0.01 && Math.abs(vol.up - 1) < 0.01, JSON.stringify(vol));
+  }
+  const speedUp = [(await key(">")).rate, (await key(">")).rate];
+  const speedDown = (await key("<")).rate;
+  await viewer.getByRole("button", { name: /^Playback speed/ }).click();
+  await viewer.getByRole("menuitemradio", { name: "2×" }).click();
+  await viewer.waitForTimeout(250);
+  const speedMenu = await state();
+  const menuClosed = await viewer
+    .getByRole("menu")
+    .waitFor({ state: "hidden", timeout: 2000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  check(
+    "player: < > and the speed menu set 1×, 1.5×, 2×",
+    speedUp.join() === "1.5,2" && speedDown === 1.5 && speedMenu.rate === 2 && menuClosed,
+    JSON.stringify({ speedUp, speedDown, speedMenu: speedMenu.rate, menuClosed }),
+  );
+  // Picking a speed with the mouse leaves no focus on the speed button, so Space plays instead of reopening the menu.
+  await viewer.getByRole("button", { name: /^Playback speed/ }).click();
+  await viewer.getByRole("menuitemradio", { name: "1×" }).click();
+  // Space at once, while the menu is still animating out.
+  const pickSpace = { played: !(await key("Space")).paused, menu: await viewer.getByRole("menu").count() };
+  await key("k");
+  check("player: Space plays right after picking a speed in the menu", pickSpace.played && pickSpace.menu === 0, JSON.stringify(pickSpace));
+  // A pick closes the menu at once: two frames later it is gone, with no exit animation.
+  await viewer.getByRole("button", { name: /^Playback speed/ }).click();
+  await viewer.getByRole("menuitemradio", { name: "1.5×" }).click();
+  const menuAfterPick = await viewer.evaluate(
+    () =>
+      new Promise<number>((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => done(document.querySelectorAll("[role=menu]").length))),
+      ),
+  );
+  await key("<");
+  check("player: the speed menu closes at once after a pick", menuAfterPick === 0, JSON.stringify({ menuAfterPick }));
+  // The first tooltip waits for the pointer to rest; it does not flash open as the pointer passes.
+  const tipShown = () =>
+    viewer.evaluate(() =>
+      [...document.querySelectorAll("[data-slot=tooltip-content]")].some(
+        (t) => t.getClientRects().length > 0 && getComputedStyle(t).visibility !== "hidden",
+      ),
+    );
+  await viewer.mouse.move(0, 0);
+  await viewer.waitForTimeout(600);
+  await viewer.getByRole("button", { name: /^(Mute|Unmute)$/ }).hover();
+  await viewer.waitForTimeout(150);
+  const tipEarly = await tipShown();
+  await viewer.waitForTimeout(600);
+  const tipLate = await tipShown();
+  await viewer.mouse.move(0, 0);
+  check("player: a tooltip opens after the pointer rests, not at once", !tipEarly && tipLate, JSON.stringify({ tipEarly, tipLate }));
+  // A control the user clicks right after a pick keeps its focus: arrows on the volume slider change the volume, not the time.
+  if (speech) {
+    await viewer.getByRole("button", { name: /^Playback speed/ }).click();
+    await viewer.getByRole("menuitemradio", { name: "1×" }).click();
+    await viewer.getByRole("slider", { name: "Volume" }).locator("..").click();
+    await viewer.waitForTimeout(300);
+    const before = await state();
+    const after = await key("ArrowLeft");
+    await key("ArrowRight");
+    await blur();
+    check(
+      "player: the volume slider keeps focus when clicked right after picking a speed",
+      after.volume < before.volume && after.t === before.t,
+      JSON.stringify({ before, after }),
+    );
+  }
+  // Closing the menu with a click elsewhere (the picture) leaves no focus on the button either.
+  await viewer.getByRole("button", { name: /^Playback speed/ }).click();
+  await viewer.getByRole("menu").waitFor({ timeout: 2000 });
+  await vid.click();
+  await viewer.getByRole("menu").waitFor({ state: "hidden", timeout: 2000 });
+  const outsideSpace = { played: !(await key("Space")).paused, menu: await viewer.getByRole("menu").count() };
+  await key("k");
+  check(
+    "player: Space plays after closing the speed menu by clicking the picture",
+    outsideSpace.played && outsideSpace.menu === 0,
+    JSON.stringify(outsideSpace),
+  );
+  // From the keyboard, focus goes back to the speed button when the menu closes.
+  await viewer.getByRole("button", { name: /^Playback speed/ }).focus();
+  await viewer.keyboard.press("Enter");
+  await viewer.getByRole("menu").waitFor({ timeout: 2000 });
+  await viewer.keyboard.press("Escape");
+  await viewer.getByRole("menu").waitFor({ state: "hidden", timeout: 2000 });
+  const menuFocus = (await state()).focus;
+  check("player: closing the speed menu with Esc returns focus to its button", !!menuFocus?.startsWith("Playback speed"), menuFocus);
+  await blur();
+  for (const [name, box] of [
+    ["filter", viewer.getByRole("textbox", { name: "Filter events" })],
+    ["title", viewer.getByRole("textbox", { name: "Recording title" })],
+  ] as const) {
+    await box.click();
+    const before = await state();
+    await viewer.keyboard.type("km ");
+    await viewer.waitForTimeout(250);
+    const after = await state();
+    const typed = await box.inputValue();
+    for (let i = 0; i < 3; i++) await viewer.keyboard.press("Backspace");
+    check(
+      `player: shortcuts are ignored while the ${name} has focus`,
+      after.paused === before.paused && after.muted === before.muted && typed.includes("km "),
+      JSON.stringify({ before, after, typed }),
+    );
+  }
+  await blur();
+
+  // View modes (design in issue #9): theater, side panel, tape sizes, captions, full screen. Each mode keeps its own panel.
+  const layout = () =>
+    viewer.evaluate(() => {
+      const root = document.querySelector<HTMLElement>(".viewer")!;
+      const shown = (sel: string) => (document.querySelector(sel)?.getClientRects().length ?? 0) > 0;
+      return {
+        mode: root.dataset.mode,
+        tape: root.dataset.tape,
+        idle: "idle" in root.dataset,
+        panel: shown(".v-panel"),
+        strip: shown(".v-tape") ? document.querySelector(".v-tape")!.getAttribute("data-variant") : null,
+        dock: shown(".v-dock"),
+        range: document.querySelector("[data-slot=dock-range]")?.textContent ?? null,
+        titleInHeader: !!document.querySelector(".v-hdr")?.textContent?.includes("Player check"),
+        caption: !!document.querySelector("[data-slot=caption]"),
+        full: !!document.fullscreenElement,
+      };
+    });
+  const view = async (k: string) => {
+    await viewer.keyboard.press(k);
+    await viewer.waitForTimeout(300);
+    return layout();
+  };
+  const theater = await view("t");
+  if (theater.mode === "theater") await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-theater.png") });
+  const fromTheater = await view("t");
+  check(
+    "view: T switches to theater (title in the header, side panel closed) and back",
+    theater.mode === "theater" && theater.titleInHeader && !theater.panel && fromTheater.mode === "default" && fromTheater.panel,
+    JSON.stringify({ theater, fromTheater }),
+  );
+  const panelSteps = [await view("p"), await view("t"), await view("p"), await view("t")];
+  const panelBack = await view("p");
+  check(
+    "view: P toggles the side panel, and each mode remembers its own",
+    panelSteps.map((s) => `${s.mode}:${s.panel}`).join() === "default:false,theater:false,theater:true,default:false" && panelBack.panel,
+    JSON.stringify(panelSteps.map((s) => [s.mode, s.panel])),
+  );
+  await viewer.getByRole("radio", { name: "Tape: bar" }).click();
+  await viewer.waitForTimeout(250);
+  const bar = await layout();
+  await viewer.getByRole("radio", { name: "Tape: tracks" }).click();
+  await viewer.waitForTimeout(250);
+  const tracks = await layout();
+  // Arrow keys on a focused tape size move the choice, as in any radio group, and do not seek.
+  await viewer.getByRole("radio", { name: "Tape: tracks" }).focus();
+  const beforeArrow = (await state()).t;
+  const arrowed = await view("ArrowLeft");
+  const arrowSeek = (await state()).t - beforeArrow;
+  await view("ArrowRight");
+  await blur();
+  check(
+    "view: the tape size buttons switch the TapeStrip between bar and tracks; arrows move between them",
+    bar.tape === "bar" &&
+      bar.strip === "bar" &&
+      tracks.tape === "tracks" &&
+      tracks.strip === "tracks" &&
+      arrowed.tape === "bar" &&
+      arrowSeek === 0,
+    JSON.stringify({ bar, tracks, arrowed: arrowed.tape, arrowSeek }),
+  );
+  // Each mode keeps its own tape size: bar in theater, tracks back in default.
+  await view("t");
+  await viewer.getByRole("radio", { name: "Tape: bar" }).click();
+  const tapeModes = [(await view("t")).tape, (await view("t")).tape];
+  await viewer.getByRole("radio", { name: "Tape: tracks" }).click();
+  await view("t");
+  check("view: each mode remembers its own tape size", tapeModes.join() === "tracks,bar", JSON.stringify(tapeModes));
+  await view("="); // the zoom keys do nothing while the tape is collapsed
+  const expanded = await view("e");
+  const zoomed = await view("=");
+  const fitted = await view("0");
+  check(
+    "view: E opens the expanded tape; + zooms in and 0 fits the whole recording",
+    expanded.dock &&
+      expanded.strip === null &&
+      !expanded.range?.includes(" of ") &&
+      !!zoomed.range?.includes(" of ") &&
+      fitted.range === expanded.range,
+    JSON.stringify({ expanded, zoomed: zoomed.range, fit: fitted.range }),
+  );
+  const canvas = (await viewer.locator("[data-slot=dock-canvas]").boundingBox())!;
+  await viewer.mouse.click(canvas.x + canvas.width * 0.75, canvas.y + canvas.height - 10);
+  await viewer.waitForTimeout(250);
+  const dockSeek = (await state()).t;
+  await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-expanded.png") });
+  const collapsed = await view("e");
+  check(
+    "view: clicking the expanded tape seeks; E collapses it again",
+    Math.abs(dockSeek - ps.duration * 0.75) < 0.5 && !collapsed.dock && collapsed.strip === "tracks",
+    JSON.stringify({ dockSeek, expected: ps.duration * 0.75, collapsed }),
+  );
+  if (speech) {
+    // The voiceover is spoken around 0:01–0:03 of the test clip.
+    await vid.evaluate((v: HTMLVideoElement) => (v.currentTime = 2.5));
+    await viewer.waitForTimeout(300);
+    const cap = { on: (await layout()).caption, off: (await view("c")).caption, back: (await view("c")).caption };
+    check("view: the voiceover caption shows on the picture and C hides it", cap.on && !cap.off && cap.back, JSON.stringify(cap));
+    // Switching the tape size in full screen re-lays out the caption at once, with no slide.
+    await view("f");
+    await viewer.keyboard.press("e");
+    const capAnims = await viewer.evaluate(
+      () =>
+        new Promise<number>((done) =>
+          requestAnimationFrame(() => done(document.querySelector("[data-slot=caption]")?.getAnimations().length ?? -1)),
+        ),
+    );
+    await viewer.waitForTimeout(300);
+    await view("e");
+    await view("f");
+    check("view: E in full screen moves the caption without animating it", capAnims === 0, JSON.stringify({ capAnims }));
+  }
+  // The sheet is a keyboard toggle: it appears and goes at once, with no fade or zoom.
+  const sheetAnims = () =>
+    viewer.evaluate(
+      () =>
+        new Promise<number>((done) =>
+          requestAnimationFrame(() =>
+            done(
+              document
+                .getAnimations()
+                .filter(
+                  (a) => a instanceof CSSAnimation && (a.effect as KeyframeEffect).target?.closest("[role=dialog], [data-slot^=dialog]"),
+                ).length,
+            ),
+          ),
+        ),
+    );
+  await viewer.keyboard.press("?");
+  const sheetIn = await sheetAnims();
+  await viewer.waitForTimeout(300);
+  const sheet = await viewer.getByRole("dialog", { name: "Keyboard" }).isVisible();
+  await viewer.keyboard.press("Escape");
+  const sheetOut = await sheetAnims();
+  await viewer.waitForTimeout(300);
+  const sheetClosed = (await viewer.getByRole("dialog").count()) === 0;
+  check(
+    "view: the shortcut sheet opens and closes without animation",
+    sheetIn === 0 && sheetOut === 0,
+    JSON.stringify({ sheetIn, sheetOut }),
+  );
+  check("view: ? opens the shortcut sheet and Esc closes it", sheet && sheetClosed, JSON.stringify({ sheet, sheetClosed }));
+  const failedChip = viewer.getByRole("button", { name: /^Failed \d+$/ });
+  const failedN = Number((await failedChip.textContent())?.match(/\d+/)?.[0]);
+  const allRows = await viewer.locator("[data-event]").count();
+  await failedChip.click();
+  const failedRows = await viewer.locator("[data-event]").count();
+  await failedChip.click();
+  const rowsBack = await viewer.locator("[data-event]").count();
+  check(
+    "view: the Failed chip shows only failed requests and errors",
+    failedRows === failedN && failedN > 0 && rowsBack === allRows,
+    JSON.stringify({ failedN, failedRows, allRows, rowsBack }),
+  );
+
+  // Full screen: the whole viewer, the controls float over the picture and hide after 2.6 s idle while playing.
+  await key("Home");
+  const fsOn = await view("f");
+  await key("Space");
+  await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-fullscreen.png") });
+  await viewer.waitForTimeout(3200);
+  const controls = () =>
+    viewer.evaluate(() => ({
+      idle: "idle" in document.querySelector<HTMLElement>(".viewer")!.dataset,
+      opacity: getComputedStyle(document.querySelector(".v-ctl")!).opacity,
+      cursor: getComputedStyle(document.querySelector("video")!).cursor,
+    }));
+  const rested = await controls();
+  await viewer.mouse.move(400, 300);
+  await viewer.mouse.move(420, 320);
+  await viewer.waitForTimeout(400);
+  const moved = await controls();
+  const idle = rested.idle && rested.opacity === "0" && rested.cursor === "none";
+  const awake = !moved.idle && moved.opacity === "1" && moved.cursor !== "none";
+  // A key brings the controls back at once: the next frame is fully opaque, with no fade in.
+  await viewer.waitForTimeout(3200);
+  const restedAgain = await controls();
+  await viewer.keyboard.press("ArrowRight");
+  const keyWake = await viewer.evaluate(
+    () => new Promise<string>((done) => requestAnimationFrame(() => done(getComputedStyle(document.querySelector(".v-ctl")!).opacity))),
+  );
+  check(
+    "view: a key in full screen brings idle controls back at once",
+    restedAgain.idle && keyWake === "1",
+    JSON.stringify({ restedAgain, keyWake }),
+  );
+  await key("k");
+  const fsOff = await view("Escape");
+  check(
+    "view: F enters full screen, the controls hide when idle and come back on mouse move, Esc leaves",
+    fsOn.full && fsOn.mode === "full" && idle && awake && !fsOff.full && fsOff.mode === "default",
+    JSON.stringify({ fsOn, rested, moved, fsOff }),
+  );
+  const fsKey = [(await view("f")).full, (await view("f")).full];
+  check("player: F enters and leaves full screen", fsKey.join() === "true,false", JSON.stringify(fsKey));
+  // Full screen with the expanded tape: the controls keep the page theme's background, not the black stage behind them.
+  await view("f");
+  const workspace = await view("e");
+  const ctlBackground = await viewer.evaluate(() => getComputedStyle(document.querySelector(".v-ctl")!).backgroundColor);
+  await view("e");
+  await view("f");
+  check(
+    "view: full screen with the expanded tape keeps the controls on the theme background",
+    workspace.full && workspace.dock && !/^rgba?\(0, 0, 0(, 1)?\)$/.test(ctlBackground) && ctlBackground !== "rgba(0, 0, 0, 0)",
+    JSON.stringify({ ctlBackground, full: workspace.full, dock: workspace.dock }),
+  );
+  // A long title: the full-screen top bar truncates the title and shows each fact whole or not at all, never cut.
+  const titleBox = viewer.getByRole("textbox", { name: "Recording title" });
+  await titleBox.fill(`Player check: ${"checkout fails after applying the discount code on the storefront, ".repeat(3)}`);
+  await blur();
+  await viewer.waitForTimeout(300);
+  await view("f");
+  await viewer.mouse.move(400, 300);
+  await viewer.waitForTimeout(300);
+  const facts = await viewer.evaluate(() => {
+    const box = document.querySelector(".v-topbar [data-slot=facts]")!.getBoundingClientRect();
+    return [...document.querySelectorAll(".v-topbar [data-slot=facts] > span")].map((f) => {
+      const r = f.getBoundingClientRect();
+      const shown = r.top < box.bottom;
+      return { text: f.textContent, shown, cut: shown && (f.scrollWidth > f.clientWidth + 1 || r.right > box.right + 1) };
+    });
+  });
+  await view("f");
+  check(
+    "view: a long title in the full-screen top bar never cuts a fact",
+    facts.some((f) => f.shown) && facts.every((f) => !f.cut),
+    JSON.stringify(facts),
+  );
+  await viewer.getByRole("button", { name: "Full screen", exact: true }).hover();
+  await viewer.waitForTimeout(300);
+  await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-player.png") });
+  await viewer.mouse.move(0, 0);
+
   if (await failedRow.count()) await failedRow.locator("button").first().click();
   await viewer.waitForTimeout(500);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording.png") });
@@ -1020,10 +1512,15 @@ try {
   await viewer.locator("[data-event]").first().waitFor({ timeout: 10_000 });
   const sideways = await viewer.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   check("viewer /r/<id> has no horizontal overflow at 320px", sideways <= 0, `${sideways}px wider than the viewport`);
-  await viewer.screenshot({
-    path: join(EVIDENCE, "ui", "recording-320.png"),
-    fullPage: true,
-  });
+  const tabFade = await viewer
+    .locator("[data-slot=tabs-list]")
+    .first()
+    .evaluate((t) => ({
+      overflows: t.scrollWidth > t.clientWidth,
+      faded: t.hasAttribute("data-more-end") && getComputedStyle(t).maskImage !== "none",
+    }));
+  check("viewer at 320px fades the edge of side panel tabs that scroll", !tabFade.overflows || tabFade.faded, JSON.stringify(tabFade));
+  await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording-320.png"), fullPage: true });
   // A browser tab has its own Back and Forward; the header shows them only in the Tape window.
   check(
     "header has no Back/Forward buttons in a browser tab",

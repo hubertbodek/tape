@@ -51,6 +51,8 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         if let window, let webView { return (window, webView) }
 
         let config = WKWebViewConfiguration()
+        // The viewer's full screen button calls element.requestFullscreen(), which WebKit leaves off by default.
+        config.preferences.isElementFullscreenEnabled = true
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
         let marker = WKUserScript(
             source: "window.tapeNative = Object.freeze({ version: \(jsString(version)) });",

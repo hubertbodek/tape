@@ -1,11 +1,12 @@
-import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
-import { SearchIcon } from "lucide-react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { SearchIcon, XIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Item } from "@/components/ui/item";
+import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,10 +14,25 @@ import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { api, type IndexedEvent, type Recording as Meta, type TranscriptSegment } from "../api.ts";
 import { CopyButton } from "../CopyButton.tsx";
-import { clock, count } from "../format.ts";
+import { clock, count, durationClock } from "../format.ts";
 import { Header } from "../Header.tsx";
-import { useEvents, useRecording, useRename, useTranscript } from "../queries.ts";
-import { TapeStrip } from "./TapeStrip.tsx";
+import { useEvents, useRecording, useTranscript, useRename } from "../queries.ts";
+import {
+  noFocusOnPress,
+  RATES,
+  ShortcutSheet,
+  Tip,
+  Transport,
+  useHud,
+  useIdle,
+  usePlayer,
+  useView,
+  useViewerKeys,
+  type KeyMap,
+} from "./Player.tsx";
+import { TapeDock } from "./TapeDock.tsx";
+import { isApi, TapeStrip } from "./TapeStrip.tsx";
+import "./viewer.css";
 
 type Tab = "timeline" | "network" | "console" | "transcript";
 type SayRow = { kind: "say"; ms: number; end: number; text: string; index?: undefined };
@@ -29,8 +45,8 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "transcript", label: "Transcript" },
 ];
 
-const isApi = (e: IndexedEvent) => e.kind === "network" && ["fetch", "xhr", "document", "websocket"].includes(e.resourceType);
 const failed = (e: Row) => e.kind === "network" && (!!e.error || e.status === 0 || (e.status ?? 0) >= 400);
+const isError = (e: Row) => e.kind === "console" && e.level === "error";
 const keyOf = (e: Row) => (e.kind === "say" ? `s${e.ms}` : `e${e.index}`);
 const canOpen = (e: Row) => e.kind === "network" || e.kind === "console" || e.kind === "click" || e.kind === "input";
 
@@ -51,6 +67,8 @@ function rowsFor(tab: Tab, events: IndexedEvent[], transcript: TranscriptSegment
 
 export function Recording({ id }: { id: string }) {
   const video = useRef<HTMLVideoElement>(null);
+  const tabList = useRef<HTMLDivElement>(null);
+  useScrollEdges(tabList);
   // Meta, events and transcript load in parallel; the daemon stream refetches them when the recording changes.
   const metaQuery = useRecording(id);
   const meta = metaQuery.data ?? null;
@@ -62,8 +80,11 @@ export function Recording({ id }: { id: string }) {
   const loaded = eventsQuery.isSuccess && transcriptQuery.isSuccess;
   const [tab, setTab] = useState<Tab>("timeline");
   const [needle, setNeedle] = useState("");
+  const [failedOnly, setFailedOnly] = useState(false);
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [nowMs, setNowMs] = useState(0);
+  const [videoMs, setVideoMs] = useState(0);
+  const [sheet, setSheet] = useState(false);
 
   const counts = useMemo(
     () => ({
@@ -74,11 +95,17 @@ export function Recording({ id }: { id: string }) {
     }),
     [events, transcript],
   );
+  const stats = useMemo(
+    () => ({ events: counts.timeline, failed: events.filter(failed).length, errors: events.filter(isError).length }),
+    [counts.timeline, events],
+  );
 
   const rows = useMemo(() => {
     const q = needle.trim().toLowerCase();
-    return rowsFor(tab, events, transcript).filter((e) => !q || JSON.stringify(e).toLowerCase().includes(q));
-  }, [tab, events, transcript, needle]);
+    return rowsFor(tab, events, transcript).filter(
+      (e) => (!q || JSON.stringify(e).toLowerCase().includes(q)) && (!failedOnly || failed(e) || isError(e)),
+    );
+  }, [tab, events, transcript, needle, failedOnly]);
 
   // One "current" event: the last one at or before the playhead. Voiceover rows light up while spoken.
   const currentKey = useMemo(() => {
@@ -89,10 +116,96 @@ export function Recording({ id }: { id: string }) {
   }, [rows, nowMs]);
   const spoken = transcript.find((s) => nowMs >= s.startMs && nowMs <= s.endMs);
 
+  const readNow = useCallback(() => (video.current?.currentTime ?? 0) * 1000, []);
   const seekTo = useCallback((ms: number) => {
     if (video.current) video.current.currentTime = ms / 1000;
     setNowMs(ms);
   }, []);
+
+  const playable = !!meta && (meta.status === "ready" || meta.status === "processing");
+  // Math.max(...events) overflows the call stack past ~100k arguments; a long recording can have that many events.
+  const lastMs = () =>
+    Math.max(
+      events.reduce((m, e) => Math.max(m, e.ms), 0),
+      transcript.reduce((m, s) => Math.max(m, s.endMs), 0),
+    );
+  // While processing, meta has no duration yet; the video's own keeps the whole clip reachable from the tape.
+  const durationMs = meta?.durationMs ?? (videoMs || lastMs());
+  const player = usePlayer(video);
+  const view = useView();
+  const idle = useIdle(view.mode === "full" && !player.paused);
+  const [hud, showHud] = useHud();
+  const hasAudio = meta?.video?.hasAudio !== false;
+  const endMs = () => {
+    const v = video.current;
+    return v && Number.isFinite(v.duration) ? v.duration * 1000 : durationMs;
+  };
+  const seekBy = (by: number) => {
+    const v = video.current;
+    if (v) seekTo(Math.min(endMs(), Math.max(0, v.currentTime * 1000 + by)));
+  };
+  const playState = () => (video.current?.paused ? "Paused" : "Play");
+  const keys: KeyMap = {
+    " ": () => (player.toggle(), playState()),
+    k: () => (player.toggle(), playState()),
+    ArrowLeft: () => (seekBy(-5000), "− 5 s"),
+    ArrowRight: () => (seekBy(5000), "+ 5 s"),
+    j: () => (seekBy(-10_000), "− 10 s"),
+    l: () => (seekBy(10_000), "+ 10 s"),
+    Home: () => seekTo(0),
+    End: () => seekTo(endMs()),
+    m: () => {
+      if (!hasAudio) return "No audio";
+      player.toggleMute();
+      return video.current?.muted ? "Muted" : "Sound on";
+    },
+    ArrowUp: () => volumeBy(0.1),
+    ArrowDown: () => volumeBy(-0.1),
+    "<": () => rateBy(-1),
+    ",": () => rateBy(-1),
+    ">": () => rateBy(1),
+    ".": () => rateBy(1),
+    c: () => (view.toggleCaptions(), view.captions ? "Captions off" : "Captions on"),
+    t: view.toggleTheater,
+    f: view.toggleFull,
+    p: view.togglePanel,
+    e: view.toggleTape,
+    "-": () => zoomBy(1 / 1.4),
+    "+": () => zoomBy(1.4),
+    "=": () => zoomBy(1.4),
+    "0": () => zoomBy(0),
+    "?": () => setSheet((s) => !s),
+    Escape: () => {
+      if (view.mode === "full") view.toggleFull();
+    },
+  };
+  function volumeBy(by: number) {
+    const v = video.current;
+    if (!v || !hasAudio) return "No audio";
+    // From mute, ↓ and ↑ step the remembered level and unmute, as the design's prototype does.
+    player.changeVolume(v.volume + by);
+    return `Volume ${Math.round(v.volume * 100)}%`;
+  }
+  /** Zoom keys act on the expanded tape only. 0 fits the whole recording. */
+  function zoomBy(by: number) {
+    if (view.tape !== "expanded") return;
+    view.setZoom((z) => (by ? z * by : 1));
+  }
+  function rateBy(by: -1 | 1) {
+    player.stepRate(by);
+    return `${video.current?.playbackRate ?? RATES[0]}×`;
+  }
+  useViewerKeys(playable, keys, showHud);
+
+  // While playing, keep the current row in view in the side panel (its own scroll, never the page).
+  useEffect(() => {
+    if (player.paused || !currentKey) return;
+    const row = document.querySelector<HTMLElement>(`.v-panel [data-key="${currentKey}"]`);
+    const box = row?.closest<HTMLElement>("[data-slot=tabs-content]");
+    if (!row || !box) return;
+    const top = row.offsetTop - box.offsetTop;
+    if (top < box.scrollTop + 20 || top > box.scrollTop + box.clientHeight - 80) box.scrollTop = Math.max(0, top - box.clientHeight * 0.3);
+  }, [currentKey, player.paused]);
 
   const seek = useCallback((e: Row) => {
     if (video.current) video.current.currentTime = Math.max(0, e.ms / 1000 - 0.3);
@@ -121,93 +234,148 @@ export function Recording({ id }: { id: string }) {
     );
   }
 
-  const playable = meta && (meta.status === "ready" || meta.status === "processing");
-  // Math.max(...events) overflows the call stack past ~100k arguments; a long recording can have that many events.
-  const lastMs = () =>
-    Math.max(
-      events.reduce((m, e) => Math.max(m, e.ms), 0),
-      transcript.reduce((m, s) => Math.max(m, s.endMs), 0),
-    );
+  const title = meta?.title || "Untitled recording";
+  // The stage takes the recording's shape before the video's metadata arrives, so nothing below it jumps.
+  // Without one, 16:10 is the shape of a Mac display, which is what Tape records.
+  const ratio = meta?.video?.width && meta.video.height ? meta.video.width / meta.video.height : 16 / 10;
+  const tape = playable ? view.tape : "tracks";
+  // Over the picture in full screen the controls use the dark tokens, whatever the theme.
+  const floating = view.mode === "full" && tape !== "expanded";
   return (
-    <div className="flex h-svh flex-col max-[900px]:h-auto">
+    <div
+      className="viewer"
+      data-mode={view.mode}
+      data-panel={!playable || view.panel ? 1 : 0}
+      data-tape={tape}
+      data-idle={idle || undefined}
+      style={{ "--ratio": ratio } as CSSProperties}
+    >
       <title>{meta ? `${meta.title || "Recording"} · Tape` : "Tape"}</title>
-      <Header>
-        <span className="min-w-0 truncate type-code text-muted-foreground">{id}</span>
-        <span className="flex-1" />
-        {meta && meta.status !== "ready" && (
-          <Badge variant={meta.status === "processing" ? "warning" : meta.status === "recording" ? "record" : "destructive"}>
-            {meta.status}
-          </Badge>
-        )}
-        <CopyButton text={meta?.link ?? ""} disabled={!meta}>
-          Copy link<span className="max-sm:hidden"> for agent</span>
-        </CopyButton>
-      </Header>
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_460px] max-[900px]:grid-cols-1">
-        <section className="flex flex-col gap-3 overflow-auto px-5 py-4.5">
-          {meta ? (
-            <div className="flex flex-col gap-1">
-              <TitleInput meta={meta} />
-              <Facts meta={meta} />
-            </div>
+      <div className="v-hdr">
+        <Header>
+          {view.mode === "theater" && meta ? (
+            <span className="flex min-w-0 items-baseline gap-3">
+              <b className="truncate type-heading">{title}</b>
+              <Facts meta={meta} short className="max-lg:hidden" />
+            </span>
           ) : (
-            <TitleSkeleton />
+            <span className="min-w-0 truncate type-code text-muted-foreground">{id}</span>
           )}
-          {meta?.status === "failed" && (
-            <Alert variant="destructive">
-              <AlertTitle>This recording failed</AlertTitle>
-              <AlertDescription className="wrap-anywhere">{meta.error || "The daemon did not record a reason."}</AlertDescription>
-            </Alert>
+          <span className="flex-1" />
+          {meta && meta.status !== "ready" && (
+            <Badge variant={meta.status === "processing" ? "warning" : meta.status === "recording" ? "record" : "destructive"}>
+              {meta.status}
+            </Badge>
           )}
-          {meta?.transcript?.status === "failed" && meta.transcript.error && (
-            <Alert>
-              <AlertTitle>Transcription failed</AlertTitle>
-              <AlertDescription className="wrap-anywhere">{meta.transcript.error}</AlertDescription>
-            </Alert>
-          )}
-          {meta?.status === "recording" ? (
-            <div className="flex min-h-48 items-center justify-center border border-dashed p-6 text-center type-body-sm text-muted-foreground">
-              Recording in progress. The video appears here when it stops.
+          <CopyButton text={meta?.link ?? ""} disabled={!meta} onMouseDown={noFocusOnPress}>
+            Copy link<span className="max-sm:hidden"> for agent</span>
+          </CopyButton>
+        </Header>
+      </div>
+
+      <div className="v-title flex flex-col gap-3">
+        {meta ? (
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <div className="min-w-0 flex-[1_1_16rem]">
+              <TitleInput meta={meta} />
             </div>
-          ) : meta?.status === "failed" ? null : (
+            <Facts meta={meta} className="ml-auto" />
+          </div>
+        ) : (
+          <TitleSkeleton />
+        )}
+        {meta?.status === "failed" && (
+          <Alert variant="destructive">
+            <AlertTitle>This recording failed</AlertTitle>
+            <AlertDescription className="wrap-anywhere">{meta.error || "The daemon did not record a reason."}</AlertDescription>
+          </Alert>
+        )}
+        {meta?.transcript?.status === "failed" && meta.transcript.error && (
+          <Alert>
+            <AlertTitle>Transcription failed</AlertTitle>
+            <AlertDescription className="wrap-anywhere">{meta.transcript.error}</AlertDescription>
+          </Alert>
+        )}
+        {meta?.status === "recording" && (
+          <div className="flex min-h-48 items-center justify-center border border-dashed p-6 text-center type-body-sm text-muted-foreground">
+            Recording in progress. The video appears here when it stops.
+          </div>
+        )}
+      </div>
+
+      {/* An empty stage while meta loads, so the picture does not push in when it arrives. */}
+      {!meta && (
+        <div className="v-stage" aria-hidden="true">
+          <div className="v-video" />
+        </div>
+      )}
+      {playable && (
+        <section className="v-stage" aria-label="Recording" onClick={(e) => !(e.target as Element).closest(".v-topbar") && player.toggle()}>
+          <div className="v-video">
             <video
               ref={video}
-              controls
               preload="metadata"
               playsInline
-              // The box takes the recording's shape before the video's metadata arrives, so the strip below never jumps.
-              // Until meta loads, 16:10 is the shape of a Mac display, which is what Tape records.
-              style={{ aspectRatio: meta?.video?.width && meta.video.height ? `${meta.video.width} / ${meta.video.height}` : "16 / 10" }}
-              className="max-h-[calc(100svh-330px)] min-h-48 w-full bg-black"
-              src={playable ? api.videoUrl(id) : undefined}
-              poster={playable ? api.posterUrl(id) : undefined}
+              src={api.videoUrl(id)}
+              poster={api.posterUrl(id)}
               onTimeUpdate={(e) => setNowMs(e.currentTarget.currentTime * 1000)}
+              onDurationChange={(e) => Number.isFinite(e.currentTarget.duration) && setVideoMs(e.currentTarget.duration * 1000)}
+              {...player.videoProps}
             />
+            {view.captions && spoken && (
+              <div className="v-caption dark" data-slot="caption">
+                <span className="type-tag text-record">Voice</span>
+                <span className="type-body">“{spoken.text}”</span>
+              </div>
+            )}
+          </div>
+          <div className="v-topbar dark">
+            <b className="truncate type-heading">{title}</b>
+            {meta && <Facts meta={meta} short className="max-md:hidden" />}
+            <span className="flex-1" />
+            <button
+              type="button"
+              className="inline-flex shrink-0 items-center gap-2 type-tag text-muted-foreground hover:text-foreground"
+              onMouseDown={noFocusOnPress}
+              onClick={view.toggleFull}
+            >
+              Exit full screen <Kbd>Esc</Kbd>
+            </button>
+          </div>
+          {hud && (
+            <div className="v-hud dark type-counter" role="status" data-slot="hud">
+              {hud}
+            </div>
           )}
-          {/* Drawn empty while meta loads, so the voiceover card below starts where it ends up. */}
-          {(playable || !meta) && (
+        </section>
+      )}
+
+      {playable && (
+        <div className={cn("v-ctl", floating && "dark")}>
+          <Transport player={player} view={view} nowMs={nowMs} durationMs={durationMs} hasAudio={hasAudio} stats={stats} />
+          {tape !== "expanded" && (
             <TapeStrip
-              durationMs={meta ? (meta.durationMs ?? lastMs()) : 0}
+              variant={tape}
+              durationMs={durationMs}
               events={events}
               transcript={transcript}
               nowMs={nowMs}
+              playing={!player.paused}
+              readNow={readNow}
               onSeek={seekTo}
-              media={video}
             />
           )}
-          <Card size="sm">
-            <CardContent className="flex min-h-6 flex-col gap-0.5">
-              <span className="type-label text-muted-foreground">Voiceover</span>
-              <span className={cn("type-body", !spoken && "text-muted-foreground")}>{spoken ? spoken.text : "—"}</span>
-            </CardContent>
-          </Card>
-        </section>
-        <aside className="flex min-h-0 flex-col border-l bg-card max-[900px]:h-[70vh] max-[900px]:border-t max-[900px]:border-l-0">
-          <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-h-0 flex-1 gap-0">
+        </div>
+      )}
+
+      <aside className="v-panel" aria-label="Events panel">
+        <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-h-0 flex-1 gap-0">
+          <div className="flex h-10 shrink-0 items-center border-b pr-1.5">
             <TabsList
+              ref={tabList}
               variant="line"
               aria-label="Events"
-              className="h-10! w-full shrink-0 justify-start overflow-x-auto overflow-y-hidden border-b px-2.5 [scrollbar-width:none]"
+              className="h-10! min-w-0 flex-1 justify-start overflow-x-auto overflow-y-hidden px-2.5 [scrollbar-width:none]"
             >
               {TABS.map((t) => (
                 // Equal widths: a count arriving or growing does not push the other tabs along.
@@ -217,59 +385,91 @@ export function Recording({ id }: { id: string }) {
                 </TabsTrigger>
               ))}
             </TabsList>
-            <div className="border-b p-2.5">
-              <InputGroup>
-                <InputGroupInput
-                  aria-label="Filter events"
-                  placeholder="Filter…"
-                  value={needle}
-                  onChange={(e) => setNeedle(e.target.value)}
-                />
-                <InputGroupAddon>
-                  <SearchIcon />
-                </InputGroupAddon>
-              </InputGroup>
-            </div>
-            {TABS.map((t) => (
-              <TabsContent key={t.id} value={t.id} className="min-h-0 overflow-auto">
-                {t.id === tab && loaded && rows.length === 0 && (
-                  <Empty>
-                    <EmptyHeader>
-                      <EmptyDescription className="wrap-anywhere">
-                        {needle.trim() ? `No ${t.label.toLowerCase()} events match “${needle.trim()}”.` : "Nothing here."}
-                      </EmptyDescription>
-                    </EmptyHeader>
-                  </Empty>
-                )}
-                {t.id === tab &&
-                  rows.map((e) => {
-                    const key = keyOf(e);
-                    const now = e.kind === "say" ? nowMs >= e.ms && nowMs < e.end : key === currentKey;
-                    return <EventRow key={key} e={e} now={now} open={open.has(key)} onSeek={seek} />;
-                  })}
-              </TabsContent>
-            ))}
-          </Tabs>
-        </aside>
-      </div>
+            {playable && (
+              <Tip label="Hide side panel" keys={["P"]}>
+                <Button variant="ghost" size="icon-sm" aria-label="Hide side panel" onClick={view.togglePanel}>
+                  <XIcon />
+                </Button>
+              </Tip>
+            )}
+          </div>
+          <div className="flex gap-2 border-b p-2.5">
+            <InputGroup className="min-w-0 flex-1">
+              <InputGroupInput
+                aria-label="Filter events"
+                placeholder="Filter…"
+                value={needle}
+                onChange={(e) => setNeedle(e.target.value)}
+              />
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+            </InputGroup>
+            {(stats.failed > 0 || stats.errors > 0) && (
+              <Button
+                variant="outline"
+                aria-pressed={failedOnly}
+                className="type-tag text-destructive hover:text-destructive aria-pressed:border-destructive aria-pressed:bg-destructive/15"
+                onMouseDown={noFocusOnPress}
+                onClick={() => setFailedOnly((f) => !f)}
+              >
+                Failed {count(stats.failed + stats.errors)}
+              </Button>
+            )}
+          </div>
+          {TABS.map((t) => (
+            <TabsContent key={t.id} value={t.id} className="min-h-0 overflow-auto">
+              {t.id === tab && loaded && rows.length === 0 && (
+                <Empty>
+                  <EmptyHeader>
+                    <EmptyDescription className="wrap-anywhere">
+                      {needle.trim() || failedOnly
+                        ? `No ${failedOnly ? "failed " : ""}${t.label.toLowerCase()} events${needle.trim() ? ` match “${needle.trim()}”` : ""}.`
+                        : "Nothing here."}
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              )}
+              {t.id === tab &&
+                rows.map((e) => {
+                  const key = keyOf(e);
+                  const now = e.kind === "say" ? nowMs >= e.ms && nowMs < e.end : key === currentKey;
+                  return <EventRow key={key} e={e} now={now} open={open.has(key)} onSeek={seek} />;
+                })}
+            </TabsContent>
+          ))}
+        </Tabs>
+      </aside>
+
+      {playable && tape === "expanded" && (
+        <TapeDock
+          durationMs={durationMs}
+          events={events}
+          transcript={transcript}
+          nowMs={nowMs}
+          playing={!player.paused}
+          readNow={readNow}
+          zoom={view.zoom}
+          stats={stats}
+          onZoom={view.setZoom}
+          onSeek={seekTo}
+          onCollapse={view.toggleTape}
+        />
+      )}
+      <ShortcutSheet open={sheet} onOpenChange={setSheet} />
     </div>
   );
 }
 
-/** The title field and one line of facts (two on phones), at their loaded heights. */
+/** The title field and its line of facts, in the row they load into, at their loaded heights. */
 function TitleSkeleton() {
   return (
-    <div className="flex flex-col gap-1" aria-hidden="true">
-      <div className="flex h-[30px] items-center">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1" aria-hidden="true">
+      <div className="flex h-[30px] min-w-0 flex-[1_1_16rem] items-center">
         <Skeleton className="h-5 w-2/3 max-w-96" />
       </div>
-      <div className="flex flex-col gap-1.5">
-        <div className="flex h-[18px] items-center">
-          <Skeleton className="h-3 w-full max-w-96" />
-        </div>
-        <div className="flex h-[18px] items-center sm:hidden">
-          <Skeleton className="h-3 w-1/2" />
-        </div>
+      <div className="ml-auto flex h-[18px] w-64 max-w-full items-center">
+        <Skeleton className="h-3 w-full" />
       </div>
     </div>
   );
@@ -315,18 +515,51 @@ function TitleInput({ meta }: { meta: Meta }) {
   );
 }
 
-function Facts({ meta }: { meta: Meta }) {
-  const f: string[] = [new Date(meta.createdAt).toLocaleString()];
-  if (meta.durationMs != null) f.push(clock(meta.durationMs));
+/** Marks a sideways scroller with `data-more-start` / `data-more-end` while there is more to scroll to, so CSS can fade that edge. */
+function useScrollEdges(ref: { current: HTMLElement | null }) {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => {
+      el.toggleAttribute("data-more-start", el.scrollLeft > 1);
+      el.toggleAttribute("data-more-end", el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+    };
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    for (const child of el.children) ro.observe(child);
+    el.addEventListener("scroll", update, { passive: true });
+    update();
+    return () => {
+      ro.disconnect();
+      el.removeEventListener("scroll", update);
+    };
+  }, [ref]);
+}
+
+function Facts({ meta, short, className }: { meta: Meta; short?: boolean; className?: string }) {
+  const f: string[] = [new Date(meta.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })];
+  if (meta.durationMs != null) f.push(durationClock(meta.durationMs));
   if (meta.video?.width) f.push(`${meta.video.width}×${meta.video.height}`);
-  f.push(meta.video?.hasAudio ? "microphone" : "no audio");
-  if (meta.transcript?.status)
-    f.push(`transcript: ${meta.transcript.status}${meta.transcript.language ? ` (${meta.transcript.language})` : ""}`);
-  if (meta.sources?.length) f.push(`browser: ${meta.sources.map((s) => s.name).join(", ")}`);
+  f.push(meta.video?.hasAudio ? "mic" : "no audio");
+  const tr = meta.transcript;
+  if (tr?.status === "done" && tr.language) f.push(tr.language);
+  else if (tr?.status) f.push(`transcript ${tr.status}`);
+  if (!short && meta.sources?.length) f.push(meta.sources.map((s) => s.name).join(", "));
   return (
-    <div className="flex flex-wrap gap-x-4 gap-y-1.5 type-body-sm text-muted-foreground">
-      {f.map((x) => (
-        <span key={x}>{x}</span>
+    <div
+      className={cn(
+        "flex flex-wrap gap-x-2 gap-y-1 type-tag text-muted-foreground",
+        // One line next to a title: up to half the width, and a fact that doesn't fit drops whole onto a hidden second line.
+        short ? "h-[1lh] max-w-1/2 shrink-0 overflow-hidden" : "min-w-0 max-w-full",
+        className,
+      )}
+      data-slot="facts"
+    >
+      {f.map((x, i) => (
+        <span key={x} className={short ? "whitespace-nowrap" : "min-w-0 wrap-anywhere"}>
+          {i > 0 && <span className="mr-2">·</span>}
+          {x}
+        </span>
       ))}
     </div>
   );
@@ -345,6 +578,7 @@ const EventRow = memo(function EventRow({ e, now, open, onSeek }: { e: Row; now:
     // content-visibility skips layout and paint for rows off screen: a long recording has thousands of them.
     <div
       data-event={e.kind}
+      data-key={keyOf(e)}
       className={cn(
         "border-b [contain-intrinsic-size:auto_31px] [content-visibility:auto]",
         now && "bg-record/10 shadow-[inset_2px_0_0_var(--record)]",
@@ -352,7 +586,9 @@ const EventRow = memo(function EventRow({ e, now, open, onSeek }: { e: Row; now:
     >
       <Item
         size="xs"
-        render={<button type="button" aria-expanded={canOpen(e) ? open : undefined} onClick={() => onSeek(e)} />}
+        render={
+          <button type="button" aria-expanded={canOpen(e) ? open : undefined} onMouseDown={noFocusOnPress} onClick={() => onSeek(e)} />
+        }
         className="grid grid-cols-[52px_62px_minmax(0,1fr)] items-baseline gap-1.5 border-0 px-2.5 py-1.5 text-left hover:bg-muted"
       >
         <span className="type-tag text-muted-foreground" title={e.index != null ? `#${e.index}` : undefined}>
