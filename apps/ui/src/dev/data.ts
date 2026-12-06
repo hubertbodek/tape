@@ -27,10 +27,11 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
     },
     events: (id) => later(f.events[id] ?? []),
     transcript: (id) => later(f.transcript[id] ?? []),
-    rename: async (id, title) => {
+    rename: (id, title) => {
       const r = find(id);
-      if (r) r.title = title.slice(0, 200) || undefined;
-      return new Response("{}", { status: 200 });
+      if (!r) return fail(`recording ${id} not found`);
+      r.title = title.slice(0, 200) || undefined;
+      return later(r);
     },
     agents: () => later(f.agents, 400),
     installAgent: (id) =>

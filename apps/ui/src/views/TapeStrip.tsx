@@ -157,8 +157,11 @@ export function TapeStrip({
           ))}
         </div>
         <Tracks marks={marks} total={total} />
-        <div className="pointer-events-none absolute inset-y-0 w-px bg-record" style={{ left: pct(nowMs, total) }}>
-          <span className="absolute top-0 -left-[3px] size-[7px] bg-record" />
+        {/* Moved with transform, not left: the playhead updates every frame during playback and must not trigger layout. */}
+        <div className="pointer-events-none absolute inset-0" style={{ transform: `translateX(${pct(nowMs, total)})` }}>
+          <div className="absolute inset-y-0 left-0 w-px bg-record">
+            <span className="absolute top-0 -left-[3px] size-[7px] bg-record" />
+          </div>
         </div>
       </div>
     </div>

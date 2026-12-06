@@ -8,7 +8,7 @@ By participating in this project, you agree to follow [CODE_OF_CONDUCT.md](CODE_
 
 - macOS 15 or newer on Apple silicon (`arm64`)
 - Xcode Command Line Tools with Swift 6+ (`xcode-select --install`)
-- Node.js 22.18 or newer (native TypeScript execution)
+- Node.js 22.23.4 or newer (native TypeScript execution; Astro 7 in `apps/site` needs 22.23.4)
 - Homebrew (`ffmpeg` and `whisper-cpp`; add `cmake` if you build a self-contained release app)
 
 ## Setup
@@ -49,6 +49,7 @@ Tape is an npm workspaces monorepo run with [Turborepo](https://turborepo.com).
 | `apps/daemon`    | Node daemon and MCP server: recording store, `whisper.cpp` and `ffmpeg` processing, HTTP API, WebSocket hub for the extension, and static serving of the built UI.                                                                                                                              |
 | `apps/ui`        | React + Vite app with Tailwind CSS and shadcn/ui on UI SDK (preset `b3XobElBXE`, `components.json`): library, recording viewer, setup, doctor, and Connect Agent. The same build runs in the Tape window and in any browser. Add components with `npx shadcn@latest add <name>` from `apps/ui`. |
 | `apps/extension` | Chromium MV3 extension, loaded unpacked. No build step.                                                                                                                                                                                                                                         |
+| `apps/site`      | Astro, static output: the public landing page. `npm run dev -w @tape/site` serves it; `.github/workflows/site.yml` builds it on pull requests and deploys it to GitHub Pages from `main`.                                                                                                       |
 | `assets/brand`   | Brand mark and logos. `swift assets/brand/render-icons.swift` renders the app and extension icons from the mark's geometry.                                                                                                                                                                     |
 | `scripts`        | Repo scripts: `install.sh`, `tape-use.sh`, `version.mts`, `third-party-notices.mts`.                                                                                                                                                                                                            |
 

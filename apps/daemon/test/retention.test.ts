@@ -201,4 +201,38 @@ describe("retention in the daemon", () => {
     expect(await ids(store)).toEqual(["twoday"]);
     expect(await (await fetch(`${d.url}/api/settings`)).json()).toEqual({ retentionDays: 7 });
   });
+
+  it("tells open windows over /api/stream: the saved settings, then the ids retention and Delete removed", async () => {
+    const { store, trashDir } = await library({ retentionDays: 30 }, [
+      ["tenday", ago(10)],
+      ["twoday", ago(2)],
+    ]);
+    const d = await start(store, trashDir);
+    await d.applyRetention();
+    const ac = new AbortController();
+    const stream = await fetch(`${d.url}/api/stream`, { signal: ac.signal });
+    const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let text = "";
+    const until = async (needle: string) => {
+      for (let end = Date.now() + 3000; !text.includes(needle) && Date.now() < end;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        text += value;
+      }
+      return text.includes(needle);
+    };
+    try {
+      await fetch(`${d.url}/api/settings`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ retentionDays: 7 }),
+      });
+      expect(await until(`event: settings\ndata: {"retentionDays":7}`)).toBe(true);
+      expect(await until(`event: removed\ndata: {"ids":["tenday"]}`)).toBe(true);
+      expect((await fetch(`${d.url}/api/recordings/twoday`, { method: "DELETE" })).status).toBe(200);
+      expect(await until(`event: removed\ndata: {"ids":["twoday"]}`)).toBe(true);
+    } finally {
+      ac.abort();
+    }
+  });
 });

@@ -6,7 +6,7 @@
   "description": "Screen + voice + browser network/console recorder whose recordings agents read over MCP.",
   "packageManager": "npm@10.9.9",
   "engines": {
-    "node": ">=22.18"
+    "node": ">=22.23.4"
   },
   "workspaces": [
     "apps/*"
@@ -14,7 +14,7 @@
   "scripts": {
     "build": "turbo run build",
     "dev": "turbo run dev",
-    "test": "turbo run test",
+    "test": "turbo run test && node --test \"scripts/*.test.mjs\"",
     "test:e2e": "turbo run test:e2e",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",

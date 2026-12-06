@@ -24,6 +24,8 @@
 
 - A second daemon with an empty `TAPE_HOME` and `HOME` under `$RUN/fresh/` (with `TAPE_VERIFY_APP`, the app's bundled daemon in the no-Homebrew sandbox), `TAPE_WHISPER_MODEL` / `TAPE_VAD_MODEL` unset, and `TAPE_WHISPER_MODEL_URL` / `_SHA256` and `TAPE_VAD_MODEL_URL` / `_SHA256` pointed at a local fixture server (a 2 MB random "model" with Range support; modes corrupt → cut → ok).
 - Endpoints: `GET /api/setup` (`SetupReport`), `POST /api/models/download` (202, starts every missing model), `DELETE /api/models/download` (pause), SSE `event: models` on `/api/stream`.
+- The UI reads `/api/setup` through `useSetupReport` in `apps/ui/src/queries.ts` (polled every 2 s on `/setup`, not on the library banner); `event: models` writes into that cache. The journey checks `/setup` opens one `/api/stream`, and that a library tab left open drops its banner when the download finishes, which only the stream can do.
+- The fresh daemon is then restarted under an open library (11b): `meta.json` is edited while no daemon runs, and the page must show it after the stream reconnects, then take a live rename again.
 - The window's bridge is stood in for with `page.addInitScript` defining `window.tapeNative` and `webkit.messageHandlers.{tape,tapeQuery}`.
 
 | Target           | Selector                                                                                                 |
@@ -38,6 +40,7 @@
 | Environment      | `getByTestId("setup-environment")`                                                                       |
 | Library banner   | `getByTestId("setup-banner")`                                                                            |
 | Copy diagnostics | `getByTestId("copy-diagnostics")` (doctor only)                                                          |
+| Still loading    | `getByTestId("setup-loading")` ("Checking this Mac…", until report, agents and permissions answer)       |
 
 Screenshots: `$RUN/evidence/ui/setup-first-run.png`, `setup-downloading.png`, `setup-interrupted.png`, `setup-model-done.png`, `setup-store-link.png`, `doctor-permissions-missing.png`, `doctor.png`, `doctor-diagnostics-copied.png`; the copied block in `$RUN/evidence/diagnostics.txt`.
 
@@ -46,6 +49,7 @@ Screenshots: `$RUN/evidence/ui/setup-first-run.png`, `setup-downloading.png`, `s
 - Never download the real model in a run: always set both `TAPE_*_MODEL_URL` variables; the pinned URLs point at Hugging Face.
 - The run's main daemon reads the user's models through `TAPE_WHISPER_MODEL`, so its model step is done and its download button never shows; first-run behaviour needs the fresh daemon.
 - Progress events are throttled to 4 per second; a fixture that sends everything at once finishes before the UI shows a bar.
+- Layout shift: the step list, the environment and the footer render only once `/api/setup`, `/api/agents` and (in the window) the permissions have answered, and the library renders nothing under its heading until `/api/setup` has answered (the banner goes above the list). The journey cold-loads `/`, `/setup` and `/doctor` on Slow 4G on both daemons, the fresh one at 1440 and 390px, and wants CLS < 0.01; a failure names the elements that moved.
 - The setup page polls `/api/setup` every 2 s; the extension step turns done within that after the browser connects.
 - Copy diagnostics reads `~/Library/Logs/Tape/daemon.log` under the daemon's HOME: in a run that is `$RUN/fake-home`, where the journey writes a hostile log first. The run's own daemon output is `$RUN/daemon.log`, not that file. The browser copy needs `clipboard-read`/`clipboard-write` granted to the page's origin.
 - TCC prompts, the System Settings panes, **Quit and reopen Tape**, the window opening on launch, and the menu's **Copy Diagnostics** on the real pasteboard need the real app: human steps.

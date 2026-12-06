@@ -242,6 +242,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     for (const res of sseClients) res.write(data);
   }
 
+  function broadcastSettings(view: TapeSettings) {
+    const data = `event: settings\ndata: ${JSON.stringify(view)}\n\n`;
+    for (const res of sseClients) res.write(data);
+  }
+
   function broadcastModels(states: ModelState[]) {
     const data = `event: models\ndata: ${JSON.stringify(states)}\n\n`;
     for (const res of sseClients) res.write(data);
@@ -405,6 +410,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     broadcastExt({ type: "stop", recordingId: id });
     if (body.discard) {
       await trash(id);
+      broadcastRemoved([id]);
       log(`recording ${id} discarded`);
       return { id, startedAtMs: 0, createdAt: "", status: "failed", error: "discarded" };
     }
@@ -478,7 +484,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           log(`retention set to ${next.retentionDays === null ? "never" : `${next.retentionDays} days`}`);
           void applyRetention(); // a shorter limit applies now, not tomorrow
         }
-        return json(res, 200, await currentSettings());
+        const view = await currentSettings();
+        broadcastSettings(view); // another open window drops the notice or shows the new choice
+        return json(res, 200, view);
       }
       if (path === "/api/models/download" && method === "POST") {
         startDownload();

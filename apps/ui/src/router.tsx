@@ -1,5 +1,5 @@
 // A handful of routes do not need a router library: / (library), /r/<id> (recording), /setup, /doctor and /settings.
-import { useEffect, useState, type AnchorHTMLAttributes, type MouseEvent } from "react";
+import { useMemo, useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from "react";
 
 export type Route =
   | { name: "library"; connect?: boolean }
@@ -34,18 +34,18 @@ export function navigate(to: string) {
   window.scrollTo(0, 0);
 }
 
+function subscribe(onChange: () => void) {
+  window.addEventListener("popstate", onChange);
+  window.addEventListener(NAV_EVENT, onChange);
+  return () => {
+    window.removeEventListener("popstate", onChange);
+    window.removeEventListener(NAV_EVENT, onChange);
+  };
+}
+
 export function useRoute(): Route {
-  const [route, setRoute] = useState(() => parse(location.pathname));
-  useEffect(() => {
-    const sync = () => setRoute(parse(location.pathname));
-    window.addEventListener("popstate", sync);
-    window.addEventListener(NAV_EVENT, sync);
-    return () => {
-      window.removeEventListener("popstate", sync);
-      window.removeEventListener(NAV_EVENT, sync);
-    };
-  }, []);
-  return route;
+  const pathname = useSyncExternalStore(subscribe, () => location.pathname);
+  return useMemo(() => parse(pathname), [pathname]);
 }
 
 /** An <a> that navigates in place; modified clicks (⌘, middle button) keep their browser meaning. */
