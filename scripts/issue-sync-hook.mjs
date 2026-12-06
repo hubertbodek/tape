@@ -1,0 +1,128 @@
+#!/usr/bin/env node
+// Agent stop hook: before an agent ends its turn, check that the open PR for the
+// current branch is linked to its GitHub issue and that the issue's status
+// matches the PR. If not, send the agent back with the exact fix.
+//
+// Wired as a Stop hook in .claude/settings.json and .codex/hooks.json. Both read
+// {"decision":"block","reason":"..."} on stdout as "continue with this prompt".
+//
+// PRs without an issue are fine: the hook only speaks up when the PR title
+// (`feat(#39): ...`) or branch name (`issue-39`) names an issue.
+//
+// Fails open: no PR, no `gh`, offline, any error -> exit 0 and stay silent.
+//
+// Manual run: node scripts/issue-sync-hook.mjs --pr 47 --print < /dev/null
+
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+
+const args = process.argv.slice(2);
+const flag = (name) => args.includes(name);
+const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+
+function readStdin() {
+  try {
+    const text = readFileSync(0, "utf8");
+    return text.trim() ? JSON.parse(text) : {};
+  } catch {
+    return {};
+  }
+}
+
+function run(cmd, cmdArgs, cwd) {
+  return execFileSync(cmd, cmdArgs, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 }).trim();
+}
+
+// Issue numbers the PR claims to work on. Only the title scope and branch name
+// count; a body that merely mentions "#12" does not mean the PR resolves #12.
+export function claimedIssues({ title = "", headRefName = "" }) {
+  const found = new Set();
+  for (const m of title.matchAll(/#(\d+)/g)) found.add(Number(m[1]));
+  for (const m of headRefName.matchAll(/(?:^|[/_-])issues?[-_/]?(\d+)(?=$|[/_-])/gi)) found.add(Number(m[1]));
+  return [...found];
+}
+
+// What the PR state says the issue status should be.
+export function expectedStatus(pr) {
+  return pr.isDraft ? "In progress" : "In review";
+}
+
+// Problems to report, given the PR and the issues it claims or links.
+// `issues` maps number -> { kind: "Issue" | "PullRequest", state, status }.
+export function findProblems(pr, issues) {
+  const problems = [];
+  const linked = new Set(pr.closingIssuesReferences.map((i) => i.number));
+  const want = expectedStatus(pr);
+
+  for (const n of claimedIssues(pr)) {
+    const issue = issues[n];
+    if (n === pr.number || !issue || issue.kind !== "Issue" || issue.state !== "OPEN" || linked.has(n)) continue;
+    problems.push(
+      `PR #${pr.number} names issue #${n} but is not linked to it, so merging will not close it. ` +
+        `Add a line \`Closes #${n}\` to the PR description (\`gh pr edit ${pr.number} --body-file <file>\`). ` +
+        `A number in the title does not link.`,
+    );
+  }
+
+  for (const n of new Set([...claimedIssues(pr), ...linked])) {
+    const issue = issues[n];
+    if (n === pr.number || !issue || issue.kind !== "Issue" || issue.state !== "OPEN") continue;
+    const current = issue.status ?? "no status";
+    const behind = ["Backlog", "Todo", "no status"].includes(current) || (want === "In review" && current === "In progress");
+    if (!behind) continue;
+    problems.push(
+      `Issue #${n} is "${current}" but PR #${pr.number} is ${pr.isDraft ? "a draft" : "open for review"}. ` +
+        `Run: node scripts/issue-status.mjs ${n} "${want}"`,
+    );
+  }
+  return problems;
+}
+
+function main() {
+  const input = readStdin();
+  if (input.stop_hook_active) return; // already sent back once this turn; don't loop
+  const cwd = input.cwd || process.cwd();
+
+  let prNumber = option("--pr");
+  if (!prNumber) {
+    const branch = run("git", ["branch", "--show-current"], cwd);
+    if (!branch || branch === "main" || branch === "master") return;
+    prNumber = JSON.parse(run("gh", ["pr", "view", "--json", "number,state"], cwd)).number;
+  }
+
+  const pr = JSON.parse(
+    run("gh", ["pr", "view", String(prNumber), "--json", "number,title,state,isDraft,headRefName,closingIssuesReferences"], cwd),
+  );
+  if (pr.state !== "OPEN") return;
+
+  const numbers = [...new Set([...claimedIssues(pr), ...pr.closingIssuesReferences.map((i) => i.number)])];
+  if (numbers.length === 0) return;
+
+  const fields = numbers
+    .map((n) => `i${n}: issueOrPullRequest(number: ${n}) { __typename ... on Issue { state status { name } } }`)
+    .join("\n");
+  const { owner, name } = JSON.parse(run("gh", ["repo", "view", "--json", "owner,name"], cwd));
+  const query = `query { repository(owner: "${owner.login}", name: "${name}") { ${fields} } }`;
+  const repo = JSON.parse(run("gh", ["api", "graphql", "-f", `query=${query}`], cwd)).data.repository;
+
+  const issues = {};
+  for (const n of numbers) {
+    const node = repo[`i${n}`];
+    if (node) issues[n] = { kind: node.__typename, state: node.state, status: node.status?.name };
+  }
+
+  const problems = findProblems(pr, issues);
+  if (problems.length === 0) return;
+
+  const reason = ["Before you finish, sync the GitHub issue (AGENTS.md → Issues and PRs):", ...problems.map((p) => `- ${p}`)].join("\n");
+  if (flag("--print")) console.log(reason);
+  else console.log(JSON.stringify({ decision: "block", reason }));
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  try {
+    main();
+  } catch {
+    // fail open
+  }
+}
