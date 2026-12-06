@@ -48,6 +48,13 @@ const SECRETS = [
   "notes.txt",
   "hf_0123",
   "npm_abc",
+  "Legal",
+  "client-x",
+  "sid=abc",
+  "no closing",
+  "also open",
+  "x y",
+  "Private%20Client",
 ];
 
 describe("redact", () => {
@@ -58,6 +65,15 @@ describe("redact", () => {
       for (const s of SECRETS) expect(out).not.toContain(s);
     });
   }
+
+  it("takes linear time on a long line (the log's byte window as one line)", () => {
+    for (const unit of ["a", "a-", "a.", "ab12", "%41", "~/x ", '"']) {
+      const line = unit.repeat(Math.ceil((48 * 1024) / unit.length));
+      const t = performance.now();
+      redact(line, "/Users/jane");
+      expect(performance.now() - t, unit).toBeLessThan(250);
+    }
+  });
 
   it("leaves a home that is a prefix of another user's alone, and ignores an empty or root home", () => {
     expect(redact("/Users/janet/x", "/Users/jane")).toBe("/Users/<user>/<path>");

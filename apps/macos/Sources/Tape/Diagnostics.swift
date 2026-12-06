@@ -75,37 +75,42 @@ enum Diagnostics {
         var own = home
         while own.hasSuffix("/") { own.removeLast() }
         if !own.isEmpty {
-            out = replace(out, NSRegularExpression.escapedPattern(for: own) + "(?=[/\\s\"'`<>:;,)]|$)", "~", options: [.anchorsMatchLines])
+            out = replace(out, NSRegularExpression.escapedPattern(for: own) + #"(?=[/ \t\r\n"'`<>:;,)]|$)"#, "~", options: [.anchorsMatchLines])
         }
-        out = replace(out, "/Users/(?!Shared(?![A-Za-z0-9_]))[^/\\s\"'`<>:;,)]+", "/Users/<user>", options: [.caseInsensitive])
-        out = replace(out, "%2FUsers%2F[^%\\s\"'`<>&]+", "%2FUsers%2F<user>", options: [.caseInsensitive])
+        out = replace(out, #"/Users/(?!Shared(?![A-Za-z0-9_]))[^/ \t\r\n"'`<>:;,)]+"#, "/Users/<user>", options: [.caseInsensitive])
+        out = replace(out, #"%2FUsers%2F[^ \t\r\n"'`<>&?#]+"#, "%2FUsers%2F<path>", options: [.caseInsensitive])
         out = replace(
             out,
-            "(~|/Users/<user>)/(?!(?:Library/(?:Application Support|Logs|Caches)/Tape|Applications/Tape\\.app)(?=[/\\n\"'`<>:;,)]|$))(?:[^\\s\"'`<>:;,)]|[ \\t]+(?![/~]))+",
-            "$1/<path>",
-            options: [.anchorsMatchLines]
+            #"(?<![A-Za-z0-9_-])(cookie|set-cookie|authorization|proxy-authorization)(["']?[ \t \u0085]*[:=][ \t \u0085]*)[^\r\n]*"#,
+            "$1$2\(R)",
+            options: [.caseInsensitive]
         )
-        out = replace(out, "(?<![A-Za-z0-9_])(cookie|set-cookie|authorization|proxy-authorization)([\"']?\\s*[:=]\\s*)[^\\n]*", "$1$2\(R)", options: [.caseInsensitive])
-        out = replace(out, "([a-z][a-z0-9+.-]*://)[^/\\s:@]+:[^/\\s@]+@", "$1\(R)@", options: [.caseInsensitive])
-        out = replace(out, "([?&#][A-Za-z0-9_.%\\[\\]-]+=)[^&\\s\"'`<>#]+", "$1\(R)")
-        out = replace(out, "(?<![A-Za-z0-9_])(Bearer|Basic|Token)\\s+[A-Za-z0-9._~+/=-]+", "$1 \(R)", options: [.caseInsensitive])
+        out = replace(out, #"(?<![A-Za-z0-9+.-])([a-z][a-z0-9+.-]*://)[^/ \t\r\n:@]+:[^/ \t\r\n@]+@"#, "$1\(R)@", options: [.caseInsensitive])
+        out = replace(out, #"([?&#][A-Za-z0-9_.%\[\]-]+=)[^& \t\r\n"'`<>#]+"#, "$1\(R)")
+        out = replace(out, #"(?<![A-Za-z0-9_-])(Bearer|Basic|Token)[ \t]+[A-Za-z0-9._~+/=-]+"#, "$1 \(R)", options: [.caseInsensitive])
         out = replace(
             out,
-            "(?<![A-Za-z0-9_])([A-Za-z0-9_-]*(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|session)[A-Za-z0-9_-]*)([\"']?\\s*[:=]\\s*)(\"(?:[^\"\\\\\\n]|\\\\.)*\"|'(?:[^'\\\\\\n]|\\\\.)*'|[^\\s\"',;&}<]+)",
+            #"(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|session)[A-Za-z0-9_-]*)(["']?[ \t \u0085]*[:=][ \t \u0085]*)("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|["'][^\r\n]*|[^ \t\r\n"',;&}<]+)"#,
             "$1$2\(R)",
             options: [.caseInsensitive]
         )
         out = replace(
             out,
-            "(?<![A-Za-z0-9_])(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,})",
+            #"(?<![A-Za-z0-9_])(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})"#,
             R
         )
-        out = replace(out, "(?<![A-Za-z0-9_])[A-Fa-f0-9]{32,}(?![A-Za-z0-9_])", R)
-        out = replaceMatches(out, "[A-Za-z0-9+_=-]{32,}") { m in
+        out = replace(out, #"(?<![A-Za-z0-9_])[A-Fa-f0-9]{32,}(?![A-Za-z0-9_])"#, R)
+        out = replaceMatches(out, #"[A-Za-z0-9+_=-]{32,}"#) { m in
             m.rangeOfCharacter(from: .uppercaseLetters) != nil && m.rangeOfCharacter(from: .lowercaseLetters) != nil
                 && m.rangeOfCharacter(from: .decimalDigits) != nil ? R : m
         }
-        out = replace(out, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "<email>")
+        out = replace(out, #"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#, "<email>")
+        out = replace(
+            out,
+            #"(~|/Users/<user>)/(?!(?:Library/(?:Application Support|Logs|Caches)/Tape|Applications/Tape\.app)(?=[/\r\n"'`<>:;,)]|$))(?:[^ \t\r\n"'`<>:;,)]|<(?:redacted|email|user)>|[ \t]+(?![/~])|\)(?![ \t]*(?:[\r\n.,;:]|$)))+"#,
+            "$1/<path>",
+            options: [.anchorsMatchLines]
+        )
         return out
     }
 

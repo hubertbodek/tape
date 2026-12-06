@@ -19,7 +19,7 @@
     {
       "name": "another user's home and URL-encoded homes",
       "input": "ENOENT /Users/Bob/x; file:///Users/bob/a.mp4; path=%2FUsers%2Fjane%2FDesktop",
-      "expected": "ENOENT /Users/<user>/<path>; file:///Users/<user>/<path>; path=%2FUsers%2F<user>%2FDesktop"
+      "expected": "ENOENT /Users/<user>/<path>; file:///Users/<user>/<path>; path=%2FUsers%2F<path>"
     },
     {
       "name": "/Users/Shared stays",
@@ -85,6 +85,21 @@
       "name": "Hugging Face and npm tokens, a lower-case home path",
       "input": "HF hf_01234567890123456789012345678901 npm npm_abcdefghijklmnopqrstuvwxyz0123456789 open /users/jane/x",
       "expected": "HF <redacted> npm <redacted> open /Users/<user>/<path>"
+    },
+    {
+      "name": "paths with brackets, a hex folder, and a secret after a path",
+      "input": "open ~/Documents/Report (Legal)/Private Client/a.txt failed\nsee (/Users/jane/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b/client-x.txt).\n/Users/jane/x Cookie: sid=abc\n/Users/jane/y password=hunter2",
+      "expected": "open ~/<path>\nsee (~/<path>).\n~/<path>: <redacted>\n~/<path>"
+    },
+    {
+      "name": "an unterminated quoted secret and odd whitespace",
+      "input": "password=\"no closing quote here\ntoken:'also open\napi_key: \"x y\"",
+      "expected": "password=<redacted>\ntoken:<redacted>\napi_key: <redacted>"
+    },
+    {
+      "name": "a URL-encoded home path whole",
+      "input": "GET /open?x=1 path%2FUsers%2Fjane%2FPrivate%20Client%2Fa.txt done",
+      "expected": "GET /open?x=<redacted> path%2FUsers%2F<path> done"
     },
     {
       "name": "what a bug report needs stays",

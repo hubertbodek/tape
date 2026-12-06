@@ -25,6 +25,16 @@ final class DiagnosticsTests: XCTestCase {
         }
     }
 
+    /// The log's byte window as one line must not take seconds (every pattern starts at the edge of a run).
+    func testRedactionTakesLinearTime() {
+        for unit in ["a", "a-", "a.", "ab12", "%41", "~/x ", "\""] {
+            let line = String(repeating: unit, count: 48 * 1024 / unit.count)
+            let start = Date()
+            _ = Diagnostics.redact(line, home: "/Users/jane")
+            XCTAssertLessThan(Date().timeIntervalSince(start), 1, unit)
+        }
+    }
+
     func testAppSection() {
         let text = Diagnostics.appSection(
             info: ["CFBundleShortVersionString": "0.2.0", "CFBundleVersion": "7"],

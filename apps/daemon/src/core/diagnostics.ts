@@ -19,29 +19,28 @@ const R = "<redacted>";
  */
 export function redact(text: string, home: string = homedir()): string {
   let out = text;
-  // `\b` differs between JavaScript and ICU (Swift) next to non-ASCII letters, so word edges are spelled out: (?<![A-Za-z0-9_]).
+  // Spelled out so JavaScript and ICU (Swift) agree: word edges are (?<![A-Za-z0-9_]) rather than \b, and whitespace is
+  // [ \t\r\n] rather than \s. Every match starts at the edge of a run (a lookbehind), so a long line costs linear time.
   // The user's own home first, so its paths read ~/…; then anyone's /Users/<name> (any case: APFS ignores it), plain or URL-encoded.
   const own = home.replace(/\/+$/, "");
-  if (own) out = out.replace(new RegExp(own.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=[/\\s\"'`<>:;,)]|$)", "gm"), "~");
-  out = out.replace(/\/Users\/(?!Shared(?![A-Za-z0-9_]))[^/\s"'`<>:;,)]+/gi, "/Users/<user>");
-  out = out.replace(/%2FUsers%2F[^%\s"'`<>&]+/gi, "%2FUsers%2F<user>");
-  // What lies under a home names the user's own files; only Tape's own folders stay. Folder names may hold spaces, so the
-  // path runs to a quote, bracket, colon, the end of the line, or a space before the next path.
-  out = out.replace(
-    /(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[/\n"'`<>:;,)]|$))(?:[^\s"'`<>:;,)]|[ \t]+(?![/~]))+/gm,
-    "$1/<path>",
-  );
+  if (own) out = out.replace(new RegExp(own.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=[/ \\t\\r\\n\"'`<>:;,)]|$)", "gm"), "~");
+  out = out.replace(/\/Users\/(?!Shared(?![A-Za-z0-9_]))[^/ \t\r\n"'`<>:;,)]+/gi, "/Users/<user>");
+  out = out.replace(/%2FUsers%2F[^ \t\r\n"'`<>&?#]+/gi, "%2FUsers%2F<path>");
   // Header lines whose whole value is a secret, also as JSON keys
-  out = out.replace(/(?<![A-Za-z0-9_])(cookie|set-cookie|authorization|proxy-authorization)(["']?\s*[:=]\s*)[^\n]*/gi, `$1$2${R}`);
-  // https://user:pass@host
-  out = out.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s:@]+:[^/\s@]+@/gi, `$1${R}@`);
-  // Query and fragment values: ?code=…&state=…
-  out = out.replace(/([?&#][A-Za-z0-9_.%[\]-]+=)[^&\s"'`<>#]+/g, `$1${R}`);
-  // Authorization schemes
-  out = out.replace(/(?<![A-Za-z0-9_])(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]+/gi, `$1 ${R}`);
-  // key=value, key: value, "key": "value" (a quoted value whole, spaces and escaped quotes included) for keys that name a secret
   out = out.replace(
-    /(?<![A-Za-z0-9_])([A-Za-z0-9_-]*(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|session)[A-Za-z0-9_-]*)(["']?\s*[:=]\s*)("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[^\s"',;&}<]+)/gi,
+    /(?<![A-Za-z0-9_-])(cookie|set-cookie|authorization|proxy-authorization)(["']?[ \t\u00a0\u0085]*[:=][ \t\u00a0\u0085]*)[^\r\n]*/gi,
+    `$1$2${R}`,
+  );
+  // https://user:pass@host
+  out = out.replace(/(?<![A-Za-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/)[^/ \t\r\n:@]+:[^/ \t\r\n@]+@/gi, `$1${R}@`);
+  // Query and fragment values: ?code=…&state=…
+  out = out.replace(/([?&#][A-Za-z0-9_.%[\]-]+=)[^& \t\r\n"'`<>#]+/g, `$1${R}`);
+  // Authorization schemes
+  out = out.replace(/(?<![A-Za-z0-9_-])(Bearer|Basic|Token)[ \t]+[A-Za-z0-9._~+/=-]+/gi, `$1 ${R}`);
+  // key=value, key: value, "key": "value" for keys that name a secret. A quoted value goes whole (spaces and escaped quotes
+  // included), or to the end of the line when its closing quote is missing.
+  out = out.replace(
+    /(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|session)[A-Za-z0-9_-]*)(["']?[ \t\u00a0\u0085]*[:=][ \t\u00a0\u0085]*)("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|["'][^\r\n]*|[^ \t\r\n"',;&}<]+)/gi,
     `$1$2${R}`,
   );
   // Well-known token shapes: OpenAI/Anthropic, GitHub, Slack, Hugging Face, npm, AWS, Google, JWTs
@@ -52,7 +51,14 @@ export function redact(text: string, home: string = homedir()): string {
   // Long random-looking strings: 32+ hex digits, or 32+ characters mixing upper case, lower case and digits
   out = out.replace(/(?<![A-Za-z0-9_])[A-Fa-f0-9]{32,}(?![A-Za-z0-9_])/g, R);
   out = out.replace(/[A-Za-z0-9+_=-]{32,}/g, (m) => (/[A-Z]/.test(m) && /[a-z]/.test(m) && /[0-9]/.test(m) ? R : m));
-  out = out.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<email>");
+  out = out.replace(/(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<email>");
+  // Last, what lies under a home: it names the user's own files; only Tape's own folders stay. Folder names may hold
+  // spaces and brackets, so the path runs to a quote, colon, comma, the end of the line, a space before the next path, or
+  // a closing bracket that ends the text around it. Placeholders the rules above left inside it go with it.
+  out = out.replace(
+    /(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[/\r\n"'`<>:;,)]|$))(?:[^ \t\r\n"'`<>:;,)]|<(?:redacted|email|user)>|[ \t]+(?![/~])|\)(?![ \t]*(?:[\r\n.,;:]|$)))+/gm,
+    "$1/<path>",
+  );
   return out;
 }
 
