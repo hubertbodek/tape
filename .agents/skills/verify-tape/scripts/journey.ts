@@ -1011,7 +1011,9 @@ try {
   await key("k");
   check("player: Space plays right after clicking Copy link", copySpace);
   // Clicking a transport button while editing the title still saves the title and hands the keys back to the player.
+  // The rename steps above left a title, so select it first: the typed text replaces it.
   await viewer.getByRole("textbox", { name: "Recording title" }).click();
+  await viewer.keyboard.press("ControlOrMeta+A");
   await viewer.keyboard.type("Player check");
   await viewer.getByRole("button", { name: "Play", exact: true }).click();
   await viewer.waitForTimeout(500);
