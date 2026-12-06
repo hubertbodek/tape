@@ -80,8 +80,10 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
             "Set up local AI titles for Tape on this Mac. Ollama is already running at http://127.0.0.1:11434. Run `ollama pull qwen2.5:1.5b` and verify `curl -s http://127.0.0.1:11434/api/tags` lists it. Tape detects the model automatically; no config change is needed.",
         },
       }),
-    // No fixtures for these yet: setup, model downloads and diagnostics still talk to the daemon.
+    // No fixtures for these yet: setup, settings, model downloads and diagnostics still talk to the daemon.
     setup: real.setup,
+    settings: real.settings,
+    saveSettings: real.saveSettings,
     downloadModels: real.downloadModels,
     pauseModels: real.pauseModels,
     diagnostics: real.diagnostics,

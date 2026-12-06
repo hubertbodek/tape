@@ -210,3 +210,24 @@ export interface TitleStatus {
     agentPrompt: string;
   };
 }
+
+/** How many days Tape keeps a recording before moving it to the Trash; null keeps them forever. */
+export type RetentionDays = 7 | 14 | 30 | 90 | null;
+
+/** GET /api/settings, and what PUT /api/settings answers with. */
+export interface TapeSettings {
+  retentionDays: RetentionDays;
+  /**
+   * A library that existed before retention shipped keeps every recording until this time, so the person
+   * sees the notice first. Absent once it has passed or the person chose a retention in Settings.
+   */
+  retentionStartsAt?: string;
+  /** The upgrade notice: `count` recordings go to the Trash at `at`. Absent once dismissed or past. */
+  notice?: { at: string; count: number };
+}
+
+/** PUT /api/settings: every field is optional and only the given ones change. */
+export interface SettingsPatch {
+  retentionDays?: RetentionDays;
+  dismissNotice?: true;
+}

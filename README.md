@@ -66,11 +66,12 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for manual setup, worktrees, and developm
 
 ## Recording
 
-- Press **⌃⌥⌘R**, click the menu bar icon, or run `open tape://start` / `open tape://stop`. `tape://library`, `tape://connect`, `tape://setup`, and `tape://doctor` open those views in the Tape window.
+- Press **⌃⌥⌘R**, click the menu bar icon, or run `open tape://start` / `open tape://stop`. `tape://library`, `tape://connect`, `tape://setup`, `tape://doctor`, and `tape://settings` open those views in the Tape window.
 - Tape records the display under the mouse pointer and your microphone (toggle **Record Microphone** in the menu bar).
 - **Capture Active Tab Only** is on by default: network requests, console logs, clicks, and typing come only from the browser tab in front, following you when you switch tabs. Background tabs' events never leave the browser. Turn it off in the menu bar to capture every open tab.
 - When you stop, Tape copies the link (`http://localhost:47823/r/<id>`) to your clipboard. Paste it to your agent.
 - **Open Library** (⌘L in the menu) opens the Tape window. Recent recordings in the menu open there too (⌥-click copies the link). The same library is available at `http://localhost:47823` in any browser.
+- Recordings older than 2 weeks go to the Trash, checked when Tape starts and about once a day. Choose 1 week, 30 days, 90 days or Never under **Settings…** (⌘, or the gear in the window's header, `tape://settings`). A recording that is still recording or processing is never moved.
 
 ## Connecting an agent and MCP tools
 

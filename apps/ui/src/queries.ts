@@ -10,7 +10,9 @@ import {
   type ModelState,
   type Recording,
   type RecordingMeta,
+  type SettingsPatch,
   type SetupReport,
+  type TapeSettings,
   type TitleStatus,
 } from "./api.ts";
 
@@ -35,6 +37,7 @@ export const keys = {
   agents: ["agents"] as const,
   setup: ["setup"] as const,
   titles: ["titles"] as const,
+  settings: ["settings"] as const,
 };
 
 // Events and transcripts reach 100k rows. Structural sharing would deep-compare them on every refetch,
@@ -167,6 +170,26 @@ export function useRename(id: string) {
   });
 }
 
+/** Tape's settings (data retention) and the upgrade notice. */
+export function useSettings() {
+  return useQuery({
+    queryKey: keys.settings,
+    queryFn: ({ signal }) => api.settings(signal),
+  });
+}
+
+/**
+ * Saves a settings change. The daemon answers with the new settings, which go straight into the cache; recordings a
+ * shorter limit moves to the Trash arrive on the stream as `removed`.
+ */
+export function useSaveSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: SettingsPatch) => api.saveSettings(patch),
+    onSuccess: (settings) => qc.setQueryData(keys.settings, settings),
+  });
+}
+
 /** What each daemon stream event changes in the cache. A new event type is one more entry here. */
 const STREAM: Record<string, (data: unknown, qc: QueryClient) => void> = {
   // A recording started, stopped, was processed or renamed.
@@ -180,6 +203,17 @@ const STREAM: Record<string, (data: unknown, qc: QueryClient) => void> = {
   models: (data, qc) => setModels(qc, data as ModelState[]),
   // Local title engine status and Ollama pull progress, pushed while a pull runs and when it ends.
   titles: (data, qc) => qc.setQueryData<TitleStatus>(keys.titles, data as TitleStatus),
+  // Recordings left the library: deleted, or moved to the Trash by data retention. Their cards go at once.
+  removed: (data, qc) => {
+    const { ids } = data as { ids: string[] };
+    qc.setQueryData<Recording[]>(keys.recordings, (list) => list?.filter((r) => !ids.includes(r.id)));
+    void qc.invalidateQueries({ queryKey: keys.recordings });
+    for (const id of ids) void qc.invalidateQueries({ queryKey: keys.recording(id) });
+    // The upgrade notice counts the recordings it will move.
+    void qc.invalidateQueries({ queryKey: keys.settings });
+  },
+  // Settings saved, from this window or another one.
+  settings: (data, qc) => qc.setQueryData(keys.settings, data as TapeSettings),
 };
 
 /**

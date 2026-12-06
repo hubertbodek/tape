@@ -72,15 +72,18 @@ Tape's MCP server runs locally over stdio and never pushes recordings on its own
 
 ## Data storage, retention, and deletion
 
-Tape keeps all local data on your Mac until you delete it:
+Tape keeps all local data on your Mac until you delete it, except recordings, which it clears after 2 weeks by default (see Data retention below):
 
 - Recordings: `~/Library/Application Support/Tape/recordings/<id>/` (`meta.json`, `video.mp4`, `events.jsonl`, `transcript.json`, `transcript.vtt`, `poster.jpg`)
 - Models, synced extension copy, and MCP launcher: `~/Library/Application Support/Tape/{models,extension,bin}`
 - Daemon log: `~/Library/Logs/Tape/daemon.log`
+- Tape settings (data retention): `~/Library/Application Support/Tape/settings.json`
 - App preferences: `~/Library/Preferences/app.tape.recorder.plist` (microphone and active-tab toggles)
 - Extension local state: `chrome.storage.local` in your browser profile
 
 To delete one recording, delete it in the Tape library (with the default data root, Tape moves `recordings/<id>/` to macOS Trash as `~/.Trash/tape-<id>`; with a custom `TAPE_HOME` or if `~/.Trash` is absent, Tape renames it in place to `<id>.deleted-<timestamp>`) or remove its folder directly.
+
+**Data retention.** Tape moves recordings older than 2 weeks to the Trash, the same way Delete does, when it starts and about once a day after that. Age counts from when you made the recording, and a recording that is still recording or processing is never moved. Change the limit to 1 week, 30 days, 90 days or Never under **Settings…** (⌘, in the Tape window, the menu bar, or the gear in the window's header). A library that existed before this setting arrived is left alone for 7 days after the update, and the library shows how many recordings will go and when.
 
 To remove all Tape data from your Mac:
 
