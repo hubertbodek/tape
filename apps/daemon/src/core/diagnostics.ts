@@ -19,11 +19,14 @@ const R = "<redacted>";
  */
 export function redact(text: string, home: string = homedir()): string {
   let out = text;
-  // Spelled out so JavaScript and ICU (Swift) agree: word edges are (?<![A-Za-z0-9_]) rather than \b, and whitespace is
-  // [ \t\r\n] rather than \s. Every match starts at the edge of a run (a lookbehind), so a long line costs linear time.
+  // Spelled out so JavaScript and ICU (Swift) agree: word edges are (?<![A-Za-z0-9_]) rather than \b, whitespace is
+  // [ \t\r\n] (plus NBSP and NEL around secret keys) rather than \s, and a line ends at (?![^\r\n]) rather than $.
+  // (Under case-insensitive matching ICU still folds a few exotic letters, like the Kelvin sign; JavaScript does not.)
+  // Every match starts at the edge of a run (a lookbehind), so a long line costs linear time.
   // The user's own home first, so its paths read ~/…; then anyone's /Users/<name> (any case: APFS ignores it), plain or URL-encoded.
   const own = home.replace(/\/+$/, "");
-  if (own) out = out.replace(new RegExp(own.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=[/ \\t\\r\\n\"'`<>:;,)]|$)", "gm"), "~");
+  if (own)
+    out = out.replace(new RegExp(own.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=[/ \\t\\r\\n\"'`<>:;,)]|(?![^\\r\\n]))", "g"), "~");
   out = out.replace(/\/Users\/(?!Shared(?![A-Za-z0-9_]))[^/ \t\r\n"'`<>:;,)]+/gi, "/Users/<user>");
   out = out.replace(/%2FUsers%2F[^ \t\r\n"'`<>&?#]+/gi, "%2FUsers%2F<path>");
   // Header lines whose whole value is a secret, also as JSON keys
@@ -41,7 +44,7 @@ export function redact(text: string, home: string = homedir()): string {
   // quoted value goes whole (spaces and escaped quotes included), or to the end of the line when its closing quote is
   // missing; the value may start on the next line.
   out = out.replace(
-    /(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*?(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|session))([A-Za-z0-9_-]+)(["']?[ \t\u00a0\u0085]*[:=](?:[ \t\u00a0\u0085]*\r?\n)?[ \t\u00a0\u0085]*)("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|["'][^\r\n]*|[^ \t\r\n"',;&}<]+)/gi,
+    /(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*?(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|session))([A-Za-z0-9_-]+)(["']?[ \t\u00a0\u0085]*[:=](?:[ \t\u00a0\u0085]*\r?\n)?[ \t\u00a0\u0085]*)("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|["'][^\r\n]*|[^ \t \u0085\r\n"',;&}<]+)/gi,
     `$1$2${R}`,
   );
   // Well-known token shapes: OpenAI/Anthropic, GitHub, Slack, Hugging Face, npm, AWS, Google, JWTs
@@ -58,11 +61,11 @@ export function redact(text: string, home: string = homedir()): string {
   // still has a "/" in it (and does not start another path); it stops at a quote, colon, comma or the end of the line,
   // and the error text after it stays. Placeholders inside it go with it.
   out = out.replace(
-    /(["'])(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[/ \t\r\n"'`<>:;,)]|\.(?![^ \t\r\n])|$))[^"'\r\n]*\1/gm,
+    /(["'])(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[/\r\n"'`<>:;,]|(?![^\r\n])|[ \t.)](?![^ \t\r\n"'`<>:;,]{0,255}\/)))[^"'\r\n]*\1/g,
     "$1$2/<path>$1",
   );
   out = out.replace(
-    /(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[/ \t\r\n"'`<>:;,)]|\.(?![^ \t\r\n])|$))(?:[^ \t\r\n"'`<>:;,)]|<(?:redacted|email|user)>|[ \t](?![/~])(?=[^ \t\r\n"'`<>:;,]{0,255}\/)|\)(?=[^ \t\r\n"'`<>:;,]{0,255}\/|[ \t](?![/~])[^ \t\r\n"'`<>:;,]{0,255}\/))+/gm,
+    /(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[/\r\n"'`<>:;,]|(?![^\r\n])|[ \t.)](?![^ \t\r\n"'`<>:;,]{0,255}\/)))(?:[^ \t\r\n"'`<>:;,)]|<(?:redacted|email|user)>|[ \t](?![/~])(?=[^ \t\r\n"'`<>:;,]{0,255}\/)|\)(?=[^ \t\r\n"'`<>:;,]{0,255}\/|[ \t](?![/~])[^ \t\r\n"'`<>:;,]{0,255}\/))+/g,
     "$1/<path>",
   );
   return out;

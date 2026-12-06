@@ -122,6 +122,11 @@
       "expected": "~/<path>\nffmpeg -i ~/<path> /tmp/out.mp4 exited 1\nsaved to ~/Library/Logs/Tape."
     },
     {
+      "name": "folders next to Tape's are not Tape's",
+      "input": "~/Library/Application Support/Tape.backup/Private Client/notes.txt\n~/Library/Logs/Tape (copy)/Private/x\n~/Library/Logs/Tape 2/Private/x\n~/Applications/Tape.app.bak/x\nopen '/Users/jane/Movies/Jane Doe interview.mov'",
+      "expected": "~/<path>\n~/<path>\n~/<path>\n~/<path>\nopen '~/<path>'"
+    },
+    {
       "name": "what a bug report needs stays",
       "input": "recording k3x9 failed: ffmpeg exited 1; extension connected: Helium 141; refused a socket from chrome-extension://eadginnlmnbjmbijlfekmiejefbhecfa (host localhost:47823); build 1a2b3c4d5e6f; /opt/homebrew/bin/whisper-cli; ggml-large-v3-turbo.bin",
       "expected": "recording k3x9 failed: ffmpeg exited 1; extension connected: Helium 141; refused a socket from chrome-extension://eadginnlmnbjmbijlfekmiejefbhecfa (host localhost:47823); build 1a2b3c4d5e6f; /opt/homebrew/bin/whisper-cli; ggml-large-v3-turbo.bin"
