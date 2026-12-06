@@ -5,8 +5,8 @@
 #                                  ~/Applications; it runs the daemon from a checkout (below)
 #   build.sh --hash [dir]          print the dev build's fingerprint and exit (`tape:use` skips a
 #                                  build when the installed app already has it)
-#   build.sh --release [dest-dir]  self-contained build with Node, the daemon, the UI and the
-#                                  extension inside (layout: RELEASE.md), written to
+#   build.sh --release [dest-dir]  self-contained build with Node, the daemon, the UI, the extension,
+#                                  ffmpeg and whisper-cli inside (layout: RELEASE.md), written to
 #                                  dest-dir/Tape.app (default: <repo>/dist); installs nothing
 #
 # The dev build starts the Node daemon from TapeRoot: a stable link that `npm run tape:use` points
@@ -107,6 +107,15 @@ if [[ "$MODE" == release ]]; then
   tar -xJf "$CACHE/$NODE_TAR" -C "$STAGE/node" --strip-components 1 "node-v$NODE_VERSION-darwin-arm64/bin/node" "node-v$NODE_VERSION-darwin-arm64/LICENSE"
   cp "$STAGE/node/bin/node" "$RES/bin/node"
   cp "$STAGE/node/LICENSE" "$RES/licenses/node-LICENSE"
+
+  # ffmpeg, ffprobe and whisper-cli: built from pinned sources by media-tools.sh (cached after the
+  # first build), signed with the app's identity. The daemon prefers them to anything on PATH.
+  MEDIA="$("$HERE/media-tools.sh")"
+  for t in ffmpeg ffprobe whisper-cli; do
+    cp "$MEDIA/bin/$t" "$RES/bin/$t"
+    codesign --force --sign "$IDENTITY" --identifier "app.tape.recorder.$t" "$RES/bin/$t"
+  done
+  cp "$MEDIA"/licenses/* "$RES/licenses/"
 
   node "$REPO/apps/daemon/scripts/bundle.ts" "$RES/daemon"
   # Straight into the bundle: the checkout's apps/ui/dist may be what the running Tape serves.
