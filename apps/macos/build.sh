@@ -47,7 +47,7 @@ VERSION="$(/usr/bin/plutil -extract version raw -o - "$SRC/../../package.json")"
 fingerprint() {
   {
     (cd "$SRC" && find Sources Resources Package.swift -type f ! -name .DS_Store | LC_ALL=C sort | xargs shasum)
-    shasum "$HERE/build.sh" "$HERE/signing.sh" | cut -d' ' -f1
+    shasum "$HERE/build.sh" "$HERE/signing.sh" "$HERE/sign-bundle.sh" | cut -d' ' -f1
     print -r -- "$NODE" "$LINK" "$VERSION"
   } | shasum | cut -c1-12
 }
@@ -80,37 +80,6 @@ if [[ -z "$IDENTITY" ]]; then
   [[ -n "$IDENTITY" ]] || { echo "warning: no local signing identity; signing ad hoc (macOS will ask for permissions again)" >&2; IDENTITY="-"; }
 fi
 
-SIGN_FLAGS=()
-APP_ENTITLEMENTS=()
-NODE_ENTITLEMENTS=()
-if [[ "$MODE" == release ]]; then
-  # Accept a certificate name or SHA-1, just as codesign does. Only a valid Developer ID
-  # Application identity can request a secure timestamp. The local override exercises hardening
-  # without Apple credentials.
-  IDENTITIES="$(security find-identity -v -p codesigning)"
-  if print -r -- "$IDENTITIES" | awk -v identity="$IDENTITY" '
-      /"Developer ID Application: / {
-        name = $0
-        sub(/^[^"]*"/, "", name)
-        sub(/".*$/, "", name)
-        if (toupper($2) == toupper(identity) || name == identity) found = 1
-      }
-      END { exit !found }
-    '; then
-    SIGN_FLAGS=(--options runtime --timestamp)
-  elif [[ "${TAPE_HARDENED_RUNTIME:-}" == 1 ]]; then
-    SIGN_FLAGS=(--options runtime --timestamp=none)
-  fi
-  if (( ${#SIGN_FLAGS} )); then
-    APP_ENTITLEMENTS=(--entitlements "$HERE/Tape.entitlements")
-    NODE_ENTITLEMENTS=(--entitlements "$HERE/Node.entitlements")
-  fi
-fi
-
-sign() {
-  codesign --force --sign "$IDENTITY" "${SIGN_FLAGS[@]}" "$@"
-}
-
 cd "$SRC"
 swift build -c release
 BIN_DIR="$(swift build -c release --show-bin-path)"
@@ -129,10 +98,6 @@ cp "$BIN" "$BUNDLE/Contents/MacOS/Tape"
 ditto "$BIN_DIR/Sparkle.framework" "$BUNDLE/Contents/Frameworks/Sparkle.framework"
 SPARKLE="$BUNDLE/Contents/Frameworks/Sparkle.framework"
 rm -rf "$SPARKLE/Versions/B/XPCServices" "$SPARKLE/XPCServices"
-# Autoupdate's ad hoc identifier carries a hash; Sparkle's own builds name it like this.
-sign --identifier org.sparkle-project.Sparkle.Autoupdate "$SPARKLE/Versions/B/Autoupdate"
-sign "$SPARKLE/Versions/B/Updater.app"
-sign "$SPARKLE"
 # Rendered by assets/brand/render-icons.swift.
 cp "$SRC/Resources/AppIcon.icns" "$RES/AppIcon.icns"
 
@@ -158,9 +123,6 @@ if [[ "$MODE" == release ]]; then
   mkdir -p "$STAGE/node" "$HELPERS" "$RES/licenses"
   tar -xJf "$CACHE/$NODE_TAR" -C "$STAGE/node" --strip-components 1 "node-v$NODE_VERSION-darwin-arm64/bin/node" "node-v$NODE_VERSION-darwin-arm64/LICENSE"
   cp "$STAGE/node/bin/node" "$HELPERS/node"
-  if (( ${#NODE_ENTITLEMENTS} )); then
-    sign --identifier app.tape.recorder.node "${NODE_ENTITLEMENTS[@]}" "$HELPERS/node"
-  fi
   cp "$STAGE/node/LICENSE" "$RES/licenses/node-LICENSE"
 
   # ffmpeg, ffprobe and whisper-cli: built from pinned sources by media-tools.sh (cached after the
@@ -168,7 +130,6 @@ if [[ "$MODE" == release ]]; then
   MEDIA="$("$HERE/media-tools.sh")"
   for t in ffmpeg ffprobe whisper-cli; do
     cp "$MEDIA/bin/$t" "$HELPERS/$t"
-    sign --identifier "app.tape.recorder.$t" "$HELPERS/$t"
   done
   cp "$MEDIA"/licenses/* "$RES/licenses/"
   # MIT and the OFL ask for their notices to travel with every copy: the npm packages bundled into
@@ -220,7 +181,7 @@ $SPARKLE_KEYS
 </plist>
 PLIST
 
-sign --identifier app.tape.recorder "${APP_ENTITLEMENTS[@]}" "$BUNDLE"
+TAPE_SIGN_IDENTITY="$IDENTITY" "$HERE/sign-bundle.sh" "$MODE" "$BUNDLE"
 
 mkdir -p "$DEST"
 rm -rf "$DEST/Tape.app"

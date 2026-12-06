@@ -131,10 +131,11 @@ The root `package.json` holds Tape's version. `npm run version:set -- <x.y.z>` w
 `.github/workflows/release.yml` runs on a pushed tag `v<version>`:
 
 1. Checks that the tag is `v` + the version in every file and that `CHANGELOG.md` has a `## [<version>]` section.
-2. Builds and verifies the signed app, then packs `Tape-<version>.dmg` with Tape.app and a link to `/Applications`. With Developer ID configured, the workflow notarizes and staples Tape.app before packing it, then signs, notarizes and staples the DMG. It calculates `SHA256SUMS` after those steps and uploads the DMG and the matching FFmpeg source tarball (LGPL).
-   - Cache: only the checksum-pinned downloads, `~/Library/Caches/Tape/node` and `~/Library/Caches/Tape/media-tools/src`, keyed on `build.sh` and `media-tools.sh`. The workflow never restores compiled media tools: the job signs them, and a cached binary cannot be checked against a pin, so every run compiles ffmpeg and whisper-cli on the runner with its preinstalled cmake (about 5 minutes for the build job).
-3. Signs the final DMG with Sparkle's EdDSA key and generates `appcast.xml`.
-4. Creates a **draft** GitHub Release for the tag with the DMG, the FFmpeg source, `SHA256SUMS`, `appcast.xml` and the changelog section as notes. A rerun refreshes the same draft. Published releases are immutable to the workflow.
+2. Builds an ad hoc Tape.app and archives it with the notes and the matching FFmpeg source tarball (LGPL). The build job has no signing credentials.
+   - Cache: only the checksum-pinned downloads, `~/Library/Caches/Tape/node` and `~/Library/Caches/Tape/media-tools/src`, keyed on `build.sh` and `media-tools.sh`. The workflow never restores compiled media tools: the release signs them, and a cached binary cannot be checked against a pin, so every run compiles ffmpeg and whisper-cli on the runner with its preinstalled cmake (about 5 minutes for the build job).
+3. Signs and verifies the app on a fresh runner that runs no npm packages, then packs `Tape-<version>.dmg` with Tape.app and a link to `/Applications`. With Developer ID configured, it notarizes and staples Tape.app before packing, then signs, notarizes and staples the DMG. It calculates `SHA256SUMS` after those steps and uploads the DMG and the FFmpeg source.
+4. Signs the final DMG with Sparkle's EdDSA key and generates `appcast.xml` on a separate runner.
+5. Creates a **draft** GitHub Release for the tag with the DMG, the FFmpeg source, `SHA256SUMS`, `appcast.xml` and the changelog section as notes. A rerun refreshes the same draft. Published releases are immutable to the workflow.
 
 To release:
 
@@ -180,7 +181,7 @@ gh secret set TAPE_NOTARY_KEY < "$TAPE_CREDENTIALS_DIR/AuthKey_<KEY_ID>.p8"
 
 All five secrets enable Developer ID signing and notarization. With none set, the existing self-signed release path runs. A partial set fails. Keep `TAPE_SPARKLE_ED_KEY` and the app's `SUPublicEDKey` for the switch.
 
-`build.sh --release` enables hardened runtime and uses Apple's timestamp service for Developer ID. The media tools and Sparkle need no entitlements. Tape and Node each have one.
+`build.sh --release` enables hardened runtime and uses Apple's timestamp service when `TAPE_SIGN_IDENTITY` names a Developer ID Application certificate by its SHA-1 or exact name. The release workflow uses the same `sign-bundle.sh` on the signing runner. The media tools and Sparkle need no entitlements. Tape and Node each have one, and the signing job checks them in the finished bundle.
 
 - `com.apple.security.device.audio-input` in `Tape.entitlements` allows Tape to record the microphone. Tape still asks the user for Microphone permission. ScreenCaptureKit requests Screen Recording permission through macOS and requires no additional hardened runtime entitlement. [Apple's hardened runtime capabilities](https://developer.apple.com/documentation/xcode/configuring-the-hardened-runtime).
 - `com.apple.security.cs.allow-jit` in `Node.entitlements` lets V8 allocate `MAP_JIT` memory. The release journey exercises JIT with that entitlement alone. [Apple's JIT entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.allow-jit).
