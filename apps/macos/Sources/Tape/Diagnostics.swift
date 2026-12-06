@@ -81,16 +81,16 @@ enum Diagnostics {
         out = replace(out, #"%2FUsers%2F[^ \t\r\n"'`<>&?#]+"#, "%2FUsers%2F<path>", options: [.caseInsensitive])
         out = replace(
             out,
-            #"(?<![A-Za-z0-9_-])(cookie|set-cookie|authorization|proxy-authorization)(["']?[ \t \u0085]*[:=][ \t \u0085]*)[^\r\n]*"#,
+            #"(?<![A-Za-z0-9_-])(cookie|set-cookie|authorization|proxy-authorization)(["']?[ \t\u00a0\u0085]*[:=][ \t\u00a0\u0085]*)[^\r\n]*"#,
             "$1$2\(R)",
             options: [.caseInsensitive]
         )
         out = replace(out, #"(?<![A-Za-z0-9+.-])([a-z][a-z0-9+.-]*://)[^/ \t\r\n:@]+:[^/ \t\r\n@]+@"#, "$1\(R)@", options: [.caseInsensitive])
         out = replace(out, #"([?&#][A-Za-z0-9_.%\[\]-]+=)[^& \t\r\n"'`<>#]+"#, "$1\(R)")
-        out = replace(out, #"(?<![A-Za-z0-9_-])(Bearer|Basic|Token)[ \t]+[A-Za-z0-9._~+/=-]+"#, "$1 \(R)", options: [.caseInsensitive])
+        out = replace(out, #"(?<![A-Za-z0-9_])(Bearer|Basic|Token)[ \t\u00a0\u0085]+[A-Za-z0-9._~+/=-]+"#, "$1 \(R)", options: [.caseInsensitive])
         out = replace(
             out,
-            #"(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|session)[A-Za-z0-9_-]*)(["']?[ \t \u0085]*[:=][ \t \u0085]*)("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|["'][^\r\n]*|[^ \t\r\n"',;&}<]+)"#,
+            #"(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*?(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|session))([A-Za-z0-9_-]+)(["']?[ \t\u00a0\u0085]*[:=](?:[ \t\u00a0\u0085]*\r?\n)?[ \t\u00a0\u0085]*)("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|["'][^\r\n]*|[^ \t\r\n"',;&}<]+)"#,
             "$1$2\(R)",
             options: [.caseInsensitive]
         )
@@ -107,7 +107,13 @@ enum Diagnostics {
         out = replace(out, #"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#, "<email>")
         out = replace(
             out,
-            #"(~|/Users/<user>)/(?!(?:Library/(?:Application Support|Logs|Caches)/Tape|Applications/Tape\.app)(?=[/ \t\r\n"'`<>:;,).]|$))(?:[^ \t\r\n"'`<>:;,)]|<(?:redacted|email|user)>|[ \t](?=[^ \t\r\n"'`<>:;,]{0,255}/)|\)(?=[ \t]?[^ \t\r\n"'`<>:;,]{0,255}/))+"#,
+            #"(["'])(~|/Users/<user>)/(?!(?:Library/(?:Application Support|Logs|Caches)/Tape|Applications/Tape\.app)(?=[/ \t\r\n"'`<>:;,)]|\.(?![^ \t\r\n])|$))[^"'\r\n]*\1"#,
+            "$1$2/<path>$1",
+            options: [.anchorsMatchLines]
+        )
+        out = replace(
+            out,
+            #"(~|/Users/<user>)/(?!(?:Library/(?:Application Support|Logs|Caches)/Tape|Applications/Tape\.app)(?=[/ \t\r\n"'`<>:;,)]|\.(?![^ \t\r\n])|$))(?:[^ \t\r\n"'`<>:;,)]|<(?:redacted|email|user)>|[ \t](?![/~])(?=[^ \t\r\n"'`<>:;,]{0,255}/)|\)(?=[^ \t\r\n"'`<>:;,]{0,255}/|[ \t](?![/~])[^ \t\r\n"'`<>:;,]{0,255}/))+"#,
             "$1/<path>",
             options: [.anchorsMatchLines]
         )

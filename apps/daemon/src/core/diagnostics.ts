@@ -36,11 +36,12 @@ export function redact(text: string, home: string = homedir()): string {
   // Query and fragment values: ?code=…&state=…
   out = out.replace(/([?&#][A-Za-z0-9_.%[\]-]+=)[^& \t\r\n"'`<>#]+/g, `$1${R}`);
   // Authorization schemes
-  out = out.replace(/(?<![A-Za-z0-9_-])(Bearer|Basic|Token)[ \t]+[A-Za-z0-9._~+/=-]+/gi, `$1 ${R}`);
-  // key=value, key: value, "key": "value" for keys that name a secret. A quoted value goes whole (spaces and escaped quotes
-  // included), or to the end of the line when its closing quote is missing.
+  out = out.replace(/(?<![A-Za-z0-9_])(Bearer|Basic|Token)[ \t\u00a0\u0085]+[A-Za-z0-9._~+/=-]+/gi, `$1 ${R}`);
+  // key=value, key: value, "key": "value" for keys that name a secret (found by a lookahead, so the key is read once). A
+  // quoted value goes whole (spaces and escaped quotes included), or to the end of the line when its closing quote is
+  // missing; the value may start on the next line.
   out = out.replace(
-    /(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|session)[A-Za-z0-9_-]*)(["']?[ \t\u00a0\u0085]*[:=][ \t\u00a0\u0085]*)("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|["'][^\r\n]*|[^ \t\r\n"',;&}<]+)/gi,
+    /(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*?(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|session))([A-Za-z0-9_-]+)(["']?[ \t\u00a0\u0085]*[:=](?:[ \t\u00a0\u0085]*\r?\n)?[ \t\u00a0\u0085]*)("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|["'][^\r\n]*|[^ \t\r\n"',;&}<]+)/gi,
     `$1$2${R}`,
   );
   // Well-known token shapes: OpenAI/Anthropic, GitHub, Slack, Hugging Face, npm, AWS, Google, JWTs
@@ -52,11 +53,16 @@ export function redact(text: string, home: string = homedir()): string {
   out = out.replace(/(?<![A-Za-z0-9_])[A-Fa-f0-9]{32,}(?![A-Za-z0-9_])/g, R);
   out = out.replace(/[A-Za-z0-9+_=-]{32,}/g, (m) => (/[A-Z]/.test(m) && /[a-z]/.test(m) && /[0-9]/.test(m) ? R : m));
   out = out.replace(/(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<email>");
-  // Last, what lies under a home: it names the user's own files; only Tape's own folders stay. Folder names may hold
-  // spaces and brackets, so the path goes on through a space or a ")" while the next word still has a "/" in it; it stops
-  // at a quote, colon, comma or the end of the line, and the error text after it stays. Placeholders inside it go with it.
+  // Last, what lies under a home: it names the user's own files; only Tape's own folders stay. A quoted path goes whole.
+  // Unquoted, folder names may hold spaces and brackets, so the path goes on through a space or a ")" while the next word
+  // still has a "/" in it (and does not start another path); it stops at a quote, colon, comma or the end of the line,
+  // and the error text after it stays. Placeholders inside it go with it.
   out = out.replace(
-    /(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[/ \t\r\n"'`<>:;,).]|$))(?:[^ \t\r\n"'`<>:;,)]|<(?:redacted|email|user)>|[ \t](?=[^ \t\r\n"'`<>:;,]{0,255}\/)|\)(?=[ \t]?[^ \t\r\n"'`<>:;,]{0,255}\/))+/gm,
+    /(["'])(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[/ \t\r\n"'`<>:;,)]|\.(?![^ \t\r\n])|$))[^"'\r\n]*\1/gm,
+    "$1$2/<path>$1",
+  );
+  out = out.replace(
+    /(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[/ \t\r\n"'`<>:;,)]|\.(?![^ \t\r\n])|$))(?:[^ \t\r\n"'`<>:;,)]|<(?:redacted|email|user)>|[ \t](?![/~])(?=[^ \t\r\n"'`<>:;,]{0,255}\/)|\)(?=[^ \t\r\n"'`<>:;,]{0,255}\/|[ \t](?![/~])[^ \t\r\n"'`<>:;,]{0,255}\/))+/gm,
     "$1/<path>",
   );
   return out;
@@ -105,12 +111,13 @@ export function diagnosticsText(d: DiagnosticsInput, home: string = homedir()): 
   const checkout = setup.daemon.checkout;
   const lines = [
     `Daemon: ${setup.daemon.url}, Node ${d.node}, ${d.release ? "release bundle" : "checkout"}`,
-    ...(checkout ? [`Checkout: ${[checkout.branch, checkout.commit].filter(Boolean).join(" @ ") || "?"} (${checkout.path})`] : []),
-    `Data: ${setup.daemon.home}`,
-    `Extension folder: ${setup.extension.folder ?? "none"}`,
+    ...(checkout ? [`Checkout: ${[checkout.branch, checkout.commit].filter(Boolean).join(" @ ") || "?"} ("${checkout.path}")`] : []),
+    // Paths in quotes, so redaction hides a folder name with spaces whole.
+    `Data: "${setup.daemon.home}"`,
+    `Extension folder: ${setup.extension.folder ? `"${setup.extension.folder}"` : "none"}`,
     `Browsers connected: ${setup.extension.connected.map(browser).join("; ") || "none"}`,
-    `Models: ${setup.models.map((m) => `${m.id} ${m.status}${m.status === "present" ? ` (${m.path})` : ""}${m.error ? `: ${m.error}` : ""}`).join(", ")}`,
-    `Tools: ${setup.tools.map((t) => `${t.name} ${t.path ?? "not found"}`).join(", ")}`,
+    `Models: ${setup.models.map((m) => `${m.id} ${m.status}${m.status === "present" ? ` ("${m.path}")` : ""}${m.error ? `: ${m.error}` : ""}`).join(", ")}`,
+    `Tools: ${setup.tools.map((t) => `${t.name} ${t.path ? `"${t.path}"` : "not found"}`).join(", ")}`,
     "",
     "GET /api/health",
     JSON.stringify(d.health, null, 2),

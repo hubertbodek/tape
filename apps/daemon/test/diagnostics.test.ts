@@ -55,6 +55,13 @@ const SECRETS = [
   "also open",
   "x y",
   "Private%20Client",
+  "incident",
+  "Report.txt",
+  "My Tools",
+  "short-local-token",
+  "abc.def",
+  "on the next line",
+  "Client.txt",
 ];
 
 describe("redact", () => {
@@ -67,7 +74,7 @@ describe("redact", () => {
   }
 
   it("takes linear time on a long line (the log's byte window as one line)", () => {
-    for (const unit of ["a", "a-", "a.", "ab12", "%41", "~/x ", '"']) {
+    for (const unit of ["a", "a-", "a.", "ab12", "%41", "~/x ", '"', "token", "token-", "Bearer ", "'/Users/jane/x "]) {
       const line = unit.repeat(Math.ceil((48 * 1024) / unit.length));
       const t = performance.now();
       redact(line, "/Users/jane");
@@ -158,7 +165,7 @@ describe("GET /api/diagnostics", () => {
     ws.close();
 
     expect(text).toContain(`Daemon: http://localhost:${daemon.port}, Node ${process.version}, checkout`);
-    expect(text).toContain("Data: ~/<path>");
+    expect(text).toContain('Data: "~/<path>"');
     expect(text).toContain("Browsers connected: Helium 141 (Tape extension 0.1.0, build abc123def456)");
     expect(text).toMatch(/Models: whisper (missing|present)/);
     expect(text).toMatch(/Tools: ffmpeg /);

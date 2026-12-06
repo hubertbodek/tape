@@ -107,6 +107,21 @@
       "expected": "ffmpeg -i ~/<path> -y out.mp4 exited 1\nTape at ~/Applications/Tape.app is too old\ndata: ~/Library/Application Support/Tape (12 recordings)\n(see ~/<path>) next"
     },
     {
+      "name": "quoted paths go whole, the error after them stays",
+      "input": "ENOENT: open '/Users/jane/Documents/incident Report.txt' failed\nspawn \"/Users/jane/My Tools/ff mpeg\" exited 1",
+      "expected": "ENOENT: open '~/<path>' failed\nspawn \"~/<path>\" exited 1"
+    },
+    {
+      "name": "flags, schemes and values on the next line",
+      "input": "run --token short-local-token now\nAuthorization header: Bearer abc.def\npassword:\n  \"on the next line\"",
+      "expected": "run --token <redacted> now\nAuthorization header: Bearer <redacted>\npassword:\n  <redacted>"
+    },
+    {
+      "name": "a Tape-like folder is not Tape's, and the next path is not swallowed",
+      "input": "~/Library/Logs/Tape.backup/Client.txt\nffmpeg -i /Users/jane/in.mov /tmp/out.mp4 exited 1\nsaved to ~/Library/Logs/Tape.",
+      "expected": "~/<path>\nffmpeg -i ~/<path> /tmp/out.mp4 exited 1\nsaved to ~/Library/Logs/Tape."
+    },
+    {
       "name": "what a bug report needs stays",
       "input": "recording k3x9 failed: ffmpeg exited 1; extension connected: Helium 141; refused a socket from chrome-extension://eadginnlmnbjmbijlfekmiejefbhecfa (host localhost:47823); build 1a2b3c4d5e6f; /opt/homebrew/bin/whisper-cli; ggml-large-v3-turbo.bin",
       "expected": "recording k3x9 failed: ffmpeg exited 1; extension connected: Helium 141; refused a socket from chrome-extension://eadginnlmnbjmbijlfekmiejefbhecfa (host localhost:47823); build 1a2b3c4d5e6f; /opt/homebrew/bin/whisper-cli; ggml-large-v3-turbo.bin"
