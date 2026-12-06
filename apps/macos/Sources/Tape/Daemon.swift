@@ -102,8 +102,8 @@ final class Daemon {
     }
 
     private var starting: Task<String?, Never>?
-    /// Replacing happens at launch only: later, another copy of Tape of another version may run, and
-    /// the two would keep stopping each other's daemon.
+    /// Replacing happens at launch (retried until it works): later, another copy of Tape of another
+    /// version may run, and the two would keep stopping each other's daemon.
     private var mayReplace = true
 
     /// Ensures a daemon is answering. Returns an error message for the menu if it cannot.
@@ -121,12 +121,15 @@ final class Daemon {
     private func startIfNeeded() async -> String? {
         let info = Bundle.main.infoDictionary ?? [:]
         let launch = Launch.pick(info: info, resources: Bundle.main.resourcePath, exists: FileManager.default.fileExists(atPath:))
-        let replacing = mayReplace
-        mayReplace = false
         if let running = await health() {
-            guard replacing, Self.outdated(running, launch: launch, appVersion: info["CFBundleShortVersionString"] as? String) else { return nil }
+            guard mayReplace, Self.outdated(running, launch: launch, appVersion: info["CFBundleShortVersionString"] as? String) else {
+                mayReplace = false
+                return nil
+            }
+            // On failure the menu shows why, and the next call (menu, recording) tries again.
             if let err = await replace(version: running.version) { return err }
         }
+        mayReplace = false
         guard let launch else {
             return "Daemon not running: no TapeNode/TapeRoot in Info.plist and no daemon in Contents/Resources"
         }
@@ -168,6 +171,10 @@ final class Daemon {
         NSLog("Tape: stopping \(name)")
         do {
             let _: [String: AnyDecodable] = try await post("api/shutdown", body: [:])
+        } catch let error as NSError where error.code == 409 {
+            return "\(name.prefix(1).uppercased() + name.dropFirst()) is recording; Tape switches to its own daemon once it stops"
+        } catch let error as NSError where error.code == 404 {
+            return "Quit \(name) (node in Activity Monitor), then reopen Tape"
         } catch {
             return "Could not stop \(name): \(error.localizedDescription); quit it and reopen Tape"
         }

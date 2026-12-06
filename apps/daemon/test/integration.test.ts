@@ -325,7 +325,17 @@ describe("daemon", () => {
       expect((await post("/api/shutdown")).status).toBe(409);
       await post(`/api/recordings/${rec.id}/stop`);
       expect(calls).toBe(0);
-      expect((await post("/api/shutdown")).status).toBe(202);
+      // A start racing the shutdown: one of them wins, never both.
+      const [start, stop] = await Promise.all([post("/api/recordings"), post("/api/shutdown")]);
+      expect([
+        [201, 409],
+        [503, 202],
+      ]).toContainEqual([start.status, stop.status]);
+      if (start.status === 201) {
+        await post(`/api/recordings/${((await start.json()) as { id: string }).id}/stop`);
+        expect((await post("/api/shutdown")).status).toBe(202);
+      }
+      expect((await post("/api/recordings")).status).toBe(503);
       await until(() => calls === 1);
     } finally {
       await d.close();

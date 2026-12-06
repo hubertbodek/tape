@@ -185,6 +185,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const clients = new Set<ExtensionClient>();
   const sseClients = new Set<ServerResponse>();
   let activeId: string | null = null;
+  /** A start between its check and activeId (store.create awaits), and an accepted shutdown. */
+  let starting = false;
+  let closing = false;
   let activeStartedAt = 0;
   let activeScope: CaptureScope = "activeTab";
   const knownSources = new Map<string, Set<string>>(); // recording -> source ids written to meta
@@ -292,14 +295,18 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   }
 
   async function startRecording(body: { title?: string; startedAtMs?: number; captureScope?: string }): Promise<RecordingMeta> {
-    if (activeId) throw Object.assign(new Error(`Recording ${activeId} is already running`), { status: 409 });
+    if (closing) throw Object.assign(new Error("Tape's daemon is shutting down"), { status: 503 });
+    if (activeId || starting) throw Object.assign(new Error(`Recording ${activeId ?? ""} is already running`.trim()), { status: 409 });
     const captureScope: CaptureScope = body.captureScope === "allTabs" ? "allTabs" : "activeTab";
-    const meta = await store.create({
-      startedAtMs: body.startedAtMs ?? Date.now(),
-      title: body.title,
-      captureScope,
-      host: { os: `macOS` },
-    });
+    starting = true;
+    const meta = await store
+      .create({
+        startedAtMs: body.startedAtMs ?? Date.now(),
+        title: body.title,
+        captureScope,
+        host: { os: `macOS` },
+      })
+      .finally(() => (starting = false));
     activeId = meta.id;
     activeStartedAt = meta.startedAtMs;
     activeScope = captureScope;
@@ -364,7 +371,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       }
       // How that app stops it: only an idle daemon stops, and it finishes processing first (close()).
       if (path === "/api/shutdown" && method === "POST" && opts.onShutdown) {
-        if (activeId) return json(res, 409, { error: `recording ${activeId} is running` });
+        if (activeId || starting) return json(res, 409, { error: "a recording is running" });
+        closing = true;
         log("shutting down on request");
         json(res, 202, { ok: true });
         setImmediate(opts.onShutdown);
