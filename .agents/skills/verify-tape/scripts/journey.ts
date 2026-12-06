@@ -534,12 +534,12 @@ try {
     );
 
     // The agent spawns exactly what it has registered, with its own environment: no TAPE_* (the
-    // launcher supplies this run's library), no checkout or Homebrew on PATH.
+    // launcher supplies this run's library), no checkout on PATH, Homebrew hidden (step 9's sandbox).
     const agent = new Client({ name: "verify-tape-moved", version: "1" });
     await agent.connect(
       new StdioClientTransport({
-        command: before.command,
-        args: before.args,
+        command: "/usr/bin/sandbox-exec",
+        args: ["-f", SANDBOX, before.command, ...before.args],
         env: { HOME: join(runDir, "fake-home"), PATH: "/usr/bin:/bin" },
       }),
     );
