@@ -14,12 +14,13 @@
 set -euo pipefail
 
 # ---------- pinned models (shared with #17 in-app setup — keep URLs and SHA-256s in sync) ----------
+# URLs name a Hugging Face commit, not `main`, so the bytes behind them cannot drift from the SHA-256.
 WHISPER_MODEL_FILE="ggml-large-v3-turbo.bin"
-WHISPER_MODEL_URL="${TAPE_WHISPER_MODEL_URL:-https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin}"
+WHISPER_MODEL_URL="${TAPE_WHISPER_MODEL_URL:-https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin}"
 WHISPER_MODEL_SHA256="1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"
 
 VAD_MODEL_FILE="ggml-silero-v5.1.2.bin"
-VAD_MODEL_URL="${TAPE_VAD_MODEL_URL:-https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin}"
+VAD_MODEL_URL="${TAPE_VAD_MODEL_URL:-https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v5.1.2.bin}"
 VAD_MODEL_SHA256="29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf"
 
 MIN_MACOS_MAJOR=15
