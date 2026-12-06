@@ -10,17 +10,17 @@
 # from the user's models folder through TAPE_WHISPER_MODEL / TAPE_VAD_MODEL.
 #
 # With TAPE_VERIFY_APP (a release Tape.app, apps/macos/build.sh --release) it copies the app into the
-# run, as onto another Mac, and starts the daemon the way Daemon.swift does: the bundled Node running
-# Contents/Resources/daemon/main.mjs from Contents/Resources, with a launchd-like environment whose
-# PATH has no checkout and no Homebrew. It runs in a sandbox that cannot read /opt/homebrew or
-# /usr/local, as on a Mac without Homebrew, so processing has only the app's own ffmpeg and
-# whisper-cli. The run's library gets a stale extension copy first, as left by an older app
-# version, which the bundled daemon must replace.
+# run, as onto another Mac, and starts the daemon the way Daemon.swift does (start_app_daemon in lib.sh).
+# It runs in a sandbox that cannot read /opt/homebrew or /usr/local, as on a Mac without Homebrew, so
+# processing has only the app's own ffmpeg and whisper-cli. The run's library gets a stale extension
+# copy first, as left by an older app version, which the bundled daemon must replace.
 #
 # Writes <run>/run.env (sourceable) and <run>/daemon.log. Ready signal: GET /api/health → {"ok":true}.
 set -euo pipefail
 
 SKILL_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=lib.sh
+source "$SKILL_DIR/scripts/lib.sh"
 REPO="$(cd "$SKILL_DIR/../../.." && pwd)"
 ROOT="${TAPE_VERIFY_ROOT:-${TMPDIR:-/tmp}/tape-verify}"
 mkdir -p "$ROOT"
@@ -79,15 +79,7 @@ ENV
 
 # The daemon gets a fake HOME so nothing it does can reach the user's real home directory.
 if [[ -n "$APP" ]]; then
-  (
-    RES="$APP/Contents/Resources"
-    cd "$RES"
-    env -i HOME="$RUN/fake-home" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" PATH="$RES/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
-      TAPE_HOME="$RUN/home" TAPE_PORT="$PORT" TAPE_URL="http://localhost:$PORT" \
-      TAPE_WHISPER_MODEL="$MODEL" TAPE_VAD_MODEL="$VAD" \
-      nohup /usr/bin/sandbox-exec -f "$RUN/no-homebrew.sb" "$RES/bin/node" "$RES/daemon/main.mjs" >"$RUN/daemon.log" 2>&1 &
-    echo $! >"$RUN/daemon.pid"
-  )
+  start_app_daemon "$RUN" "$APP" "$PORT" "$MODEL" "$VAD"
 else
   (
     cd "$REPO"
@@ -100,17 +92,5 @@ else
 fi
 echo "TAPE_DAEMON_PID='$(cat "$RUN/daemon.pid")'" >>"$RUN/run.env"
 
-for _ in $(seq 1 100); do
-  if curl -fsS "http://127.0.0.1:$PORT/api/health" 2>/dev/null | grep -q '"ok":true'; then
-    echo "$RUN"
-    exit 0
-  fi
-  if ! kill -0 "$(cat "$RUN/daemon.pid")" 2>/dev/null; then
-    echo "daemon exited; see $RUN/daemon.log" >&2
-    cat "$RUN/daemon.log" >&2
-    exit 1
-  fi
-  sleep 0.1
-done
-echo "daemon not healthy after 10 s; see $RUN/daemon.log" >&2
-exit 1
+wait_healthy "$RUN" "$PORT"
+echo "$RUN"

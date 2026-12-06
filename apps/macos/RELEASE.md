@@ -65,11 +65,19 @@ Facts for the third-party notices (#24):
 
 - `/api/health` has no `checkout`, so the menu shows no "Running <branch>" row.
 - Before it listens, when the port is free, it copies `Resources/extension` to `<TAPE_HOME>/extension` (`~/Library/Application Support/Tape/extension`, the folder the browser loads unpacked) when that copy's `version.json` has a different hash. The extension then reloads itself on the daemon's next hello, so an app update updates the extension.
-- "Connect agent" registers `Resources/bin/node Resources/daemon/mcp.mjs`. That path changes when the app moves; #18 replaces it with a stable launcher.
+- "Connect agent" registers the launcher `<TAPE_HOME>/bin/tape-mcp` (`~/Library/Application Support/Tape/bin/tape-mcp`), never a path inside the app. See [MCP launcher](#mcp-launcher).
+
+## MCP launcher
+
+Agents run `~/Library/Application Support/Tape/bin/tape-mcp`, a shell script that `exec`s the current Tape's Node and MCP entry: `Resources/bin/node Resources/daemon/mcp.mjs` in the release app, `<TapeNode> <TapeRoot>/apps/daemon/src/mcp/main.ts` in the dev build (`apps/daemon/src/daemon/launcher.ts`).
+
+- The daemon that gets the port rewrites it before it listens, so moving or replacing Tape.app and opening it again repoints every agent without registering again. Connect Agent… → **Add** also writes it before it registers the path.
+- A checkout daemon started by hand (no `TAPE_ROOT` from the app, no `TAPE_HOME` of its own) leaves the launcher alone, so agents never end up on a stray worktree.
+- Connect Agent… shows a registration of anything else (an older Tape's Node and `mcp.mjs` or `main.ts`) as stale and offers **Update**.
+- Until the moved app is opened once, the launcher still points at the old location and prints "Tape moved or was removed. Open Tape.app once to repair this launcher." to the agent.
 
 ## For the next sub-issues
 
-- **#18 (MCP launcher)**: the MCP server is `Resources/daemon/mcp.mjs`, run by `Resources/bin/node`. `MCP_ENTRY` in `layout.ts` and `DEFAULT_ENTRY` in `apps/daemon/src/daemon/agents.ts` choose what gets registered.
 - **#19 (release workflow)**: run `build.sh --release <dir>`, then package `<dir>/Tape.app`. Version, DMG and the CI signing identity are not set here. Cache `~/Library/Caches/Tape/media-tools` keyed on `hashFiles('apps/macos/media-tools.sh')` and the runner image to skip the two-minute media build; a cold build needs cmake (preinstalled on GitHub's macos-15 image). **LGPL**: attach the FFmpeg source archive the build used (`~/Library/Caches/Tape/media-tools/src/ffmpeg-9.1.tar.xz`) to every GitHub release that ships the app; `ffmpeg-NOTICE.txt` in the app points there.
 - **Known gaps**: the app uses any daemon already answering on :47823, so after an update a previous version's daemon that outlived its app (crash, force quit) keeps running until it stops, and the extension is not updated until then. `bin/node` sits in `Resources`, as #15 asked; Apple expects helper executables in `Contents/MacOS` or `Contents/Helpers`, so check that before notarization (#20). Whether a downloaded (quarantined) app may run `bin/node` after **Open Anyway** is untested.
 

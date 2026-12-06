@@ -33,7 +33,7 @@ To prove a release `Tape.app` (`apps/macos/build.sh --release`, layout in `apps/
 RUN=$(TAPE_VERIFY_APP=dist/Tape.app $S/launch.sh)
 ```
 
-`launch.sh` copies the app into `$RUN/app/` (outside the repo, as onto another Mac), puts an older extension copy in `$RUN/home/extension`, and starts `Contents/Resources/bin/node Contents/Resources/daemon/main.mjs` from `Contents/Resources` with only `HOME`, `USER`, `TMPDIR`, the `TAPE_*` variables and a PATH of `Resources/bin` plus system folders. It runs under `sandbox-exec -f $RUN/no-homebrew.sb`, which denies reads of `/opt/homebrew` and `/usr/local`, as on a Mac without Homebrew. The journey then loads the bundle's extension, runs the MCP server with the command the daemon registers for agents (in the same sandbox, `PATH=/usr/bin:/bin`), and adds checks for the bundled daemon, the extension copy it replaced, that command, the bundled ffmpeg, ffprobe and whisper-cli (present, system libraries only) and the sandbox. Poster, frames and transcript then prove the app's own media tools. `mcp.sh` still runs the checkout's MCP server.
+`launch.sh` copies the app into `$RUN/app/` (outside the repo, as onto another Mac), puts an older extension copy in `$RUN/home/extension`, and starts `Contents/Resources/bin/node Contents/Resources/daemon/main.mjs` from `Contents/Resources` with only `HOME`, `USER`, `TMPDIR`, the `TAPE_*` variables and a PATH of `Resources/bin` plus system folders. It runs under `sandbox-exec -f $RUN/no-homebrew.sb`, which denies reads of `/opt/homebrew` and `/usr/local`, as on a Mac without Homebrew. The journey then loads the bundle's extension, runs the MCP server with the command the daemon registers for agents (the launcher `$TAPE_HOME/bin/tape-mcp`, in the same sandbox, `PATH=/usr/bin:/bin`), and adds checks for the bundled daemon, the extension copy it replaced, that command, the bundled ffmpeg, ffprobe and whisper-cli (present, system libraries only) and the sandbox. Poster, frames and transcript then prove the app's own media tools. At the end it registers Cursor in the run's fake `HOME`, moves the app copy to `$RUN/app/Applications/Tape.app` and starts it again with `move-app.sh`, and checks that the registration still shows as connected and its command still answers MCP. `mcp.sh` still runs the checkout's MCP server.
 
 ## Doctor
 
@@ -97,13 +97,14 @@ Kills only `TAPE_DAEMON_PID`, and only after confirming it is `daemon/main.ts` (
 
 ## Helpers
 
-| Script       | Invocation                                           | Does                                                                                         |
-| ------------ | ---------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `launch.sh`  | `RUN=$([TAPE_VERIFY_APP=<Tape.app>] $S/launch.sh)`   | Isolated daemon (the checkout's, or a release app's); prints run dir after the ready signal. |
-| `doctor.sh`  | `$S/doctor.sh ["$RUN"]`                              | Read-only health check.                                                                      |
-| `journey.ts` | `node $S/journey.ts "$RUN" [--no-speech] [--headed]` | The end-to-end journey with checks and evidence. `TAPE_VERIFY_VOICE` picks the `say` voice.  |
-| `mcp.sh`     | `$S/mcp.sh "$RUN" <tool> '<json>' [imageDir]`        | One MCP tool over stdio against the run's library.                                           |
-| `cleanup.sh` | `$S/cleanup.sh "$RUN" [--purge-data]`                | Stops only what launch started; evidence survives.                                           |
+| Script        | Invocation                                           | Does                                                                                         |
+| ------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `launch.sh`   | `RUN=$([TAPE_VERIFY_APP=<Tape.app>] $S/launch.sh)`   | Isolated daemon (the checkout's, or a release app's); prints run dir after the ready signal. |
+| `doctor.sh`   | `$S/doctor.sh ["$RUN"]`                              | Read-only health check.                                                                      |
+| `journey.ts`  | `node $S/journey.ts "$RUN" [--no-speech] [--headed]` | The end-to-end journey with checks and evidence. `TAPE_VERIFY_VOICE` picks the `say` voice.  |
+| `mcp.sh`      | `$S/mcp.sh "$RUN" <tool> '<json>' [imageDir]`        | One MCP tool over stdio against the run's library.                                           |
+| `move-app.sh` | `$S/move-app.sh "$RUN"`                              | Release runs only: moves the app copy to another folder and starts its daemon from there.    |
+| `cleanup.sh`  | `$S/cleanup.sh "$RUN" [--purge-data]`                | Stops only what launch started; evidence survives.                                           |
 
 Repo scripts reused: `apps/daemon/scripts/mcp-call.ts` (forwards `TAPE_*` to the MCP child; the SDK's stdio transport passes only `HOME`/`PATH`-style variables otherwise), `apps/daemon/scripts/ui-screenshots.ts`. The automated suites (`npm test`, `npm run test:e2e`, `npm run typecheck`) complement this skill; they do not replace a journey.
 

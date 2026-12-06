@@ -1,14 +1,14 @@
 // Registers Tape's MCP server with coding agents: Claude Code, Codex and VS Code through their own
 // CLIs, Claude Desktop and Cursor by editing their JSON config. Every agent gets the same stdio
-// command: this Node binary running this checkout's apps/daemon/src/mcp/main.ts, or in the release
-// app its bundled Node running Contents/Resources/daemon/mcp.mjs.
+// command, the launcher <TAPE_HOME>/bin/tape-mcp (launcher.ts), so a registration survives moving or
+// updating Tape.app. Registrations of anything else (an older Tape's Node and entry) show as stale.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { MCP_ENTRY, RELEASE } from "../core/layout.ts";
 import type { AgentId, AgentStatus, Connection } from "../core/types.ts";
+import { defaultLauncher, writeLauncher } from "./launcher.ts";
 
 export type { AgentId, AgentStatus, Connection };
 
@@ -16,9 +16,11 @@ export const SERVER_NAME = "tape";
 
 export interface AgentOptions {
   home?: string;
-  /** Absolute path of the Node binary agents should run. */
+  /** Absolute path of the launcher agents run. */
+  launcher?: string;
+  /** Absolute path of the Node binary the launcher runs. */
   node?: string;
-  /** Absolute path of the MCP server entry. */
+  /** Absolute path of the MCP server entry the launcher runs. */
   entry?: string;
   /** Runs a CLI; resolves with stdout or rejects. Tests replace it. */
   exec?: (file: string, args: string[], opts: { cwd: string }) => Promise<string>;
@@ -27,11 +29,6 @@ export interface AgentOptions {
   /** Whether a /Applications app exists. Tests replace it. */
   hasApp?: (name: string) => boolean;
 }
-
-// Tape.app passes TAPE_ROOT, the stable link `npm run tape:use` points at the live checkout, so the
-// registered command keeps working when that worktree is switched or removed.
-const DEFAULT_ENTRY =
-  process.env.TAPE_ROOT && !RELEASE ? join(process.env.TAPE_ROOT, "apps", "daemon", "src", "mcp", "main.ts") : MCP_ENTRY;
 
 function defaultExec(file: string, args: string[], opts: { cwd: string }): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -88,21 +85,20 @@ function asServer(v: unknown): { command: string; args: string[] } | undefined {
 
 export function createAgents(opts: AgentOptions = {}) {
   const home = opts.home ?? homedir();
-  const node = opts.node ?? process.execPath;
-  const entry = opts.entry ?? DEFAULT_ENTRY;
+  const defaults = defaultLauncher();
+  const launcher = { path: opts.launcher ?? defaults.path, node: opts.node ?? defaults.node, entry: opts.entry ?? defaults.entry };
+  const command = launcher.path;
   const exec = opts.exec ?? defaultExec;
   const which = opts.which ?? defaultWhich(home);
   const hasApp =
     opts.hasApp ??
     ((name: string) => existsSync(join("/Applications", `${name}.app`)) || existsSync(join(home, "Applications", `${name}.app`)));
-  const server = { command: node, args: [entry] };
-  const serverJson = (extra: Record<string, unknown> = {}) => ({ ...extra, command: node, args: [entry] });
+  const server = { command, args: [] as string[] };
+  const serverJson = (extra: Record<string, unknown> = {}) => ({ ...extra, command, args: [] });
 
   function connection(current: { command: string; args: string[] } | undefined): Connection {
     if (!current) return "missing";
-    const sameEntry = current.args.join(" ").includes(entry);
-    const nodeOk = current.command === node || (current.command === "node" ? !!which("node") : existsSync(current.command));
-    return sameEntry && nodeOk ? "connected" : "stale";
+    return current.command === command && current.args.length === 0 && existsSync(command) ? "connected" : "stale";
   }
 
   // --- JSON-configured apps ---------------------------------------------------------------
@@ -173,9 +169,9 @@ export function createAgents(opts: AgentOptions = {}) {
   }
 
   const quote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
-  const claudeAdd = ["mcp", "add", "-s", "user", SERVER_NAME, "--", node, entry];
-  const codexAdd = ["mcp", "add", SERVER_NAME, "--", node, entry];
-  const vscodeJson = JSON.stringify({ name: SERVER_NAME, type: "stdio", command: node, args: [entry] });
+  const claudeAdd = ["mcp", "add", "-s", "user", SERVER_NAME, "--", command];
+  const codexAdd = ["mcp", "add", SERVER_NAME, "--", command];
+  const vscodeJson = JSON.stringify({ name: SERVER_NAME, type: "stdio", command, args: [] });
 
   const vscodeFile = join(home, "Library", "Application Support", "Code", "User", "mcp.json");
 
@@ -294,6 +290,7 @@ export function createAgents(opts: AgentOptions = {}) {
       if (!agent) throw Object.assign(new Error(`unknown agent ${id}`), { status: 404 });
       if (!agent.install) throw Object.assign(new Error(`${id} has no automatic install; use the manual steps`), { status: 400 });
       try {
+        await writeLauncher(launcher);
         await agent.install();
       } catch (err) {
         const output = (err as { output?: string }).output;
