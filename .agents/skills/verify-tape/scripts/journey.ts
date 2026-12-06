@@ -190,17 +190,22 @@ try {
       tools.every((x) => !x.missing && x.foreign?.length === 0),
       JSON.stringify(tools),
     );
+    // The same profile launch.sh started the daemon with: it must run programs (a broken profile
+    // fails both probes) and must not see Homebrew's ffmpeg.
     const brew = "/opt/homebrew/bin/ffmpeg";
-    let hidden = false;
-    try {
-      execFileSync("/usr/bin/sandbox-exec", ["-f", SANDBOX, "/bin/test", "-e", brew]);
-    } catch {
-      hidden = true;
-    }
+    const sees = (path: string) => {
+      try {
+        execFileSync("/usr/bin/sandbox-exec", ["-f", SANDBOX, "/bin/test", "-e", path]);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const runs = !!SANDBOX && sees("/bin/sh");
     check(
-      "the release daemon's sandbox hides Homebrew (cannot see /opt/homebrew/bin/ffmpeg)",
-      !!SANDBOX && hidden,
-      `${SANDBOX || "no sandbox in run.env"}; outside it ${brew} ${existsSync(brew) ? "exists" : "is absent too"}`,
+      "the release daemon's sandbox runs programs but hides Homebrew (cannot see /opt/homebrew/bin/ffmpeg)",
+      runs && !sees(brew),
+      `${SANDBOX || "no sandbox in run.env"}; runs programs: ${runs}; outside it ${brew} ${existsSync(brew) ? "exists" : "is absent too"}`,
     );
   }
 
