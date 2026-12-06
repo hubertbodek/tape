@@ -140,6 +140,8 @@ if [[ "$MODE" == release ]]; then
   # daemon/*.mjs and ui/ (fonts included) are listed in THIRD_PARTY_NOTICES.md, Tape's own in LICENSE.
   cp "$REPO/THIRD_PARTY_NOTICES.md" "$RES/licenses/THIRD_PARTY_NOTICES.md"
   cp "$REPO/LICENSE" "$RES/licenses/Tape-LICENSE"
+  # Sparkle's license (with the notices for the code it includes), from the SwiftPM binary artifact.
+  cp "$HERE/.build/artifacts/sparkle/Sparkle/LICENSE" "$RES/licenses/Sparkle-LICENSE"
 
   node "$REPO/apps/daemon/scripts/bundle.ts" "$RES/daemon"
   # Straight into the bundle: the checkout's apps/ui/dist may be what the running Tape serves.
