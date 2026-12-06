@@ -386,7 +386,7 @@ export function TapeDock({
               <i
                 key={i}
                 className={cn(
-                  "absolute top-[5px] h-3 w-px",
+                  "absolute top-[5px] z-1 h-3 w-px", // above the window's outline, so edge markers stay visible
                   m.tone === "click" ? "bg-foreground" : m.tone === "bad" ? "bg-destructive" : "bg-muted-foreground/60",
                 )}
                 style={{ left: `min(${m.at}%, 100% - 1px)` }}
