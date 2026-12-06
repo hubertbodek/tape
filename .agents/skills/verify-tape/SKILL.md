@@ -1,6 +1,6 @@
 ---
 name: verify-tape
-description: Prove a Tape change works in the running product, not only in tests: an isolated daemon, the real extension in Chromium, MCP over stdio and the viewer, with evidence kept on disk. Use before opening a PR or reporting done on a change to the daemon, extension, MCP server, transcription or viewer UI, and when asked to verify, demo or reproduce behaviour there.
+description: "Prove a Tape change works in the running product, not only in tests: an isolated daemon, the real extension in Chromium, MCP over stdio and the viewer, with evidence kept on disk. Use before opening a PR or reporting done on a change to the daemon, extension, MCP server, transcription or viewer UI, and when asked to verify, demo or reproduce behaviour there."
 ---
 
 # Verify Tape
