@@ -12,8 +12,10 @@
 # With TAPE_VERIFY_APP (a release Tape.app, apps/macos/build.sh --release) it copies the app into the
 # run, as onto another Mac, and starts the daemon the way Daemon.swift does: the bundled Node running
 # Contents/Resources/daemon/main.mjs from Contents/Resources, with a launchd-like environment whose
-# PATH has no checkout and no Homebrew. The run's library gets a stale extension copy first, as left
-# by an older app version, which the bundled daemon must replace.
+# PATH has no checkout and no Homebrew. It runs in a sandbox that cannot read /opt/homebrew or
+# /usr/local, as on a Mac without Homebrew, so processing has only the app's own ffmpeg and
+# whisper-cli. The run's library gets a stale extension copy first, as left by an older app
+# version, which the bundled daemon must replace.
 #
 # Writes <run>/run.env (sourceable) and <run>/daemon.log. Ready signal: GET /api/health → {"ok":true}.
 set -euo pipefail
@@ -56,6 +58,8 @@ if [[ -n "${TAPE_VERIFY_APP:-}" ]]; then
   mkdir -p "$RUN/home/extension"
   echo '{"hash":"0000000stale"}' >"$RUN/home/extension/version.json"
   echo '// left by an older Tape.app' >"$RUN/home/extension/old.js"
+  # A Mac without Homebrew: the daemon, and every tool it runs, cannot even see it.
+  echo '(version 1)(allow default)(deny file-read* (subpath "/opt/homebrew") (subpath "/usr/local"))' >"$RUN/no-homebrew.sb"
 elif [[ ! -f "$REPO/apps/ui/dist/index.html" ]]; then
   echo "building apps/ui (dist missing)…" >&2
   (cd "$REPO" && npm run build >"$RUN/ui-build.log" 2>&1)
@@ -70,6 +74,7 @@ TAPE_URL='http://localhost:$PORT'
 TAPE_WHISPER_MODEL='$MODEL'
 TAPE_VAD_MODEL='$VAD'
 TAPE_VERIFY_APP='$APP'
+TAPE_VERIFY_SANDBOX='${APP:+$RUN/no-homebrew.sb}'
 ENV
 
 # The daemon gets a fake HOME so nothing it does can reach the user's real home directory.
@@ -80,7 +85,7 @@ if [[ -n "$APP" ]]; then
     env -i HOME="$RUN/fake-home" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" PATH="$RES/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
       TAPE_HOME="$RUN/home" TAPE_PORT="$PORT" TAPE_URL="http://localhost:$PORT" \
       TAPE_WHISPER_MODEL="$MODEL" TAPE_VAD_MODEL="$VAD" \
-      nohup "$RES/bin/node" "$RES/daemon/main.mjs" >"$RUN/daemon.log" 2>&1 &
+      nohup /usr/bin/sandbox-exec -f "$RUN/no-homebrew.sb" "$RES/bin/node" "$RES/daemon/main.mjs" >"$RUN/daemon.log" 2>&1 &
     echo $! >"$RUN/daemon.pid"
   )
 else

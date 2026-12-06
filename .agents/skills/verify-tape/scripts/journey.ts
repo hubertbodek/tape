@@ -10,7 +10,9 @@
 // hands out, exactly where the app writes its file. Everything after that is the real code path.
 //
 // Against a release app's daemon (launch.sh with TAPE_VERIFY_APP) the extension and the MCP server
-// come from the app's Contents/Resources too, and extra checks cover the bundle itself.
+// come from the app's Contents/Resources too, and extra checks cover the bundle itself. The daemon
+// and the MCP server then run in a sandbox that hides Homebrew, so poster, frames and transcript
+// come from the app's own ffmpeg, ffprobe and whisper-cli.
 import { execFileSync } from "node:child_process";
 import { cp, copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
@@ -44,6 +46,8 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const REPO = env.TAPE_VERIFY_REPO!;
 /** Contents/Resources of the release app under test; empty when the daemon runs from the checkout. */
 const RES = env.TAPE_VERIFY_APP ? join(env.TAPE_VERIFY_APP, "Contents", "Resources") : "";
+/** sandbox-exec profile hiding /opt/homebrew and /usr/local (release runs only). */
+const SANDBOX = env.TAPE_VERIFY_SANDBOX ?? "";
 const EVIDENCE = join(runDir, "evidence");
 const FFMPEG = existsSync("/opt/homebrew/bin/ffmpeg") ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
 const SPOKEN = "The save button failed. The server returned an error about a database timeout.";
@@ -170,6 +174,38 @@ try {
       "Connect agent registers the bundled Node with daemon/mcp.mjs",
       server.command === `${real}/bin/node` && JSON.stringify(server.args) === JSON.stringify([`${real}/daemon/mcp.mjs`]),
       JSON.stringify(server),
+    );
+    const tools = ["ffmpeg", "ffprobe", "whisper-cli"].map((t) => {
+      const path = join(RES, "bin", t);
+      if (!existsSync(path)) return { t, missing: true };
+      const libs = execFileSync("otool", ["-L", path], { encoding: "utf8" })
+        .split("\n")
+        .slice(1)
+        .map((l) => l.trim().split(" ")[0]!)
+        .filter(Boolean);
+      return { t, foreign: libs.filter((l) => !l.startsWith("/usr/lib/") && !l.startsWith("/System/Library/")) };
+    });
+    check(
+      "the app ships ffmpeg, ffprobe and whisper-cli in Resources/bin, linked only against system libraries",
+      tools.every((x) => !x.missing && x.foreign?.length === 0),
+      JSON.stringify(tools),
+    );
+    // The same profile launch.sh started the daemon with: it must run programs (a broken profile
+    // fails both probes) and must not see Homebrew's ffmpeg.
+    const brew = "/opt/homebrew/bin/ffmpeg";
+    const sees = (path: string) => {
+      try {
+        execFileSync("/usr/bin/sandbox-exec", ["-f", SANDBOX, "/bin/test", "-e", path]);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const runs = !!SANDBOX && sees("/bin/sh");
+    check(
+      "the release daemon's sandbox runs programs but hides Homebrew (cannot see /opt/homebrew/bin/ffmpeg)",
+      runs && !sees(brew),
+      `${SANDBOX || "no sandbox in run.env"}; runs programs: ${runs}; outside it ${brew} ${existsSync(brew) ? "exists" : "is absent too"}`,
     );
   }
 
@@ -378,14 +414,17 @@ try {
   check("no secret leaked into events.jsonl", !(await readFile(join(dir, "events.jsonl"), "utf8")).match(/secret-token|hunter22/));
 
   // 9. An agent reads it over stdio MCP, isolated to this run's library. Against a release app it
-  //    runs the command the daemon registers with agents, with no checkout or Homebrew on PATH.
+  //    runs the command the daemon registers with agents, with no checkout on PATH and Homebrew
+  //    hidden (an agent's PATH is its own, so get_frames must find the app's ffmpeg by itself).
   const mcp = new Client({ name: "verify-tape", version: "1" });
   const tapeEnv = { TAPE_HOME: env.TAPE_HOME!, TAPE_PORT: String(PORT), TAPE_URL: `http://localhost:${PORT}` };
+  const registered = RES ? (await api<{ server: { command: string; args: string[] } }>("/api/agents")).server : undefined;
   await mcp.connect(
     new StdioClientTransport(
-      RES
+      registered
         ? {
-            ...(await api<{ server: { command: string; args: string[] } }>("/api/agents")).server,
+            command: "/usr/bin/sandbox-exec",
+            args: ["-f", SANDBOX, registered.command, ...registered.args],
             env: { ...tapeEnv, PATH: "/usr/bin:/bin" },
           }
         : { command: process.execPath, args: [join(REPO, "apps", "daemon", "src", "mcp", "main.ts")], env: tapeEnv },

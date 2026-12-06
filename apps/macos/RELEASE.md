@@ -1,6 +1,6 @@
 # Release Tape.app
 
-`apps/macos/build.sh --release [dest-dir]` builds a Tape.app that runs without the repo, Homebrew Node or `TapeRoot`. It writes `dest-dir/Tape.app` (default `<repo>/dist/Tape.app`) and installs nothing. It needs Apple silicon and `npm ci` in the repo.
+`apps/macos/build.sh --release [dest-dir]` builds a Tape.app that runs without the repo, Homebrew or `TapeRoot`. It writes `dest-dir/Tape.app` (default `<repo>/dist/Tape.app`) and installs nothing. It needs Apple silicon, `npm ci` in the repo, the Xcode command line tools and cmake (for the media tools, below).
 
 The dev build (`build.sh`, `npm run tape:use`) is unchanged: it writes `TapeNode` and `TapeRoot` into `Info.plist` and runs the daemon from the checkout.
 
@@ -13,7 +13,10 @@ Tape.app/Contents/
   Resources/
     AppIcon.icns
     bin/node                Node (official darwin-arm64 build, keeps its own signature)
-    licenses/node-LICENSE   Node's LICENSE
+    bin/ffmpeg, bin/ffprobe FFmpeg, LGPL build (media-tools.sh)
+    bin/whisper-cli         whisper.cpp with Metal (media-tools.sh)
+    licenses/               node-LICENSE, ffmpeg-COPYING.LGPLv2.1, ffmpeg-LICENSE.md,
+                            ffmpeg-NOTICE.txt, whisper.cpp-LICENSE, media-tools.sh (the recipe)
     daemon/main.mjs         the daemon, bundled with its dependencies (esbuild)
     daemon/mcp.mjs          the stdio MCP server, bundled the same way
     ui/                     the built apps/ui (index.html, assets/), built straight into the bundle
@@ -22,7 +25,33 @@ Tape.app/Contents/
 
 - **Node** is pinned in `build.sh` (`NODE_VERSION`, `NODE_SHA256`). The script downloads the tarball into `~/Library/Caches/Tape/node` and checks it against the pinned SHA-256 and the line in nodejs.org's `SHASUMS256.txt`. To bump Node, change both values together.
 - **Bundles** come from `apps/daemon/scripts/bundle.ts`. It defines `TAPE_RELEASE`, so `apps/daemon/src/core/layout.ts` resolves the UI, extension and MCP server relative to `Resources/` (one level above `daemon/`) instead of the checkout.
-- **Signing**: the app is signed with the local identity from `signing.sh`, like the dev build. `bin/node` keeps the Node.js project's Developer ID signature.
+- **Media tools** come from `apps/macos/media-tools.sh` (next section). `build.sh` copies them from its cache.
+- **Signing**: the app is signed with the local identity from `signing.sh`, like the dev build. `bin/node` keeps the Node.js project's Developer ID signature; `bin/ffmpeg`, `bin/ffprobe` and `bin/whisper-cli` are signed with the app's identity (identifiers `app.tape.recorder.<tool>`).
+
+## Media tools
+
+`apps/macos/media-tools.sh` builds ffmpeg, ffprobe and whisper-cli for arm64 from pinned source tarballs, each checked against a pinned SHA-256, and prints the directory holding `bin/` and `licenses/`. No binary is committed. The build takes about two minutes on an M1 Pro; after that the script returns the cached copy at once.
+
+- **Cache**: `${TAPE_MEDIA_CACHE:-~/Library/Caches/Tape/media-tools}/<key>`, where `<key>` hashes the script with the SDK, clang and cmake versions, so a change to a version or flag, or a new Xcode, builds afresh. A finished build is published with one `rename`, so concurrent builds never mix. Checked source tarballs are kept in `src/` under the cache. Old keys are not cleaned up.
+- **Isolation**: the builds run with `PATH=/usr/bin:/bin:/usr/sbin:/sbin` (cmake by its absolute path), with an empty environment otherwise (`env -i`: none of the caller's `CC`, `CFLAGS`, `LDFLAGS`, `MAKEFLAGS`, `SDKROOT`, `CMAKE_*`; `SDKROOT` is set to the macOS SDK so clang does not search `/usr/local`), cmake told to ignore `/opt/homebrew` and `/usr/local`, ffmpeg with autodetection off and whisper.cpp with OpenMP off, so nothing from Homebrew is linked.
+- **Checks**, on every run, cached or not: all three tools are arm64 executables for macOS 15.0 (`vtool -show-build`) whose `otool -L` lists only `/usr/lib/` and `/System/Library/`, `ffmpeg -L` reports the LGPL 2.1, whisper-cli has `--vad`, and every license file is there. A cached build that fails them is rebuilt.
+- **macOS**: built for macOS 15.0 and later (`LSMinimumSystemVersion`).
+- **Bumping**: change the version and the SHA-256 together, then this section.
+
+Facts for the third-party notices (#24):
+
+| Tool                                 | Version | Source                                                                  | SHA-256                                                            | License           |
+| ------------------------------------ | ------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------ | ----------------- |
+| FFmpeg (ffmpeg, ffprobe)             | 9.1     | https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz                           | `1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433` | LGPL 2.1 or later |
+| whisper.cpp (whisper-cli, with ggml) | 1.9.6   | https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz | `7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445` | MIT               |
+
+- **FFmpeg** is built unmodified with `--cc=clang --arch=arm64 --target-os=darwin --extra-cflags=-mmacosx-version-min=15.0 --extra-ldflags=-mmacosx-version-min=15.0 --disable-autodetect --pkg-config=false --enable-zlib --disable-doc --disable-debug --disable-ffplay --disable-network --disable-devices --disable-protocols --enable-protocol=file,pipe --disable-encoders --enable-encoder=mjpeg,pcm_s16le --disable-muxers --enable-muxer=image2,image2pipe,wav`. There is no `--enable-gpl`, `--enable-version3` or `--enable-nonfree`. All decoders, demuxers and filters stay in; the daemon only reads videos (probe, JPEG frames, 16 kHz WAV for whisper). The app ships `licenses/ffmpeg-NOTICE.txt` (source URL, SHA-256, this line, and the Independent JPEG Group acknowledgment that FFmpeg's JPEG DCT code asks for) and `licenses/media-tools.sh`, the exact recipe. ffmpeg and ffprobe link the system's zlib, CoreFoundation, CoreVideo and CoreMedia.
+- **whisper.cpp** is built unmodified with `-DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DWHISPER_BUILD_IS_DEV=OFF -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_BLAS=ON -DGGML_ACCELERATE=ON -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF -DWHISPER_COREML=OFF -DWHISPER_COMMON_FFMPEG=OFF -DGGML_LLAMAFILE=OFF -DGGML_CPU_KLEIDIAI=OFF "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local" -G "Unix Makefiles"`, target `whisper-cli`. ggml is part of the same source tree and license. The YaRN code in `ggml/src/ggml-cpu/ops.cpp` and the embedded Metal kernel `ggml/src/ggml-metal/kernels/rope.metal` carries its own MIT notice: "Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng"; media-tools.sh appends it to `licenses/whisper.cpp-LICENSE`. whisper-cli also compiles in `examples/miniaudio.h` (public domain or MIT No Attribution) and `examples/stb_vorbis.c` (public domain or MIT), whose licenses ask for no notice. It links Accelerate, Metal, MetalKit, Foundation, CoreFoundation and the system's libc++ and libobjc.
+- **Whisper models** are not in the app. The daemon reads them from `~/Library/Application Support/Tape/models` (the download is #17).
+
+## How the daemon finds the tools
+
+`findTool` (`apps/daemon/src/core/media.ts`) takes, in order: `TAPE_FFMPEG` / `TAPE_FFPROBE` / `TAPE_WHISPER` when set; in the release bundles, `Resources/bin/<tool>` (`BIN_DIR` in `layout.ts`); the first match on `PATH`; `/opt/homebrew/bin`, then `/usr/local/bin`. The bundle's own copy wins whatever `PATH` the process got, which matters for the MCP server: agents start it with their own environment. Dev runs from a checkout have no `BIN_DIR` and keep using `PATH` and Homebrew.
 
 ## How the app starts the daemon
 
@@ -40,9 +69,8 @@ Tape.app/Contents/
 
 ## For the next sub-issues
 
-- **#16 (ffmpeg, ffprobe, whisper-cli)**: put them in `Resources/bin/`. The release daemon already gets `Resources/bin` first on PATH, and `findTool` (`apps/daemon/src/core/media.ts`) searches PATH before Homebrew.
 - **#18 (MCP launcher)**: the MCP server is `Resources/daemon/mcp.mjs`, run by `Resources/bin/node`. `MCP_ENTRY` in `layout.ts` and `DEFAULT_ENTRY` in `apps/daemon/src/daemon/agents.ts` choose what gets registered.
-- **#19 (release workflow)**: run `build.sh --release <dir>`, then package `<dir>/Tape.app`. Version, DMG and the CI signing identity are not set here.
+- **#19 (release workflow)**: run `build.sh --release <dir>`, then package `<dir>/Tape.app`. Version, DMG and the CI signing identity are not set here. Cache `~/Library/Caches/Tape/media-tools` keyed on `hashFiles('apps/macos/media-tools.sh')` and the runner image to skip the two-minute media build; a cold build needs cmake (preinstalled on GitHub's macos-15 image). **LGPL**: attach the FFmpeg source archive the build used (`~/Library/Caches/Tape/media-tools/src/ffmpeg-9.1.tar.xz`) to every GitHub release that ships the app; `ffmpeg-NOTICE.txt` in the app points there.
 - **Known gaps**: the app uses any daemon already answering on :47823, so after an update a previous version's daemon that outlived its app (crash, force quit) keeps running until it stops, and the extension is not updated until then. `bin/node` sits in `Resources`, as #15 asked; Apple expects helper executables in `Contents/MacOS` or `Contents/Helpers`, so check that before notarization (#20). Whether a downloaded (quarantined) app may run `bin/node` after **Open Anyway** is untested.
 
 ## Verifying a release build
@@ -59,4 +87,4 @@ node $S/journey.ts "$RUN"
 $S/cleanup.sh "$RUN"
 ```
 
-`launch.sh` copies the app into the run, outside the repo, and starts the bundled Node with a PATH that has no checkout and no Homebrew. Opening the release app on a fresh user account (recording through ScreenCaptureKit, the menu, the window) is a human step.
+`launch.sh` copies the app into the run, outside the repo, and starts the bundled Node with a PATH that has no checkout and no Homebrew, inside a `sandbox-exec` profile that cannot read `/opt/homebrew` or `/usr/local`. The journey runs the MCP server in the same sandbox, so poster, frames and transcript can only come from the app's own ffmpeg, ffprobe and whisper-cli. Opening the release app on a fresh user account (recording through ScreenCaptureKit, the menu, the window) is a human step.

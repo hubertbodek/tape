@@ -54,6 +54,9 @@ if [[ $# -ge 1 ]]; then
       cmd="$(ps -o command= -p "$TAPE_DAEMON_PID" 2>/dev/null || true)"
       [[ "$cmd" == "$TAPE_VERIFY_APP/Contents/Resources/bin/node $TAPE_VERIFY_APP/Contents/Resources/daemon/main.mjs" ]] &&
         ok "daemon runs the release app's bundled Node and daemon ($TAPE_VERIFY_APP)" || bad "daemon is not the release app's: $cmd"
+      for t in ffmpeg ffprobe whisper-cli; do
+        [[ -x "$TAPE_VERIFY_APP/Contents/Resources/bin/$t" ]] && ok "release app ships bin/$t" || bad "release app has no bin/$t"
+      done
     fi
     h="$(curl -fsS "http://127.0.0.1:$TAPE_PORT/api/health" 2>/dev/null || true)"
     if echo "$h" | grep -q '"ok":true'; then ok "health :$TAPE_PORT $h"; else bad "no health on :$TAPE_PORT"; fi

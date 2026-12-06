@@ -19,3 +19,5 @@ export const UI_DIR = RELEASE ? join(ROOT, "ui") : join(ROOT, "apps", "ui", "dis
 export const EXTENSION_DIR = RELEASE ? join(ROOT, "extension") : join(ROOT, "apps", "extension");
 /** The stdio MCP server agents run. */
 export const MCP_ENTRY = RELEASE ? join(ROOT, "daemon", "mcp.mjs") : join(ROOT, "apps", "daemon", "src", "mcp", "main.ts");
+/** ffmpeg, ffprobe and whisper-cli shipped next to the bundled Node; none in a checkout (they come from PATH). */
+export const BIN_DIR: string | undefined = RELEASE ? join(ROOT, "bin") : undefined;

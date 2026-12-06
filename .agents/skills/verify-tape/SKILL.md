@@ -33,7 +33,7 @@ To prove a release `Tape.app` (`apps/macos/build.sh --release`, layout in `apps/
 RUN=$(TAPE_VERIFY_APP=dist/Tape.app $S/launch.sh)
 ```
 
-`launch.sh` copies the app into `$RUN/app/` (outside the repo, as onto another Mac), puts an older extension copy in `$RUN/home/extension`, and starts `Contents/Resources/bin/node Contents/Resources/daemon/main.mjs` from `Contents/Resources` with only `HOME`, `USER`, `TMPDIR`, the `TAPE_*` variables and a PATH of `Resources/bin` plus system folders. The journey then loads the bundle's extension, runs the MCP server with the command the daemon registers for agents, and adds checks for the bundled daemon, the extension copy it replaced, and that command. `mcp.sh` still runs the checkout's MCP server.
+`launch.sh` copies the app into `$RUN/app/` (outside the repo, as onto another Mac), puts an older extension copy in `$RUN/home/extension`, and starts `Contents/Resources/bin/node Contents/Resources/daemon/main.mjs` from `Contents/Resources` with only `HOME`, `USER`, `TMPDIR`, the `TAPE_*` variables and a PATH of `Resources/bin` plus system folders. It runs under `sandbox-exec -f $RUN/no-homebrew.sb`, which denies reads of `/opt/homebrew` and `/usr/local`, as on a Mac without Homebrew. The journey then loads the bundle's extension, runs the MCP server with the command the daemon registers for agents (in the same sandbox, `PATH=/usr/bin:/bin`), and adds checks for the bundled daemon, the extension copy it replaced, that command, the bundled ffmpeg, ffprobe and whisper-cli (present, system libraries only) and the sandbox. Poster, frames and transcript then prove the app's own media tools. `mcp.sh` still runs the checkout's MCP server.
 
 ## Doctor
 
