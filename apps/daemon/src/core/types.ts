@@ -82,6 +82,14 @@ export interface NavigationEvent extends EventBase {
   transition?: string;
 }
 
+/** The user brought another browser tab to the front. `initial` marks the tab in front when recording started. */
+export interface TabEvent extends EventBase {
+  kind: "tab";
+  url: string;
+  title?: string;
+  initial?: boolean;
+}
+
 export interface ClickEvent extends EventBase {
   kind: "click";
   selector: string;
@@ -98,7 +106,7 @@ export interface InputEvent extends EventBase {
   tag?: string;
 }
 
-export type CapturedEvent = NetworkEvent | ConsoleEvent | NavigationEvent | ClickEvent | InputEvent;
+export type CapturedEvent = NetworkEvent | ConsoleEvent | NavigationEvent | TabEvent | ClickEvent | InputEvent;
 export type EventKind = CapturedEvent["kind"];
 
 /** An event placed on the recording's clock. `index` is stable for one recording. */

@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { api, useRecordingStream, type Recording } from "../api.ts";
 import { TapeMark } from "../brand.tsx";
-import { clock, when } from "../format.ts";
+import { clock, language, when } from "../format.ts";
 import { Header, RecordButton, useHealth } from "../Header.tsx";
 import { native } from "../native.ts";
 import { Link, navigate } from "../router.tsx";
@@ -29,13 +29,14 @@ export function Library({ connect = false }: { connect?: boolean }) {
   }, []);
 
   const browsers = health?.extensions ?? [];
+  const browserLine = browsers.length ? `Browser: ${browsers.map((e) => e.name).join(", ")}` : "No browser extension connected";
   return (
     <>
       <Header>
         <span className="flex-1" />
         {health && (
-          <span className="truncate type-body-sm text-muted-foreground max-sm:hidden">
-            {browsers.length ? `Browser: ${browsers.map((e) => e.name).join(", ")}` : "No browser extension connected"}
+          <span className="min-w-0 truncate type-body-sm text-muted-foreground max-sm:hidden" title={browserLine}>
+            {browserLine}
           </span>
         )}
         <Button variant="outline" onClick={() => navigate("/connect")}>
@@ -70,7 +71,7 @@ export function Library({ connect = false }: { connect?: boolean }) {
             </EmptyHeader>
           </Empty>
         ) : (
-          <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
+          <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-4">
             {list ? list.map((r) => <RecordingCard key={r.id} r={r} />) : [0, 1, 2].map((i) => <CardSkeleton key={i} />)}
           </div>
         )}
@@ -84,25 +85,40 @@ const STATUS_VARIANT = { recording: "record", processing: "warning", failed: "de
 
 function RecordingCard({ r }: { r: Recording }) {
   const ready = r.status === "ready";
+  const title = r.title || "Untitled recording";
+  const transcript = r.transcript?.status === "done" ? `${language(r.transcript.language)} transcript`.trim() : null;
   return (
     <Card size="sm" className="relative pt-0 transition-shadow hover:ring-foreground/25">
-      <div
-        className="relative aspect-video bg-muted bg-cover bg-center"
-        style={ready ? { backgroundImage: `url('${api.posterUrl(r.id)}')` } : undefined}
-      >
+      <div className="relative aspect-video bg-muted">
+        {/* Lazy, so a library of a thousand recordings does not fetch a thousand posters at once. A missing poster leaves the muted box. */}
+        {ready && (
+          <img
+            src={api.posterUrl(r.id)}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            className="absolute inset-0 size-full object-cover"
+            onError={(e) => (e.currentTarget.hidden = true)}
+          />
+        )}
         {r.durationMs != null && <Badge className="absolute right-2 bottom-2 bg-black/75 text-white">{clock(r.durationMs)}</Badge>}
       </div>
       <CardHeader>
-        <CardTitle className="min-w-0 truncate">
+        <CardTitle className="min-w-0 truncate" dir="auto" title={title}>
           {/* The link's ::after covers the whole card, so the card opens on click while the copy button stays its own control. */}
           <Link className="no-underline after:absolute after:inset-0" href={`/r/${r.id}`}>
-            {r.title || "Untitled recording"}
+            {title}
           </Link>
         </CardTitle>
-        <CardDescription className="truncate">
+        <CardDescription className="min-w-0 truncate">
           {when(r.createdAt)}
-          {r.transcript?.status === "done" && ` · ${r.transcript.language || ""} transcript`}
+          {transcript && ` · ${transcript}`}
         </CardDescription>
+        {r.status === "failed" && r.error && (
+          <CardDescription className="col-span-full min-w-0 truncate text-destructive" title={r.error}>
+            {r.error}
+          </CardDescription>
+        )}
         <CardAction className="flex items-center gap-2">
           {!ready && <Badge variant={STATUS_VARIANT[r.status]}>{r.status}</Badge>}
           <Button
