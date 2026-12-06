@@ -43,24 +43,51 @@ export const api = {
   posterUrl: (id: string) => `/api/recordings/${id}/poster.jpg`,
 };
 
+/** What each named event on /api/stream carries. */
+interface StreamEvents {
+  recording: RecordingMeta;
+  models: ModelState[];
+}
+const STREAM_EVENTS = ["recording", "models"] as const satisfies (keyof StreamEvents)[];
+
+// One /api/stream per page, shared by every hook. The daemon speaks HTTP/1.1, where a browser opens at
+// most six connections per host; a stream per hook would let a couple of open tabs starve the rest.
+const listeners = new Map<keyof StreamEvents, Set<(data: unknown) => void>>(STREAM_EVENTS.map((e) => [e, new Set()]));
+let stream: EventSource | null = null;
+
+function subscribe<K extends keyof StreamEvents>(event: K, listener: (data: StreamEvents[K]) => void): () => void {
+  if (!stream) {
+    stream = new EventSource("/api/stream");
+    for (const name of STREAM_EVENTS) {
+      stream.addEventListener(name, (e) => {
+        const data: unknown = JSON.parse((e as MessageEvent).data);
+        for (const l of [...listeners.get(name)!]) l(data);
+      });
+    }
+  }
+  const own = listener as (data: unknown) => void;
+  listeners.get(event)!.add(own);
+  return () => {
+    listeners.get(event)!.delete(own);
+    if (stream && [...listeners.values()].every((s) => s.size === 0)) {
+      stream.close();
+      stream = null;
+    }
+  };
+}
+
+function useStream<K extends keyof StreamEvents>(event: K, on: (data: StreamEvents[K]) => void) {
+  const handler = useRef(on);
+  handler.current = on;
+  useEffect(() => subscribe(event, (data) => handler.current(data)), [event]);
+}
+
 /** Model download progress, pushed by the daemon while a download runs. */
 export function useModelStream(onModels: (models: ModelState[]) => void) {
-  const handler = useRef(onModels);
-  handler.current = onModels;
-  useEffect(() => {
-    const es = new EventSource("/api/stream");
-    es.addEventListener("models", (e) => handler.current(JSON.parse((e as MessageEvent).data)));
-    return () => es.close();
-  }, []);
+  useStream("models", onModels);
 }
 
 /** Calls `onRecording` whenever any recording changes (started, stopped, processed, renamed). */
 export function useRecordingStream(onRecording: (meta: RecordingMeta) => void) {
-  const handler = useRef(onRecording);
-  handler.current = onRecording;
-  useEffect(() => {
-    const es = new EventSource("/api/stream");
-    es.addEventListener("recording", (e) => handler.current(JSON.parse((e as MessageEvent).data)));
-    return () => es.close();
-  }, []);
+  useStream("recording", onRecording);
 }

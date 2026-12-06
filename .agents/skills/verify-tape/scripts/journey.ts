@@ -494,6 +494,12 @@ try {
   if (await failedRow.count()) await failedRow.locator("button").first().click();
   await viewer.waitForTimeout(500);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording.png") });
+  // Every hook on the library page (header health, the list, the setup banner) shares one /api/stream:
+  // over HTTP/1.1 a browser allows six connections per host, so a stream per hook starves other tabs.
+  const streams: string[] = [];
+  viewer.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/stream") streams.push(r.url());
+  });
   await viewer.goto(`http://localhost:${PORT}/`);
   const card = viewer.locator(`a[href="/r/${created.id}"]`);
   const listedInLibrary = await card.waitFor({ timeout: 10_000 }).then(
@@ -501,6 +507,8 @@ try {
     () => false,
   );
   check("library lists the recording", listedInLibrary && (await card.count()) === 1);
+  await viewer.waitForTimeout(500);
+  check("library opens one /api/stream connection", streams.length === 1, streams.length);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "library.png") });
 
   // 11. First run on a fresh Mac: a second isolated daemon with an empty TAPE_HOME and HOME, its model

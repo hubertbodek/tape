@@ -35,7 +35,7 @@ Selectors (from `apps/ui/src`):
 | Title            | `getByRole("textbox", { name: "Recording title" })`                                                                 |
 | Video            | `video` (seek with `currentTime`)                                                                                   |
 
-`journey.ts` checks: rows render on `/r/<id>`, a network row with "500" exists and expands, the library lists exactly one card for the recording. Screenshots: `$RUN/evidence/ui/recording.png`, `library.png`.
+`journey.ts` checks: rows render on `/r/<id>`, a network row with "500" exists and expands, the library lists exactly one card for the recording and opens exactly one `/api/stream` (every hook shares it; see `apps/ui/src/api.ts`). Screenshots: `$RUN/evidence/ui/recording.png`, `library.png`.
 
 For UI work with hot reload against a run: `TAPE_PORT=$TAPE_PORT npm run dev -w @tape/ui` (Vite on :5173 proxies `/api` to the run's daemon).
 
