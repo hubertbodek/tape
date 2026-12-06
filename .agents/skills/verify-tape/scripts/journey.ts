@@ -487,6 +487,11 @@ try {
   const rowSpace = !(await key("Space")).paused;
   await key("k");
   check("player: → and Space work right after clicking an event row", near(rowStep, 5) && rowSpace, JSON.stringify({ rowStep, rowSpace }));
+  // Copy link sits in the header; after a click there Space must still reach the player.
+  await viewer.getByRole("button", { name: /^Copy link/ }).click();
+  const copySpace = !(await key("Space")).paused;
+  await key("k");
+  check("player: Space plays right after clicking Copy link", copySpace);
   // Clicking a transport button while editing the title still saves the title and hands the keys back to the player.
   await viewer.getByRole("textbox", { name: "Recording title" }).click();
   await viewer.keyboard.type("Player check");
