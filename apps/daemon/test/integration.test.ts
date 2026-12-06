@@ -176,7 +176,7 @@ describe("daemon", () => {
       browserApp: async (port) => (port > 0 ? "Helium" : undefined),
     });
     try {
-      const ws = new WebSocket(`ws://127.0.0.1:${named.port}/ext`, { origin: "chrome-extension://testext" });
+      const ws = new WebSocket(`ws://127.0.0.1:${named.port}/ext`, { origin: `chrome-extension://${EXTENSION_IDS[0]}` });
       await new Promise((r) => ws.on("open", r));
       ws.send(JSON.stringify({ type: "hello", source: { id: "ext2", name: "Google Chrome 148", kind: "chromium" } }));
       await until(() => named.extensions().length === 1);
