@@ -16,7 +16,7 @@ Docs-only and test-only changes need step 1 only.
 
 ## PR titles and labels
 
-- **Titles:** use Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `ci:`, `refactor:`, `perf:`, `style:`) instead of type labels.
+- **Titles:** use Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `ci:`, `refactor:`, `perf:`, `style:`) instead of type labels. A PR that works from a GitHub issue ends its title with the issue number: `feat: add Copy Diagnostics (#23)`.
 - **Area labels (`ui`, `daemon`, `macos`, `extension`, `ci`, `docs`):** synced automatically by `.github/workflows/labeler.yml`.
 - **Manual alert labels:** add only when they apply:
   - `security` — security boundaries, origin/host checks, or privacy hardening.
