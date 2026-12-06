@@ -1,0 +1,91 @@
+# Privacy policy
+
+This policy applies to the **Tape** macOS app, local daemon, and MCP server, and to the **Tape Capture** browser extension.
+
+## Summary
+
+Tape runs locally on your Mac. Recordings, transcripts, and browser activity stay on your disk. Tape has no user accounts, no telemetry, no analytics, no crash reporting, and no backend servers. Nothing you record is uploaded, shared, or sold by Tape.
+
+## What Tape collects while recording
+
+Tape records only when you explicitly start a recording (via the menu bar, **⌃⌥⌘R**, or `tape://start`) and stops as soon as you stop recording.
+
+### macOS app (`Tape.app`)
+
+- **Screen video.** Captures the display under your mouse pointer (H.264 MP4, up to 30 fps, cursor visible).
+- **Microphone audio.** Captures your microphone when **Record Microphone** is enabled (on by default). Tape does **not** record system audio, even though macOS groups both under the "Screen & System Audio Recording" permission.
+- **Local voice transcription.** Runs `whisper.cpp` locally on your Mac against the recording's audio track to produce `transcript.json` and `transcript.vtt`. Audio never leaves your Mac.
+
+### Browser extension (`Tape Capture`)
+
+When no recording is running, the extension's content scripts stay passive and capture no page data. While a recording is running, the extension captures across both top-level pages and iframes (`all_frames: true`):
+
+- **Network requests (`fetch` and `XMLHttpRequest`).** Method, URL, HTTP status, timing, request and response headers, and request/response bodies up to 200,000 characters. For `fetch`, request bodies are read from `init.body` (a body attached only to a `Request` object is omitted), and response bodies are skipped while keeping request metadata for event streams, opaque responses, non-textual MIME types, and responses over ~4 MB (`content-length`). For `XMLHttpRequest`, text and JSON responses are read up to 200,000 characters without the `fetch` MIME or 4 MB `content-length` check (other `responseType` values record `[<type> response]`). `FormData` request bodies record text fields as `key=value` and file inputs as `[file <name>, <size> B]`; `Blob` and `ArrayBuffer` bodies record type and byte size; `ReadableStream` records `[stream]`.
+- **Document loads, failed assets, and XHR metadata (`chrome.webRequest`).** Main-frame and subframe document requests, failed subresource loads (HTTP 4xx/5xx or network errors), and metadata for completed or failed `xmlhttprequest` calls (with response headers on completed responses; aborted and client-blocked subresources are skipped). Both reports can be written to `events.jsonl`; the daemon deduplicates matching method, URL, and start times (within 2 seconds) when reading them. Requests to Tape's own daemon (`127.0.0.1:47823`) are ignored.
+- **Navigations.** Top-level page navigations (`http:`, `https:`, `file:`) and single-page app history updates.
+- **Console output and errors.** `console.error`, `warn`, `info`, `log`, and `debug` messages, uncaught errors, and unhandled promise rejections with stack traces.
+- **User interactions.** Clicks (CSS selector, accessible or visible label up to 120 characters, tag name, coordinates, page URL) and form `change` events (CSS selector, tag name, value up to 2,000 characters, page URL). For clicks on an `<input>` with no `aria-label`, the label currently falls back to `input.value` (up to 120 characters), including password and payment inputs that already hold text or were autofilled.
+
+**Active tab scope.** By default (**Capture Active Tab Only**), the extension drops events from background tabs inside the browser so they never leave it. If you turn off **Capture Active Tab Only** in the Tape menu bar, the extension captures events from every open tab during the recording.
+
+**Redaction and masking.** Before writing events to disk, the local daemon redacts `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `x-api-key`, `x-auth-token`, `x-csrf-token`, and `x-xsrf-token` headers (request and response) with `[redacted]`. Inside the browser, form `change` events on `<input type="password">` and `<input>` fields whose `name` or `autocomplete` matches `card`, `cvc`, `cvv`, or `iban` are masked with bullets (`•`). As noted above, `click` events on an `<input>` without an `aria-label` do not mask `input.value`. Other header values, URL query parameters, request/response bodies, console output, non-masked fields, and anything visible on screen are recorded as-is.
+
+## When and where the browser extension sends data
+
+- The extension connects only to the local Tape daemon on your own Mac at `ws://127.0.0.1:47823/ext`.
+- When it connects, it sends a `hello` message containing your browser name/version, extension version and build hash (if stamped), and a randomly generated local UUID (`sourceId`) stored in `chrome.storage.local`.
+- It sends captured page events over that local WebSocket only while the daemon reports an active recording. When recording stops or the WebSocket closes, the service worker immediately stops accepting or forwarding events and discards its unsent buffer (content scripts then turn off via `chrome.storage.onChanged`, and any late message is ignored).
+- The extension makes no requests to any remote server.
+
+## Browser extension permissions
+
+The extension manifest (`apps/extension/manifest.json`) requests these permissions to support local recording:
+
+| Permission        | Why Tape Capture needs it                                                                                                         |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `storage`         | Stores the random local `sourceId`, daemon connection state, active recording state, event count, and reload stamp locally.       |
+| `webNavigation`   | Records top-level page navigations and single-page app history changes during an active recording.                                |
+| `webRequest`      | Records document requests, failed asset loads, and XHR metadata and response headers during an active recording.                  |
+| `tabs`            | Identifies the active tab (to enforce **Capture Active Tab Only**) and finds open tabs when a recording starts.                   |
+| `alarms`          | Runs a 30-second timer to reconnect to the local Tape daemon after Tape starts or the service worker wakes.                       |
+| `scripting`       | Injects the capture scripts into already-open tabs when a recording starts or the extension is installed.                         |
+| `<all_urls>` host | Required because users record arbitrary local dev servers and websites; scripts stay passive until a recording is explicitly run. |
+
+## Network requests outside your Mac
+
+The installed `Tape.app` makes outbound network requests in only one place: downloading the two open-source speech recognition models from Hugging Face when you press **Download** in **Set up Tape** / **Doctor…**:
+
+- `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin`
+- `https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin`
+
+Both files are checked against pinned SHA-256 hashes before use. If you instead install from source with `scripts/install.sh`, that script also downloads the same two models and may contact Homebrew and npm to install prerequisites and dependencies.
+
+### Third-party AI agents (MCP)
+
+Tape's MCP server runs locally over stdio and never pushes recordings on its own. When you paste a recording link into an AI coding agent (such as Claude Code, Claude Desktop, Codex, Cursor, or VS Code), that agent decides which transcript lines, screen frames, network requests, or console logs to read and sends them to its model provider under that provider's privacy policy and terms.
+
+## Data storage, retention, and deletion
+
+Tape keeps all local data on your Mac until you delete it:
+
+- Recordings: `~/Library/Application Support/Tape/recordings/<id>/` (`meta.json`, `video.mp4`, `events.jsonl`, `transcript.json`, `transcript.vtt`, `poster.jpg`)
+- Models, synced extension copy, and MCP launcher: `~/Library/Application Support/Tape/{models,extension,bin}`
+- Daemon log: `~/Library/Logs/Tape/daemon.log`
+- App preferences: `~/Library/Preferences/app.tape.recorder.plist` (microphone and active-tab toggles)
+- Extension local state: `chrome.storage.local` in your browser profile
+
+To delete one recording, delete it in the Tape library (with the default data root, Tape moves `recordings/<id>/` to macOS Trash as `~/.Trash/tape-<id>`; with a custom `TAPE_HOME` or if `~/.Trash` is absent, Tape renames it in place to `<id>.deleted-<timestamp>`) or remove its folder directly.
+
+To remove all Tape data from your Mac:
+
+1. Quit Tape.
+2. Delete `/Applications/Tape.app` (or `~/Applications/Tape.app` for dev builds).
+3. Delete `~/Library/Application Support/Tape` (or your custom `TAPE_HOME`) and `~/Library/Logs/Tape`.
+4. Empty macOS Trash if you previously deleted recordings from the Tape library (`~/.Trash/tape-*`).
+5. Clear saved app preferences with `defaults delete app.tape.recorder`.
+6. Remove **Tape Capture** from `chrome://extensions`.
+7. Remove the `tape` MCP server entry from any agents you connected.
+
+## Questions
+
+Open an issue at https://github.com/hubertbodek/tape/issues, or for security concerns follow [SECURITY.md](SECURITY.md).

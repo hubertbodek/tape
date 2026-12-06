@@ -122,6 +122,10 @@ if [[ "$MODE" == release ]]; then
     codesign --force --sign "$IDENTITY" --identifier "app.tape.recorder.$t" "$RES/bin/$t"
   done
   cp "$MEDIA"/licenses/* "$RES/licenses/"
+  # MIT and the OFL ask for their notices to travel with every copy: the npm packages bundled into
+  # daemon/*.mjs and ui/ (fonts included) are listed in THIRD_PARTY_NOTICES.md, Tape's own in LICENSE.
+  cp "$REPO/THIRD_PARTY_NOTICES.md" "$RES/licenses/THIRD_PARTY_NOTICES.md"
+  cp "$REPO/LICENSE" "$RES/licenses/Tape-LICENSE"
 
   node "$REPO/apps/daemon/scripts/bundle.ts" "$RES/daemon"
   # Straight into the bundle: the checkout's apps/ui/dist may be what the running Tape serves.
