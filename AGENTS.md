@@ -36,3 +36,9 @@ A PR with no issue skips all three steps. A stop hook (`scripts/issue-sync-hook.
 ## The user's Tape
 
 The user runs one Tape (`~/Applications/Tape.app`, daemon on :47823) for all worktrees. `npm run tape:use` and `npm run app:build` stop it and start it from your checkout, so run them only when the user asks (they then need `-- --yes`). Prove changes with the `verify-tape` skill, which never touches it.
+
+## Viewer data (`apps/ui`)
+
+- Read daemon data through the hooks in `apps/ui/src/queries.ts` (TanStack Query). Never fetch in `useEffect`: that path has no cancellation, no deduplication and no shared cache, and an older response can overwrite a newer one.
+- Live updates come from the one `EventSource` that `useDaemonStream` opens at the root. A new stream event type is an entry in its `STREAM` map, which invalidates or writes the cache. Never open another `EventSource`: each holds one of the six connections a browser allows per host, across all tabs.
+- Keep `useEffect` for subscriptions to things outside React (observers, timers, the native bridge). Derive values in render, keep edit drafts as `draft ?? serverValue`, and set the page title with `<title>` in JSX.

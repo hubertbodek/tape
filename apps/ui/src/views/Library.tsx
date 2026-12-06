@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useState } from "react";
 import { CopyIcon, PlugIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -7,31 +6,25 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
-import { api, useRecordingStream, type Recording } from "../api.ts";
+import { api, type Recording } from "../api.ts";
 import { TapeMark } from "../brand.tsx";
 import { clock, language, when } from "../format.ts";
-import { Header, RecordButton, useHealth } from "../Header.tsx";
+import { Header, RecordButton } from "../Header.tsx";
 import { native } from "../native.ts";
+import { useHealth, useRecordings } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
 import { SetupBanner } from "./Setup.tsx";
 
 export function Library({ connect = false }: { connect?: boolean }) {
-  const [list, setList] = useState<Recording[] | null>(null);
+  const list = useRecordings();
   const health = useHealth();
-  const load = useCallback(() => {
-    api.recordings().then(setList, () => setList([]));
-  }, []);
-  useEffect(load, [load]);
-  useRecordingStream(load);
-  useEffect(() => {
-    document.title = "Tape";
-  }, []);
 
   const browsers = health?.extensions ?? [];
   const browserLine = browsers.length ? `Browser: ${browsers.map((e) => e.name).join(", ")}` : "No browser extension connected";
   return (
     <>
+      <title>Tape</title>
       <Header>
         <span className="flex-1" />
         {health && (

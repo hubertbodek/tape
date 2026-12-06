@@ -3,7 +3,7 @@
 ## Sub-features
 
 - Library `/`: heading "Recordings", cards with poster, duration badge, title (or "Untitled recording"), date and "<lang> transcript", status badge when not ready, **Copy link** button; header shows "Browser: <name>" or "No browser extension connected"; **Connect agent** button; empty state with ⌃⌥⌘R hint.
-- Live updates through Server-Sent Events (`/api/stream`): new, stopped, processed and renamed recordings appear without reload.
+- Live updates through Server-Sent Events (`/api/stream`): new, stopped, processed and renamed recordings appear without reload. The page holds one stream connection (`useDaemonStream` in `apps/ui/src/queries.ts`), which invalidates the TanStack Query cache.
 - Recording `/r/<id>`: video with poster, editable title (saved on blur/Enter via `PATCH`), Voiceover card synced to playback, facts line (date, duration, size, microphone, transcript, browser), **Copy link for agent**.
 - Event panel: tabs Timeline / Network / Console / Transcript with counts, **Filter…** box, rows that seek the video and expand to URL, status, bodies and headers.
 - Connect agent `/connect`: agent list with **Add**, manual command/JSON.
@@ -35,7 +35,7 @@ Selectors (from `apps/ui/src`):
 | Title            | `getByRole("textbox", { name: "Recording title" })`                                                                 |
 | Video            | `video` (seek with `currentTime`)                                                                                   |
 
-`journey.ts` checks: rows render on `/r/<id>`, a network row with "500" exists and expands, the library lists exactly one card for the recording and opens exactly one `/api/stream` (every hook shares it; see `apps/ui/src/api.ts`), and at 320px the card stays inside its column and `/r/<id>` has no horizontal overflow. Screenshots: `$RUN/evidence/ui/recording.png`, `library.png`, `recording-320.png`, `library-320.png`.
+`journey.ts` checks: a library open in its own browser through the whole recording shows the card as `recording`, then ready with poster and duration, with one page load and one stream; rows render on `/r/<id>`, a network row with "500" exists and expands, each page opens exactly one `/api/stream` request (every hook shares the one `useDaemonStream` opens; see `apps/ui/src/queries.ts`), a `PATCH` rename shows up in the open viewer (field and tab title) and library without a reload, a rename typed in the viewer saves to the daemon and stays in the field, the library lists exactly one card for the recording, and at 320px the card stays inside its column and `/r/<id>` has no horizontal overflow. Screenshots: `$RUN/evidence/ui/library-live-ready.png`, `recording.png`, `library.png`, `library-after-restart.png`, `recording-320.png`, `library-320.png`.
 
 ## Worst-case data on the dev server
 
@@ -50,4 +50,5 @@ For UI work with hot reload against a run: `TAPE_PORT=$TAPE_PORT npm run dev -w 
 - **Copy link** in a browser uses the Clipboard API, which headless Chromium may refuse without permission; the toast is not proof the pasteboard changed. In the Tape window it goes through the native bridge (human step).
 - Title rename saves on blur; type, then press Enter or click elsewhere, then check `GET /api/recordings/<id>` → `title`.
 - Vite's dev server (:5173) is shared and `strictPort`; check it is free before starting one.
+- `DELETE /api/recordings/<id>` sends no stream event, so an open library keeps the card until a reload; the viewer then shows "Recording unavailable".
 - **Connect agent → Add** runs agent CLIs and edits configs under `HOME`. In a run that is `$RUN/fake-home`; verify the written file there.

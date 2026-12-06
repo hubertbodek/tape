@@ -1,0 +1,171 @@
+// Daemon data for components: one TanStack Query cache, kept fresh by one Server-Sent Events connection.
+// Components never fetch in an effect. They read a query; the stream says what changed and the cache refetches
+// only what is on screen. A refetch cancels the one it replaces, so an older response cannot overwrite a newer one.
+import { QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { api, fixtureMode, type Health, type ModelState, type Recording, type RecordingMeta, type SetupReport } from "./api.ts";
+
+export const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      // The stream marks data stale when it changes, so a cached answer may be shown on the next mount.
+      staleTime: 30_000,
+      // The daemon is on this Mac: a failure is not a flaky network, and a retry only delays the error.
+      retry: false,
+    },
+  },
+});
+
+export const keys = {
+  health: ["health"] as const,
+  recordings: ["recordings"] as const,
+  /** Prefix of everything about one recording: its meta, events and transcript. */
+  recording: (id: string) => ["recording", id] as const,
+  events: (id: string) => ["recording", id, "events"] as const,
+  transcript: (id: string) => ["recording", id, "transcript"] as const,
+  agents: ["agents"] as const,
+  setup: ["setup"] as const,
+};
+
+// Events and transcripts reach 100k rows. Structural sharing would deep-compare them on every refetch,
+// and a cache entry nobody shows is dropped after a minute instead of five.
+const bulk = { structuralSharing: false, gcTime: 60_000 } as const;
+
+const healthQuery = queryOptions({
+  queryKey: keys.health,
+  queryFn: ({ signal }) => api.health(signal),
+  // Browsers connecting is not on the stream; a hidden tab stops polling.
+  refetchInterval: 10_000,
+});
+
+const recordingQuery = (id: string) =>
+  queryOptions({
+    queryKey: keys.recording(id),
+    queryFn: ({ signal }) => api.recording(id, signal),
+  });
+
+/** Daemon health: which browsers are connected and whether a recording runs. Null while unknown or unreachable. */
+export function useHealth(): Health | null {
+  const q = useQuery(healthQuery);
+  return q.status === "success" ? q.data : null;
+}
+
+/** All recordings, newest first. Null while loading; empty when the daemon could not list them. */
+export function useRecordings(): Recording[] | null {
+  const q = useQuery({
+    queryKey: keys.recordings,
+    queryFn: ({ signal }) => api.recordings(signal),
+  });
+  return q.data ?? (q.isError ? [] : null);
+}
+
+/** One recording's meta. Pass null to read nothing. */
+export function useRecording(id: string | null) {
+  return useQuery({ ...recordingQuery(id ?? ""), enabled: !!id });
+}
+
+export function useEvents(id: string) {
+  return useQuery({
+    queryKey: keys.events(id),
+    queryFn: ({ signal }) => api.events(id, signal),
+    ...bulk,
+  });
+}
+
+export function useTranscript(id: string) {
+  return useQuery({
+    queryKey: keys.transcript(id),
+    queryFn: ({ signal }) => api.transcript(id, signal),
+    ...bulk,
+  });
+}
+
+/** Agent connections can change outside Tape (a config edited by hand), so each open shows the cache and rechecks. */
+export function useAgents() {
+  return useQuery({
+    queryKey: keys.agents,
+    queryFn: ({ signal }) => api.agents(signal),
+    staleTime: 0,
+  });
+}
+
+/**
+ * The daemon's setup report: models, extension, tools. Model progress arrives on the stream; pass `poll` where the
+ * rest (a browser connecting, a tool installed) should also show while the page is open.
+ */
+export function useSetupReport({ poll = false } = {}) {
+  return useQuery({
+    queryKey: keys.setup,
+    queryFn: ({ signal }) => api.setup(signal),
+    refetchInterval: poll ? 2000 : false,
+  });
+}
+
+/** Starts or pauses the model download; the daemon answers with the model states, which go straight into the report. */
+export function useModelDownload() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (action: "download" | "pause") => (action === "download" ? api.downloadModels() : api.pauseModels()),
+    onSuccess: (models) => setModels(qc, models),
+  });
+}
+
+function setModels(qc: QueryClient, models: ModelState[]) {
+  qc.setQueryData<SetupReport>(keys.setup, (r) => r && { ...r, models });
+}
+
+/** Renames a recording. The new title shows at once and rolls back if the daemon refuses it. */
+export function useRename(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (title: string) => api.rename(id, title),
+    onMutate: async (title) => {
+      await qc.cancelQueries({ queryKey: keys.recording(id), exact: true });
+      const previous = qc.getQueryData<Recording>(keys.recording(id));
+      // The daemon stores the same: at most 200 characters, and an empty title as none.
+      qc.setQueryData<Recording>(keys.recording(id), (m) => m && { ...m, title: title.slice(0, 200) || undefined });
+      return { previous };
+    },
+    onError: (_err, _title, ctx) => qc.setQueryData(keys.recording(id), ctx?.previous),
+    onSettled: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: keys.recording(id), exact: true }),
+        qc.invalidateQueries({ queryKey: keys.recordings }),
+      ]),
+  });
+}
+
+/** What each daemon stream event changes in the cache. A new event type is one more entry here. */
+const STREAM: Record<string, (data: unknown, qc: QueryClient) => void> = {
+  // A recording started, stopped, was processed or renamed.
+  recording: (data, qc) => {
+    const meta = data as RecordingMeta;
+    void qc.invalidateQueries({ queryKey: keys.recordings });
+    void qc.invalidateQueries({ queryKey: keys.recording(meta.id) });
+    void qc.invalidateQueries({ queryKey: keys.health });
+  },
+  // Model download progress, pushed while a download runs.
+  models: (data, qc) => setModels(qc, data as ModelState[]),
+};
+
+/**
+ * The app's single connection to the daemon's stream; mount it once, at the root. Browsers allow six connections
+ * per host across all tabs, and each open EventSource holds one for as long as the page lives.
+ */
+export function useDaemonStream() {
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (fixtureMode) return;
+    const es = new EventSource("/api/stream");
+    let connected = false;
+    // EventSource reconnects by itself after the daemon restarts. Events sent meanwhile are lost, so refetch everything.
+    es.addEventListener("open", () => {
+      if (connected) void qc.invalidateQueries();
+      connected = true;
+    });
+    for (const [type, apply] of Object.entries(STREAM)) {
+      es.addEventListener(type, (e) => apply(JSON.parse((e as MessageEvent).data), qc));
+    }
+    return () => es.close();
+  }, [qc]);
+}
