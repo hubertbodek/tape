@@ -848,7 +848,7 @@ try {
   await writeFile(
     join(logDir, "daemon.log"),
     [
-      `[tape] listening on http://localhost:47823  (data: ${fakeHome}/Library/Application Support/Tape/recordings)`,
+      `[tape] listening on http://localhost:47823  (data: "${fakeHome}/Library/Application Support/Tape/recordings")`,
       "[tape] error GET /api/x: Authorization: Bearer journeysecrettoken123",
       "[tape] model download: https://user:journeypass@example.com/m.bin?token=journeyquery failed in /Users/journeyuser/x",
       "[tape] journey log tail marker",
@@ -879,7 +879,7 @@ try {
     "GET /api/health",
     '"ok": true',
     "Last lines of ~/Library/Logs/Tape/daemon.log",
-    "(data: ~/Library/Application Support/Tape/recordings)",
+    '(data: "~/Library/Application Support/Tape/recordings")',
     "[tape] journey log tail marker",
     "failed in /Users/<user>/<path>",
   ];

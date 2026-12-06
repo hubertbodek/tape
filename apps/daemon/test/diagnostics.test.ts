@@ -70,6 +70,9 @@ const SECRETS = [
   "'s Files",
   "'s notes",
   "'s Tools",
+  "Acme",
+  "Brien",
+  "' y",
 ];
 
 describe("redact", () => {
@@ -98,6 +101,8 @@ describe("redact", () => {
       "'/Users/jane/x ",
       "'~/a's ",
       "~/a'b ",
+      "\"~/a'b ",
+      "éZx9Qw3Er7Ty1Ui5Op2As8Df4Gh6Jk0Lz ",
     ]) {
       const line = unit.repeat(Math.ceil((48 * 1024) / unit.length));
       const t = performance.now();
@@ -152,7 +157,7 @@ describe("GET /api/diagnostics", () => {
       logFile(),
       [
         "[tape] old line",
-        `[tape] listening on http://localhost:47823  (data: ${home}/Library/Application Support/Tape/recordings)`,
+        `[tape] listening on http://localhost:47823  (data: "${home}/Library/Application Support/Tape/recordings")`,
         "[tape] error GET /api/x: Authorization: Bearer sk-ant-api03-LEAKLEAKLEAKLEAKLEAK",
         "[tape] model download: fetch https://user:hunter2@example.com/m.bin?token=LEAK failed for /Users/someone/x",
         "",
@@ -196,7 +201,7 @@ describe("GET /api/diagnostics", () => {
     expect(text).toContain('"extension": "abc123def456"');
     expect(text).toContain("Last lines of ~/Library/Logs/Tape/daemon.log");
     expect(text).toContain("[tape] old line");
-    expect(text).toContain("(data: ~/Library/Application Support/Tape/recordings)");
+    expect(text).toContain('(data: "~/Library/Application Support/Tape/recordings")');
     expect(text).toContain("for /Users/<user>/<path>");
     for (const leak of [home, "LEAK", "hunter2", "someone", "sk-ant"]) expect(text).not.toContain(leak);
   });

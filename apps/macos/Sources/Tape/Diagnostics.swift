@@ -107,8 +107,13 @@ enum Diagnostics {
         out = replace(out, #"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#, "<email>")
         out = replace(
             out,
-            #"(["'])(~|/Users/<user>)/(?!(?:Library/(?:Application Support|Logs|Caches)/Tape|Applications/Tape\.app)(?=[/\r\n"'`<>:;,]|(?![^\r\n])|[ \t.)](?![^ \t\r\n"'`<>:;,]{0,255}/)))(?:[^"'\r\n]|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9]))*\1"#,
-            "$1$2/<path>$1"
+            #""(~|/Users/<user>)/(?!(?:Library/(?:Application Support|Logs|Caches)/Tape|Applications/Tape\.app)[/"])[^"\r\n]*""#,
+            "\"$1/<path>\""
+        )
+        out = replace(
+            out,
+            #"'(~|/Users/<user>)/(?!(?:Library/(?:Application Support|Logs|Caches)/Tape|Applications/Tape\.app)[/'])(?:[^'\r\n]|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9]))*'"#,
+            "'$1/<path>'"
         )
         out = replace(
             out,
@@ -124,13 +129,18 @@ enum Diagnostics {
         return re.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: template)
     }
 
+    /// One pass over the original in UTF-16 offsets: resolving each match against a string being edited costs linear
+    /// time per match once the text holds a non-ASCII character.
     private static func replaceMatches(_ s: String, _ pattern: String, _ transform: (String) -> String) -> String {
         let re = try! NSRegularExpression(pattern: pattern)
-        var out = s
-        for m in re.matches(in: s, range: NSRange(s.startIndex..., in: s)).reversed() {
-            guard let r = Range(m.range, in: out) else { continue }
-            out.replaceSubrange(r, with: transform(String(out[r])))
+        let ns = s as NSString
+        var out = ""
+        var last = 0
+        for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+            out += transform(ns.substring(with: m.range))
+            last = NSMaxRange(m.range)
         }
-        return out
+        return out + ns.substring(from: last)
     }
 }

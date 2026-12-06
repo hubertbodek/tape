@@ -548,7 +548,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   });
   const addr = server.address();
   port = typeof addr === "object" && addr ? addr.port : port;
-  log(`listening on http://localhost:${port}  (data: ${store.root})`);
+  // Quoted, so diagnostics hide a data folder whose name has spaces whole.
+  log(`listening on http://localhost:${port}  (data: "${store.root}")`);
   transcribeWaiting();
 
   return {

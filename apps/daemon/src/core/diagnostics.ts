@@ -61,9 +61,15 @@ export function redact(text: string, home: string = homedir()): string {
   // still has a "/" in it (and does not start another path); it stops at a quote, colon, comma or the end of the line,
   // and the error text after it stays. An apostrophe inside a word (Jane's Files) is part of the path. Placeholders
   // inside it go with it.
+  // In quotes, Tape's own folder is the whole name (followed by "/" or the closing quote), and the path runs to that
+  // quote: any "'" inside a "…" path, and one inside a word (O'Brien) inside a '…' path.
   out = out.replace(
-    /(["'])(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[/\r\n"'`<>:;,]|(?![^\r\n])|[ \t.)](?![^ \t\r\n"'`<>:;,]{0,255}\/)))(?:[^"'\r\n]|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9]))*\1/g,
-    "$1$2/<path>$1",
+    /"(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)[/"])[^"\r\n]*"/g,
+    '"$1/<path>"',
+  );
+  out = out.replace(
+    /'(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)[/'])(?:[^'\r\n]|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9]))*'/g,
+    "'$1/<path>'",
   );
   out = out.replace(
     /(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[/\r\n"'`<>:;,]|(?![^\r\n])|[ \t.)](?![^ \t\r\n"'`<>:;,]{0,255}\/)))(?:[^ \t\r\n"'`<>:;,)]|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9])|<(?:redacted|email|user)>|[ \t](?![/~])(?=[^ \t\r\n"'`<>:;,]{0,255}\/)|\)(?=[^ \t\r\n"'`<>:;,]{0,255}\/|[ \t](?![/~])[^ \t\r\n"'`<>:;,]{0,255}\/))+/g,

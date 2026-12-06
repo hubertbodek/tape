@@ -132,6 +132,11 @@
       "expected": "Data: \"~/<path>\"\nENOENT: open '~/<path>' failed\nspawn ~/<path> ENOENT\nopen '~/<path>' and '~/<path>' done"
     },
     {
+      "name": "quoted fields from the daemon: the data folder, a tool, Tape's folder whole",
+      "input": "[tape] listening on http://localhost:47823  (data: \"/Users/jane/Documents/Acme Client Work/recordings\")\nTools: ffmpeg \"/Users/jane/Documents/O'Brien Media/ffmpeg\", ffprobe \"/Users/jane/x' y/ffprobe\"\nData: \"/Users/jane/Library/Application Support/Tape 2\"\nData: \"/Users/jane/Library/Application Support/Tape\"\nopen '/Users/jane/Library/Logs/Tape 2' failed",
+      "expected": "[tape] listening on http://localhost:47823  (data: \"~/<path>\")\nTools: ffmpeg \"~/<path>\", ffprobe \"~/<path>\"\nData: \"~/<path>\"\nData: \"~/Library/Application Support/Tape\"\nopen '~/<path>' failed"
+    },
+    {
       "name": "what a bug report needs stays",
       "input": "recording k3x9 failed: ffmpeg exited 1; extension connected: Helium 141; refused a socket from chrome-extension://eadginnlmnbjmbijlfekmiejefbhecfa (host localhost:47823); build 1a2b3c4d5e6f; /opt/homebrew/bin/whisper-cli; ggml-large-v3-turbo.bin",
       "expected": "recording k3x9 failed: ffmpeg exited 1; extension connected: Helium 141; refused a socket from chrome-extension://eadginnlmnbjmbijlfekmiejefbhecfa (host localhost:47823); build 1a2b3c4d5e6f; /opt/homebrew/bin/whisper-cli; ggml-large-v3-turbo.bin"
