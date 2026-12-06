@@ -15,12 +15,76 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+
 jobs:
-  check:
-    name: format, typecheck, test, e2e
-    # macOS for the Swift app (swift build / swift test), `say` and ScreenCaptureKit headers.
+  js:
+    name: format, notices, typecheck (JS/TS), scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --prefer-offline --no-audit --no-fund
+
+      - run: npm run format:check
+
+      # One version in every package.json, the lockfile and the extension manifest (scripts/version.mts).
+      - run: npm run version:check
+
+      # Keep THIRD_PARTY_NOTICES.md in sync with bundled binaries, models, and npm bundles.
+      - run: npm run notices:check
+
+      - name: Typecheck JS/TS workspaces
+        run: npx turbo run typecheck --filter=!@tape/macos
+
+      - name: Test scripts
+        run: node --test "scripts/*.test.mjs"
+
+  macos:
+    name: macOS Swift build and test
+    # macOS for the Swift app (swift build / swift test) and ScreenCaptureKit headers.
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read Swift toolchain version
+        id: versions
+        run: |
+          echo "swift=$({ swift --version; xcodebuild -version; } 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      # Cache the SDK module cache and SwiftPM's global repository/artifact cache (Sparkle).
+      # Package sources are still compiled fresh on every run.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/macos/.build/*/debug/ModuleCache
+            ~/Library/Caches/org.swift.swiftpm
+          key: swiftpm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.swift }}-${{ hashFiles('apps/macos/Package.swift', 'apps/macos/Package.resolved') }}
+
+      # One SwiftPM graph builds and links both the Tape executable and TapePackageTests, then runs the tests.
+      - name: Build and test macOS app
+        working-directory: apps/macos
+        run: |
+          swift build --build-tests
+          swift test --skip-build
+
+  daemon:
+    name: daemon tests and extension e2e
+    # macOS for `say` (speech fixture) and `.app` bundle socket ownership (peer.ts).
+    runs-on: macos-15
+    timeout-minutes: 25
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
@@ -34,46 +98,132 @@ jobs:
           node-version: 22
           cache: npm
 
-      - run: npm ci
+      # Only @tape/daemon's dependencies are needed here; @tape/ui and @tape/site are checked in `js`.
+      - run: npm ci --workspace @tape/daemon --prefer-offline --no-audit --no-fund
 
-      - run: npm run format:check
-
-      # One version in every package.json, the lockfile and the extension manifest (scripts/version.mts).
-      - run: npm run version:check
-
-      # Keep THIRD_PARTY_NOTICES.md in sync with bundled binaries, models, and npm bundles.
-      - run: npm run notices:check
+      - name: Read tool versions and Homebrew state
+        id: versions
+        run: |
+          echo "playwright=$(node -p 'require(require.resolve("playwright/package.json", { paths: ["apps/daemon"] })).version')" >> "$GITHUB_OUTPUT"
+          if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+            echo "has_ffmpeg=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_ffmpeg=false" >> "$GITHUB_OUTPUT"
+            brew_state="$({
+              sw_vers -productVersion
+              ls -1 /opt/homebrew/Cellar
+              for p in /opt/homebrew/opt/*; do
+                [[ -L "$p" ]] && printf '%s\t%s\n' "$(basename "$p")" "$(readlink "$p")"
+              done | sort
+            } | shasum -a 256 | cut -c1-12)"
+            echo "brew=$brew_state" >> "$GITHUB_OUTPUT"
+          fi
 
       # The daemon tests build their fixture videos with ffmpeg. whisper-cli and the model
       # are left out on purpose: the transcription test skips without the model.
-      - name: Install ffmpeg
-        run: command -v ffmpeg || brew install ffmpeg
-
-      - name: Read tool versions
-        id: versions
-        run: |
-          echo "playwright=$(node -p 'require("playwright/package.json").version')" >> "$GITHUB_OUTPUT"
-          echo "swift=$({ swift --version; xcodebuild -version; } 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-
-      # Only the SDK module cache: a fresh checkout gives every source a new mtime, so swiftc
-      # recompiles the package's own files whatever else is restored. Its one dependency, Sparkle, is
-      # a prebuilt binary that SwiftPM downloads.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.versions.outputs.has_ffmpeg != 'true'
+        id: ffmpeg-cache
         with:
-          path: apps/macos/.build/*/debug/ModuleCache
-          key: swiftpm-modulecache-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.swift }}
+          path: ~/Library/Caches/tape-ci-ffmpeg
+          key: ffmpeg-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.brew }}
 
-      - run: npm run typecheck
+      - name: Install ffmpeg
+        if: steps.versions.outputs.has_ffmpeg != 'true'
+        run: |
+          set -euo pipefail
+          CACHE_DIR="$HOME/Library/Caches/tape-ci-ffmpeg"
+          CELLAR="/opt/homebrew/Cellar"
+          OPT="/opt/homebrew/opt"
+          BIN="/opt/homebrew/bin"
 
-      - run: npm test
+          restore_cached() {
+            [[ -f "$CACHE_DIR/cellar.tar" && -f "$CACHE_DIR/cellar.added" && -f "$CACHE_DIR/opt-links.tsv" && -f "$CACHE_DIR/bin-links.tsv" ]] || return 1
+            tar -xf "$CACHE_DIR/cellar.tar" -C "$CELLAR"
+            while IFS=$'\t' read -r name target; do
+              [[ -n "$name" ]] && ln -sfn "$target" "$OPT/$name"
+            done < "$CACHE_DIR/opt-links.tsv"
+            while IFS=$'\t' read -r name target; do
+              [[ -n "$name" ]] && ln -sfn "$target" "$BIN/$name"
+            done < "$CACHE_DIR/bin-links.tsv"
+            "$BIN/ffmpeg" -version >/dev/null && "$BIN/ffprobe" -version >/dev/null
+          }
+
+          cleanup_restored() {
+            if [[ -f "$CACHE_DIR/bin-links.tsv" ]]; then
+              while IFS=$'\t' read -r name _; do
+                [[ -n "$name" ]] && rm -f "$BIN/$name"
+              done < "$CACHE_DIR/bin-links.tsv"
+            fi
+            if [[ -f "$CACHE_DIR/cellar.added" ]]; then
+              while IFS= read -r rel; do
+                [[ -n "$rel" ]] && rm -rf "$CELLAR/$rel"
+              done < "$CACHE_DIR/cellar.added"
+            fi
+          }
+
+          if restore_cached; then
+            echo "Restored cached Homebrew ffmpeg"
+            exit 0
+          fi
+
+          echo "Cache miss or invalid; installing ffmpeg with Homebrew"
+          cleanup_restored
+          rm -rf "$CACHE_DIR"
+          WORK="$(mktemp -d)"
+          trap 'rm -rf "$WORK"' EXIT
+
+          (cd "$CELLAR" && find . -mindepth 2 -maxdepth 2 -type d | sed 's|^\./||' | sort) > "$WORK/cellar.before"
+          for p in "$OPT"/*; do
+            [[ -L "$p" ]] && printf '%s\t%s\n' "$(basename "$p")" "$(readlink "$p")"
+          done | sort > "$WORK/opt.before"
+
+          brew install ffmpeg
+
+          (cd "$CELLAR" && find . -mindepth 2 -maxdepth 2 -type d | sed 's|^\./||' | sort) > "$WORK/cellar.after"
+          for p in "$OPT"/*; do
+            [[ -L "$p" ]] && printf '%s\t%s\n' "$(basename "$p")" "$(readlink "$p")"
+          done | sort > "$WORK/opt.after"
+
+          mkdir -p "$CACHE_DIR"
+          comm -13 "$WORK/cellar.before" "$WORK/cellar.after" > "$CACHE_DIR/cellar.added"
+          comm -13 "$WORK/opt.before" "$WORK/opt.after" > "$CACHE_DIR/opt-links.tsv"
+          {
+            printf 'ffmpeg\t%s\n' "$(readlink "$BIN/ffmpeg")"
+            printf 'ffprobe\t%s\n' "$(readlink "$BIN/ffprobe")"
+          } > "$CACHE_DIR/bin-links.tsv"
+          tar -cf "$CACHE_DIR/cellar.tar" -C "$CELLAR" -T "$CACHE_DIR/cellar.added"
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: playwright-cache
         with:
           path: ~/Library/Caches/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.versions.outputs.playwright }}
 
       # A no-op when the cache already holds this version's Chromium. The tests use
       # `channel: "chromium"` (the full browser), so the headless shell is skipped.
-      - run: npx playwright install chromium --no-shell
+      - if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install chromium --no-shell
 
-      - run: npm run test:e2e
+      - name: Run daemon tests
+        run: npm test -w @tape/daemon
+
+      - name: Run extension e2e tests
+        run: npm run test:e2e -w @tape/daemon
+
+  # Single required status check referenced by the main branch ruleset.
+  check:
+    name: format, typecheck, test, e2e
+    needs: [js, macos, daemon]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify all jobs passed
+        env:
+          JS: ${{ needs.js.result }}
+          MACOS: ${{ needs.macos.result }}
+          DAEMON: ${{ needs.daemon.result }}
+        run: |
+          echo "js=$JS macos=$MACOS daemon=$DAEMON"
+          [[ "$JS" == "success" && "$MACOS" == "success" && "$DAEMON" == "success" ]]

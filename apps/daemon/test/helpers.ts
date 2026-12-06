@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,16 +7,49 @@ import { findTool } from "../src/core/media.ts";
 import type { CapturedEvent } from "../src/core/types.ts";
 
 const FIXTURES = join(tmpdir(), "tape-test-fixtures");
+const LOCK_STALE_MS = 120_000;
+const SLEEP = new Int32Array(new SharedArrayBuffer(4));
+
+function sleepSync(ms: number): void {
+  Atomics.wait(SLEEP, 0, 0, ms);
+}
 
 /**
- * Builds `out` once: `make` writes a temp file that then takes the final name, so a test file running
- * in another worker never copies a half-written video because `out` already exists.
+ * Builds `out` once across concurrent test workers: one worker takes an atomic lock directory and
+ * publishes via temp file + rename, while sibling workers wait for the finished file instead of
+ * encoding a duplicate copy in parallel.
  */
 function cached(out: string, make: (tmp: string) => void): string {
   if (existsSync(out)) return out;
-  const tmp = `${out}.${process.pid}.tmp${out.slice(out.lastIndexOf("."))}`;
-  make(tmp);
-  renameSync(tmp, out);
+  const lock = `${out}.lock`;
+  while (!existsSync(out)) {
+    try {
+      mkdirSync(lock);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) {
+          rmSync(lock, { recursive: true, force: true });
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      sleepSync(50);
+      continue;
+    }
+    const tmp = `${out}.${process.pid}.tmp${out.slice(out.lastIndexOf("."))}`;
+    try {
+      if (!existsSync(out)) {
+        make(tmp);
+        renameSync(tmp, out);
+      }
+    } finally {
+      rmSync(tmp, { force: true });
+      rmSync(lock, { recursive: true, force: true });
+    }
+    return out;
+  }
   return out;
 }
 
@@ -31,32 +64,37 @@ export function fixtureVideo(): string {
   return cached(join(FIXTURES, "speech-v1.mp4"), (out) => {
     const speech = join(FIXTURES, `speech.${process.pid}.aiff`);
     execFileSync("say", ["-v", "Zosia", "-o", speech, SPOKEN]);
-    execFileSync(findTool("ffmpeg"), [
-      "-v",
-      "error",
-      "-y",
-      "-f",
-      "lavfi",
-      "-i",
-      "testsrc2=size=1280x720:rate=30:duration=6",
-      "-i",
-      speech,
-      "-filter_complex",
-      "[1:a]adelay=500|500,apad[a]",
-      "-map",
-      "0:v",
-      "-map",
-      "[a]",
-      "-c:v",
-      "libx264",
-      "-pix_fmt",
-      "yuv420p",
-      "-c:a",
-      "aac",
-      "-shortest",
-      out,
-    ]);
-    rmSync(speech, { force: true });
+    try {
+      execFileSync(findTool("ffmpeg"), [
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=1280x720:rate=30:duration=6",
+        "-i",
+        speech,
+        "-filter_complex",
+        "[1:a]adelay=500|500,apad[a]",
+        "-map",
+        "0:v",
+        "-map",
+        "[a]",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-shortest",
+        out,
+      ]);
+    } finally {
+      rmSync(speech, { force: true });
+    }
   });
 }
 
@@ -73,6 +111,8 @@ export function silentVideo(): string {
       "testsrc2=size=1920x1080:rate=30:duration=4",
       "-c:v",
       "libx264",
+      "-preset",
+      "ultrafast",
       "-pix_fmt",
       "yuv420p",
       out,
