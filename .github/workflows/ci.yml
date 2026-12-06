@@ -41,6 +41,9 @@ jobs:
       # One version in every package.json, the lockfile and the extension manifest (scripts/version.mts).
       - run: npm run version:check
 
+      # Keep THIRD_PARTY_NOTICES.md in sync with bundled binaries, models, and npm bundles.
+      - run: npm run notices:check
+
       # The daemon tests build their fixture videos with ffmpeg. whisper-cli and the model
       # are left out on purpose: the transcription test skips without the model.
       - name: Install ffmpeg
