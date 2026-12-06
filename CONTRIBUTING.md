@@ -111,17 +111,21 @@ The page communicates with the native Swift app through `window.webkit.messageHa
 
 ### Environment variables
 
-| Variable                                        | Purpose                                                                                              |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `TAPE_HOME`                                     | Data root (default: `~/Library/Application Support/Tape`).                                           |
-| `TAPE_PORT`                                     | Daemon port (default: `47823`).                                                                      |
-| `TAPE_URL`                                      | Base URL for generated recording links (default: `http://localhost:<port>`).                         |
-| `TAPE_LANGUAGE`                                 | Whisper language code (default: `auto`).                                                             |
-| `TAPE_WHISPER_MODEL` / `TAPE_VAD_MODEL`         | Explicit paths to model files on disk.                                                               |
-| `TAPE_WHISPER_MODEL_URL` / `_SHA256`            | Override the Whisper model download source and checksum (for mirrors or test fixtures).              |
-| `TAPE_VAD_MODEL_URL` / `_SHA256`                | Override the Silero VAD model download source and checksum.                                          |
-| `TAPE_FFMPEG` / `TAPE_FFPROBE` / `TAPE_WHISPER` | Explicit paths to media binaries (take precedence over bundled tools and `PATH`).                    |
-| `TAPE_EXTENSION_IDS`                            | Comma-separated extra Chrome extension IDs allowed to connect to the daemon WebSocket and write API. |
+| Variable                                        | Purpose                                                                                                           |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `TAPE_HOME`                                     | Data root (default: `~/Library/Application Support/Tape`).                                                        |
+| `TAPE_PORT`                                     | Daemon port (default: `47823`).                                                                                   |
+| `TAPE_URL`                                      | Base URL for generated recording links (default: `http://localhost:<port>`).                                      |
+| `TAPE_LANGUAGE`                                 | Whisper language code (default: `auto`).                                                                          |
+| `TAPE_WHISPER_MODEL` / `TAPE_VAD_MODEL`         | Explicit paths to model files on disk.                                                                            |
+| `TAPE_WHISPER_MODEL_URL` / `_SHA256`            | Override the Whisper model download source and checksum (for mirrors or test fixtures).                           |
+| `TAPE_VAD_MODEL_URL` / `_SHA256`                | Override the Silero VAD model download source and checksum.                                                       |
+| `TAPE_FFMPEG` / `TAPE_FFPROBE` / `TAPE_WHISPER` | Explicit paths to media binaries (take precedence over bundled tools and `PATH`).                                 |
+| `TAPE_EXTENSION_IDS`                            | Comma-separated extra Chrome extension IDs allowed to connect to the daemon WebSocket and write API.              |
+| `TAPE_AUTO_TITLE`                               | `0` turns off automatic recording titles.                                                                         |
+| `TAPE_OLLAMA_URL`                               | Local Ollama for titles; loopback only (default: `http://127.0.0.1:11434`).                                       |
+| `TAPE_OLLAMA_MODEL`                             | Ollama model for titles (default: the smallest installed chat model).                                             |
+| `TAPE_TITLE_HELPER`                             | Path to the binary that answers `--generate-title` with Apple FoundationModels (default: the running `Tape.app`). |
 
 ## Reporting bugs
 

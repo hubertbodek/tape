@@ -56,8 +56,12 @@ function ConnectBody() {
   const { data, error } = useAgents();
   const [selected, setSelected] = useState<string>("claude-code");
 
-  const replace = (next: AgentStatus) =>
+  const replace = async (next: AgentStatus) => {
+    // Opening the dialog rechecks the agents (a few hundred ms). A recheck still in flight when Add answers would
+    // land after it with the old state, so it is cancelled first.
+    await qc.cancelQueries({ queryKey: keys.agents });
     qc.setQueryData<AgentList>(keys.agents, (d) => d && { ...d, agents: d.agents.map((a) => (a.id === next.id ? next : a)) });
+  };
 
   if (error && !data) {
     return (
@@ -116,7 +120,7 @@ function AgentSteps({
 }: {
   agent: AgentStatus;
   server: AgentList["server"];
-  onInstalled: (a: AgentStatus) => void;
+  onInstalled: (a: AgentStatus) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -129,7 +133,7 @@ function AgentSteps({
     setError(null);
     try {
       const next = await api.installAgent(agent.id);
-      onInstalled(next);
+      await onInstalled(next);
       setDone(true);
     } catch (err) {
       setError((err as Error).message);

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { extractFrame, probe } from "./media.ts";
 import type { RecordingStore } from "./store.ts";
+import { generateTitle, type TitleOptions } from "./title.ts";
 import { modelPath, transcribe, writeTranscript } from "./transcribe.ts";
 import type { RecordingMeta } from "./types.ts";
 
@@ -13,6 +14,8 @@ export interface ProcessOptions {
   model?: () => string;
   /** The VAD model to use, null for none; default: next to the whisper model. */
   vad?: () => string | null;
+  /** Local auto-title options (Apple FoundationModels → local Ollama → deterministic). */
+  title?: TitleOptions;
   onStatus?: (meta: RecordingMeta) => void;
 }
 
@@ -73,7 +76,23 @@ export async function processRecording(store: RecordingStore, id: string, opts: 
       }
     }
 
+    // Never over a title the user set; a generated one is redone, e.g. once a waiting transcript arrives.
+    let generatedTitle: string | undefined;
+    if (!meta.title || meta.titleGenerated) {
+      try {
+        const [events, transcript] = await Promise.all([store.readEvents(id, meta), store.readTranscript(id)]);
+        const generated = await generateTitle({ transcript, language: meta.transcript?.language, events }, opts.title);
+        generatedTitle = generated?.title;
+      } catch {
+        // Title generation is best-effort and must never fail a recording.
+      }
+    }
+
     meta = await store.updateMeta(id, (m) => {
+      if (generatedTitle && (!m.title || m.titleGenerated)) {
+        m.title = generatedTitle;
+        m.titleGenerated = true;
+      }
       m.status = "ready";
       delete m.error;
     });

@@ -13,6 +13,7 @@ import {
   type SettingsPatch,
   type SetupReport,
   type TapeSettings,
+  type TitleStatus,
 } from "./api.ts";
 
 export const queryClient = new QueryClient({
@@ -35,6 +36,7 @@ export const keys = {
   transcript: (id: string) => ["recording", id, "transcript"] as const,
   agents: ["agents"] as const,
   setup: ["setup"] as const,
+  titles: ["titles"] as const,
   settings: ["settings"] as const,
 };
 
@@ -125,6 +127,28 @@ function setModels(qc: QueryClient, models: ModelState[]) {
   qc.setQueryData<SetupReport>(keys.setup, (r) => r && { ...r, models });
 }
 
+/**
+ * Which local engine titles new recordings. Ollama can be installed or started outside Tape (by an agent following
+ * the setup prompt), so each open shows the cache and rechecks; pull progress arrives on the stream.
+ */
+export function useTitles({ enabled = true } = {}) {
+  return useQuery({
+    queryKey: keys.titles,
+    queryFn: ({ signal }) => api.titles(signal),
+    staleTime: 0,
+    enabled,
+  });
+}
+
+/** Starts pulling a model into the local Ollama; the daemon answers with the new status, which goes straight into the cache. */
+export function useTitleModelPull() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (model?: string) => api.pullTitleModel(model),
+    onSuccess: (status) => qc.setQueryData<TitleStatus>(keys.titles, status),
+  });
+}
+
 /** Renames a recording. The new title shows at once and rolls back if the daemon refuses it. */
 export function useRename(id: string) {
   const qc = useQueryClient();
@@ -177,6 +201,8 @@ const STREAM: Record<string, (data: unknown, qc: QueryClient) => void> = {
   },
   // Model download progress, pushed while a download runs.
   models: (data, qc) => setModels(qc, data as ModelState[]),
+  // Local title engine status and Ollama pull progress, pushed while a pull runs and when it ends.
+  titles: (data, qc) => qc.setQueryData<TitleStatus>(keys.titles, data as TitleStatus),
   // Recordings left the library: deleted, or moved to the Trash by data retention. Their cards go at once.
   removed: (data, qc) => {
     const { ids } = data as { ids: string[] };

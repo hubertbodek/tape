@@ -13,6 +13,7 @@ import {
   PlugIcon,
   RotateCwIcon,
   SettingsIcon,
+  SparklesIcon,
 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -21,13 +22,14 @@ import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Progress } from "@/components/ui/progress";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-import { api, type ModelState, type SetupReport } from "../api.ts";
+import { api, type ModelState, type SetupReport, type TitleStatus } from "../api.ts";
 import { bytes } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { canQueryNative, native, type Permission, type Permissions, type PermissionState } from "../native.ts";
-import { keys, useAgents, useModelDownload, useSetupReport } from "../queries.ts";
+import { keys, useAgents, useModelDownload, useSetupReport, useTitles } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
+import { engineDescription, engineHeading, LocalTitles } from "./LocalTitles.tsx";
 
 /** macOS permissions from the app. undefined while asking; null outside the Tape window. */
 function usePermissions(): [Permissions | null | undefined, (p: Permissions | null) => void] {
@@ -75,8 +77,11 @@ export function Setup({ doctor }: { doctor: boolean }) {
   const [perms, setPerms] = usePermissions();
   const agentsQuery = useAgents();
   const agents = agentsQuery.data?.agents ?? (agentsQuery.isError ? [] : null);
+  const titlesQuery = useTitles();
   const [connectOpen, setConnectOpen] = useState(false);
   const qc = useQueryClient();
+  // The optional titles section sits between the steps and the footer, so it renders with them, not after.
+  const ready = !!report && !!agents && perms !== undefined && !titlesQuery.isPending;
 
   const whisper = report?.models.find((m) => m.id === "whisper");
   const modelDone = whisper?.status === "present";
@@ -117,7 +122,7 @@ export function Setup({ doctor }: { doctor: boolean }) {
 
         {/* Steps 1 and 3 take their height from the report (model rows, the extension's instructions) and the
             badges from all three sources, so the list waits for them instead of growing under the reader. */}
-        {report && agents && perms !== undefined ? (
+        {ready ? (
           <ol className="flex flex-col gap-4">
             <Step n={1} done={modelDone} title="Transcription model" testId="setup-model">
               <ModelStep models={report.models} />
@@ -152,9 +157,11 @@ export function Setup({ doctor }: { doctor: boolean }) {
           )
         )}
 
-        {report && agents && perms !== undefined && (doctor || missingTools.length > 0) && <Environment report={report} />}
+        {ready && titlesQuery.data && <TitlesSection status={titlesQuery.data} />}
 
-        {!doctor && report && agents && perms !== undefined && (
+        {ready && (doctor || missingTools.length > 0) && <Environment report={report} />}
+
+        {!doctor && ready && (
           <div className="flex items-center gap-3 border-t pt-5">
             <p className="flex-1 type-body-sm text-muted-foreground">
               {allDone ? (
@@ -187,6 +194,37 @@ export function Setup({ doctor }: { doctor: boolean }) {
         }}
       />
     </>
+  );
+}
+
+/**
+ * Optional, so outside the numbered steps and "All set": which local engine titles new recordings,
+ * and the same Local AI titles dialog the library opens.
+ */
+function TitlesSection({ status }: { status: TitleStatus }) {
+  const [open, setOpen] = useState(false);
+  const ai = status.active === "apple" || status.active === "ollama";
+  return (
+    <section data-testid="setup-titles" data-ai={ai} className="flex flex-col gap-2">
+      <h2 className="type-label text-muted-foreground">Optional</h2>
+      <div className="flex flex-col gap-3 border bg-card p-5 type-body-sm">
+        <h3 className="flex items-center gap-3 type-heading">
+          <span className="flex-1">Local AI titles</span>
+          <Badge variant="outline">{ai ? "On" : "Basic"}</Badge>
+        </h3>
+        <p className="text-muted-foreground">
+          <span className="text-foreground">{engineHeading(status)}.</span> {engineDescription(status)}
+        </p>
+        <div>
+          <Button variant="outline" onClick={() => setOpen(true)}>
+            <SparklesIcon data-icon="inline-start" />
+            {ai ? "Title settings…" : "Set up local AI titles…"}
+          </Button>
+        </div>
+      </div>
+      {/* The dialog reads the same titles query, so what it changes shows here too. */}
+      <LocalTitles open={open} onClose={() => setOpen(false)} />
+    </section>
   );
 }
 

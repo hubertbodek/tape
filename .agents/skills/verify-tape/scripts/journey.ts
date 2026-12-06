@@ -546,6 +546,11 @@ try {
     if (meta.status === "ready" || meta.status === "failed") break;
   }
   check("recording reaches status 'ready'", meta.status === "ready", JSON.stringify({ status: meta.status, error: meta.error }));
+  check(
+    "meta.title is generated automatically",
+    typeof meta.title === "string" && meta.title.trim().length > 0,
+    JSON.stringify(meta.title),
+  );
   // Ready: no status badge left, the poster and the duration in its place.
   const liveReady = await watch
     .waitForFunction(
@@ -572,6 +577,23 @@ try {
       loads: watchLoads,
       card: await watchCard.textContent().catch(() => null),
     }),
+  );
+  // The generated title reaches the open library too, before the viewer renames the recording below.
+  const watchLink = watch.locator(`a[href="/r/${created.id}"]`);
+  await watch
+    .waitForFunction(
+      ([id, t]) => document.querySelector(`a[href="/r/${id}"]`)?.textContent?.trim() === t,
+      [created.id, meta.title] as const,
+      {
+        timeout: 5000,
+      },
+    )
+    .catch(() => {});
+  const cardTitle = ((await watchLink.textContent().catch(() => "")) ?? "").trim();
+  check(
+    "library card shows the generated title instead of 'Untitled recording'",
+    typeof meta.title === "string" && cardTitle === meta.title && cardTitle !== "Untitled recording",
+    JSON.stringify({ cardTitle, metaTitle: meta.title }),
   );
   check("open library kept one /api/stream through record, stop and processing", watchStreams === 1, `${watchStreams} stream requests`);
   await watch.screenshot({
@@ -761,6 +783,11 @@ try {
   );
   const overview = await call("get_recording", { recording: link });
   check(
+    "MCP get_recording header includes the generated title",
+    typeof meta.title === "string" && overview.text.includes(`# Recording ${created.id}: ${meta.title}`),
+    overview.text.split("\n")[0],
+  );
+  check(
     "MCP get_recording timeline has the 500 and the click",
     overview.text.includes("500") && overview.text.includes("Save changes") && !overview.res.isError,
     overview.text,
@@ -928,6 +955,49 @@ try {
     JSON.stringify({ confirmed, clipboard }),
   );
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "library-copied.png") });
+
+  // Local AI titles dialog: status, privacy note, and agent setup prompt (plus 1-click pull when Ollama runs).
+  const titlesBtn = viewer.getByRole("button", { name: /titles/i });
+  await titlesBtn.click();
+  const titlesDialog = viewer.getByRole("dialog", { name: "Local AI titles" });
+  const dialogLoaded = await titlesDialog
+    .getByText(/public weights only/i)
+    .waitFor({ timeout: 5_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  const dialogText = dialogLoaded ? ((await titlesDialog.textContent()) ?? "") : ((await titlesDialog.textContent().catch(() => "")) ?? "");
+  check(
+    "Local AI titles dialog shows engine status and privacy guarantee",
+    dialogLoaded && dialogText.includes("public weights only") && /Apple FoundationModels|Local Ollama|Basic fallback/.test(dialogText),
+    dialogText.slice(0, 240),
+  );
+  // Wait for the dialog's open animation to finish before screenshotting.
+  await titlesDialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {}))));
+  await viewer.screenshot({ path: join(EVIDENCE, "ui", "titles.png") });
+  check("Local AI titles dialog shares the page's one /api/stream", streams === 1, `${streams} stream requests`);
+  // Without an AI engine the dialog offers the setup prompt; Copy prompt confirms on the button and copies it.
+  const titleStatus = await api<{ setup: { agentPrompt: string } }>("/api/titles");
+  const copyPrompt = titlesDialog.getByRole("button", { name: "Copy prompt" });
+  if (await copyPrompt.count()) {
+    await copyPrompt.click();
+    const promptConfirmed = await copyPrompt
+      .getByText("Copied", { exact: true })
+      .waitFor({ state: "visible", timeout: 2_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    const promptClip = await viewer.evaluate(() => navigator.clipboard.readText()).catch((err: Error) => `error: ${err.message}`);
+    check(
+      "Local AI titles Copy prompt confirms on the button and copies the setup prompt",
+      promptConfirmed && promptClip === titleStatus.setup.agentPrompt,
+      JSON.stringify({ promptConfirmed, promptClip: promptClip.slice(0, 80) }),
+    );
+  } else console.log("Local AI titles: an AI engine is active, so there is no setup prompt to copy");
+  await titlesDialog.getByRole("button", { name: "Done" }).click();
+  await titlesDialog.waitFor({ state: "hidden", timeout: 5_000 });
 
   // 10b. The narrowest phone width: nothing may push the page sideways or clip a card.
   await viewer.setViewportSize({ width: 320, height: 700 });
@@ -1113,7 +1183,14 @@ try {
 
   // 10d. A cold load on Slow 4G (DevTools' preset), cache disabled: each page must hold still while its data,
   //      fonts and video arrive. Sums the Layout Instability API's layout-shift entries, as CLS does.
-  const coldLoadCls = async (path: string, ready: string, base = `http://localhost:${PORT}`, width = 1440, init?: () => void) => {
+  const coldLoadCls = async (
+    path: string,
+    ready: string,
+    base = `http://localhost:${PORT}`,
+    width = 1440,
+    init?: () => void,
+    track?: string,
+  ) => {
     const slow = await context.newPage();
     if (init) await slow.addInitScript(init);
     await slow.setViewportSize({ width, height: 900 });
@@ -1148,12 +1225,29 @@ try {
         }
       }).observe({ type: "layout-shift", buffered: true });
     });
+    // A centred dialog grows by its transform, which the Layout Instability API does not count: for `track`,
+    // record the element's box every frame once its open animation is over.
+    if (track)
+      await slow.addInitScript((sel) => {
+        const w = window as unknown as { __boxes: string[] };
+        w.__boxes = [];
+        const frame = () => {
+          const el = document.querySelector(sel);
+          if (el && !el.getAnimations({ subtree: true }).some((a) => a.playState === "running")) {
+            const r = el.getBoundingClientRect();
+            const box = `${Math.round(r.top)},${Math.round(r.height)}`;
+            if (w.__boxes.at(-1) !== box) w.__boxes.push(box);
+          }
+          requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+      }, track);
     await slow.goto(`${base}${path}`);
     await slow.locator(ready).first().waitFor({ timeout: 60_000 });
     await slow.waitForTimeout(3000);
     const result = await slow.evaluate(() => {
-      const w = window as unknown as { __cls: number; __shifts: string[] };
-      return { cls: w.__cls, shifts: w.__shifts };
+      const w = window as unknown as { __cls: number; __shifts: string[]; __boxes?: string[] };
+      return { cls: w.__cls, shifts: w.__shifts, boxes: w.__boxes ?? [] };
     });
     await slow.close();
     return result;
@@ -1178,6 +1272,23 @@ try {
     undefined,
     windowBridge,
   );
+  // /titles opens the Local AI titles dialog over the library. It must open at its final size once /api/titles
+  // answers, not grow from a spinner: its box (top, height) takes one value from the first settled frame on.
+  {
+    const { cls, boxes } = await coldLoadCls(
+      "/titles",
+      "[data-testid='local-titles'] [data-slot='item']",
+      undefined,
+      1440,
+      undefined,
+      "[data-testid='local-titles']",
+    );
+    check(
+      "library /titles opens the Local AI titles dialog at its final size on Slow 4G (CLS < 0.01, one box)",
+      cls < 0.01 && boxes.length === 1,
+      `CLS ${cls.toFixed(4)}; boxes (top,height): ${boxes.join(" → ")}`,
+    );
+  }
 
   // 11. First run on a fresh Mac: a second isolated daemon with an empty TAPE_HOME and HOME, its model
   //     URLs pointed at a local fixture (never the 1.6 GB download). The setup screen downloads through
@@ -1613,6 +1724,37 @@ try {
       env1.includes(`localhost:${PORT}`) &&
       env1.includes("ffmpeg/"),
     env1,
+  );
+  // Local AI titles sit under the steps as optional, with the engine in use, and open the library's dialog.
+  const titlesSection = doctor.getByTestId("setup-titles");
+  const titlesShown = await titlesSection.waitFor({ timeout: 10_000 }).then(
+    () => true,
+    () => false,
+  );
+  const titlesText = titlesShown ? ((await titlesSection.textContent()) ?? "") : "";
+  let titlesDialogFromDoctor = false;
+  if (titlesShown) {
+    await titlesSection.getByRole("button", { name: /local AI titles|Title settings/i }).click();
+    const dialog = doctor.getByRole("dialog", { name: "Local AI titles" });
+    titlesDialogFromDoctor = await dialog
+      .getByText(/public weights only/i)
+      .waitFor({ timeout: 5_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))).catch(() => {});
+    await doctor.screenshot({ path: join(EVIDENCE, "ui", "doctor-titles.png") });
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await dialog.waitFor({ state: "hidden", timeout: 5_000 }).catch(() => {});
+  }
+  check(
+    "doctor: optional Local AI titles section shows the engine and opens the titles dialog",
+    titlesShown &&
+      /Optional/.test(titlesText) &&
+      /Apple FoundationModels|Local Ollama|Basic fallback/.test(titlesText) &&
+      titlesDialogFromDoctor,
+    titlesText.slice(0, 200),
   );
   if (RES) {
     // The release daemon finds the bundled tools first (#16), with Homebrew hidden by the sandbox.

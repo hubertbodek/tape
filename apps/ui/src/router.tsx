@@ -2,7 +2,7 @@
 import { useMemo, useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from "react";
 
 export type Route =
-  | { name: "library"; connect?: boolean }
+  | { name: "library"; connect?: boolean; titles?: boolean }
   | { name: "recording"; id: string }
   | { name: "setup"; doctor: boolean }
   | { name: "settings" }
@@ -11,6 +11,7 @@ export type Route =
 export function parse(pathname: string): Route {
   if (pathname === "/" || pathname === "/index.html") return { name: "library" };
   if (pathname === "/connect") return { name: "library", connect: true };
+  if (pathname === "/titles") return { name: "library", titles: true };
   if (pathname === "/settings") return { name: "settings" };
   if (pathname === "/setup" || pathname === "/doctor") return { name: "setup", doctor: pathname === "/doctor" };
   const m = pathname.match(/^\/r\/([a-z0-9]+)\/?$/);

@@ -1,4 +1,4 @@
-import { PlugIcon } from "lucide-react";
+import { PlugIcon, SparklesIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,10 +13,11 @@ import { Header, RecordButton } from "../Header.tsx";
 import { useHealth, useRecordings, useSettings, useSetupReport } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
+import { LocalTitles } from "./LocalTitles.tsx";
 import { RetentionNotice } from "./Settings.tsx";
 import { SetupBanner } from "./Setup.tsx";
 
-export function Library({ connect = false }: { connect?: boolean }) {
+export function Library({ connect = false, titles = false }: { connect?: boolean; titles?: boolean }) {
   const list = useRecordings();
   const health = useHealth();
   // The setup banner and the retention notice sit above the list, so it waits for both of their sources.
@@ -36,6 +37,10 @@ export function Library({ connect = false }: { connect?: boolean }) {
             {browserLine}
           </span>
         )}
+        <Button variant="outline" aria-label="Local AI titles" onClick={() => navigate("/titles")}>
+          <SparklesIcon data-icon="inline-start" className="max-sm:m-0" />
+          <span className="max-sm:hidden">Titles</span>
+        </Button>
         <Button variant="outline" onClick={() => navigate("/connect")}>
           <PlugIcon data-icon="inline-start" />
           Connect agent
@@ -77,6 +82,7 @@ export function Library({ connect = false }: { connect?: boolean }) {
         )}
       </main>
       <ConnectAgent open={connect} onClose={() => navigate("/")} />
+      <LocalTitles open={titles} onClose={() => navigate("/")} />
     </>
   );
 }

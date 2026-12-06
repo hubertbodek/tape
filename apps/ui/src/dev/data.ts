@@ -41,6 +41,45 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
             800,
           )
         : later({ ...(f.agents.agents.find((a) => a.id === id) as AgentStatus), connection: "connected" }, 800),
+    titles: () =>
+      later({
+        active: "deterministic",
+        apple: { supported: false, available: false },
+        ollama: {
+          url: "http://127.0.0.1:11434",
+          installed: true,
+          running: true,
+          models: [],
+          recommendedModel: "qwen2.5:1.5b",
+          recommendedSize: "~1 GB",
+          pulling: null,
+        },
+        setup: {
+          command: "ollama pull qwen2.5:1.5b",
+          agentPrompt:
+            "Set up local AI titles for Tape on this Mac. Ollama is already running at http://127.0.0.1:11434. Run `ollama pull qwen2.5:1.5b` and verify `curl -s http://127.0.0.1:11434/api/tags` lists it. Tape detects the model automatically; no config change is needed.",
+        },
+      }),
+    pullTitleModel: (model) =>
+      later({
+        active: "ollama",
+        model: model ?? "qwen2.5:1.5b",
+        apple: { supported: false, available: false },
+        ollama: {
+          url: "http://127.0.0.1:11434",
+          installed: true,
+          running: true,
+          models: [model ?? "qwen2.5:1.5b"],
+          recommendedModel: "qwen2.5:1.5b",
+          recommendedSize: "~1 GB",
+          pulling: null,
+        },
+        setup: {
+          command: "ollama pull qwen2.5:1.5b",
+          agentPrompt:
+            "Set up local AI titles for Tape on this Mac. Ollama is already running at http://127.0.0.1:11434. Run `ollama pull qwen2.5:1.5b` and verify `curl -s http://127.0.0.1:11434/api/tags` lists it. Tape detects the model automatically; no config change is needed.",
+        },
+      }),
     // No fixtures for these yet: setup, settings, model downloads and diagnostics still talk to the daemon.
     setup: real.setup,
     settings: real.settings,

@@ -9,6 +9,7 @@ import type {
   SettingsPatch,
   SetupReport,
   TapeSettings,
+  TitleStatus,
   TranscriptSegment,
 } from "@tape/daemon/types";
 
@@ -21,6 +22,7 @@ export type {
   SettingsPatch,
   SetupReport,
   TapeSettings,
+  TitleStatus,
   TranscriptSegment,
 };
 export type Recording = RecordingMeta & { link: string };
@@ -77,6 +79,13 @@ const daemonApi = {
   downloadModels: () => get<ModelState[]>("/api/models/download", { method: "POST" }),
   pauseModels: () => get<ModelState[]>("/api/models/download", { method: "DELETE" }),
   installAgent: (id: string) => get<AgentStatus>(`/api/agents/${id}/install`, { method: "POST" }),
+  titles: (signal?: AbortSignal) => get<TitleStatus>("/api/titles", { signal }),
+  pullTitleModel: (model?: string) =>
+    get<TitleStatus>("/api/titles/pull", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(model ? { model } : {}),
+    }),
   videoUrl: (id: string) => `/api/recordings/${id}/video`,
   posterUrl: (id: string) => `/api/recordings/${id}/poster.jpg`,
 };

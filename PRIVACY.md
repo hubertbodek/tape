@@ -15,6 +15,7 @@ Tape records only when you explicitly start a recording (via the menu bar, **⌃
 - **Screen video.** Captures the display under your mouse pointer (H.264 MP4, up to 30 fps, cursor visible).
 - **Microphone audio.** Captures your microphone when **Record Microphone** is enabled (on by default). Tape does **not** record system audio, even though macOS groups both under the "Screen & System Audio Recording" permission.
 - **Local voice transcription.** Runs `whisper.cpp` locally on your Mac against the recording's audio track to produce `transcript.json` and `transcript.vtt`. Audio never leaves your Mac.
+- **Local recording titles.** After transcription, the daemon titles a recording that has none from the transcript and the page titles, hosts and paths, errors and click labels in its events (never request or response bodies, headers, typed values or URL query strings). It asks Apple FoundationModels on macOS 26+ through `Tape.app`, else a local Ollama on `127.0.0.1`, else builds the title itself. Tape refuses an Ollama address outside loopback. Set `TAPE_AUTO_TITLE=0` to turn it off.
 
 ### Browser extension (`Tape Capture`)
 
@@ -60,6 +61,8 @@ The installed `Tape.app` makes outbound network requests in two places.
 - `https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin`
 
 Both files are checked against pinned SHA-256 hashes before use.
+
+**Local AI title model (optional).** When you press **Download** in **Local AI titles**, Tape asks your local Ollama (`127.0.0.1:11434`) to pull a small model (`qwen2.5:1.5b`). Ollama, not Tape, downloads it from the Ollama registry under Ollama's own terms. Tape itself only talks to Ollama over loopback.
 
 **Update checks.** A `Tape.app` downloaded from GitHub Releases checks for a new version once a day, and when you choose **Check for Updates…**, using the open-source [Sparkle](https://sparkle-project.org) framework. It requests `https://github.com/hubertbodek/tape/releases/latest/download/appcast.xml`, which GitHub redirects to its download servers. The request carries Tape's and Sparkle's version numbers in its `User-Agent` header and nothing about you, your Mac or your recordings: Sparkle's system profile is off. No check runs while you record. When you choose to install an update, Tape downloads the new DMG from the same GitHub release and checks its EdDSA signature before opening it. GitHub sees your IP address for these requests, under [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement). A `Tape.app` built from a source checkout never checks for updates. If you instead install from source with `scripts/install.sh`, that script also downloads the same two models and may contact Homebrew and npm to install prerequisites and dependencies.
 

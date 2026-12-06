@@ -19,7 +19,7 @@ function App() {
   useDaemonStream();
   switch (route.name) {
     case "library":
-      return <Library connect={!!route.connect} />;
+      return <Library connect={!!route.connect} titles={!!route.titles} />;
     case "recording":
       return <Recording key={route.id} id={route.id} />;
     case "setup":

@@ -97,7 +97,7 @@ Tape rewrites that launcher on every start to point at the running `Tape.app`, s
 
 ## Data, privacy, and security
 
-Everything Tape records stays on your Mac under `~/Library/Application Support/Tape/recordings/<id>/`. Transcription runs locally with `whisper.cpp`. Tape has no accounts, no analytics, and no remote servers; the only outbound requests Tape makes are downloading the two pinned speech models from Hugging Face during setup.
+Everything Tape records stays on your Mac under `~/Library/Application Support/Tape/recordings/<id>/`. Transcription runs locally with `whisper.cpp`, and recording titles are generated locally after transcription: Apple FoundationModels on macOS 26+, else a model in a local Ollama on `127.0.0.1` if one runs, else the first spoken sentence or the active tab (set one up from **Local AI titles** in the library or in Setup). Tape has no accounts, no analytics, and no remote servers; the only outbound requests Tape makes are downloading the two pinned speech models from Hugging Face during setup.
 
 - The local daemon listens on `127.0.0.1` only (`:47823`), rejects unexpected `Host` headers and cross-site write origins, and rejects WebSocket connections from any browser `Origin` other than Tape's pinned extension ID.
 - The extension stays passive until a recording starts.

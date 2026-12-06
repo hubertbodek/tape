@@ -10,6 +10,8 @@ export type RecordingStatus = "recording" | "processing" | "ready" | "failed";
 export interface RecordingMeta {
   id: string;
   title?: string;
+  /** The title came from auto-titling, not the user: processing may replace it with a better one (after a waiting transcript). */
+  titleGenerated?: boolean;
   createdAt: string; // ISO
   /** Epoch ms of video time 0. Every event offset is measured from here. */
   startedAtMs: number;
@@ -175,6 +177,38 @@ export interface SetupReport {
   /** Command-line tools processing needs; path null when not found. */
   tools: { name: string; path: string | null }[];
   daemon: { url: string; home: string; checkout?: { path: string; branch?: string; commit?: string } };
+}
+
+export type TitleEngine = "apple" | "ollama" | "deterministic" | "disabled";
+
+export interface TitlePullProgress {
+  model: string;
+  status: string;
+  completed?: number;
+  total?: number;
+  error?: string;
+}
+
+export interface TitleStatus {
+  active: TitleEngine;
+  model?: string;
+  apple: {
+    supported: boolean;
+    available: boolean;
+  };
+  ollama: {
+    url: string;
+    installed: boolean;
+    running: boolean;
+    models: string[];
+    recommendedModel: string;
+    recommendedSize: string;
+    pulling?: TitlePullProgress | null;
+  };
+  setup: {
+    command: string;
+    agentPrompt: string;
+  };
 }
 
 /** How many days Tape keeps a recording before moving it to the Trash; null keeps them forever. */

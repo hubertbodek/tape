@@ -14,7 +14,17 @@ import pkg from "../../package.json" with { type: "json" };
 import { RELEASE, UI_DIR as BUILT_UI_DIR } from "../core/layout.ts";
 import { applyPatch, DAY_MS, expired, loadSettings, retentionActive, saveSettings, settingsView } from "../core/retention.ts";
 import { recordingLink, RecordingStore } from "../core/store.ts";
-import type { CapturedEvent, CaptureScope, CaptureSource, RecordingMeta, SetupReport, TapeSettings } from "../core/types.ts";
+import { getTitleStatus, pullOllamaModel, RECOMMENDED_OLLAMA_MODEL } from "../core/title.ts";
+import type {
+  CapturedEvent,
+  CaptureScope,
+  CaptureSource,
+  RecordingMeta,
+  SetupReport,
+  TapeSettings,
+  TitlePullProgress,
+  TitleStatus,
+} from "../core/types.ts";
 import { createAgents, type AgentOptions } from "./agents.ts";
 import { appOwningPort, browserLabel } from "./peer.ts";
 import { sanitizeEvents } from "./sanitize.ts";
@@ -207,6 +217,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const processing = new Map<string, Promise<RecordingMeta>>();
   /** Jobs still running (ffprobe, the poster, whisper-cli); /api/health reports how many. */
   const running = new Set<Promise<RecordingMeta>>();
+  let titlePull: TitlePullProgress | null = null;
+  let titlePullJob: Promise<void> | null = null;
   /** Recordings with a job running; data retention leaves them alone. */
   const busy = new Map<string, number>();
   let port = opts.port ?? 0;
@@ -234,6 +246,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
 
   function broadcastUi(meta: RecordingMeta) {
     const data = `event: recording\ndata: ${JSON.stringify(meta)}\n\n`;
+    for (const res of sseClients) res.write(data);
+  }
+
+  function broadcastTitles(status: TitleStatus) {
+    const data = `event: titles\ndata: ${JSON.stringify(status)}\n\n`;
     for (const res of sseClients) res.write(data);
   }
 
@@ -505,6 +522,48 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         log(`registered the MCP server with ${status.name}`);
         return json(res, 200, status);
       }
+      if (path === "/api/titles" && method === "GET") {
+        return json(res, 200, await getTitleStatus(opts.process?.title, titlePull));
+      }
+      if (path === "/api/titles/pull" && method === "POST") {
+        const body = (await readBody(req)) as { model?: string };
+        const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : RECOMMENDED_OLLAMA_MODEL;
+        if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,120}$/.test(model)) return json(res, 400, { error: `Invalid model name: ${model}` });
+        if (titlePullJob) return json(res, 202, await getTitleStatus(opts.process?.title, titlePull));
+        const current = await getTitleStatus(opts.process?.title);
+        if (!current.ollama.running) {
+          return json(res, 400, { error: `Local Ollama is not running at ${current.ollama.url}` });
+        }
+        titlePull = { model, status: "starting" };
+        const initial: TitleStatus = { ...current, ollama: { ...current.ollama, pulling: titlePull } };
+        broadcastTitles(initial);
+        log(`pulling local Ollama title model: ${model}`);
+        let lastBroadcast = 0;
+        titlePullJob = pullOllamaModel(model, opts.process?.title, (p) => {
+          titlePull = p;
+          const now = Date.now();
+          if (now - lastBroadcast >= 150 || p.status === "success") {
+            lastBroadcast = now;
+            broadcastTitles({ ...current, ollama: { ...current.ollama, pulling: titlePull } });
+          }
+        })
+          .then(async () => {
+            titlePull = null;
+            titlePullJob = null;
+            const next = await getTitleStatus(opts.process?.title, null);
+            broadcastTitles(next);
+            log(`pulled local Ollama title model: ${model}`);
+          })
+          .catch(async (err: unknown) => {
+            const message = err instanceof Error ? err.message : String(err);
+            titlePull = { model, status: "failed", error: message };
+            titlePullJob = null;
+            const next = await getTitleStatus(opts.process?.title, titlePull);
+            broadcastTitles(next);
+            log(`failed to pull Ollama model ${model}: ${message}`);
+          });
+        return json(res, 202, initial);
+      }
       if (path === "/api/recordings" && method === "GET") {
         const all = await store.list();
         return json(
@@ -533,7 +592,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         if (!sub && method === "PATCH") {
           const body = (await readBody(req)) as { title?: string };
           const meta = await store.updateMeta(id, (mm) => {
-            if (typeof body.title === "string") mm.title = body.title.slice(0, 200) || undefined;
+            if (typeof body.title !== "string") return;
+            mm.title = body.title.slice(0, 200) || undefined;
+            delete mm.titleGenerated;
           });
           broadcastUi(meta);
           return json(res, 200, meta);
@@ -570,8 +631,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         return json(res, 404, { error: "unknown endpoint" });
       }
 
-      // UI: a single-page app; the client routes / and /r/<id>.
-      if (["/", "/index.html", "/connect", "/setup", "/doctor", "/settings"].includes(path) || /^\/r\/[a-z0-9]+\/?$/.test(path)) {
+      // UI: a single-page app; the client routes /, /connect, /setup, /doctor, /settings, /titles and /r/<id>.
+      if (
+        ["/", "/index.html", "/connect", "/setup", "/doctor", "/settings", "/titles"].includes(path) ||
+        /^\/r\/[a-z0-9]+\/?$/.test(path)
+      ) {
         const index = join(UI_DIR, "index.html");
         if (existsSync(index)) return sendFile(req, res, index);
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
