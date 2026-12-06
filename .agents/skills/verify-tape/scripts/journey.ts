@@ -181,6 +181,7 @@ const context = await chromium.launchPersistentContext(join(runDir, "chromium-pr
 });
 let exitCode = 0;
 let fresh: ChildProcess | undefined;
+let watchBrowser: import("playwright").Browser | undefined;
 let storeDaemonProc: ChildProcess | undefined;
 let models: ReturnType<typeof createServer> | undefined;
 try {
@@ -435,6 +436,20 @@ try {
   const page = await context.newPage();
   await page.goto(SITE);
   await page.bringToFront();
+  // Someone has the library open the whole time, in a browser of its own so the extension's active tab stays
+  // the test page. Recording, processing and ready must reach it through the one stream, without a reload.
+  watchBrowser = await chromium.launch({ channel: "chromium", headless: true });
+  const watch = await watchBrowser.newPage();
+  let watchLoads = 0;
+  let watchStreams = 0;
+  watch.on("framenavigated", (f) => {
+    if (f === watch.mainFrame()) watchLoads++;
+  });
+  watch.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/stream") watchStreams++;
+  });
+  await watch.goto(`http://localhost:${PORT}/`);
+  await watch.getByRole("heading", { name: "Recordings" }).waitFor({ timeout: 10_000 });
   await sleep(300);
   const created = await api<{
     id: string;
@@ -451,6 +466,19 @@ try {
     "POST /api/recordings returns a videoPath inside the isolated TAPE_HOME",
     created.videoPath.startsWith(env.TAPE_HOME!),
     created.videoPath,
+  );
+  const watchCard = watch.locator("[data-slot=card]").filter({ has: watch.locator(`a[href="/r/${created.id}"]`) });
+  const liveRecording = await watchCard
+    .locator("[data-slot=badge][data-variant=record]")
+    .waitFor({ timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  check(
+    "open library shows a started recording as 'recording' without a reload",
+    liveRecording,
+    await watchCard.textContent().catch(() => null),
   );
   await sleep(600);
 
@@ -517,6 +545,33 @@ try {
     if (meta.status === "ready" || meta.status === "failed") break;
   }
   check("recording reaches status 'ready'", meta.status === "ready", JSON.stringify({ status: meta.status, error: meta.error }));
+  // Ready: no status badge left, the poster and the duration in its place.
+  const liveReady = await watch
+    .waitForFunction(
+      (id) => {
+        const card = document.querySelector(`a[href="/r/${id}"]`)?.closest("[data-slot=card]");
+        return (
+          !!card &&
+          !card.querySelector("[data-variant=record],[data-variant=warning]") &&
+          !!card.querySelector("img") &&
+          /\d+:\d\d/.test(card.textContent ?? "")
+        );
+      },
+      created.id,
+      { timeout: 10_000 },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+  check(
+    "open library shows the processed recording (poster, duration, no status badge) without a reload",
+    liveReady && watchLoads === 1,
+    JSON.stringify({ loads: watchLoads, card: await watchCard.textContent().catch(() => null) }),
+  );
+  check("open library kept one /api/stream through record, stop and processing", watchStreams === 1, `${watchStreams} stream requests`);
+  await watch.screenshot({ path: join(EVIDENCE, "ui", "library-live-ready.png") });
+  await watchBrowser.close();
   let processingAfterReady = (await api<{ processing?: number }>("/api/health")).processing;
   for (let end = Date.now() + 5000; processingAfterReady !== 0 && Date.now() < end; await sleep(200))
     processingAfterReady = (await api<{ processing?: number }>("/api/health")).processing;
@@ -922,27 +977,30 @@ try {
   const freshLog = (await import("node:fs")).createWriteStream(join(freshDir, "daemon.log"));
   // The same daemon the run proves: the release app's bundled Node and daemon/main.mjs in the sandbox that
   // hides Homebrew (so the waiting transcript is made by the bundled whisper-cli), or the checkout's.
-  fresh = RES
-    ? spawn("/usr/bin/sandbox-exec", ["-f", SANDBOX, join(HELPERS, "node"), join(RES, "daemon", "main.mjs")], {
-        cwd: RES,
-        env: freshEnv,
-        stdio: ["ignore", "pipe", "pipe"],
-      })
-    : spawn(process.execPath, [join(REPO, "apps", "daemon", "src", "daemon", "main.ts")], {
-        env: freshEnv,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-  fresh.stdout!.pipe(freshLog);
-  fresh.stderr!.pipe(freshLog);
-  for (let end = Date.now() + 10_000; Date.now() < end; await sleep(100)) {
-    if (
-      await fetch(`${FRESH}/api/health`).then(
-        (r) => r.ok,
-        () => false,
+  const startFresh = async () => {
+    fresh = RES
+      ? spawn("/usr/bin/sandbox-exec", ["-f", SANDBOX, join(HELPERS, "node"), join(RES, "daemon", "main.mjs")], {
+          cwd: RES,
+          env: freshEnv,
+          stdio: ["ignore", "pipe", "pipe"],
+        })
+      : spawn(process.execPath, [join(REPO, "apps", "daemon", "src", "daemon", "main.ts")], {
+          env: freshEnv,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+    fresh.stdout!.pipe(freshLog, { end: false });
+    fresh.stderr!.pipe(freshLog, { end: false });
+    for (let end = Date.now() + 10_000; Date.now() < end; await sleep(100)) {
+      if (
+        await fetch(`${FRESH}/api/health`).then(
+          (r) => r.ok,
+          () => false,
+        )
       )
-    )
-      break;
-  }
+        break;
+    }
+  };
+  await startFresh();
   const freshModelFile = join(freshDir, "home", "models", "ggml-large-v3-turbo.bin");
 
   // A recording before the model exists: it works, its transcript waits.
@@ -996,9 +1054,19 @@ try {
       () => false,
     );
   check("library on a fresh Mac links to setup because transcripts wait for the model", banner);
+  // A second tab keeps the library open through the download; its banner has no poll, only the stream.
+  const bannerTab = await context.newPage();
+  await bannerTab.goto(`http://localhost:${freshPort}/`);
+  await bannerTab.getByTestId("setup-banner").waitFor({ timeout: 10_000 });
+  let setupStreams = 0;
+  setup.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/stream") setupStreams++;
+  });
   await setup.goto(`http://localhost:${freshPort}/setup`);
   const whisperRow = setup.locator("[data-model='whisper']");
   await whisperRow.waitFor({ timeout: 10_000 });
+  await setup.waitForTimeout(1000);
+  check("setup page opens one /api/stream connection", setupStreams === 1, `${setupStreams} stream requests`);
   await setup.screenshot({
     path: join(EVIDENCE, "ui", "setup-first-run.png"),
     fullPage: true,
@@ -1086,6 +1154,66 @@ try {
     );
   }
   await setup.close();
+  const bannerGone = await bannerTab
+    .getByTestId("setup-banner")
+    .waitFor({ state: "detached", timeout: 10_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  check("an open library drops the setup banner once the model is downloaded, without a reload", bannerGone);
+
+  // 11b. The daemon restarts (an update, a crash) while the library is open. Its EventSource reconnects by itself;
+  //      what changed meanwhile never came down the stream, so the page must refetch on reconnect. The change is
+  //      written to meta.json while no daemon runs, which is the one way to be sure no event carries it.
+  const restartTab = bannerTab;
+  const restartCard = restartTab.locator(`a[href="/r/${early.id}"]`);
+  await restartCard.waitFor({ timeout: 10_000 });
+  const restartLoads: string[] = [];
+  restartTab.on("framenavigated", (f) => {
+    if (f === restartTab.mainFrame()) restartLoads.push(f.url());
+  });
+  const exited = new Promise((r) => fresh!.once("exit", r));
+  fresh!.kill("SIGTERM");
+  await exited;
+  const earlyMetaPath = join(freshDir, "home", "recordings", early.id, "meta.json");
+  const restartTitle = `Changed while the daemon was down ${early.id}`;
+  await writeFile(earlyMetaPath, JSON.stringify({ ...JSON.parse(await readFile(earlyMetaPath, "utf8")), title: restartTitle }, null, 2));
+  await sleep(1500);
+  await startFresh();
+  const caughtUp = await restartCard
+    .filter({ hasText: restartTitle })
+    .waitFor({ timeout: 15_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  check(
+    "after a daemon restart the open library reconnects and shows what changed meanwhile, without a reload",
+    caughtUp && restartLoads.length === 0,
+    JSON.stringify({ loads: restartLoads, card: await restartCard.textContent().catch(() => null) }),
+  );
+  // And the reconnected stream carries live updates again.
+  const afterRestart = `Renamed after the restart ${early.id}`;
+  await api(
+    `/api/recordings/${early.id}`,
+    { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: afterRestart }) },
+    FRESH,
+  );
+  const liveAfterRestart = await restartCard
+    .filter({ hasText: afterRestart })
+    .waitFor({ timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  check(
+    "after the restart the stream carries renames to the open library again",
+    liveAfterRestart,
+    await restartCard.textContent().catch(() => null),
+  );
+  await restartTab.screenshot({ path: join(EVIDENCE, "ui", "library-after-restart.png") });
+  await restartTab.close();
 
   // 12. Permissions as the Tape window reports them. The page talks to a stand-in for the Swift bridge;
   //     the real TCC prompts and System Settings panes are a human step.
@@ -1460,6 +1588,7 @@ try {
   site.close();
   models?.close();
   fresh?.kill("SIGTERM");
+  await watchBrowser?.close().catch(() => {});
   storeDaemonProc?.kill("SIGTERM");
   const failed = checks.filter((c) => !c.ok);
   exitCode = failed.length ? 1 : 0;
