@@ -15,7 +15,7 @@ export interface EventFilter {
   assets?: boolean;
 }
 
-const USER_KINDS: EventKind[] = ["click", "input", "navigation"];
+const USER_KINDS: EventKind[] = ["click", "input", "navigation", "tab"];
 
 /** API calls: what a page asked its backend for. Everything else the browser fetched is an asset. */
 export function isApiCall(e: NetworkEvent): boolean {
@@ -102,6 +102,8 @@ export function summarize(e: IndexedEvent): string {
       return `console.${e.level}${e.origin === "exception" ? " (uncaught)" : ""}: ${oneLine(e.message, 400)}`;
     case "navigation":
       return `Navigated to ${e.url}${e.transition ? ` (${e.transition})` : ""}`;
+    case "tab":
+      return `${e.initial ? "On tab" : "Switched to tab"}${e.title ? ` ${quote(oneLine(e.title, 120))}` : ""} (${e.url})`;
     case "click":
       return `Clicked ${e.tag ? `<${e.tag}>` : "element"}${e.text ? ` ${quote(oneLine(e.text, 80))}` : ""} (${e.selector})${e.x !== undefined ? ` at ${e.x},${e.y}` : ""}`;
     case "input":
@@ -137,7 +139,7 @@ export function renderEvent(e: IndexedEvent, opts: RenderOptions = {}): string {
   } else if (e.kind === "console") {
     if (e.stack) lines.push(`    ${e.stack.split("\n").slice(0, 12).join("\n    ")}`);
     if (e.pageUrl) lines.push(`    page: ${e.pageUrl}`);
-  } else if (e.pageUrl && e.kind !== "navigation") {
+  } else if (e.pageUrl && e.kind !== "navigation" && e.kind !== "tab") {
     lines.push(`    page: ${e.pageUrl}`);
   }
   return lines.join("\n");
