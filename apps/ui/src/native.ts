@@ -22,6 +22,8 @@ export type NativeQuery =
   /** Shows the macOS prompt where it still can, else opens the System Settings pane; answers with the new state. */
   | { type: "requestPermission"; permission: Permission }
   | { type: "reveal"; path: string }
+  /** The Copy Diagnostics block as the menu item builds it: the app's part, then the daemon's. */
+  | { type: "diagnostics" }
   /** Quits and reopens Tape, which macOS needs before a new screen recording permission applies. */
   | { type: "relaunch" };
 
@@ -67,6 +69,7 @@ export const native = {
   requestPermission: (permission: Permission) => query<Permissions>({ type: "requestPermission", permission }),
   reveal: (path: string) => query<null>({ type: "reveal", path }),
   relaunch: () => query<null>({ type: "relaunch" }),
+  diagnostics: () => query<string>({ type: "diagnostics" }),
   toggleRecording: () => post({ type: "toggleRecording" }),
   titlebar: (height: number, controls: Rect[]) => post({ type: "titlebar", height, controls }),
 

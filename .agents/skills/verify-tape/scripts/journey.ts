@@ -777,6 +777,7 @@ try {
           postMessage: async (q: { type: string; permission?: string }) => {
             calls.push(q);
             if (q.type === "requestPermission" && q.permission === "microphone") state = { ...state, microphone: "granted" };
+            if (q.type === "diagnostics") return "Tape diagnostics from the app stand-in";
             return q.type === "permissions" || q.type === "requestPermission" ? state : null;
           },
         },
@@ -818,6 +819,21 @@ try {
       calls.some((c) => c.type === "requestPermission" && c.permission === "microphone") &&
       calls.some((c) => c.type === "requestPermission" && c.permission === "screen"),
     JSON.stringify({ before, calls }),
+  );
+  // Copy diagnostics in the window copies what the app builds (the menu item's text) through the app's pasteboard.
+  await perms
+    .getByTestId("copy-diagnostics")
+    .click({ timeout: 5_000 })
+    .catch(() => {});
+  await sleep(500);
+  const diagCalls = (
+    (await perms.evaluate(() => (window as unknown as { __nativeCalls: unknown[] }).__nativeCalls)) as Record<string, unknown>[]
+  ).filter((c) => c.type === "diagnostics" || (c.type === "copy" && String(c.text).startsWith("Tape diagnostics")));
+  check(
+    "doctor in the window: Copy diagnostics asks the app for the block and copies it through the app",
+    diagCalls.some((c) => c.type === "diagnostics") &&
+      diagCalls.some((c) => c.type === "copy" && c.text === "Tape diagnostics from the app stand-in"),
+    JSON.stringify(diagCalls),
   );
   await perms.close();
 
@@ -871,6 +887,56 @@ try {
     `${await doctor.getByTestId("setup-agent").textContent()} ${JSON.stringify(desktopTape)}`,
   );
   await doctor.screenshot({ path: join(EVIDENCE, "ui", "doctor.png"), fullPage: true });
+
+  // 14. Copy diagnostics in a browser: the daemon's block with the tail of ~/Library/Logs/Tape/daemon.log, read
+  //     under the run's fake HOME. The log is hostile: the home path, another user's, a bearer token, a password.
+  const fakeHome = join(runDir, "fake-home");
+  const logDir = join(fakeHome, "Library", "Logs", "Tape");
+  await mkdir(logDir, { recursive: true });
+  await writeFile(
+    join(logDir, "daemon.log"),
+    [
+      `[tape] listening on http://localhost:47823  (data: "${fakeHome}/Library/Application Support/Tape/recordings")`,
+      "[tape] error GET /api/x: Authorization: Bearer journeysecrettoken123",
+      "[tape] model download: https://user:journeypass@example.com/m.bin?token=journeyquery failed in /Users/journeyuser/x",
+      "[tape] journey log tail marker",
+      "",
+    ].join("\n"),
+  );
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: `http://localhost:${PORT}` });
+  await doctor.evaluate(() => navigator.clipboard.writeText(""));
+  await doctor
+    .getByTestId("copy-diagnostics")
+    .click({ timeout: 5_000 })
+    .catch(() => {});
+  await doctor
+    .getByText("Diagnostics copied")
+    .waitFor({ timeout: 10_000 })
+    .catch(() => {});
+  const copied = await doctor.evaluate(() => navigator.clipboard.readText());
+  await writeFile(join(EVIDENCE, "diagnostics.txt"), copied);
+  await doctor.screenshot({ path: join(EVIDENCE, "ui", "doctor-diagnostics-copied.png") });
+  const extVersion = JSON.parse(await readFile(join(ext, "manifest.json"), "utf8")).version as string;
+  const wants = [
+    "Tape diagnostics, ",
+    "App: not checked (copied from a browser",
+    `Daemon: http://localhost:${PORT}, Node `,
+    `(Tape extension ${extVersion}, build `,
+    "Models: whisper present",
+    "Tools: ffmpeg ",
+    "GET /api/health",
+    '"ok": true',
+    "Last lines of ~/Library/Logs/Tape/daemon.log",
+    '(data: "~/Library/Application Support/Tape/recordings")',
+    "[tape] journey log tail marker",
+    "failed in /Users/<user>/<path>",
+  ];
+  const leaks = [fakeHome, "journeysecrettoken123", "journeypass", "journeyquery", "journeyuser"];
+  check(
+    "doctor in a browser: Copy diagnostics copies versions, health, the setup checks and the log's tail, with tokens and home paths redacted",
+    wants.every((w) => copied.includes(w)) && !leaks.some((l) => copied.includes(l)),
+    JSON.stringify({ missing: wants.filter((w) => !copied.includes(w)), leaked: leaks.filter((l) => copied.includes(l)) }),
+  );
   await doctor.close();
 
   await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${link}\n`);

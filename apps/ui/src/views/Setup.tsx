@@ -2,7 +2,17 @@
 // The daemon reports the models, the extension and the tools (GET /api/setup); the app reports macOS
 // permissions over the native bridge; agents come from GET /api/agents.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { CheckIcon, CopyIcon, DownloadIcon, FolderOpenIcon, PauseIcon, PlugIcon, RotateCwIcon, SettingsIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ClipboardCopyIcon,
+  CopyIcon,
+  DownloadIcon,
+  FolderOpenIcon,
+  PauseIcon,
+  PlugIcon,
+  RotateCwIcon,
+  SettingsIcon,
+} from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -131,7 +141,10 @@ export function Setup({ doctor }: { doctor: boolean }) {
       </Header>
       <main className="mx-auto flex max-w-[760px] flex-col gap-6 px-5 pt-6 pb-16">
         <div className="flex flex-col gap-1">
-          <h1 className="type-display">{doctor ? "Doctor" : "Set up Tape"}</h1>
+          <div className="flex items-center gap-3">
+            <h1 className="flex-1 type-display">{doctor ? "Doctor" : "Set up Tape"}</h1>
+            {doctor && <CopyDiagnostics />}
+          </div>
           <p className="type-body text-muted-foreground">
             {doctor
               ? "Everything Tape needs on this Mac, checked now. Each item that is missing has its fix next to it."
@@ -205,6 +218,43 @@ export function Setup({ doctor }: { doctor: boolean }) {
         }}
       />
     </>
+  );
+}
+
+/** The daemon's part, under a line saying the app's part (version, macOS, permissions) is missing. */
+async function fromDaemon(why: string): Promise<string> {
+  return `Tape diagnostics, ${new Date().toISOString()}\n\nApp: not checked (${why})\n\n${await api.diagnostics()}\n`;
+}
+
+/**
+ * Copies the block a bug report needs. In the window the app builds it, exactly like the menu's Copy Diagnostics;
+ * in a browser (or an app without that query) it is the daemon's part under a line saying so.
+ */
+function CopyDiagnostics() {
+  const [busy, setBusy] = useState(false);
+  async function copy() {
+    setBusy(true);
+    try {
+      if (canQueryNative()) {
+        const fromApp = await native.diagnostics().catch(() => null);
+        await native.copy(fromApp || (await fromDaemon("this Tape app is too old to add it")));
+      } else {
+        // Safari allows a clipboard write only while the click is handled, so it starts now and waits for the text.
+        const blob = fromDaemon("copied from a browser, not the Tape window").then((t) => new Blob([t], { type: "text/plain" }));
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+      }
+      toast.success("Diagnostics copied. Paste them into the bug report.");
+    } catch (err) {
+      toast.error(`Could not copy diagnostics: ${(err as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Button variant="outline" disabled={busy} onClick={copy} data-testid="copy-diagnostics">
+      <ClipboardCopyIcon data-icon="inline-start" />
+      Copy diagnostics
+    </Button>
   );
 }
 

@@ -6,6 +6,7 @@ import { dirname, extname, join } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { extractFrame, findTool, type FrameSize } from "../core/media.ts";
 import { createModels, type ModelsOptions, type ModelState } from "../core/models.ts";
+import { diagnosticsText, logFile, readTail } from "../core/diagnostics.ts";
 import { processRecording, type ProcessOptions } from "../core/process.ts";
 import { checkoutInfo, extensionHash, type CheckoutInfo } from "../core/checkout.ts";
 import { RELEASE, UI_DIR as BUILT_UI_DIR } from "../core/layout.ts";
@@ -258,6 +259,16 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     };
   }
 
+  function health() {
+    return { ok: true, recording: activeId, extensions: [...clients].map((c) => c.source).filter(Boolean), checkout, extension };
+  }
+
+  /** Copy Diagnostics: the setup report, health and the log's tail, redacted (core/diagnostics.ts). */
+  async function diagnostics(): Promise<string> {
+    const [setup, log] = await Promise.all([setupReport(), readTail(logFile())]);
+    return diagnosticsText({ health: health(), setup, release: RELEASE, node: process.version, logPath: logFile(), log });
+  }
+
   async function addEvents(recordingId: string, raw: unknown[], source?: CaptureSource) {
     if (!(await store.exists(recordingId))) return;
     const events: CapturedEvent[] = sanitizeEvents(raw, source?.id);
@@ -339,14 +350,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       if (method !== "GET" && method !== "HEAD" && !trustedOrigin(req, port, extensions))
         return json(res, 403, { error: "forbidden origin" });
 
-      if (path === "/api/health") {
-        return json(res, 200, {
-          ok: true,
-          recording: activeId,
-          extensions: [...clients].map((c) => c.source).filter(Boolean),
-          checkout,
-          extension,
-        });
+      if (path === "/api/health") return json(res, 200, health());
+      if (path === "/api/diagnostics" && method === "GET") {
+        const text = await diagnostics();
+        res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+        return res.end(text);
       }
       if (path === "/api/stream") {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
@@ -506,6 +514,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       try {
         if (msg.type === "hello" && msg.source) {
           const source = msg.source;
+          const { version, build } = source;
           client.named = (async () => {
             const reported = String(source.name).slice(0, 80);
             const app = await appName;
@@ -513,6 +522,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
               id: String(source.id).slice(0, 64),
               name: app ? browserLabel(app, reported).slice(0, 80) : reported,
               kind: String(source.kind ?? "chromium").slice(0, 20),
+              ...(typeof version === "string" && { version: version.slice(0, 40) }),
+              ...(typeof build === "string" && { build: build.slice(0, 40) }),
             };
           })();
           await client.named;
@@ -551,7 +562,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   });
   const addr = server.address();
   port = typeof addr === "object" && addr ? addr.port : port;
-  log(`listening on http://localhost:${port}  (data: ${store.root})`);
+  // A JSON string, so diagnostics hide a data folder whose name has spaces or quotes whole.
+  log(`listening on http://localhost:${port}  (data: ${JSON.stringify(store.root)})`);
   transcribeWaiting();
 
   return {

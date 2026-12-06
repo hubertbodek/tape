@@ -38,6 +38,9 @@ export interface CaptureSource {
   id: string;
   name: string; // e.g. "Helium 141"
   kind: string; // "chromium"
+  /** The Tape extension's manifest version, and the hash of its files when loaded from Tape's copy (version.json). */
+  version?: string;
+  build?: string;
 }
 
 interface EventBase {

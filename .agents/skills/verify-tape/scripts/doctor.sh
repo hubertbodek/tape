@@ -60,7 +60,7 @@ if [[ $# -ge 1 ]]; then
     fi
     h="$(curl -fsS "http://127.0.0.1:$TAPE_PORT/api/health" 2>/dev/null || true)"
     if echo "$h" | grep -q '"ok":true'; then ok "health :$TAPE_PORT $h"; else bad "no health on :$TAPE_PORT"; fi
-    grep -q "data: $TAPE_HOME/recordings" "$RUN/daemon.log" && ok "daemon data root is $TAPE_HOME/recordings" || bad "daemon log does not show the isolated data root"
+    grep -qF "data: \"$TAPE_HOME/recordings\")" "$RUN/daemon.log" && ok "daemon data root is $TAPE_HOME/recordings" || bad "daemon log does not show the isolated data root"
     curl -fsS "http://127.0.0.1:$TAPE_PORT/" 2>/dev/null | grep -q 'not built' && warn "daemon serves the 'UI is not built' page" || ok "viewer UI served"
   fi
 fi

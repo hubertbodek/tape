@@ -21,7 +21,7 @@ RUN=$($S/launch.sh)          # prints the run dir, e.g. $TMPDIR/tape-verify/2026
 - Picks a free port (or `TAPE_VERIFY_PORT`), refuses 47823 and taken ports. Runs root: `TAPE_VERIFY_ROOT` (default `$TMPDIR/tape-verify`).
 - Builds `apps/ui` if `apps/ui/dist` is missing (log in `$RUN/ui-build.log`).
 - Starts `node apps/daemon/src/daemon/main.ts` with `TAPE_HOME=$RUN/home`, `HOME=$RUN/fake-home`, `TAPE_PORT`, `TAPE_URL`, and the user's whisper models passed read-only via `TAPE_WHISPER_MODEL` / `TAPE_VAD_MODEL`.
-- **Ready signal**: `GET http://127.0.0.1:$TAPE_PORT/api/health` returns `{"ok":true,…}` (launch.sh waits up to 10 s, then prints the run dir and exits 0). The daemon log line `listening on http://localhost:<port>  (data: <TAPE_HOME>/recordings)` confirms the data root.
+- **Ready signal**: `GET http://127.0.0.1:$TAPE_PORT/api/health` returns `{"ok":true,…}` (launch.sh waits up to 10 s, then prints the run dir and exits 0). The daemon log line `listening on http://localhost:<port>  (data: "<TAPE_HOME>/recordings")` confirms the data root.
 - Writes `$RUN/run.env` (sourceable: `TAPE_HOME`, `TAPE_PORT`, `TAPE_URL`, `TAPE_DAEMON_PID`, …) and `$RUN/daemon.log`.
 - **Teardown**: `$S/cleanup.sh "$RUN"` (see [Cleanup](#cleanup)).
 

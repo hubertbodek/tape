@@ -29,9 +29,9 @@ const extensionCopy = join(tapeHome(), "extension");
 if ((RELEASE || (!existsSync(extensionCopy) && existsSync(EXTENSION_DIR))) && !(await portTaken())) {
   try {
     const { hash, copied } = await syncExtensionIfChanged(EXTENSION_DIR, extensionCopy);
-    if (copied) console.log(`[tape] extension ${hash} copied to ${extensionCopy}`);
+    if (copied) console.log(`[tape] extension ${hash} copied to ${JSON.stringify(extensionCopy)}`);
   } catch (err) {
-    console.error(`[tape] could not copy the extension to ${extensionCopy}: ${(err as Error).message}`);
+    console.error(`[tape] could not copy the extension to ${JSON.stringify(extensionCopy)}: ${(err as Error).message}`);
   }
 }
 
@@ -49,9 +49,10 @@ const daemon = await startDaemon({ port }).catch((err: NodeJS.ErrnoException) =>
 const launcher = defaultLauncher();
 if (ownsLauncher || !existsSync(launcher.path)) {
   try {
-    if (await writeLauncher(launcher)) console.log(`[tape] MCP launcher ${launcher.path} → ${launcher.entry}`);
+    if (await writeLauncher(launcher))
+      console.log(`[tape] MCP launcher ${JSON.stringify(launcher.path)} → ${JSON.stringify(launcher.entry)}`);
   } catch (err) {
-    console.error(`[tape] could not write the MCP launcher ${launcher.path}: ${(err as Error).message}`);
+    console.error(`[tape] could not write the MCP launcher ${JSON.stringify(launcher.path)}: ${(err as Error).message}`);
   }
 }
 

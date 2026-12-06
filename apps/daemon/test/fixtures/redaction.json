@@ -1,0 +1,155 @@
+{
+  "home": "/Users/jane",
+  "cases": [
+    {
+      "name": "own home becomes ~",
+      "input": "[tape] listening on http://localhost:47823  (data: /Users/jane/Library/Application Support/Tape/recordings)",
+      "expected": "[tape] listening on http://localhost:47823  (data: ~/Library/Application Support/Tape/recordings)"
+    },
+    {
+      "name": "own home at the end of a line and in quotes",
+      "input": "cwd /Users/jane\nconfig \"/Users/jane/.claude.json\"",
+      "expected": "cwd ~\nconfig \"~/<path>\""
+    },
+    {
+      "name": "a longer name that starts with the user's",
+      "input": "open /Users/janet/notes.txt and /Users/jane-doe/x",
+      "expected": "open /Users/<user>/<path> and /Users/<user>/<path>"
+    },
+    {
+      "name": "another user's home and URL-encoded homes",
+      "input": "ENOENT /Users/Bob/x; file:///Users/bob/a.mp4; path=%2FUsers%2Fjane%2FDesktop",
+      "expected": "ENOENT /Users/<user>/<path>; file:///Users/<user>/<path>; path=%2FUsers%2F<path>"
+    },
+    {
+      "name": "/Users/Shared stays",
+      "input": "copied to /Users/Shared/Tape",
+      "expected": "copied to /Users/Shared/Tape"
+    },
+    {
+      "name": "bearer and basic tokens",
+      "input": "Authorization: Bearer abc.def-123\nproxy said: Basic dXNlcjpwYXNz and Token tok_live_123",
+      "expected": "Authorization: <redacted>\nproxy said: Basic <redacted> and Token <redacted>"
+    },
+    {
+      "name": "cookie header to the end of the line",
+      "input": "Cookie: session=abc123; theme=dark; csrftoken=zzz",
+      "expected": "Cookie: <redacted>"
+    },
+    {
+      "name": "URL credentials and query values",
+      "input": "GET https://alice:s3cret@example.com/api?access_token=AAA&page=2#code=XYZ failed",
+      "expected": "GET https://<redacted>@example.com/api?access_token=<redacted>&page=<redacted>#code=<redacted> failed"
+    },
+    {
+      "name": "secret-named keys in JSON, env and logs",
+      "input": "{\"apiKey\":\"k-123\",\"password\": \"hunter2\"} GITHUB_TOKEN=abc client_secret: shh my-session-id=42",
+      "expected": "{\"apiKey\":<redacted>,\"password\": <redacted>} GITHUB_TOKEN=<redacted> client_secret: <redacted> my-session-id=<redacted>"
+    },
+    {
+      "name": "well-known token shapes",
+      "input": "keys sk-ant-api03-AAAAAAAAAAAAAAAAAAAA ghp_0123456789abcdefghijABCDEFGHIJ xoxb-1234-5678-abcdefgh AKIAIOSFODNN7EXAMPLE AIzaSyA-1234567890abcdefghijklmnopqrst",
+      "expected": "keys <redacted> <redacted> <redacted> <redacted> <redacted>"
+    },
+    {
+      "name": "a JWT",
+      "input": "id eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.SflKxwRJSMeKKF2QT4fwpM",
+      "expected": "id <redacted>"
+    },
+    {
+      "name": "long hex and mixed random strings",
+      "input": "sha 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 key Zx9Qw3Er7Ty1Ui5Op2As8Df4Gh6Jk0Lz",
+      "expected": "sha <redacted> key <redacted>"
+    },
+    {
+      "name": "e-mail addresses",
+      "input": "signed in as jane.doe+tape@example.co.uk",
+      "expected": "signed in as <email>"
+    },
+    {
+      "name": "quoted credentials: JSON header keys, values with spaces and escaped quotes",
+      "input": "{\"Cookie\":\"sid=fake123\",\"x\":1}\npassword=\"one two \\\"three\\\" four\" next=1 token='a b' done",
+      "expected": "{\"Cookie\":<redacted>\npassword=<redacted> next=1 token=<redacted> done"
+    },
+    {
+      "name": "a token right after a non-ASCII letter",
+      "input": "café:ghp_0123456789abcdefghijABCDEFGHIJ é9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "expected": "café:<redacted> é<redacted>"
+    },
+    {
+      "name": "what lies under a home is hidden, Tape's own folders stay",
+      "input": "ENOENT: open '/Users/jane/Documents/Private Client/incident.txt'\nmodel /Users/jane/Library/Application Support/Tape/models/ggml-large-v3-turbo.bin\nlog ~/Library/Logs/Tape/daemon.log; app /Users/jane/Applications/Tape.app/Contents/Resources/bin/node; other /Users/jane/Library/Application Support/Tapeworm/x",
+      "expected": "ENOENT: open '~/<path>'\nmodel ~/Library/Application Support/Tape/models/ggml-large-v3-turbo.bin\nlog ~/Library/Logs/Tape/daemon.log; app ~/Applications/Tape.app/Contents/Resources/bin/node; other ~/<path>"
+    },
+    {
+      "name": "Hugging Face and npm tokens, a lower-case home path",
+      "input": "HF hf_01234567890123456789012345678901 npm npm_abcdefghijklmnopqrstuvwxyz0123456789 open /users/jane/x",
+      "expected": "HF <redacted> npm <redacted> open /Users/<user>/<path>"
+    },
+    {
+      "name": "paths with brackets, a hex folder, and a secret after a path",
+      "input": "open ~/Documents/Report (Legal)/Private Client/a.txt failed\nsee (/Users/jane/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b/client-x.txt).\n/Users/jane/x Cookie: sid=abc\n/Users/jane/y password=hunter2",
+      "expected": "open ~/<path> failed\nsee (~/<path>).\n~/<path> Cookie: <redacted>\n~/<path> password=<redacted>"
+    },
+    {
+      "name": "an unterminated quoted secret and odd whitespace",
+      "input": "password=\"no closing quote here\ntoken:'also open\napi_key: \"x y\"",
+      "expected": "password=<redacted>\ntoken:<redacted>\napi_key: <redacted>"
+    },
+    {
+      "name": "a URL-encoded home path whole",
+      "input": "GET /open?x=1 path%2FUsers%2Fjane%2FPrivate%20Client%2Fa.txt done",
+      "expected": "GET /open?x=<redacted> path%2FUsers%2F<path> done"
+    },
+    {
+      "name": "the error text after a path stays",
+      "input": "ffmpeg -i /Users/jane/Movies/in.mov -y out.mp4 exited 1\nTape at /Users/jane/Applications/Tape.app is too old\ndata: ~/Library/Application Support/Tape (12 recordings)\n(see ~/x) next",
+      "expected": "ffmpeg -i ~/<path> -y out.mp4 exited 1\nTape at ~/Applications/Tape.app is too old\ndata: ~/Library/Application Support/Tape (12 recordings)\n(see ~/<path>) next"
+    },
+    {
+      "name": "quoted paths go whole, the error after them stays",
+      "input": "ENOENT: open '/Users/jane/Documents/incident Report.txt' failed\nspawn \"/Users/jane/My Tools/ff mpeg\" exited 1",
+      "expected": "ENOENT: open '~/<path>' failed\nspawn \"~/<path>\" exited 1"
+    },
+    {
+      "name": "flags, schemes and values on the next line",
+      "input": "run --token short-local-token now\nAuthorization header: Bearer abc.def\npassword:\n  \"on the next line\"",
+      "expected": "run --token <redacted> now\nAuthorization header: Bearer <redacted>\npassword:\n  <redacted>"
+    },
+    {
+      "name": "a Tape-like folder is not Tape's, and the next path is not swallowed",
+      "input": "~/Library/Logs/Tape.backup/Client.txt\nffmpeg -i /Users/jane/in.mov /tmp/out.mp4 exited 1\nsaved to ~/Library/Logs/Tape.",
+      "expected": "~/<path>\nffmpeg -i ~/<path> /tmp/out.mp4 exited 1\nsaved to ~/Library/Logs/Tape."
+    },
+    {
+      "name": "folders next to Tape's are not Tape's",
+      "input": "~/Library/Application Support/Tape.backup/Private Client/notes.txt\n~/Library/Logs/Tape (copy)/Private/x\n~/Library/Logs/Tape 2/Private/x\n~/Applications/Tape.app.bak/x\nopen '/Users/jane/Movies/Jane Doe interview.mov'",
+      "expected": "~/<path>\n~/<path>\n~/<path>\n~/<path>\nopen '~/<path>'"
+    },
+    {
+      "name": "an apostrophe inside a folder name",
+      "input": "Data: \"/Users/jane/Jane's Files/tape-data\"\nENOENT: open '/Users/jane/Desktop/Jane's notes/a.txt' failed\nspawn /Users/jane/Jane's Tools/ffmpeg ENOENT\nopen '~/a' and '~/b' done",
+      "expected": "Data: \"~/<path>\"\nENOENT: open '~/<path>' failed\nspawn ~/<path> ENOENT\nopen '~/<path>' and '~/<path>' done"
+    },
+    {
+      "name": "quoted fields from the daemon: the data folder, a tool, Tape's folder whole",
+      "input": "[tape] listening on http://localhost:47823  (data: \"/Users/jane/Documents/Acme Client Work/recordings\")\nTools: ffmpeg \"/Users/jane/Documents/O'Brien Media/ffmpeg\", ffprobe \"/Users/jane/x' y/ffprobe\"\nData: \"/Users/jane/Library/Application Support/Tape 2\"\nData: \"/Users/jane/Library/Application Support/Tape\"\nopen '/Users/jane/Library/Logs/Tape 2' failed",
+      "expected": "[tape] listening on http://localhost:47823  (data: \"~/<path>\")\nTools: ffmpeg \"~/<path>\", ffprobe \"~/<path>\"\nData: \"~/<path>\"\nData: \"~/Library/Application Support/Tape\"\nopen '~/<path>' failed"
+    },
+    {
+      "name": "folder names with several spaces, an apostrophe ending a word, a comma, an escaped quote",
+      "input": "[tape] extension folder /Users/jane/Documents/Acme Client Work/recordings/extension\nENOENT: no such file or directory, open '/Users/jane/Documents/James' Projects/Private.txt'\nrename '~/a' -> '~/b' failed\n    at main (file:///Users/jane/Studio,%20Inc/tape/src/main.ts:31:5)\n    at run (/Users/jane/Studio, Inc/tape/src/run.ts:9:2)\n\"whisper\": \"/Users/jane/Desktop/It's \\\"x\\\" here/whisper-cli\"\nfailed in ~/x, see /tmp/y",
+      "expected": "[tape] extension folder ~/<path>\nENOENT: no such file or directory, open '~/<path>'\nrename '~/<path>' -> '~/<path>' failed\n    at main (file://~/<path>:31:5)\n    at run (~/<path>:9:2)\n\"whisper\": \"~/<path>\"\nfailed in ~/<path>, see /tmp/y"
+    },
+    {
+      "name": "a comma after Tape's folder, commas and non-ASCII apostrophes inside folders, a JSON-escaped quote",
+      "input": "[tape] extension folder /Users/jane/Library/Application Support/Tape, Inc/Private Client/extension\nData: \"/Users/jane/Clients/Client \\\"North\\\"/Private Client/recordings\"\n[tape] extension folder /Users/jane/Documents/Client (Review, draft)/Private Client/extension\n[tape] extension folder /Users/jane/Documents/José's Projects/Private Client/extension\nsaved to ~/Library/Logs/Tape, retrying",
+      "expected": "[tape] extension folder ~/<path>\nData: \"~/<path>\"\n[tape] extension folder ~/<path>\n[tape] extension folder ~/<path>\nsaved to ~/Library/Logs/Tape, retrying"
+    },
+    {
+      "name": "what a bug report needs stays",
+      "input": "recording k3x9 failed: ffmpeg exited 1; extension connected: Helium 141; refused a socket from chrome-extension://eadginnlmnbjmbijlfekmiejefbhecfa (host localhost:47823); build 1a2b3c4d5e6f; /opt/homebrew/bin/whisper-cli; ggml-large-v3-turbo.bin",
+      "expected": "recording k3x9 failed: ffmpeg exited 1; extension connected: Helium 141; refused a socket from chrome-extension://eadginnlmnbjmbijlfekmiejefbhecfa (host localhost:47823); build 1a2b3c4d5e6f; /opt/homebrew/bin/whisper-cli; ggml-large-v3-turbo.bin"
+    }
+  ]
+}
