@@ -35,7 +35,7 @@ Selectors (from `apps/ui/src`):
 | Title            | `getByRole("textbox", { name: "Recording title" })`                                                                 |
 | Video            | `video` (seek with `currentTime`)                                                                                   |
 
-`journey.ts` checks: rows render on `/r/<id>`, a network row with "500" exists and expands, the playhead takes a new position every frame during playback, the library lists exactly one card for the recording, the card's **Copy link** turns into "Copied" and puts the link on the clipboard, at 320px the card stays inside its column and `/r/<id>` has no horizontal overflow, and a cold load of `/r/<id>` on Slow 4G scores CLS < 0.05. Screenshots: `$RUN/evidence/ui/recording.png`, `library.png`, `recording-320.png`, `library-320.png`.
+`journey.ts` checks: rows render on `/r/<id>`, a network row with "500" exists and expands, the playhead takes a new position every frame during playback, the library lists exactly one card for the recording and opens exactly one `/api/stream` (every hook shares it; see `apps/ui/src/api.ts`), the card's **Copy link** turns into "Copied" and puts the link on the clipboard, at 320px the card stays inside its column and `/r/<id>` has no horizontal overflow, and cold loads on Slow 4G (cache disabled, 1440px) score CLS < 0.05 on `/r/<id>` (the 16:10 video placeholder may leave a sliver when the video is another shape) and < 0.01 on `/`, `/setup` and `/doctor` (first-run versions: [`setup.md`](setup.md)); a failing check names the shifted elements. Screenshots: `$RUN/evidence/ui/recording.png`, `library.png`, `library-copied.png`, `recording-320.png`, `library-320.png`.
 
 ## Worst-case data on the dev server
 

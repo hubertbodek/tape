@@ -3,13 +3,18 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { BIN_DIR } from "./layout.ts";
 
 const EXTRA_PATHS = ["/opt/homebrew/bin", "/usr/local/bin"];
 
-export function findTool(name: string, envVar?: string): string {
+/**
+ * The tool's path: `envVar` when set, else the release app's own copy (Contents/Helpers, whatever
+ * PATH the daemon or an agent's MCP server got), else the first on PATH, else Homebrew's.
+ */
+export function findTool(name: string, envVar?: string, bundled = BIN_DIR): string {
   const fromEnv = envVar ? process.env[envVar] : undefined;
   if (fromEnv) return fromEnv;
-  for (const dir of [...(process.env.PATH ?? "").split(":"), ...EXTRA_PATHS]) {
+  for (const dir of [bundled, ...(process.env.PATH ?? "").split(":"), ...EXTRA_PATHS]) {
     if (dir && existsSync(join(dir, name))) return join(dir, name);
   }
   return name;

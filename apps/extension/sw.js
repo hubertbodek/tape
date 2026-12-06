@@ -7,21 +7,30 @@ let ws = null;
 let connecting = false;
 let recording = null; // { id, startedAtMs, scope: "activeTab" | "allTabs" }
 let activeTabId = null; // the tab in front of the most recently focused browser window
+let reportedTabId = null; // the tab the last "tab" event named, so each switch is reported once
 let buffer = [];
 let sent = 0;
 let counts = { network: 0, console: 0, click: 0 }; // per kind, for the popup's counters
 const requestStarts = new Map();
 
-// `npm run tape:use` copies this folder to one place the browser loads it from and stamps the copy
-// with version.json. When the daemon runs a checkout whose extension differs from what this worker
-// started with, reload once to pick up the copied files. Without a stamp (loaded straight from a
-// checkout, or in tests) nothing reloads.
-const OWN_VERSION = fetch(chrome.runtime.getURL("version.json"))
-  .then((r) => (r.ok ? r.json() : null))
-  .then((v) => (v && v.hash) || null)
-  .catch(() => null);
+// Chrome Web Store builds receive an update_url from the store and auto-update through the browser.
+// They must never reload themselves against the daemon's bundled unpacked copy.
+const IS_STORE_INSTALL = Boolean(chrome.runtime.getManifest().update_url);
+
+// `npm run tape:use` (and the release daemon) copy this folder to one place the browser loads it
+// from and stamp the copy with version.json. When the daemon runs a checkout whose extension
+// differs from what this worker started with, reload once to pick up the copied files. Without a
+// stamp (loaded straight from a checkout, in tests, or installed from the Chrome Web Store) nothing
+// reloads.
+const OWN_VERSION = IS_STORE_INSTALL
+  ? Promise.resolve(null)
+  : fetch(chrome.runtime.getURL("version.json"))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((v) => (v && v.hash) || null)
+      .catch(() => null);
 
 async function reloadIfStale(daemonVersion, recordingId) {
+  if (IS_STORE_INSTALL) return false;
   const own = await OWN_VERSION;
   if (!daemonVersion || !own || own === daemonVersion || recordingId) return false;
   const pair = `${own}>${daemonVersion}`;
@@ -41,7 +50,14 @@ async function sourceInfo() {
   const brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
   const brand = brands.find((b) => !/not.?a.?brand/i.test(b.brand) && b.brand !== "Chromium") || brands.find((b) => b.brand === "Chromium");
   const ua = navigator.userAgent.match(/Chrome\/(\d+)/);
-  return { id: sourceId, name: brand ? `${brand.brand} ${brand.version}` : `Chromium ${ua ? ua[1] : ""}`.trim(), kind: "chromium" };
+  return {
+    id: sourceId,
+    name: brand ? `${brand.brand} ${brand.version}` : `Chromium ${ua ? ua[1] : ""}`.trim(),
+    kind: "chromium",
+    // For Copy Diagnostics: which extension this browser runs.
+    version: chrome.runtime.getManifest().version,
+    build: (await OWN_VERSION) || undefined,
+  };
 }
 
 // Chrome injects manifest content scripts only into pages loaded after the extension.
@@ -67,14 +83,35 @@ async function injectOpenTabs() {
   );
 }
 
-async function refreshActiveTab(windowId) {
+// While recording, a "tab" event marks each tab the user brings to the front, so the timeline shows
+// where they went; `initial` names the tab in front when the recording started.
+function noteActiveTab(tab, initial = false) {
+  activeTabId = tab.id;
+  if (!recording || tab.id === reportedTabId) return;
+  reportedTabId = tab.id;
+  push({
+    kind: "tab",
+    t: Date.now(),
+    tabId: tab.id,
+    url: tab.url || tab.pendingUrl || "",
+    title: tab.title || undefined,
+    initial: initial || undefined,
+  });
+}
+
+async function refreshActiveTab(windowId, initial = false) {
   try {
     const query = windowId !== undefined ? { active: true, windowId } : { active: true, lastFocusedWindow: true };
     const [tab] = await chrome.tabs.query(query);
-    if (tab && tab.id !== undefined) activeTabId = tab.id;
+    if (tab && tab.id !== undefined) noteActiveTab(tab, initial);
   } catch {}
 }
-chrome.tabs.onActivated.addListener(({ tabId }) => (activeTabId = tabId));
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  activeTabId = tabId;
+  try {
+    noteActiveTab(await chrome.tabs.get(tabId));
+  } catch {}
+});
 chrome.windows.onFocusChanged.addListener((windowId) => {
   // WINDOW_ID_NONE means another app took focus; keep the last browser tab.
   if (windowId !== chrome.windows.WINDOW_ID_NONE) refreshActiveTab(windowId);
@@ -82,7 +119,8 @@ chrome.windows.onFocusChanged.addListener((windowId) => {
 
 /** With scope "activeTab", only events from the tab in front are kept; the rest never leave the browser. */
 function inScope(event) {
-  if (!recording || recording.scope === "allTabs") return true;
+  // A tab event is about the tab that just came to the front, even if the user has moved on since.
+  if (!recording || recording.scope === "allTabs" || event.kind === "tab") return true;
   return event.tabId === undefined || event.tabId === activeTabId;
 }
 
@@ -96,7 +134,8 @@ async function setRecording(r) {
     if (starting) {
       sent = 0;
       counts = { network: 0, console: 0, click: 0 };
-      await refreshActiveTab();
+      reportedTabId = null;
+      await refreshActiveTab(undefined, true);
     }
     await chrome.storage.local.set({ recording: r });
     if (starting) await injectOpenTabs();
@@ -113,6 +152,22 @@ async function setRecording(r) {
   }
 }
 
+// After the daemon goes away (Tape quit or restarted), retry quickly with backoff while this worker
+// is awake, so a recording started right after Tape reopens has the browser. The alarm below covers
+// a worker that slept in between.
+const RETRY_MIN_MS = 500;
+const RETRY_MAX_MS = 10_000;
+let retryDelay = RETRY_MIN_MS;
+let retryTimer = null;
+function scheduleReconnect() {
+  if (retryTimer) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    connect();
+  }, retryDelay);
+  retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS);
+}
+
 function connect() {
   if (ws || connecting) return;
   connecting = true;
@@ -121,11 +176,13 @@ function connect() {
     socket = new WebSocket(DAEMON);
   } catch {
     connecting = false;
+    scheduleReconnect();
     return;
   }
   socket.onopen = async () => {
     connecting = false;
     ws = socket;
+    retryDelay = RETRY_MIN_MS;
     socket.send(JSON.stringify({ type: "hello", source: await sourceInfo() }));
     chrome.storage.local.set({ connected: true });
   };
@@ -154,6 +211,7 @@ function connect() {
     chrome.storage.local.set({ connected: false });
     // Without the daemon nobody would receive the events; stop capturing in pages.
     if (recording) setRecording(null);
+    scheduleReconnect();
   };
   socket.onerror = () => socket.close();
 }
