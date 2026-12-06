@@ -8,7 +8,7 @@ import { BIN_DIR } from "./layout.ts";
 const EXTRA_PATHS = ["/opt/homebrew/bin", "/usr/local/bin"];
 
 /**
- * The tool's path: `envVar` when set, else the release app's own copy (Contents/Resources/bin, whatever
+ * The tool's path: `envVar` when set, else the release app's own copy (Contents/Helpers, whatever
  * PATH the daemon or an agent's MCP server got), else the first on PATH, else Homebrew's.
  */
 export function findTool(name: string, envVar?: string, bundled = BIN_DIR): string {

@@ -47,7 +47,7 @@ VERSION="$(/usr/bin/plutil -extract version raw -o - "$SRC/../../package.json")"
 fingerprint() {
   {
     (cd "$SRC" && find Sources Resources Package.swift -type f ! -name .DS_Store | LC_ALL=C sort | xargs shasum)
-    shasum "$HERE/build.sh" "$HERE/signing.sh" | cut -d' ' -f1
+    shasum "$HERE/build.sh" "$HERE/signing.sh" "$HERE/sign-bundle.sh" | cut -d' ' -f1
     print -r -- "$NODE" "$LINK" "$VERSION"
   } | shasum | cut -c1-12
 }
@@ -98,16 +98,12 @@ cp "$BIN" "$BUNDLE/Contents/MacOS/Tape"
 ditto "$BIN_DIR/Sparkle.framework" "$BUNDLE/Contents/Frameworks/Sparkle.framework"
 SPARKLE="$BUNDLE/Contents/Frameworks/Sparkle.framework"
 rm -rf "$SPARKLE/Versions/B/XPCServices" "$SPARKLE/XPCServices"
-# Autoupdate's ad hoc identifier carries a hash; Sparkle's own builds name it like this.
-codesign --force --sign "$IDENTITY" --identifier org.sparkle-project.Sparkle.Autoupdate "$SPARKLE/Versions/B/Autoupdate"
-codesign --force --sign "$IDENTITY" "$SPARKLE/Versions/B/Updater.app"
-codesign --force --sign "$IDENTITY" "$SPARKLE"
 # Rendered by assets/brand/render-icons.swift.
 cp "$SRC/Resources/AppIcon.icns" "$RES/AppIcon.icns"
 
 if [[ "$MODE" == release ]]; then
   # Node: the official build, checked against the pinned checksum and nodejs.org's SHASUMS256.txt.
-  # Only the binary and its license ship; it keeps the Node.js project's own signature.
+  # Only the binary and its license ship. Self-signed releases keep Node's upstream signature.
   NODE_TAR="node-v$NODE_VERSION-darwin-arm64.tar.xz"
   CACHE="${TAPE_NODE_CACHE:-$HOME/Library/Caches/Tape/node}"
   mkdir -p "$CACHE"
@@ -123,17 +119,17 @@ if [[ "$MODE" == release ]]; then
   fi
   GOT="$(shasum -a 256 "$CACHE/$NODE_TAR" | cut -d' ' -f1)"
   [[ "$GOT" == "$NODE_SHA256" ]] || { echo "error: $CACHE/$NODE_TAR has checksum $GOT, expected $NODE_SHA256" >&2; exit 1; }
-  mkdir -p "$STAGE/node" "$RES/bin" "$RES/licenses"
+  HELPERS="$BUNDLE/Contents/Helpers"
+  mkdir -p "$STAGE/node" "$HELPERS" "$RES/licenses"
   tar -xJf "$CACHE/$NODE_TAR" -C "$STAGE/node" --strip-components 1 "node-v$NODE_VERSION-darwin-arm64/bin/node" "node-v$NODE_VERSION-darwin-arm64/LICENSE"
-  cp "$STAGE/node/bin/node" "$RES/bin/node"
+  cp "$STAGE/node/bin/node" "$HELPERS/node"
   cp "$STAGE/node/LICENSE" "$RES/licenses/node-LICENSE"
 
   # ffmpeg, ffprobe and whisper-cli: built from pinned sources by media-tools.sh (cached after the
   # first build), signed with the app's identity. The daemon prefers them to anything on PATH.
   MEDIA="$("$HERE/media-tools.sh")"
   for t in ffmpeg ffprobe whisper-cli; do
-    cp "$MEDIA/bin/$t" "$RES/bin/$t"
-    codesign --force --sign "$IDENTITY" --identifier "app.tape.recorder.$t" "$RES/bin/$t"
+    cp "$MEDIA/bin/$t" "$HELPERS/$t"
   done
   cp "$MEDIA"/licenses/* "$RES/licenses/"
   # MIT and the OFL ask for their notices to travel with every copy: the npm packages bundled into
@@ -185,7 +181,7 @@ $SPARKLE_KEYS
 </plist>
 PLIST
 
-codesign --force --sign "$IDENTITY" --identifier app.tape.recorder "$BUNDLE"
+TAPE_SIGN_IDENTITY="$IDENTITY" "$HERE/sign-bundle.sh" "$MODE" "$BUNDLE"
 
 mkdir -p "$DEST"
 rm -rf "$DEST/Tape.app"

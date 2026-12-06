@@ -396,9 +396,9 @@ async function generate(): Promise<string> {
   const binariesTable = renderTable(
     ["Component", "Version", "License", "Source"],
     [
-      ["Node.js (`bin/node`)", bins.node.version, "MIT", bins.node.url],
-      ["FFmpeg (`bin/ffmpeg`, `bin/ffprobe`)", bins.ffmpeg.version, "LGPL-2.1-or-later", bins.ffmpeg.url],
-      ["whisper.cpp (`bin/whisper-cli`, with ggml)", bins.whisper.version, "MIT", bins.whisper.url],
+      ["Node.js (`Helpers/node`)", bins.node.version, "MIT", bins.node.url],
+      ["FFmpeg (`Helpers/ffmpeg`, `Helpers/ffprobe`)", bins.ffmpeg.version, "LGPL-2.1-or-later", bins.ffmpeg.url],
+      ["whisper.cpp (`Helpers/whisper-cli`, with ggml)", bins.whisper.version, "MIT", bins.whisper.url],
       ["Sparkle (`Frameworks/Sparkle.framework`)", bins.sparkle.version, "MIT", bins.sparkle.url],
     ],
   );

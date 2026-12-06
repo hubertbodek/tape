@@ -20,15 +20,10 @@ concurrency:
 
 jobs:
   build:
-    name: build, sign and pack the DMG
+    name: build Tape.app without release credentials
     runs-on: macos-15
     # Every run builds ffmpeg and whisper-cli from source (media-tools.sh).
     timeout-minutes: 45
-    env:
-      # SHA-1 of the release certificate (secrets TAPE_SIGNING_P12 / TAPE_SIGNING_P12_PASSWORD).
-      # macOS ties Microphone and Screen Recording grants to it: a new certificate makes every
-      # tester grant them again, so this changes only on purpose (RELEASE.md → Signing identity).
-      SIGNING_SHA1: FDE0632D94E9954454DCD749F58E9D7D4D592FEC
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -74,58 +69,172 @@ jobs:
             ~/Library/Caches/Tape/media-tools/src
           key: release-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/macos/build.sh', 'apps/macos/media-tools.sh') }}
 
-      # A keychain of its own, on the search list so codesign finds the identity by its SHA-1. The key
-      # is imported non-extractable (-x): the build runs npm packages while the keychain is unlocked.
+      - name: Build and archive Tape.app
+        run: |
+          TAPE_SIGN_IDENTITY=- apps/macos/build.sh --release "$RUNNER_TEMP/build"
+          # Keep the application bundle's executable modes and framework symlinks.
+          ditto -c -k --keepParent "$RUNNER_TEMP/build/Tape.app" "$RUNNER_TEMP/out/Tape.app.zip"
+
+      # LGPL: every release that ships the app carries the FFmpeg source it was built from
+      # (the app's licenses/ffmpeg-NOTICE.txt points here). media-tools.sh keeps the checked tarball.
+      - name: Add the FFmpeg source
+        run: |
+          eval "$(grep -E '^FFMPEG_(VERSION|URL|SHA256)=' apps/macos/media-tools.sh)"
+          SRC="$HOME/Library/Caches/Tape/media-tools/src/ffmpeg-$FFMPEG_VERSION.tar.xz"
+          [[ -f "$SRC" ]] || curl -fsSL --create-dirs -o "$SRC" "$FFMPEG_URL"
+          GOT="$(shasum -a 256 "$SRC" | cut -d' ' -f1)"
+          [[ "$GOT" == "$FFMPEG_SHA256" ]] || { echo "::error::$SRC has checksum $GOT, expected $FFMPEG_SHA256"; exit 1; }
+          cp "$SRC" "$RUNNER_TEMP/out/"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-input-${{ steps.version.outputs.version }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+
+  # Release credentials live on a fresh runner that never runs npm or the built app.
+  sign:
+    name: sign and pack the DMG
+    needs: build
+    runs-on: macos-15
+    # Each notarization submission can wait up to an hour.
+    timeout-minutes: 150
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      # macOS stores previous permissions against the self-signed certificate's designated requirement.
+      SIGNING_SHA1: FDE0632D94E9954454DCD749F58E9D7D4D592FEC
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/macos
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-input-${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/input
+
+      - name: Unpack the build and copy the release inputs
+        run: |
+          INPUT="$RUNNER_TEMP/input"
+          mkdir -p "$RUNNER_TEMP/build" "$RUNNER_TEMP/out"
+          ditto -x -k "$INPUT/Tape.app.zip" "$RUNNER_TEMP/build"
+          cp "$INPUT/notes.md" "$INPUT"/ffmpeg-*.tar.xz "$RUNNER_TEMP/out/"
+
+      # An isolated keychain with a non-extractable private key.
       - name: Import the signing identity
+        id: signing
         env:
           P12: ${{ secrets.TAPE_SIGNING_P12 }}
           P12_PASSWORD: ${{ secrets.TAPE_SIGNING_P12_PASSWORD }}
+          DEVELOPER_ID_P12: ${{ secrets.TAPE_DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_PASSWORD: ${{ secrets.TAPE_DEVELOPER_ID_P12_PASSWORD }}
+          HAS_NOTARY_KEY: ${{ secrets.TAPE_NOTARY_KEY != '' }}
+          HAS_NOTARY_KEY_ID: ${{ secrets.TAPE_NOTARY_KEY_ID != '' }}
+          HAS_NOTARY_ISSUER_ID: ${{ secrets.TAPE_NOTARY_ISSUER_ID != '' }}
         run: |
-          [[ -n "$P12" && -n "$P12_PASSWORD" ]] || { echo "::error::secrets TAPE_SIGNING_P12 and TAPE_SIGNING_P12_PASSWORD are not set"; exit 1; }
+          NOTARIZE=false
+          if [[ -n "$DEVELOPER_ID_P12$DEVELOPER_ID_PASSWORD" || "$HAS_NOTARY_KEY$HAS_NOTARY_KEY_ID$HAS_NOTARY_ISSUER_ID" != falsefalsefalse ]]; then
+            [[ -n "$DEVELOPER_ID_P12" && -n "$DEVELOPER_ID_PASSWORD" && "$HAS_NOTARY_KEY$HAS_NOTARY_KEY_ID$HAS_NOTARY_ISSUER_ID" == truetruetrue ]] ||
+              { echo "::error::set all five Developer ID and notarization secrets (RELEASE.md → Developer ID and notarization)"; exit 1; }
+            P12="$DEVELOPER_ID_P12"
+            P12_PASSWORD="$DEVELOPER_ID_PASSWORD"
+            NOTARIZE=true
+          else
+            [[ -n "$P12" && -n "$P12_PASSWORD" ]] || { echo "::error::secrets TAPE_SIGNING_P12 and TAPE_SIGNING_P12_PASSWORD are not set"; exit 1; }
+          fi
           KC="$RUNNER_TEMP/signing.keychain-db"
           KC_PASSWORD="$(openssl rand -hex 24)"
           echo "::add-mask::$KC_PASSWORD"
           security create-keychain -p "$KC_PASSWORD" "$KC"
           security set-keychain-settings "$KC"
           security unlock-keychain -p "$KC_PASSWORD" "$KC"
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/signing.p12"' EXIT
           printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
           security import "$RUNNER_TEMP/signing.p12" -k "$KC" -x -P "$P12_PASSWORD" -T /usr/bin/codesign >/dev/null
           rm -f "$RUNNER_TEMP/signing.p12"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASSWORD" "$KC" >/dev/null
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
-          security find-identity -p codesigning "$KC" | grep -q "$SIGNING_SHA1" ||
-            { echo "::error::the secret's certificate is not $SIGNING_SHA1 (see RELEASE.md → Signing identity)"; exit 1; }
+          IDENTITY="$SIGNING_SHA1"
+          if [[ "$NOTARIZE" == true ]]; then
+            IDENTITY="$(security find-identity -v -p codesigning "$KC" | awk '/"Developer ID Application: / {print $2}')"
+            [[ "$IDENTITY" =~ ^[0-9A-F]{40}$ ]] ||
+              { echo "::error::TAPE_DEVELOPER_ID_P12 must provide exactly one valid Developer ID Application identity"; exit 1; }
+          else
+            security find-identity -p codesigning "$KC" | grep -q "$SIGNING_SHA1" ||
+              { echo "::error::the secret's certificate is not $SIGNING_SHA1 (see RELEASE.md → Signing identity)"; exit 1; }
+          fi
+          echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
+          echo "notarize=$NOTARIZE" >> "$GITHUB_OUTPUT"
+          echo "Notarization enabled: $NOTARIZE" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build Tape.app
-        run: TAPE_SIGN_IDENTITY="$SIGNING_SHA1" apps/macos/build.sh --release "$RUNNER_TEMP/build"
+      - name: Sign Tape.app
+        env:
+          TAPE_SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+        run: apps/macos/sign-bundle.sh release "$RUNNER_TEMP/build/Tape.app"
 
       # The designated requirement is what TCC stores with a permission: it must name this
       # certificate, or the next version asks for Microphone and Screen Recording again.
       - name: Check the signature
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          IDENTITY: ${{ steps.signing.outputs.identity }}
+          NOTARIZE: ${{ steps.signing.outputs.notarize }}
         run: |
           APP="$RUNNER_TEMP/build/Tape.app"
-          WANT="identifier \"app.tape.recorder\" and certificate leaf = H\"$(tr A-F a-f <<< "$SIGNING_SHA1")\""
+          LEAF="certificate leaf = H\"$(tr A-F a-f <<< "$IDENTITY")\""
           codesign --verify --strict --deep "$APP"
           codesign -d -r- "$APP" 2>/dev/null | sed -n 's/^designated => //p' > "$RUNNER_TEMP/out/designated-requirement.txt"
           echo "Designated requirement: \`$(cat "$RUNNER_TEMP/out/designated-requirement.txt")\`" >> "$GITHUB_STEP_SUMMARY"
-          [[ "$(cat "$RUNNER_TEMP/out/designated-requirement.txt")" == "$WANT" ]] ||
-            { echo "::error::designated requirement is not: $WANT"; exit 1; }
-          # The bundled tools carry the same certificate (bin/node keeps the Node.js project's).
-          for t in ffmpeg ffprobe whisper-cli; do
-            WANT_T="identifier \"app.tape.recorder.$t\" and certificate leaf = H\"$(tr A-F a-f <<< "$SIGNING_SHA1")\""
-            GOT_T="$(codesign -d -r- "$APP/Contents/Resources/bin/$t" 2>/dev/null | sed -n 's/^designated => //p')"
-            [[ "$GOT_T" == "$WANT_T" ]] || { echo "::error::bin/$t: designated requirement is '$GOT_T', expected: $WANT_T"; exit 1; }
-            codesign --verify --strict "$APP/Contents/Resources/bin/$t"
-          done
+          if [[ "$NOTARIZE" == true ]]; then
+            grep -Fq 'identifier "app.tape.recorder"' "$RUNNER_TEMP/out/designated-requirement.txt"
+            SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+            for CODE in "$APP" "$APP"/Contents/Helpers/{node,ffmpeg,ffprobe,whisper-cli} \
+                "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "$SPARKLE"; do
+              codesign --verify --strict --test-requirement "=anchor apple generic and $LEAF" "$CODE"
+              DETAILS="$(codesign -dv --verbose=4 "$CODE" 2>&1)"
+              grep -q '^CodeDirectory .*flags=.*(.*runtime' <<< "$DETAILS" &&
+                grep -q '^Timestamp=' <<< "$DETAILS" ||
+                { echo "::error::$CODE is missing hardened runtime or a secure timestamp"; exit 1; }
+              case "$CODE" in
+                "$APP") EXPECTED='{"com.apple.security.device.audio-input":true}' ;;
+                "$APP/Contents/Helpers/node") EXPECTED='{"com.apple.security.cs.allow-jit":true}' ;;
+                *) EXPECTED='' ;;
+              esac
+              EMBEDDED="$(codesign -d --xml --entitlements - "$CODE")"
+              ENTITLEMENTS=""
+              if [[ -n "$EMBEDDED" ]]; then
+                ENTITLEMENTS="$(plutil -convert json -o - -- - <<< "$EMBEDDED")"
+              fi
+              [[ "$ENTITLEMENTS" == "$EXPECTED" ]] ||
+                { echo "::error::$CODE has unexpected entitlements: $ENTITLEMENTS"; exit 1; }
+            done
+          else
+            WANT="identifier \"app.tape.recorder\" and $LEAF"
+            [[ "$(cat "$RUNNER_TEMP/out/designated-requirement.txt")" == "$WANT" ]] ||
+              { echo "::error::designated requirement is not: $WANT"; exit 1; }
+            # Node keeps its upstream signature on the self-signed path.
+            for t in ffmpeg ffprobe whisper-cli; do
+              TOOL="$APP/Contents/Helpers/$t"
+              WANT_T="identifier \"app.tape.recorder.$t\" and $LEAF"
+              GOT_T="$(codesign -d -r- "$TOOL" 2>/dev/null | sed -n 's/^designated => //p')"
+              [[ "$GOT_T" == "$WANT_T" ]] || { echo "::error::Helpers/$t: designated requirement is '$GOT_T', expected: $WANT_T"; exit 1; }
+              codesign --verify --strict "$TOOL"
+            done
+          fi
           GOT="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
           [[ "$GOT" == "$VERSION" ]] || { echo "::error::Info.plist has version $GOT, expected $VERSION"; exit 1; }
 
+      - name: Notarize, staple and assess Tape.app
+        if: steps.signing.outputs.notarize == 'true'
+        env:
+          TAPE_NOTARY_KEY: ${{ secrets.TAPE_NOTARY_KEY }}
+          TAPE_NOTARY_KEY_ID: ${{ secrets.TAPE_NOTARY_KEY_ID }}
+          TAPE_NOTARY_ISSUER_ID: ${{ secrets.TAPE_NOTARY_ISSUER_ID }}
+        run: bash apps/macos/notarize.sh "$RUNNER_TEMP/build/Tape.app"
+
       # Tape.app next to a link to /Applications, so the window shows where to drag it.
       - name: Pack the DMG
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
           OUT="$RUNNER_TEMP/out"
           DMG="Tape-$VERSION.dmg"
@@ -140,23 +249,28 @@ jobs:
           done
           hdiutil verify "$OUT/$DMG"
 
-      # LGPL: every release that ships the app carries the FFmpeg source it was built from
-      # (the app's licenses/ffmpeg-NOTICE.txt points here). media-tools.sh keeps the checked tarball.
-      - name: Add the FFmpeg source and SHA256SUMS
+      - name: Sign, notarize, staple and assess the DMG
+        if: steps.signing.outputs.notarize == 'true'
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          IDENTITY: ${{ steps.signing.outputs.identity }}
+          TAPE_NOTARY_KEY: ${{ secrets.TAPE_NOTARY_KEY }}
+          TAPE_NOTARY_KEY_ID: ${{ secrets.TAPE_NOTARY_KEY_ID }}
+          TAPE_NOTARY_ISSUER_ID: ${{ secrets.TAPE_NOTARY_ISSUER_ID }}
         run: |
-          eval "$(grep -E '^FFMPEG_(VERSION|URL|SHA256)=' apps/macos/media-tools.sh)"
-          SRC="$HOME/Library/Caches/Tape/media-tools/src/ffmpeg-$FFMPEG_VERSION.tar.xz"
-          [[ -f "$SRC" ]] || curl -fsSL --create-dirs -o "$SRC" "$FFMPEG_URL"
-          GOT="$(shasum -a 256 "$SRC" | cut -d' ' -f1)"
-          [[ "$GOT" == "$FFMPEG_SHA256" ]] || { echo "::error::$SRC has checksum $GOT, expected $FFMPEG_SHA256"; exit 1; }
-          cp "$SRC" "$RUNNER_TEMP/out/"
-          (cd "$RUNNER_TEMP/out" && shasum -a 256 "Tape-$VERSION.dmg" "ffmpeg-$FFMPEG_VERSION.tar.xz" > SHA256SUMS && cat SHA256SUMS)
+          DMG="$RUNNER_TEMP/out/Tape-$VERSION.dmg"
+          codesign --sign "$IDENTITY" --timestamp --identifier app.tape.recorder.dmg "$DMG"
+          codesign --verify --strict "$DMG"
+          bash apps/macos/notarize.sh "$DMG"
+
+      - name: Write SHA256SUMS for the final DMG and FFmpeg source
+        run: |
+          cd "$RUNNER_TEMP/out"
+          shasum -a 256 "Tape-$VERSION.dmg" ffmpeg-*.tar.xz > SHA256SUMS
+          cat SHA256SUMS
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tape-${{ steps.version.outputs.version }}
+          name: tape-${{ needs.build.outputs.version }}
           path: ${{ runner.temp }}/out/
           if-no-files-found: error
 
@@ -168,7 +282,7 @@ jobs:
   # with npm packages or the build.
   appcast:
     name: sign the update and write the appcast
-    needs: build
+    needs: [build, sign]
     runs-on: macos-15
     timeout-minutes: 10
     env:
@@ -231,7 +345,7 @@ jobs:
 
   release:
     name: draft the GitHub Release
-    needs: [build, appcast]
+    needs: [build, sign, appcast]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

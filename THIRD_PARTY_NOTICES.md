@@ -8,12 +8,12 @@ Inside a release `Tape.app`, this file, Tape's own license, the binary license f
 
 ## Bundled binaries
 
-| Component                                  | Version | License           | Source                                                                  |
-| ------------------------------------------ | ------- | ----------------- | ----------------------------------------------------------------------- |
-| Node.js (`bin/node`)                       | 24.23.0 | MIT               | https://nodejs.org/dist/v24.23.0/node-v24.23.0-darwin-arm64.tar.xz      |
-| FFmpeg (`bin/ffmpeg`, `bin/ffprobe`)       | 9.1     | LGPL-2.1-or-later | https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz                           |
-| whisper.cpp (`bin/whisper-cli`, with ggml) | 1.9.6   | MIT               | https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz |
-| Sparkle (`Frameworks/Sparkle.framework`)   | 2.10.1  | MIT               | https://github.com/sparkle-project/Sparkle/releases/tag/2.10.1          |
+| Component                                      | Version | License           | Source                                                                  |
+| ---------------------------------------------- | ------- | ----------------- | ----------------------------------------------------------------------- |
+| Node.js (`Helpers/node`)                       | 24.23.0 | MIT               | https://nodejs.org/dist/v24.23.0/node-v24.23.0-darwin-arm64.tar.xz      |
+| FFmpeg (`Helpers/ffmpeg`, `Helpers/ffprobe`)   | 9.1     | LGPL-2.1-or-later | https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz                           |
+| whisper.cpp (`Helpers/whisper-cli`, with ggml) | 1.9.6   | MIT               | https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz |
+| Sparkle (`Frameworks/Sparkle.framework`)       | 2.10.1  | MIT               | https://github.com/sparkle-project/Sparkle/releases/tag/2.10.1          |
 
 ### Node.js 24.23.0
 

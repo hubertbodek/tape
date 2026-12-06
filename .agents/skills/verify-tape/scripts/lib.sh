@@ -9,12 +9,12 @@
 start_app_daemon() {
   local run="$1" app="$2" port="$3" model="$4" vad="$5"
   (
-    local res="$app/Contents/Resources"
+    local res="$app/Contents/Resources" helpers="$app/Contents/Helpers"
     cd "$res"
-    env -i HOME="$run/fake-home" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" PATH="$res/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    env -i HOME="$run/fake-home" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" PATH="$helpers:/usr/bin:/bin:/usr/sbin:/sbin" \
       TAPE_HOME="$run/home" TAPE_PORT="$port" TAPE_URL="http://localhost:$port" \
       TAPE_WHISPER_MODEL="$model" TAPE_VAD_MODEL="$vad" \
-      nohup /usr/bin/sandbox-exec -f "$run/no-homebrew.sb" "$res/bin/node" "$res/daemon/main.mjs" >>"$run/daemon.log" 2>&1 &
+      nohup /usr/bin/sandbox-exec -f "$run/no-homebrew.sb" "$helpers/node" "$res/daemon/main.mjs" >>"$run/daemon.log" 2>&1 &
     echo $! >"$run/daemon.pid"
   )
 }

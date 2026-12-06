@@ -13,7 +13,7 @@
 // come from the app's Contents/Resources too, and extra checks cover the bundle itself. The daemon
 // and the MCP server then run in a sandbox that hides Homebrew, so poster, frames and transcript
 // come from the app's own ffmpeg, ffprobe and whisper-cli.
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { cp, copyFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -49,6 +49,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const REPO = env.TAPE_VERIFY_REPO!;
 /** Contents/Resources of the release app under test; empty when the daemon runs from the checkout. */
 const RES = env.TAPE_VERIFY_APP ? join(env.TAPE_VERIFY_APP, "Contents", "Resources") : "";
+const HELPERS = env.TAPE_VERIFY_APP ? join(env.TAPE_VERIFY_APP, "Contents", "Helpers") : "";
 /** sandbox-exec profile hiding /opt/homebrew and /usr/local (release runs only). */
 const SANDBOX = env.TAPE_VERIFY_SANDBOX ?? "";
 const EVIDENCE = join(runDir, "evidence");
@@ -73,7 +74,7 @@ async function launcherRunsSoon(want: string) {
   return launcherRuns();
 }
 // Node reports its own path resolved ($TMPDIR is under the /var → /private/var link).
-const bundledMcp = (res: string) => `'${realpathSync(res)}/bin/node' '${realpathSync(res)}/daemon/mcp.mjs' "$@"`;
+const bundledMcp = (res: string) => `'${join(realpathSync(res), "..", "Helpers", "node")}' '${realpathSync(res)}/daemon/mcp.mjs' "$@"`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Status of a raw request to the daemon with exactly these headers; 101 when a WebSocket upgrade went through. */
 function rawStatus(path: string, headers: Record<string, string>): Promise<number> {
@@ -171,8 +172,28 @@ try {
     const cmd = execFileSync("ps", ["-o", "command=", "-p", env.TAPE_DAEMON_PID!], { encoding: "utf8" }).trim();
     check(
       "the daemon is the release app's bundled Node running daemon/main.mjs, and /api/health reports no checkout",
-      cmd === `${RES}/bin/node ${RES}/daemon/main.mjs` && health.checkout === undefined,
+      cmd === `${HELPERS}/node ${RES}/daemon/main.mjs` && health.checkout === undefined,
       JSON.stringify({ cmd, checkout: health.checkout }),
+    );
+    const jit = spawnSync(
+      "/usr/bin/sandbox-exec",
+      [
+        "-f",
+        SANDBOX,
+        join(HELPERS, "node"),
+        "--allow-natives-syntax",
+        "--no-concurrent-recompilation",
+        "--trace-opt",
+        "-e",
+        "function tapeJit(x) { return x * 2 + 1; } %PrepareFunctionForOptimization(tapeJit); tapeJit(1); %OptimizeFunctionOnNextCall(tapeJit); if (tapeJit(2) !== 5) process.exit(1);",
+      ],
+      { encoding: "utf8", timeout: 10_000 },
+    );
+    await writeFile(join(EVIDENCE, "node-jit.log"), `${jit.stdout ?? ""}${jit.stderr ?? ""}\nexit=${jit.status} signal=${jit.signal}\n`);
+    check(
+      "the bundled Node JIT compiles and runs a function in the release sandbox",
+      jit.status === 0 && /completed compil\w+ .*<JSFunction tapeJit /.test(jit.stdout),
+      `exit=${jit.status} signal=${jit.signal} (node-jit.log)`,
     );
     const synced = join(env.TAPE_HOME!, "extension");
     // The daemon copies it before it listens, so it is complete by the ready signal.
@@ -199,7 +220,7 @@ try {
         existsSync(join(RES, "licenses", "Tape-LICENSE")),
     );
     const tools = ["ffmpeg", "ffprobe", "whisper-cli"].map((t) => {
-      const path = join(RES, "bin", t);
+      const path = join(HELPERS, t);
       if (!existsSync(path)) return { t, missing: true };
       const libs = execFileSync("otool", ["-L", path], { encoding: "utf8" })
         .split("\n")
@@ -209,7 +230,7 @@ try {
       return { t, foreign: libs.filter((l) => !l.startsWith("/usr/lib/") && !l.startsWith("/System/Library/")) };
     });
     check(
-      "the app ships ffmpeg, ffprobe and whisper-cli in Resources/bin, linked only against system libraries",
+      "the app ships ffmpeg, ffprobe and whisper-cli in Contents/Helpers, linked only against system libraries",
       tools.every((x) => !x.missing && x.foreign?.length === 0),
       JSON.stringify(tools),
     );
@@ -446,6 +467,42 @@ try {
 
   // Side effects on disk, copied into evidence.
   const dir = join(env.TAPE_HOME!, "recordings", created.id);
+  if (RES && speech) {
+    // The daemon's transcript can succeed on CPU. Exercise the same signed whisper-cli with the
+    // fixture audio and check that whisper actually selected its Metal backend.
+    const wav = join(media, "metal-probe.wav");
+    const prefix = join(media, "metal-probe");
+    execFileSync("/usr/bin/sandbox-exec", [
+      "-f",
+      SANDBOX,
+      join(HELPERS, "ffmpeg"),
+      "-v",
+      "error",
+      "-y",
+      "-i",
+      created.videoPath,
+      "-vn",
+      "-ar",
+      "16000",
+      "-ac",
+      "1",
+      wav,
+    ]);
+    const metal = spawnSync(
+      "/usr/bin/sandbox-exec",
+      ["-f", SANDBOX, join(HELPERS, "whisper-cli"), "-m", env.TAPE_WHISPER_MODEL!, "-f", wav, "-l", "en", "-oj", "-of", prefix],
+      { encoding: "utf8", timeout: 120_000 },
+    );
+    await writeFile(
+      join(EVIDENCE, "whisper-metal.log"),
+      `${metal.stdout ?? ""}${metal.stderr ?? ""}\nexit=${metal.status} signal=${metal.signal}\n`,
+    );
+    check(
+      "the bundled whisper-cli transcribes with the Metal backend in the release sandbox",
+      metal.status === 0 && /whisper_backend_init_gpu: using MTL\d+ backend/.test(metal.stderr) && existsSync(`${prefix}.json`),
+      `exit=${metal.status} signal=${metal.signal} (whisper-metal.log)`,
+    );
+  }
   for (const f of ["meta.json", "events.jsonl", "poster.jpg", "transcript.json", "transcript.vtt"]) {
     if (existsSync(join(dir, f))) await copyFile(join(dir, f), join(EVIDENCE, "recording", f));
   }
@@ -711,7 +768,7 @@ try {
     TAPE_WHISPER_MODEL_SHA256: sha(MODEL),
     TAPE_VAD_MODEL_URL: `${MODELS}/vad.bin`,
     TAPE_VAD_MODEL_SHA256: sha(VAD),
-    PATH: RES ? `${RES}/bin:/usr/bin:/bin:/usr/sbin:/sbin` : `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`,
+    PATH: RES ? `${HELPERS}:/usr/bin:/bin:/usr/sbin:/sbin` : `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`,
   };
   delete freshEnv.TAPE_WHISPER_MODEL;
   delete freshEnv.TAPE_VAD_MODEL;
@@ -719,7 +776,7 @@ try {
   // The same daemon the run proves: the release app's bundled Node and daemon/main.mjs in the sandbox that
   // hides Homebrew (so the waiting transcript is made by the bundled whisper-cli), or the checkout's.
   fresh = RES
-    ? spawn("/usr/bin/sandbox-exec", ["-f", SANDBOX, join(RES, "bin", "node"), join(RES, "daemon", "main.mjs")], {
+    ? spawn("/usr/bin/sandbox-exec", ["-f", SANDBOX, join(HELPERS, "node"), join(RES, "daemon", "main.mjs")], {
         cwd: RES,
         env: freshEnv,
         stdio: ["ignore", "pipe", "pipe"],
@@ -946,8 +1003,8 @@ try {
     // The release daemon finds the bundled tools first (#16), with Homebrew hidden by the sandbox.
     const report = await api<{ tools: { name: string; path: string | null }[] }>("/api/setup");
     check(
-      "doctor on a release app: ffmpeg, ffprobe and whisper-cli are found in the bundle's Contents/Resources/bin",
-      report.tools.length === 3 && report.tools.every((t) => t.path?.endsWith(`/Contents/Resources/bin/${t.name}`)),
+      "doctor on a release app: ffmpeg, ffprobe and whisper-cli are found in the bundle's Contents/Helpers",
+      report.tools.length === 3 && report.tools.every((t) => t.path?.endsWith(`/Contents/Helpers/${t.name}`)),
       JSON.stringify(report.tools),
     );
   }
@@ -1048,11 +1105,15 @@ try {
     TAPE_PORT: String(storePort),
     TAPE_URL: `http://localhost:${storePort}`,
     TAPE_CHROME_WEB_STORE_ID: STORE_ID,
-    PATH: RES ? `${RES}/bin:/usr/bin:/bin:/usr/sbin:/sbin` : `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`,
+    PATH: RES ? `${HELPERS}:/usr/bin:/bin:/usr/sbin:/sbin` : `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`,
   };
   const storeLog = (await import("node:fs")).createWriteStream(join(storeDir, "daemon.log"));
   storeDaemonProc = RES
-    ? spawn(join(RES, "bin", "node"), [join(RES, "daemon", "main.mjs")], { cwd: RES, env: storeEnv, stdio: ["ignore", "pipe", "pipe"] })
+    ? spawn("/usr/bin/sandbox-exec", ["-f", SANDBOX, join(HELPERS, "node"), join(RES, "daemon", "main.mjs")], {
+        cwd: RES,
+        env: storeEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+      })
     : spawn(process.execPath, [join(REPO, "apps", "daemon", "src", "daemon", "main.ts")], {
         env: storeEnv,
         stdio: ["ignore", "pipe", "pipe"],
@@ -1126,7 +1187,7 @@ try {
     }).trim();
     check(
       "after moving Tape.app and starting it again, the daemon runs from the new folder and the launcher execs it",
-      cmd === `${movedRes}/bin/node ${movedRes}/daemon/main.mjs` &&
+      cmd === `${moved}/Contents/Helpers/node ${movedRes}/daemon/main.mjs` &&
         !existsSync(RES) &&
         (await launcherRunsSoon(bundledMcp(movedRes))) === bundledMcp(movedRes),
       JSON.stringify({ cmd, oldGone: !existsSync(RES), launcher: await launcherRuns() }),
