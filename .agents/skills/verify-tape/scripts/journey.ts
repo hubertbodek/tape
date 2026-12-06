@@ -435,6 +435,8 @@ try {
     dialogLoaded && dialogText.includes("public weights only") && /Apple FoundationModels|Local Ollama|Basic fallback/.test(dialogText),
     dialogText.slice(0, 240),
   );
+  // Wait for the dialog's 100ms fade-in animation to finish before screenshotting.
+  await titlesDialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {}))));
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "titles.png") });
   await titlesDialog.getByRole("button", { name: "Done" }).click();
   await titlesDialog.waitFor({ state: "hidden", timeout: 5_000 });
