@@ -14,6 +14,15 @@ For `apps/macos`, step 1 covers the Swift build and tests. Recording through the
 
 Docs-only and test-only changes need step 1 only.
 
+## PR titles and labels
+
+- **Titles:** use Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `ci:`, `refactor:`, `perf:`, `style:`) instead of type labels.
+- **Area labels (`ui`, `daemon`, `macos`, `extension`, `ci`, `docs`):** synced automatically by `.github/workflows/labeler.yml`.
+- **Manual alert labels:** add only when they apply:
+  - `security` — security boundaries, origin/host checks, or privacy hardening.
+  - `one-way-door` — `Merge Danger` includes a decision that is hard or costly to reverse after release.
+  - `needs-action` — shipping or closing the issue requires a manual step outside the repo (store upload, GitHub settings, release publish).
+
 ## The user's Tape
 
 The user runs one Tape (`~/Applications/Tape.app`, daemon on :47823) for all worktrees. `npm run tape:use` and `npm run app:build` stop it and start it from your checkout, so run them only when the user asks (they then need `-- --yes`). Prove changes with the `verify-tape` skill, which never touches it.
