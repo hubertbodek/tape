@@ -1,0 +1,494 @@
+// The expanded tape: a full-width dock at the bottom with labelled events in lanes, zoom (1× fits the whole
+// recording) and a minimap with the visible window. Clicking or dragging the canvas seeks; the wheel scrolls
+// sideways, ⌘/⌃ + wheel zooms; while playing the view follows the playhead.
+// Only the events inside the visible window are drawn, so a long recording with 100k events stays cheap.
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { ChevronDownIcon, MinusIcon, PlusIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Slider } from "@/components/ui/slider";
+import { cn } from "@/lib/utils";
+import type { IndexedEvent, TranscriptSegment } from "../api.ts";
+import { clock } from "../format.ts";
+import { StatLine, Tip, ZOOM_MAX, type Stats } from "./Player.tsx";
+import { isApi, isFailed } from "./TapeStrip.tsx";
+import { usePlayhead } from "./usePlayhead.ts";
+
+const LANES = [
+  { id: "voice", h: 40, n: 1 },
+  { id: "clicks", h: 34, n: 1 },
+  { id: "network", h: 78, n: 3 },
+  { id: "console", h: 56, n: 2 },
+] as const;
+type LaneId = (typeof LANES)[number]["id"];
+/** Width of one character of the 11px mono labels, for packing without measuring. */
+const CHAR_PX = 6.7;
+const MAJOR_S = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+const MINOR_DIV: Record<number, number> = {
+  1: 2,
+  2: 2,
+  5: 5,
+  10: 2,
+  15: 3,
+  30: 3,
+  60: 2,
+  120: 2,
+  300: 5,
+  600: 2,
+  900: 3,
+  1800: 3,
+  3600: 2,
+};
+
+type Tone = "fg" | "muted" | "bad" | "warn";
+type Item = {
+  key: number;
+  ms: number;
+  /** The mark's width in px: a network request's duration, a fixed dot or tick otherwise. */
+  w: number;
+  mark: "dot" | "hollow" | "tick" | "bar";
+  tone: Tone;
+  label: string;
+  /** Set by packing: the row inside the lane, and a cap on the label so it stops before the next item. */
+  row: number;
+  max?: number;
+};
+
+const path = (url: string) => {
+  try {
+    const u = new URL(url);
+    return u.pathname + u.search || "/";
+  } catch {
+    return url;
+  }
+};
+const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+function itemsFor(events: IndexedEvent[]): Record<Exclude<LaneId, "voice">, Omit<Item, "w" | "row">[]> {
+  const out: Record<Exclude<LaneId, "voice">, Omit<Item, "w" | "row">[]> = { clicks: [], network: [], console: [] };
+  for (const e of events) {
+    const key = e.index;
+    if (e.kind === "click") out.clicks.push({ key, ms: e.ms, mark: "dot", tone: "fg", label: short(e.text || e.selector, 60) });
+    else if (e.kind === "input") out.clicks.push({ key, ms: e.ms, mark: "hollow", tone: "muted", label: short(e.selector, 60) });
+    else if (e.kind === "navigation") out.clicks.push({ key, ms: e.ms, mark: "tick", tone: "muted", label: `→ ${short(e.url, 60)}` });
+    else if (e.kind === "tab" && !e.initial)
+      out.clicks.push({ key, ms: e.ms, mark: "tick", tone: "muted", label: `tab ${short(e.title || e.url, 60)}` });
+    else if (e.kind === "network" && (isApi(e) || isFailed(e)))
+      out.network.push({
+        key,
+        ms: e.ms,
+        mark: "bar",
+        tone: isFailed(e) ? "bad" : "muted",
+        label: `${e.error ? short(e.error, 30) : (e.status ?? "…")} ${e.method} ${short(path(e.url), 60)}`,
+      });
+    else if (e.kind === "console")
+      out.console.push({
+        key,
+        ms: e.ms,
+        mark: "bar",
+        tone: e.level === "error" ? "bad" : e.level === "warn" ? "warn" : "muted",
+        label: short(e.message.replace(/\s+/g, " "), 44),
+      });
+  }
+  return out;
+}
+
+/** Greedy rows: an item takes the first row free at its x; when none is, the neighbour's label is cut to make room. */
+function pack(items: Item[], rows: number): Item[] {
+  const end = Array<number>(rows).fill(-1e9);
+  const prev = Array<Item | null>(rows).fill(null);
+  for (const it of items) {
+    const x = it.ms;
+    let row = end.findIndex((e) => e + 12 <= x);
+    if (row < 0) {
+      row = end.indexOf(Math.min(...end));
+      const p = prev[row];
+      if (p) {
+        p.max = x - p.ms - p.w - 16;
+        if (p.max < 28) p.label = "";
+      }
+    }
+    it.row = row;
+    prev[row] = it;
+    end[row] = x + it.w + it.label.length * CHAR_PX + 8;
+  }
+  return items;
+}
+
+const TONE_TEXT: Record<Tone, string> = {
+  fg: "text-foreground",
+  muted: "text-muted-foreground",
+  bad: "text-destructive",
+  warn: "text-warning",
+};
+const TONE_BAR: Record<Tone, string> = { fg: "bg-foreground", muted: "bg-muted-foreground/60", bad: "bg-destructive", warn: "bg-warning" };
+
+function Mark({ it }: { it: Item }): ReactNode {
+  switch (it.mark) {
+    case "dot":
+      return <i className="-ml-1 size-2 shrink-0 rounded-full bg-foreground" />;
+    case "hollow":
+      return <i className="-ml-1 size-2 shrink-0 rounded-full border-[1.5px] border-muted-foreground" />;
+    case "tick":
+      return <i className="-ml-px h-3.5 w-0.5 shrink-0 bg-muted-foreground" />;
+    default:
+      return <i className={cn("h-2.5 min-w-[3px] shrink-0", TONE_BAR[it.tone])} style={{ width: it.w }} />;
+  }
+}
+
+const Lane = memo(function Lane({ items, h, from, to }: { items: Item[]; h: number; from: number; to: number }) {
+  return (
+    <div className="relative overflow-hidden border-t border-border/70" style={{ height: h }}>
+      {items.map((it) =>
+        it.ms + it.w + it.label.length * CHAR_PX < from || it.ms > to ? null : (
+          <div
+            key={it.key}
+            data-event-index={it.key}
+            className="absolute flex h-[18px] items-center gap-1.5 font-mono text-[11px] leading-[18px] whitespace-nowrap"
+            style={{ left: it.ms, top: 8 + it.row * 22 }}
+          >
+            <Mark it={it} />
+            {it.label && (
+              <span
+                className={cn("overflow-hidden text-ellipsis", TONE_TEXT[it.tone])}
+                style={it.max != null ? { maxWidth: it.max } : undefined}
+              >
+                {it.label}
+              </span>
+            )}
+          </div>
+        ),
+      )}
+    </div>
+  );
+});
+
+export function TapeDock({
+  durationMs,
+  events,
+  transcript,
+  nowMs,
+  playing,
+  readNow,
+  zoom,
+  stats,
+  onZoom,
+  onSeek,
+  onCollapse,
+}: {
+  durationMs: number;
+  events: IndexedEvent[];
+  transcript: TranscriptSegment[];
+  nowMs: number;
+  playing: boolean;
+  /** The video's current time, read every frame while it plays. */
+  readNow: () => number;
+  zoom: number;
+  stats: Stats;
+  onZoom: (z: number | ((z: number) => number)) => void;
+  onSeek: (ms: number) => void;
+  onCollapse: () => void;
+}) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLDivElement>(null);
+  const mini = useRef<HTMLDivElement>(null);
+  const [viewW, setViewW] = useState(0);
+  const [scrollX, setScrollX] = useState(0);
+  const total = Math.max(1000, durationMs);
+  const pps = viewW ? (viewW / (total / 1000)) * zoom : 0;
+  const canvasW = Math.round((pps * total) / 1000);
+  const X = (ms: number) => (ms / 1000) * pps;
+  // The playheads move by transform: --x (px) on the canvas, --p (0–1) on the minimap.
+  usePlayhead(
+    (ms) => {
+      const p = Math.min(1, Math.max(0, ms / total));
+      canvas.current?.style.setProperty("--x", `${Math.round(p * canvasW)}px`);
+      mini.current?.style.setProperty("--p", String(p));
+    },
+    nowMs,
+    playing,
+    readNow,
+  );
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([entry]) => setViewW(entry!.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Zooming keeps the playhead a fifth of the way in, like opening the dock does.
+  const now = useRef(nowMs);
+  now.current = nowMs;
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el || !pps) return;
+    el.scrollLeft = Math.min(canvasW - viewW, Math.max(0, (now.current / 1000) * pps - viewW * 0.22));
+    setScrollX(el.scrollLeft);
+  }, [pps, canvasW, viewW]);
+
+  // Keep the playhead in view: while playing, and after a seek from anywhere else (keys, rows, the strip).
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || !pps) return;
+    const x = (nowMs / 1000) * pps;
+    if (x < el.scrollLeft || x > el.scrollLeft + viewW - (playing ? 40 : 0))
+      el.scrollLeft = Math.min(canvasW - viewW, Math.max(0, x - viewW * 0.2));
+  }, [nowMs, playing, pps, viewW, canvasW]);
+
+  // The wheel scrolls the tape sideways; with ⌘ or ⌃ held it zooms. Not passive, to keep the page from scrolling.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      e.preventDefault();
+      if (e.ctrlKey || e.metaKey) onZoom((z) => z * (e.deltaY < 0 ? 1.15 : 0.87));
+      else el.scrollLeft += e.deltaY;
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, [onZoom]);
+
+  const base = useMemo(() => itemsFor(events), [events]);
+  const lanes = useMemo(() => {
+    if (!pps) return null;
+    const px = (ms: number) => (ms / 1000) * pps;
+    const place = (list: Omit<Item, "w" | "row">[], rows: number, width: (it: Omit<Item, "w" | "row">) => number) =>
+      pack(
+        list.map((it) => ({ ...it, ms: px(it.ms), w: width(it), row: 0 })),
+        rows,
+      );
+    const durations = new Map(events.map((e) => [e.index, e.kind === "network" ? (e.durationMs ?? 0) : 0]));
+    return {
+      clicks: place(base.clicks, 1, () => 8),
+      network: place(base.network, 3, (it) => Math.max(3, px(durations.get(it.key) ?? 0))),
+      console: place(base.console, 2, () => 4),
+    };
+  }, [base, events, pps]);
+
+  const ticks = useMemo(() => {
+    if (!pps) return [];
+    const major = MAJOR_S.find((s) => s * pps >= 72) ?? 7200;
+    const minor = major / (MINOR_DIV[major] ?? 2);
+    const out: { ms: number; major: boolean }[] = [];
+    const from = Math.max(0, Math.floor(((scrollX - 100) / pps) * 1000));
+    const to = ((scrollX + viewW + 100) / pps) * 1000;
+    for (let t = Math.ceil(from / 1000 / minor) * minor; t * 1000 < Math.min(total, to); t += minor)
+      out.push({ ms: t * 1000, major: Math.abs(t / major - Math.round(t / major)) < 1e-6 });
+    return out;
+  }, [pps, scrollX, viewW, total]);
+
+  // The minimap, bucketed to one mark per pixel-ish column and tone.
+  const miniMarks = useMemo(() => {
+    const seen = new Set<string>();
+    const out: { at: number; tone: Tone | "click" }[] = [];
+    for (const e of events) {
+      const tone: Tone | "click" | null =
+        e.kind === "click"
+          ? "click"
+          : isFailed(e) || (e.kind === "console" && e.level === "error")
+            ? "bad"
+            : (e.kind === "network" && isApi(e)) || e.kind === "console" || e.kind === "input"
+              ? "muted"
+              : null;
+      if (!tone) continue;
+      // Events logged after the video's end still belong on the minimap, at its right edge.
+      const at = Math.round(Math.min(1, Math.max(0, e.ms / total)) * 1000);
+      const id = `${at}${tone}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ at: at / 10, tone });
+    }
+    return out;
+  }, [events, total]);
+
+  function seekAt(clientX: number) {
+    const r = canvas.current?.getBoundingClientRect();
+    if (!r || !pps) return;
+    onSeek(Math.round(Math.min(total, Math.max(0, ((clientX - r.left) / pps) * 1000))));
+  }
+  function down(e: PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    seekAt(e.clientX);
+  }
+  function move(e: PointerEvent<HTMLDivElement>) {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) seekAt(e.clientX);
+  }
+  function miniTo(clientX: number) {
+    const r = mini.current?.getBoundingClientRect();
+    const el = scroller.current;
+    if (!r || !el || !r.width) return;
+    el.scrollLeft = ((clientX - r.left) / r.width) * canvasW - viewW / 2;
+  }
+
+  const from = scrollX - 50;
+  const to = scrollX + viewW + 50;
+  const x = X(nowMs);
+  const range =
+    zoom <= 1.01
+      ? `${clock(0)}–${clock(total)} · whole recording`
+      : `${clock((scrollX / pps) * 1000)}–${clock(Math.min(total, ((scrollX + viewW) / pps) * 1000))} of ${clock(total)}`;
+  return (
+    <section className="v-dock flex min-w-0 flex-col border-t bg-card select-none" aria-label="Tape, expanded">
+      <div className="flex h-10 items-center gap-2.5 border-b pr-3 pl-2.5">
+        <span className="type-label">Tape</span>
+        <span className="truncate type-tag text-muted-foreground" data-slot="dock-range">
+          {pps ? range : ""}
+        </span>
+        <span className="flex-1" />
+        <StatLine stats={stats} className="max-md:hidden" />
+        <span className="mx-1.5 h-5 w-px shrink-0 bg-border max-md:hidden" />
+        <Tip label="Zoom out" keys={["−"]}>
+          <Button variant="ghost" size="icon" aria-label="Zoom out" onClick={() => onZoom((z) => z / 1.4)}>
+            <MinusIcon />
+          </Button>
+        </Tip>
+        <Slider
+          aria-label="Zoom"
+          className="shrink-0 max-sm:hidden data-horizontal:w-24"
+          min={1}
+          max={ZOOM_MAX}
+          step={0.1}
+          value={[zoom]}
+          onValueChange={(v) => onZoom(Array.isArray(v) ? v[0]! : v)}
+        />
+        <Tip label="Zoom in" keys={["+"]}>
+          <Button variant="ghost" size="icon" aria-label="Zoom in" onClick={() => onZoom((z) => z * 1.4)}>
+            <PlusIcon />
+          </Button>
+        </Tip>
+        <Tip label="Fit whole recording" keys={["0"]}>
+          <Button variant="outline" className="type-tag" onClick={() => onZoom(1)}>
+            Fit
+          </Button>
+        </Tip>
+        <Tip label="Collapse tape" keys={["E"]}>
+          <Button variant="ghost" size="icon" aria-label="Collapse tape" onClick={onCollapse}>
+            <ChevronDownIcon />
+          </Button>
+        </Tip>
+      </div>
+      <div className="grid grid-cols-[76px_minmax(0,1fr)]">
+        <div className="border-r type-tag text-muted-foreground" aria-hidden="true">
+          <div className="h-[46px]" />
+          {LANES.map((l) => (
+            <div key={l.id} className="border-t border-border/70 px-2.5 pt-2" style={{ height: l.h }}>
+              {l.id}
+            </div>
+          ))}
+        </div>
+        <div className="min-w-0">
+          <div
+            ref={mini}
+            className="relative h-[22px] cursor-pointer touch-none overflow-hidden border-b bg-background"
+            aria-hidden="true"
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              miniTo(e.clientX);
+            }}
+            onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && miniTo(e.clientX)}
+          >
+            {transcript.map((s, i) => (
+              <i
+                key={i}
+                className="absolute top-[9px] h-1 bg-foreground/35"
+                style={{ left: `${(s.startMs / total) * 100}%`, width: `${((s.endMs - s.startMs) / total) * 100}%` }}
+              />
+            ))}
+            {miniMarks.map((m, i) => (
+              <i
+                key={i}
+                className={cn(
+                  "absolute top-[5px] z-1 h-3 w-px", // above the window's outline, so edge markers stay visible
+                  m.tone === "click" ? "bg-foreground" : m.tone === "bad" ? "bg-destructive" : "bg-muted-foreground/60",
+                )}
+                style={{ left: `min(${m.at}%, 100% - 1px)` }}
+              />
+            ))}
+            {canvasW > 0 && (
+              <div
+                className="pointer-events-none absolute inset-y-0 border border-foreground bg-foreground/10"
+                style={{ left: `${(scrollX / canvasW) * 100}%`, width: `${Math.min(100, (viewW / canvasW) * 100)}%` }}
+              />
+            )}
+            <div className="absolute inset-y-0 left-0 w-[calc(100%-1px)]" style={{ transform: "translateX(calc(var(--p, 0) * 100%))" }}>
+              <div className="absolute inset-y-0 left-0 w-px bg-record" />
+            </div>
+          </div>
+          <div
+            ref={scroller}
+            className="overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            onScroll={(e) => setScrollX(e.currentTarget.scrollLeft)}
+          >
+            <div
+              ref={canvas}
+              className="relative cursor-pointer touch-none"
+              style={{ width: canvasW || "100%" }}
+              onPointerDown={down}
+              onPointerMove={move}
+              data-slot="dock-canvas"
+            >
+              <div className="relative h-6 type-tag">
+                {ticks.map((t) => (
+                  <span
+                    key={t.ms}
+                    className={cn(
+                      "absolute inset-y-0 border-l pl-1.5 leading-6 text-muted-foreground",
+                      t.major ? "border-border" : "border-border/60",
+                    )}
+                    style={{ left: X(t.ms) }}
+                  >
+                    {t.major && t.ms > 0 ? clock(t.ms) : ""}
+                  </span>
+                ))}
+              </div>
+              <div className="relative overflow-hidden border-t border-border/70" style={{ height: LANES[0].h }}>
+                {transcript.map((s) => {
+                  const left = X(s.startMs);
+                  const w = Math.max(3, X(s.endMs - s.startMs));
+                  if (left + w < from || left > to) return null;
+                  const on = nowMs >= s.startMs && nowMs <= s.endMs;
+                  return (
+                    <div
+                      key={s.startMs}
+                      title={s.text}
+                      className={cn(
+                        "absolute top-[7px] h-[26px] truncate border-l-2 border-foreground px-2 py-1 type-body-sm",
+                        on ? "bg-foreground/25" : "bg-foreground/12",
+                      )}
+                      style={{ left, width: w }}
+                    >
+                      {w > 46 ? `“${s.text}”` : ""}
+                    </div>
+                  );
+                })}
+              </div>
+              {lanes && (
+                <>
+                  <Lane items={lanes.clicks} h={LANES[1].h} from={from} to={to} />
+                  <Lane items={lanes.network} h={LANES[2].h} from={from} to={to} />
+                  <Lane items={lanes.console} h={LANES[3].h} from={from} to={to} />
+                </>
+              )}
+              <div
+                className="pointer-events-none absolute inset-y-0 left-0 z-[2] w-px bg-record"
+                style={{ transform: "translateX(var(--x, 0))" }}
+              >
+                <span
+                  className={cn(
+                    "absolute top-1 bg-record px-1.5 type-tag whitespace-nowrap text-record-foreground",
+                    x > canvasW - 60 ? "right-0" : "left-0",
+                  )}
+                >
+                  {clock(nowMs)}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
