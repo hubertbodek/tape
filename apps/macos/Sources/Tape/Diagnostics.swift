@@ -105,21 +105,9 @@ enum Diagnostics {
                 && m.rangeOfCharacter(from: .decimalDigits) != nil ? R : m
         }
         out = replace(out, #"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#, "<email>")
-        out = replace(
-            out,
-            #""(~|/Users/<user>)/(?!(?:Library/(?:Application Support|Logs|Caches)/Tape|Applications/Tape\.app)[/"])[^"\r\n]*""#,
-            "\"$1/<path>\""
-        )
-        out = replace(
-            out,
-            #"'(~|/Users/<user>)/(?!(?:Library/(?:Application Support|Logs|Caches)/Tape|Applications/Tape\.app)[/'])(?:[^'\r\n]|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9]))*'"#,
-            "'$1/<path>'"
-        )
-        out = replace(
-            out,
-            #"(~|/Users/<user>)/(?!(?:Library/(?:Application Support|Logs|Caches)/Tape|Applications/Tape\.app)(?=[/\r\n"'`<>:;,]|(?![^\r\n])|[ \t.)](?![^ \t\r\n"'`<>:;,]{0,255}/)))(?:[^ \t\r\n"'`<>:;,)]|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9])|<(?:redacted|email|user)>|[ \t](?![/~])(?=[^ \t\r\n"'`<>:;,]{0,255}/)|\)(?=[^ \t\r\n"'`<>:;,]{0,255}/|[ \t](?![/~])[^ \t\r\n"'`<>:;,]{0,255}/))+"#,
-            "$1/<path>"
-        )
+        out = replace(out, #""(~|/Users/<user>)/(?!(?:Library/(?:Application Support|Logs|Caches)/Tape|Applications/Tape\.app)[/"])(?:[^"\\\r\n]|\\.)*""#, "\"$1/<path>\"")
+        out = replace(out, #"'(~|/Users/<user>)/(?!(?:Library/(?:Application Support|Logs|Caches)/Tape|Applications/Tape\.app)[/'])(?:[^'\r\n]|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9]|[ \t](?:[^ \t\r\n"'`<>:;,/]|[ \t](?![/~])){0,255}/))*'"#, "'$1/<path>'")
+        out = replace(out, #"(~|/Users/<user>)/(?!(?:Library/(?:Application Support|Logs|Caches)/Tape|Applications/Tape\.app)(?=[/\r\n"'`<>:;,]|(?![^\r\n])|[ \t.)](?!(?:[^ \t\r\n"'`<>:;,/]|[ \t](?![/~])){0,255}/)))(?:[^ \t\r\n"'`<>:;,)]|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9]|[ \t](?:[^ \t\r\n"'`<>:;,/]|[ \t](?![/~])){0,255}/)|<(?:redacted|email|user)>|[ \t](?![/~])(?=(?:[^ \t\r\n"'`<>:;,/]|[ \t](?![/~])){0,255}/)|\)(?=(?:[^ \t\r\n"'`<>:;,/]|[ \t](?![/~])){0,255}/)|,(?![/~])(?=(?:[^ \t\r\n"'`<>:;,/]|[ \t](?![/~])){0,255}/))+"#, "$1/<path>")
         return out
     }
 

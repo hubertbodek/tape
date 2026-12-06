@@ -56,23 +56,21 @@ export function redact(text: string, home: string = homedir()): string {
   out = out.replace(/(?<![A-Za-z0-9_])[A-Fa-f0-9]{32,}(?![A-Za-z0-9_])/g, R);
   out = out.replace(/[A-Za-z0-9+_=-]{32,}/g, (m) => (/[A-Z]/.test(m) && /[a-z]/.test(m) && /[0-9]/.test(m) ? R : m));
   out = out.replace(/(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<email>");
-  // Last, what lies under a home: it names the user's own files; only Tape's own folders stay. A quoted path goes whole.
-  // Unquoted, folder names may hold spaces and brackets, so the path goes on through a space or a ")" while the next word
-  // still has a "/" in it (and does not start another path); it stops at a quote, colon, comma or the end of the line,
-  // and the error text after it stays. An apostrophe inside a word (Jane's Files) is part of the path. Placeholders
-  // inside it go with it.
-  // In quotes, Tape's own folder is the whole name (followed by "/" or the closing quote), and the path runs to that
-  // quote: any "'" inside a "…" path, and one inside a word (O'Brien) inside a '…' path.
+  // Last, what lies under a home: it names the user's own files; only Tape's own folders stay. A quoted path goes whole,
+  // to its closing quote ("…" skips escaped quotes; in '…' an apostrophe inside a word, or one followed by more of the
+  // path, stays). Unquoted, folder names may hold spaces, brackets and commas, so the path goes on through them while a
+  // "/" follows within the next words (before another path starts); it stops at a quote, colon or the end of the line,
+  // and the error text after it stays. Placeholders inside it go with it.
   out = out.replace(
-    /"(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)[/"])[^"\r\n]*"/g,
+    /"(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)[\/"])(?:[^"\\\r\n]|\\.)*"/g,
     '"$1/<path>"',
   );
   out = out.replace(
-    /'(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)[/'])(?:[^'\r\n]|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9]))*'/g,
+    /'(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)[\/'])(?:[^'\r\n]|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9]|[ \t](?:[^ \t\r\n"'`<>:;,\/]|[ \t](?![\/~])){0,255}\/))*'/g,
     "'$1/<path>'",
   );
   out = out.replace(
-    /(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[/\r\n"'`<>:;,]|(?![^\r\n])|[ \t.)](?![^ \t\r\n"'`<>:;,]{0,255}\/)))(?:[^ \t\r\n"'`<>:;,)]|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9])|<(?:redacted|email|user)>|[ \t](?![/~])(?=[^ \t\r\n"'`<>:;,]{0,255}\/)|\)(?=[^ \t\r\n"'`<>:;,]{0,255}\/|[ \t](?![/~])[^ \t\r\n"'`<>:;,]{0,255}\/))+/g,
+    /(~|\/Users\/<user>)\/(?!(?:Library\/(?:Application Support|Logs|Caches)\/Tape|Applications\/Tape\.app)(?=[\/\r\n"'`<>:;,]|(?![^\r\n])|[ \t.)](?!(?:[^ \t\r\n"'`<>:;,\/]|[ \t](?![\/~])){0,255}\/)))(?:[^ \t\r\n"'`<>:;,)]|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9]|[ \t](?:[^ \t\r\n"'`<>:;,\/]|[ \t](?![\/~])){0,255}\/)|<(?:redacted|email|user)>|[ \t](?![\/~])(?=(?:[^ \t\r\n"'`<>:;,\/]|[ \t](?![\/~])){0,255}\/)|\)(?=(?:[^ \t\r\n"'`<>:;,\/]|[ \t](?![\/~])){0,255}\/)|,(?![\/~])(?=(?:[^ \t\r\n"'`<>:;,\/]|[ \t](?![\/~])){0,255}\/))+/g,
     "$1/<path>",
   );
   return out;

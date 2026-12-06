@@ -73,6 +73,10 @@ const SECRETS = [
   "Acme",
   "Brien",
   "' y",
+  "Client Work",
+  "Projects",
+  "Inc",
+  "here/",
 ];
 
 describe("redact", () => {
@@ -103,6 +107,10 @@ describe("redact", () => {
       "~/a'b ",
       "\"~/a'b ",
       "éZx9Qw3Er7Ty1Ui5Op2As8Df4Gh6Jk0Lz ",
+      "~/a b ",
+      "~/a, ",
+      "'~/a' b",
+      '"~/a\\" ',
     ]) {
       const line = unit.repeat(Math.ceil((48 * 1024) / unit.length));
       const t = performance.now();
