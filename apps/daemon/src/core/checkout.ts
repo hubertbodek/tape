@@ -8,11 +8,11 @@ import { createHash } from "node:crypto";
 import { cp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { EXTENSION_DIR, ROOT } from "./layout.ts";
 
-/** The repo root this code was loaded from (apps/daemon/src/core → four levels up). */
-export const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
-export const EXTENSION_DIR = join(REPO_ROOT, "apps", "extension");
+export { EXTENSION_DIR };
+/** The repo root this code was loaded from (meaningless in the release bundle, which has no checkout). */
+export const REPO_ROOT = ROOT;
 /** Written into the synced copy; never part of the fingerprint. */
 export const EXTENSION_STAMP = "version.json";
 
@@ -61,6 +61,17 @@ export async function syncExtension(src: string, dest: string): Promise<string> 
   }
   await writeFile(join(dest, EXTENSION_STAMP), JSON.stringify({ hash, source: src }, null, 2) + "\n");
   return hash;
+}
+
+/** Like syncExtension, but leaves `dest` alone when its stamp already has `src`'s hash. */
+export async function syncExtensionIfChanged(src: string, dest: string): Promise<{ hash: string; copied: boolean }> {
+  const hash = extensionHash(src);
+  try {
+    if (JSON.parse(readFileSync(join(dest, EXTENSION_STAMP), "utf8")).hash === hash) return { hash, copied: false };
+  } catch {
+    // no copy yet, or an unreadable stamp: replace it
+  }
+  return { hash: await syncExtension(src, dest), copied: true };
 }
 
 /** Branch and commit of `root`; fields stay empty outside git. */

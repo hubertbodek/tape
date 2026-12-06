@@ -25,6 +25,16 @@ RUN=$($S/launch.sh)          # prints the run dir, e.g. $TMPDIR/tape-verify/2026
 - Writes `$RUN/run.env` (sourceable: `TAPE_HOME`, `TAPE_PORT`, `TAPE_URL`, `TAPE_DAEMON_PID`, …) and `$RUN/daemon.log`.
 - **Teardown**: `$S/cleanup.sh "$RUN"` (see [Cleanup](#cleanup)).
 
+### A release build
+
+To prove a release `Tape.app` (`apps/macos/build.sh --release`, layout in `apps/macos/RELEASE.md`), launch its daemon instead of the checkout's:
+
+```sh
+RUN=$(TAPE_VERIFY_APP=dist/Tape.app $S/launch.sh)
+```
+
+`launch.sh` copies the app into `$RUN/app/` (outside the repo, as onto another Mac), puts an older extension copy in `$RUN/home/extension`, and starts `Contents/Resources/bin/node Contents/Resources/daemon/main.mjs` from `Contents/Resources` with only `HOME`, `USER`, `TMPDIR`, the `TAPE_*` variables and a PATH of `Resources/bin` plus system folders. The journey then loads the bundle's extension, runs the MCP server with the command the daemon registers for agents, and adds checks for the bundled daemon, the extension copy it replaced, and that command. `mcp.sh` still runs the checkout's MCP server.
+
 ## Doctor
 
 ```sh
@@ -80,20 +90,20 @@ Report the run dir, `N/N checks passed`, and the evidence paths. Name anything t
 
 ```sh
 $S/cleanup.sh "$RUN"               # stop this run's daemon, keep everything
-$S/cleanup.sh "$RUN" --purge-data  # also delete home, fake-home, chromium-profile, extension, media
+$S/cleanup.sh "$RUN" --purge-data  # also delete home, fake-home, chromium-profile, extension, media, app
 ```
 
-Kills only `TAPE_DAEMON_PID`, and only after confirming it is `daemon/main.ts` listening on the run's port; closes leftover Chromium for this run's profile. `$RUN/evidence`, `run.env` and `daemon.log` always survive. Confirm afterwards: the run's port is free, the user's :47823 listener has the same pid as before.
+Kills only `TAPE_DAEMON_PID`, and only after confirming it is `daemon/main.ts` (or the run's app copy's `daemon/main.mjs`) listening on the run's port; unregisters the run's app copy from Launch Services; closes leftover Chromium for this run's profile. `$RUN/evidence`, `run.env` and `daemon.log` always survive. Confirm afterwards: the run's port is free, the user's :47823 listener has the same pid as before.
 
 ## Helpers
 
-| Script       | Invocation                                           | Does                                                                                        |
-| ------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `launch.sh`  | `RUN=$($S/launch.sh)`                                | Isolated daemon; prints run dir after the ready signal.                                     |
-| `doctor.sh`  | `$S/doctor.sh ["$RUN"]`                              | Read-only health check.                                                                     |
-| `journey.ts` | `node $S/journey.ts "$RUN" [--no-speech] [--headed]` | The end-to-end journey with checks and evidence. `TAPE_VERIFY_VOICE` picks the `say` voice. |
-| `mcp.sh`     | `$S/mcp.sh "$RUN" <tool> '<json>' [imageDir]`        | One MCP tool over stdio against the run's library.                                          |
-| `cleanup.sh` | `$S/cleanup.sh "$RUN" [--purge-data]`                | Stops only what launch started; evidence survives.                                          |
+| Script       | Invocation                                           | Does                                                                                         |
+| ------------ | ---------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `launch.sh`  | `RUN=$([TAPE_VERIFY_APP=<Tape.app>] $S/launch.sh)`   | Isolated daemon (the checkout's, or a release app's); prints run dir after the ready signal. |
+| `doctor.sh`  | `$S/doctor.sh ["$RUN"]`                              | Read-only health check.                                                                      |
+| `journey.ts` | `node $S/journey.ts "$RUN" [--no-speech] [--headed]` | The end-to-end journey with checks and evidence. `TAPE_VERIFY_VOICE` picks the `say` voice.  |
+| `mcp.sh`     | `$S/mcp.sh "$RUN" <tool> '<json>' [imageDir]`        | One MCP tool over stdio against the run's library.                                           |
+| `cleanup.sh` | `$S/cleanup.sh "$RUN" [--purge-data]`                | Stops only what launch started; evidence survives.                                           |
 
 Repo scripts reused: `apps/daemon/scripts/mcp-call.ts` (forwards `TAPE_*` to the MCP child; the SDK's stdio transport passes only `HOME`/`PATH`-style variables otherwise), `apps/daemon/scripts/ui-screenshots.ts`. The automated suites (`npm test`, `npm run test:e2e`, `npm run typecheck`) complement this skill; they do not replace a journey.
 
@@ -103,4 +113,5 @@ These need a person at the Mac. Ask for them explicitly and list them as unverif
 
 1. **Tape.app capture**: `npm run tape:use` (this _replaces_ the user's running Tape with this checkout, so only with the user's go-ahead), then record with ⌃⌥⌘R. Permissions survive rebuilds (local signing identity, `apps/macos/signing.sh`); macOS asks only on the first build with it. Verifies: display under the pointer, mic audio, video timing (`startedAtMs` from the first frame), link copied on stop, menu (**Capture Active Tab Only**, recent recordings), `tape://` URLs, the WKWebView window and its native bridge (record button, pasteboard copy).
 2. **Extension in the user's browser**: loaded once, unpacked, from `~/Library/Application Support/Tape/extension`, which `tape:use` syncs from the checkout; it reloads itself within seconds of the switch (up to 30 s if its service worker was asleep). It talks to :47823 only, so this exercises the user's real daemon and library; the popup should read "Connected to Tape on this Mac".
-3. **Connect agent → Add** against a real agent config: the isolated daemon writes only into `$RUN/fake-home`; registering with the user's real Claude Code / Cursor / etc. is the user's call.
+3. **Release Tape.app on a Mac without the repo**: copy a release build to a fresh user account (no Homebrew Node, no checkout), open it via **Open Anyway**, record with ⌃⌥⌘R, open the library. If the menu says the daemon did not start, read `~/Library/Logs/Tape/daemon.log` (a quarantined `bin/node` would show here). The isolated run above covers the daemon, extension, MCP and viewer from the bundle, but not the app starting it, capture or the menu.
+4. **Connect agent → Add** against a real agent config: the isolated daemon writes only into `$RUN/fake-home`; registering with the user's real Claude Code / Cursor / etc. is the user's call.

@@ -1,12 +1,13 @@
 // Registers Tape's MCP server with coding agents: Claude Code, Codex and VS Code through their own
 // CLIs, Claude Desktop and Cursor by editing their JSON config. Every agent gets the same stdio
-// command: this Node binary running this checkout's apps/daemon/src/mcp/main.ts.
+// command: this Node binary running this checkout's apps/daemon/src/mcp/main.ts, or in the release
+// app its bundled Node running Contents/Resources/daemon/mcp.mjs.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { MCP_ENTRY, RELEASE } from "../core/layout.ts";
 import type { AgentId, AgentStatus, Connection } from "../core/types.ts";
 
 export type { AgentId, AgentStatus, Connection };
@@ -29,9 +30,8 @@ export interface AgentOptions {
 
 // Tape.app passes TAPE_ROOT, the stable link `npm run tape:use` points at the live checkout, so the
 // registered command keeps working when that worktree is switched or removed.
-const DEFAULT_ENTRY = process.env.TAPE_ROOT
-  ? join(process.env.TAPE_ROOT, "apps", "daemon", "src", "mcp", "main.ts")
-  : join(dirname(fileURLToPath(import.meta.url)), "..", "mcp", "main.ts");
+const DEFAULT_ENTRY =
+  process.env.TAPE_ROOT && !RELEASE ? join(process.env.TAPE_ROOT, "apps", "daemon", "src", "mcp", "main.ts") : MCP_ENTRY;
 
 function defaultExec(file: string, args: string[], opts: { cwd: string }): Promise<string> {
   return new Promise((resolve, reject) => {
