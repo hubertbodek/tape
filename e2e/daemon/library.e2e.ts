@@ -62,7 +62,8 @@ describe("Local AI titles", () => {
     await app.open("/titles");
 
     await expect(screen.getByRole("dialog", dialog).getByText(/public weights only/i)).toBeVisible();
-    await expect(screen.getByRole("dialog", dialog)).toContainText(/Apple FoundationModels|Local Ollama|Basic fallback/);
+    // library.ts turns Apple FoundationModels and Ollama off, so the engine is always the basic one.
+    await expect(screen.getByRole("dialog", dialog)).toContainText("Basic fallback");
   });
 
   test("shares the library's one /api/stream", async ({ app, browser, screen, recording }) => {
