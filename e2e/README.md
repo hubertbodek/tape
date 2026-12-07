@@ -43,7 +43,7 @@ npm run bugbash -w @tape/e2e                      # every charter
 npm run bugbash -w @tape/e2e -- changed rename    # some of them
 ```
 
-`bugbash.ts` builds the UI, then runs its charters four at a time, each an `e2e explore` on its own daemon and library: `changed` (what the branch changed since `origin/main`; it ends `skipped` when no user can see the change), `library`, `player`, `rename` and `requests`. A charter takes up to 15 minutes of your Claude Code usage (`rename` took 6). Logs, `summary.md`, screenshots and videos land in `.e2e/bugbash/`; a full bash clears the previous one's first. Stopping the script stops its charters.
+`bugbash.ts` builds the UI, then runs its charters four at a time, each an `e2e explore` on its own daemon and library: `changed` (what the branch changed since `origin/main`; it ends with no issue, and spends little, when no user can see the change), `library`, `player`, `rename` and `requests`. A charter takes up to 15 minutes of your Claude Code usage (`rename` took 6). Logs, `summary.md`, screenshots and videos land in `.e2e/bugbash/`; a full bash clears the previous one's first. Stopping the script stops its charters.
 
 Findings are leads, not bugs. Prove each one as the e2e skill's `references/bug-bash.md` says (steps 4 to 7):
 

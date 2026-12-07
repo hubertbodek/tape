@@ -2,7 +2,7 @@
 // time, each on its own isolated daemon and library, through Claude Code on your own login (explore.config.ts).
 // Findings are leads: triage and prove them as e2e/README.md → Bug bash says.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { createWriteStream, openSync, closeSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createWriteStream, linkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -77,45 +77,64 @@ const e2e = join(dirname(require.resolve("e2e")), "cli/bin.js");
 // One bash at a time: a second would delete the first one's evidence while it writes it.
 await mkdir(OUT, { recursive: true });
 const LOCK = join(OUT, ".lock");
-try {
-  closeSync(openSync(LOCK, "wx"));
-} catch {
-  const pid = Number(readFileSync(LOCK, "utf8"));
-  const alive = (() => {
-    try {
-      return pid > 0 && process.kill(pid, 0);
-    } catch {
-      return false;
+const holder = () => {
+  try {
+    const pid = Number(readFileSync(LOCK, "utf8"));
+    return pid > 0 && process.kill(pid, 0) ? pid : undefined;
+  } catch {
+    return undefined;
+  }
+};
+// The lock appears with its pid in it (a link to a written file), so no one reads it empty.
+writeFileSync(`${LOCK}.${process.pid}`, String(process.pid));
+for (;;) {
+  try {
+    linkSync(`${LOCK}.${process.pid}`, LOCK);
+    break;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    const pid = holder();
+    if (pid === undefined) {
+      rmSync(LOCK, { force: true }); // left by a bash that died
+      continue;
     }
-  })();
-  if (alive) {
-    console.error(`A bug bash is already running (pid ${pid}).`);
+    rmSync(`${LOCK}.${process.pid}`, { force: true });
+    console.error(`A bug bash is already running (pid ${pid}, e2e/${LOCK}).`);
     process.exit(2);
   }
 }
-writeFileSync(LOCK, String(process.pid));
+rmSync(`${LOCK}.${process.pid}`, { force: true });
 process.on("exit", () => rmSync(LOCK, { force: true }));
+
+/** A charter's output and logs; the daemon appends to its log, so an old one would carry earlier runs. */
+const clean = (slug: string) =>
+  Promise.all(
+    [join(OUT, slug), join(OUT, `${slug}.log`), join(OUT, `${slug}.daemon.log`)].map((path) => rm(path, { recursive: true, force: true })),
+  );
 
 const queue = CHARTERS.filter((c) => wanted.length === 0 || wanted.includes(c.slug));
 // A full bash starts clean, so nothing from an earlier one reads as this one's.
-if (wanted.length === 0)
-  for (const c of CHARTERS)
-    await rm(join(OUT, c.slug), { recursive: true, force: true }).then(() => rm(join(OUT, `${c.slug}.log`), { force: true }));
+if (wanted.length === 0) for (const c of CHARTERS) await clean(c.slug);
 
 if (queue.some((c) => c.changedSince)) spawnSync("git", ["fetch", "--quiet", "origin", "main"], { stdio: "inherit" });
 // The daemon serves the built UI: build this checkout's, as `npm run test:e2e` does, so the bash walks the code under review.
 const build = spawnSync("npm", ["run", "build", "-w", "@tape/ui"], { cwd: "..", stdio: "inherit" });
 if (build.status !== 0) process.exit(build.status ?? 1);
 
+// Charters run in process groups of their own, so a Ctrl-C reaches each one once, from here: e2e takes a second
+// signal as "force" and a third as "exit now", which skips closing the browser and Claude Code and writing the report.
 const running = new Set<ChildProcess>();
 let stopping = false;
-for (const signal of ["SIGINT", "SIGTERM"] as const)
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
   process.on(signal, () => {
-    // Stop taking charters and stop the running ones: each explore then closes its daemon, browser and Claude Code.
+    if (stopping) return;
     stopping = true;
     queue.length = 0;
     for (const child of running) child.kill(signal);
   });
+process.on("exit", () => {
+  for (const child of running) child.kill("SIGTERM");
+});
 
 function explore({ slug, agent, goal, changedSince }: Charter): Promise<number | string> {
   const output = join(OUT, slug);
@@ -124,12 +143,13 @@ function explore({ slug, agent, goal, changedSince }: Charter): Promise<number |
   if (changedSince) args.push("--changed-since", changedSince);
   args.push("--max-steps", "15", "--timeout", "900000", "--video", "--reporter", "list,markdown");
   console.log(`▶ ${slug} (${agent}): e2e/${log}`);
-  return rm(output, { recursive: true, force: true }).then(
+  return clean(slug).then(
     () =>
       new Promise((done) => {
+        if (stopping) return done(130);
         const file = createWriteStream(log);
         const env = { ...process.env, E2E_TELEMETRY_DISABLED: "1", E2E_DAEMON_LOG: join(OUT, `${slug}.daemon.log`) };
-        const child = spawn(process.execPath, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawn(process.execPath, args, { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
         running.add(child);
         child.stdout.pipe(file, { end: false });
         child.stderr.pipe(file, { end: false });
@@ -156,6 +176,6 @@ await Promise.all(Array.from({ length: PARALLEL }, next));
 console.log(`\nThis bash's charters (in e2e/${OUT}: <slug>.log, <slug>/summary.md, screenshots and videos):`);
 for (const { slug, code } of results) console.log(`  ${slug.padEnd(10)} ${label(code)}`);
 console.log("\nFindings are leads, not bugs. Triage and prove each one: e2e/README.md → Bug bash.");
-// 2 when a charter could not run as asked, 1 when one reported issues.
+// 130 when stopped, 2 when a charter could not run as asked, 1 when one reported issues.
 const codes = results.map(({ code }) => code);
-process.exitCode = codes.some((c) => c !== 0 && c !== 1) ? 2 : codes.includes(1) ? 1 : 0;
+process.exitCode = stopping ? 130 : codes.some((c) => c !== 0 && c !== 1) ? 2 : codes.includes(1) ? 1 : 0;
