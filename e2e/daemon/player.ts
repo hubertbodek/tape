@@ -82,18 +82,27 @@ export const videoReady = async (browser: Browser): Promise<boolean> => {
 };
 
 /**
- * Records where each seek of the video goes, as it starts (the `seeking` event, caught on the document so a video
- * mounted later counts too). Add it with `browser.addInitScript(recordSeeks)` before `app.open`, or run it with
- * `browser.evaluate(recordSeeks)` on an open page; read it with `seeks` and `seekedTo`.
+ * Records where the page seeks the video: every value it sets `currentTime` to, as it sets it. Add it with
+ * `browser.addInitScript(recordSeeks)` before `app.open`, or run it with `browser.evaluate(recordSeeks)` on an open
+ * page; read it with `seeks` and `seekedTo`.
  *
- * Tests of where a key or click seeks read the seek's target, which the viewer sets, not `currentTime` afterwards,
- * which the media engine reports: WebKit on Linux (GStreamer) moves a seeked video back to 0:00 a moment later when
- * it was seeked to its very end, and, rarely, when it was seeked again while an earlier seek was still running.
+ * Tests of where a key or click seeks read the target the viewer sets, not `currentTime` afterwards, which the media
+ * engine reports: WebKit on Linux (GStreamer) moves a video seeked to its very end back to 0:00, sometimes before the
+ * `seeking` event runs, and, rarely, one seeked again while an earlier seek was still running.
  */
 export const recordSeeks = () => {
-  const w = window as unknown as { __seeks: number[] };
+  const w = window as unknown as { __seeks?: number[] };
+  const installed = !!w.__seeks;
   w.__seeks = [];
-  document.addEventListener("seeking", (e) => w.__seeks.push((e.target as HTMLVideoElement).currentTime), true);
+  if (installed) return null;
+  const time = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime")!;
+  Object.defineProperty(HTMLMediaElement.prototype, "currentTime", {
+    ...time,
+    set(this: HTMLMediaElement, t: number) {
+      w.__seeks!.push(t);
+      time.set!.call(this, t);
+    },
+  });
   return null;
 };
 

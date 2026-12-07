@@ -148,6 +148,21 @@ describe("model download", () => {
     expect((await readFile(join(dir, "ggml-large-v3-turbo.bin"))).equals(BODY)).toBe(true);
   });
 
+  it("reports a failed model as downloading as soon as a new try starts", async () => {
+    const models = createModels({ dir, specs: specs(), inUse: () => null });
+    fx.cut(1024 * 1024);
+    await models.start();
+    expect((await models.states())[0]).toMatchObject({ status: "failed" });
+
+    // What the daemon answers Download with: the states right after start(), before any byte arrives.
+    const job = models.start();
+    const [w] = await models.states();
+    expect(w).toMatchObject({ status: "downloading" });
+    expect(w!.error).toBeUndefined();
+    await job;
+    expect((await models.states())[0]!.status).toBe("present");
+  });
+
   it("starts over when the server ignores Range", async () => {
     const models = createModels({ dir, specs: specs(), inUse: () => null });
     fx.cut(500_000);
