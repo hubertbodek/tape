@@ -32,7 +32,24 @@ The screenshot tests pin the clock, locale and time zone, so dates do not change
 ## Agents
 
 - **MCP**: `.mcp.json` registers `e2e mcp` on `agent.config.ts`, an isolated daemon with three recordings in its library. A coding agent opens a session, walks the viewer, and gets the test line for each action it takes.
-- **Explore**: `npm run explore -w @tape/e2e -- "<goal>" --max-steps 8` lets an agent walk the same viewer toward a goal and report each defect it has evidence of, with screenshots, in `.e2e/explore/`. The agent is Claude Code on your own `claude` login, not an API key. Its adapter is not a dependency because it brings Claude Code's binary for every platform, so install it first without saving: `npm i --no-save -w @tape/e2e @e2e-dev/acp@0.1.5 @agentclientprotocol/claude-agent-acp@0.115.0`. Findings are leads: confirm each in the product, then add a test for the real ones.
+- **Explore**: `npm run explore -w @tape/e2e -- "<goal>" --max-steps 8` lets an agent walk the same viewer toward a goal and report each defect it has evidence of, with screenshots, in `.e2e/explore/`. `--agent skeptic` cross-checks every number on screen; `--agent fuzzer` runs the input matrix the goal names. The agent is Claude Code on your own `claude` login, not an API key. Its adapter is not a dependency because it brings Claude Code's binary for every platform, so install it first without saving: `npm i --no-save -w @tape/e2e @e2e-dev/acp@0.1.5 @agentclientprotocol/claude-agent-acp@0.115.0`. Findings are leads: confirm each in the product, then add a test for the real ones.
+
+## Bug bash
+
+Run one before a release, or after a large viewer change. It needs the Explore adapter above.
+
+```sh
+npm run bugbash -w @tape/e2e                      # every charter
+npm run bugbash -w @tape/e2e -- changed rename    # some of them
+```
+
+`bugbash.ts` builds the UI, then runs its charters four at a time, each an `e2e explore` on its own daemon and library: `changed` (what the branch changed since `origin/main`; its planner may end it early when no user can see the change), `library`, `player`, `rename` and `requests`. A charter takes up to 15 minutes of your Claude Code usage (`rename` took 6). Logs, `summary.md`, screenshots and videos land in `.e2e/bugbash/`; a full bash clears the previous one's first. Stopping the script stops its charters.
+
+Findings are leads, not bugs. Prove each one as the e2e skill's `references/bug-bash.md` says (steps 4 to 7):
+
+1. Merge duplicates. Drop the findings the screenshot contradicts, the fixture explains, or the code says are intended.
+2. Write a repro for each one left in `bugbash/<slug>.e2e.ts`, tagged `bugbash`: the steps as `agent.act`, the expected behaviour as a closing `agent.assert`. Run it from `e2e/` with `npx e2e run bugbash/<slug>.e2e.ts --config explore.config.ts --output .e2e/bugbash/verify-<slug>`. It must fail on the reported defect. One that passes twice did not reproduce: delete it.
+3. Fix the bug. Once the repro passes, rewrite it with locators and `expect` (below) into `viewer/` or `daemon/`, where CI runs it, and delete the repro. The merge suites never select `bugbash/`.
 
 ## Writing a test
 
