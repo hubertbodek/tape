@@ -1,0 +1,40 @@
+name: Update screenshots
+
+# The e2e screenshots CI compares are Linux ones (e2e/README.md). After a change to how a screen looks on purpose,
+# run this on the branch, download the "screenshots" artifact into e2e/, look at the images and commit them.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+  E2E_TELEMETRY_DISABLED: "1"
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    # The same image as ci.yml's e2e job, so the images match what CI compares.
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-noble
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --prefer-offline --no-audit --no-fund
+
+      - run: npx turbo run build --filter=@tape/ui
+
+      - run: npm run viewer -w @tape/e2e -- viewer/visual.e2e.ts --update-snapshots
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots
+          path: e2e/**/*-snapshots/*-linux.png

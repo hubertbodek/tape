@@ -1,0 +1,45 @@
+// The viewer as a person opens it: the built UI (apps/ui/dist) served by an isolated daemon from this checkout, on a
+// free port, with a library of its own (library.ts). The user's Tape on :47823 and its library are never touched.
+// Build the UI first: `npm run build -w @tape/ui` (turbo does it for `npm run test:e2e`).
+import { defineConfig } from "e2e";
+import { web } from "@e2e-dev/web";
+import { daemonMain, node } from "./apps.ts";
+import { library, type Library } from "./library.ts";
+
+// Copy link and Copy prompt are read back from the clipboard. WebKit grants writes without asking.
+const CLIPBOARD = {
+  chromium: { "clipboard-read": "grant", "clipboard-write": "grant" },
+  webkit: { "clipboard-read": "grant" },
+} as const;
+
+/** One daemon per browser, each with a library of its own: the two never see each other's renames. */
+export function target(browser: "chromium" | "webkit") {
+  return {
+    name: browser,
+    engine: web({ browser, viewport: { width: 1440, height: 900 } }),
+    app: {
+      url: "http://127.0.0.1:0",
+      // The daemon serves only requests addressed to it by 127.0.0.1:<port> or localhost:<port>.
+      readyUrl: "http://127.0.0.1:{port}/api/health",
+      permissions: CLIPBOARD[browser],
+      command: {
+        executable: node,
+        args: [daemonMain],
+        cwd: "..",
+        env: ({ services }: { services: { chromium: Library; webkit: Library } }) => ({
+          ...services[browser].env,
+          TAPE_PORT: "{port}",
+          TAPE_URL: "http://127.0.0.1:{port}",
+        }),
+        log: `.e2e/logs/daemon-${browser}.log`,
+      },
+    },
+  } as const;
+}
+
+export default defineConfig({
+  tests: "daemon/**/*.e2e.ts",
+  output: ".e2e/daemon",
+  services: { chromium: library, webkit: library },
+  targets: [target("chromium"), target("webkit")],
+});
