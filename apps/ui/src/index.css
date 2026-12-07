@@ -55,6 +55,9 @@
   --record-foreground: #ffffff;
   --success: #1f7a4d;
   --warning: #9a5b00;
+  /* How much a modal dialog's backdrop darkens the page. html takes the same tint while one is open: see "Scroll lock". */
+  --backdrop-dim: 10%;
+  --backdrop: rgb(0 0 0 / var(--backdrop-dim));
 }
 
 .dark {
@@ -136,6 +139,7 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
+  --color-backdrop: var(--backdrop);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -184,6 +188,19 @@
   }
   ::-webkit-scrollbar-thumb:hover {
     background-color: color-mix(in oklab, var(--foreground) 32%, transparent);
+  }
+  /*
+   * Scroll lock: a modal dialog locks the page and keeps the scrollbar's gutter (scrollbar-gutter: stable), so the
+   * page does not shift. The backdrop is fixed and cannot paint into the root's gutter, which shows html's background
+   * colour (Chromium paints the colour only, never a background image): a bright strip beside the dimmed page. So html
+   * takes the backdrop's tint while one is up (ui-sdk names them dialog-, alert-dialog- and drawer-backdrop), and body
+   * covers the viewport so the tint shows only in the gutter. e2e/viewer/dialog.e2e.ts checks it.
+   */
+  body {
+    min-height: 100dvh;
+  }
+  html:has([data-slot$="-backdrop"]) {
+    background-color: color-mix(in srgb, var(--background), black var(--backdrop-dim));
   }
   /* Engines without ::-webkit-scrollbar (Firefox) get the standard properties. */
   @supports not selector(::-webkit-scrollbar) {
