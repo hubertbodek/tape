@@ -115,19 +115,8 @@ const clean = (slug: string) =>
   );
 
 const queue = CHARTERS.filter((c) => wanted.length === 0 || wanted.includes(c.slug));
-// A full bash starts clean, so nothing from an earlier one reads as this one's.
-if (wanted.length === 0) for (const c of CHARTERS) await clean(c.slug);
 
-const results: { slug: string; code: number | string }[] = [];
-// A diff against a stale origin/main would review the wrong change, so without a fresh one `changed` stays out.
-if (queue.some((c) => c.changedSince) && spawnSync("git", ["fetch", "--quiet", "origin", "main"], { stdio: "inherit" }).status !== 0) {
-  for (const c of queue.filter((c) => c.changedSince)) results.push({ slug: c.slug, code: "not run: could not fetch origin/main" });
-  queue.splice(0, queue.length, ...queue.filter((c) => !c.changedSince));
-}
-// The daemon serves the built UI: build this checkout's, as `npm run test:e2e` does, so the bash walks the code under review.
-const build = spawnSync("npm", ["run", "build", "-w", "@tape/ui"], { cwd: "..", stdio: "inherit" });
-if (build.status !== 0) process.exit(2);
-
+// Installed before the fetch and the build, so a Ctrl-C there still releases the lock.
 // Charters run in process groups of their own, so a Ctrl-C reaches each one once, from here: e2e takes a second
 // signal as "force" and a third as "exit now", which skips closing the browser and Claude Code and writing the report.
 // The copies npm and the terminal send with the first one are dropped; a Ctrl-C a second later forces. e2e handles
@@ -147,6 +136,20 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
 process.on("exit", () => {
   for (const child of running) child.kill("SIGTERM");
 });
+
+// A full bash starts clean, so nothing from an earlier one reads as this one's.
+if (wanted.length === 0) for (const c of CHARTERS) await clean(c.slug);
+
+const results: { slug: string; code: number | string }[] = [];
+// A diff against a stale origin/main would review the wrong change, so without a fresh one `changed` stays out.
+if (queue.some((c) => c.changedSince) && spawnSync("git", ["fetch", "--quiet", "origin", "main"], { stdio: "inherit" }).status !== 0) {
+  for (const c of queue.filter((c) => c.changedSince)) results.push({ slug: c.slug, code: "not run: could not fetch origin/main" });
+  queue.splice(0, queue.length, ...queue.filter((c) => !c.changedSince));
+}
+// The daemon serves the built UI: build this checkout's, as `npm run test:e2e` does, so the bash walks the code under review.
+const build = spawnSync("npm", ["run", "build", "-w", "@tape/ui"], { cwd: "..", stdio: "inherit" });
+if (stopping) process.exit(130);
+if (build.status !== 0) process.exit(2);
 
 function explore({ slug, agent, goal, changedSince }: Charter): Promise<number | string> {
   const output = join(OUT, slug);
