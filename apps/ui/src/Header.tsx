@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronLeftIcon, ChevronRightIcon, SettingsIcon, SquareIcon, type LucideIcon } from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon, RotateCcwIcon, SettingsIcon, SquareIcon, Trash2Icon, type LucideIcon } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Health } from "./api.ts";
 import { TapeLogo } from "./brand.tsx";
 import { clock } from "./format.ts";
-import { canQueryNative, isNative, native, useNativeHistory } from "./native.ts";
+import { canDiscardRecording, canQueryNative, isNative, native, useNativeHistory } from "./native.ts";
 import { useRecording } from "./queries.ts";
 import { Link } from "./router.tsx";
 
@@ -142,30 +142,60 @@ function useNow(ticking: boolean): number {
   return now;
 }
 
-/** Start/stop from the window. Only the macOS app can record, so the browser does not show it. */
+/**
+ * Start/stop from the window, and while recording, Restart and Discard next to Stop. Only the macOS app can record,
+ * so the browser does not show it; an app build without Restart and Discard shows Stop alone.
+ */
 export function RecordButton({ health }: { health: Health | null }) {
   const recording = health?.recording ?? null;
   const elapsed = useElapsed(recording);
   if (!isNative()) return null;
   return (
+    <div className="flex items-center gap-1">
+      {recording && canDiscardRecording() && (
+        <>
+          <RecordingControl
+            label="Restart recording"
+            hint="Discards this take and starts a new one"
+            onClick={() => native.restartRecording()}
+          >
+            <RotateCcwIcon />
+          </RecordingControl>
+          <RecordingControl label="Discard recording" hint="Stops and moves it to the Trash" onClick={() => native.discardRecording()}>
+            <Trash2Icon />
+          </RecordingControl>
+        </>
+      )}
+      <Tooltip>
+        <TooltipTrigger render={<Button variant={recording ? "record" : "outline"} onClick={() => native.toggleRecording()} />}>
+          {recording ? (
+            <SquareIcon data-icon="inline-start" className="size-3! fill-current" />
+          ) : (
+            <span aria-hidden="true" className="mx-0.5 size-2 rounded-full bg-record" />
+          )}
+          {recording ? "Stop" : "Record"}
+          {recording && <span className="type-counter opacity-80">{clock(elapsed ?? 0)}</span>}
+        </TooltipTrigger>
+        <TooltipContent side="bottom">
+          <KbdGroup>
+            <Kbd>⌃</Kbd>
+            <Kbd>⌥</Kbd>
+            <Kbd>⌘</Kbd>
+            <Kbd>R</Kbd>
+          </KbdGroup>
+        </TooltipContent>
+      </Tooltip>
+    </div>
+  );
+}
+
+function RecordingControl(props: { label: string; hint: string; onClick: () => void; children: ReactNode }) {
+  return (
     <Tooltip>
-      <TooltipTrigger render={<Button variant={recording ? "record" : "outline"} onClick={() => native.toggleRecording()} />}>
-        {recording ? (
-          <SquareIcon data-icon="inline-start" className="size-3! fill-current" />
-        ) : (
-          <span aria-hidden="true" className="mx-0.5 size-2 rounded-full bg-record" />
-        )}
-        {recording ? "Stop" : "Record"}
-        {recording && <span className="type-counter opacity-80">{clock(elapsed ?? 0)}</span>}
+      <TooltipTrigger render={<Button variant="outline" size="icon" aria-label={props.label} onClick={props.onClick} />}>
+        {props.children}
       </TooltipTrigger>
-      <TooltipContent side="bottom">
-        <KbdGroup>
-          <Kbd>⌃</Kbd>
-          <Kbd>⌥</Kbd>
-          <Kbd>⌘</Kbd>
-          <Kbd>R</Kbd>
-        </KbdGroup>
-      </TooltipContent>
+      <TooltipContent side="bottom">{props.hint}</TooltipContent>
     </Tooltip>
   );
 }

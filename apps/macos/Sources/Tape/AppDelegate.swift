@@ -79,6 +79,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         item.menu = menu
         render()
         window.onToggleRecording = { [weak self] in self?.toggle() }
+        window.onDiscardRecording = { [weak self] in self?.discard() }
+        window.onRestartRecording = { [weak self] in self?.restart() }
         window.diagnostics = { [weak self] in await self?.diagnosticsText() ?? "" }
         MainMenu.install(window: window)
         hotkey = Hotkey.defaultToggle { [weak self] in self?.toggle() }
@@ -143,6 +145,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             }
             if current == nil { await start() } else { await stop() }
         }
+    }
+
+    /// Stops the running recording and moves it to the Trash, without copying a ref.
+    @objc func discard() {
+        guard !busy, current != nil else { return }
+        run {
+            await self.discardCurrent()
+            self.flash("Discarded")
+        }
+    }
+
+    /// Discards the running recording and starts a new one on the display under the mouse.
+    @objc func restart() {
+        guard !busy, current != nil else { return }
+        run {
+            await self.discardCurrent()
+            if self.updates?.gate.relaunching == true {
+                self.fail("Tape is installing an update; it restarts once the last recording is processed.")
+                return
+            }
+            await self.start()
+        }
+    }
+
+    /// Runs one recording action at a time, like toggle().
+    private func run(_ action: @escaping @MainActor () async -> Void) {
+        busy = true
+        Task { @MainActor in
+            defer {
+                busy = false
+                render()
+                updates?.gate.recordingEnded()
+            }
+            await action()
+        }
+    }
+
+    /// The video is finished rather than cancelled, so the take lands whole in the Trash and a slip can be undone from Finder.
+    @MainActor private func discardCurrent() async {
+        guard let rec = current else { return }
+        tick?.invalidate()
+        tick = nil
+        current = nil
+        startedAt = nil
+        _ = try? await recorder.stop()
+        do {
+            try await daemon.stop(id: rec.id, result: nil, discard: true)
+            NSSound(named: "Funk")?.play()
+        } catch {
+            fail(error.localizedDescription)
+        }
+        await refresh()
     }
 
     @MainActor private func start() async {
@@ -239,6 +293,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         main.keyEquivalentModifierMask = [.control, .option, .command]
         main.target = self
         menu.addItem(main)
+        if current != nil {
+            let restartItem = NSMenuItem(title: "Restart Recording", action: #selector(restart), keyEquivalent: "")
+            restartItem.target = self
+            restartItem.toolTip = "Discard this take and start a new one."
+            menu.addItem(restartItem)
+            let discardItem = NSMenuItem(title: "Discard Recording", action: #selector(discard), keyEquivalent: "")
+            discardItem.target = self
+            discardItem.toolTip = "Stop and move it to the Trash."
+            menu.addItem(discardItem)
+        }
         let mic = NSMenuItem(title: "Record Microphone", action: #selector(toggleMic), keyEquivalent: "")
         mic.state = microphone ? .on : .off
         mic.target = self

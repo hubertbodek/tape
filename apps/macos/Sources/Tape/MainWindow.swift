@@ -8,6 +8,8 @@ import WebKit
 /// `window.webkit.messageHandlers.tape` (see apps/ui/src/native.ts).
 final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     var onToggleRecording: () -> Void = {}
+    var onDiscardRecording: () -> Void = {}
+    var onRestartRecording: () -> Void = {}
     /// The Copy Diagnostics block, as the menu item copies it (AppDelegate).
     var diagnostics: @MainActor () async -> String = { "" }
 
@@ -55,7 +57,8 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         config.preferences.isElementFullscreenEnabled = true
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
         let marker = WKUserScript(
-            source: "window.tapeNative = Object.freeze({ version: \(jsString(version)) });",
+            // `features` lists the messages added after the first ones, so the page hides what an older app would drop.
+            source: "window.tapeNative = Object.freeze({ version: \(jsString(version)), features: Object.freeze([\"discardRecording\", \"restartRecording\"]) });",
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         )
@@ -184,6 +187,10 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         switch type {
         case "toggleRecording":
             onToggleRecording()
+        case "discardRecording":
+            onDiscardRecording()
+        case "restartRecording":
+            onRestartRecording()
         case "copy":
             guard let text = body["text"] as? String else { return }
             NSPasteboard.general.clearContents()

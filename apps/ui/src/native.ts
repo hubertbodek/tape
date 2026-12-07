@@ -7,6 +7,10 @@ export type Rect = { x: number; y: number; width: number; height: number };
 
 export type NativeMessage =
   | { type: "toggleRecording" }
+  /** Stops the running recording and moves it to the Trash. */
+  | { type: "discardRecording" }
+  /** Discards the running recording and starts a new one. */
+  | { type: "restartRecording" }
   | { type: "copy"; text: string }
   | { type: "openExternal"; url: string }
   /** The header strip the window can be dragged by, minus the controls in it. In CSS px, which are points here. */
@@ -38,6 +42,8 @@ export const HISTORY_EVENT = "tape:history";
 
 interface TapeNativeInfo {
   version: string;
+  /** Messages beyond the first ones this build handles. Older builds have none and drop unknown messages silently. */
+  features?: readonly string[];
 }
 
 declare global {
@@ -73,6 +79,9 @@ async function query<T>(q: NativeQuery): Promise<T | null> {
 
 export const canQueryNative = (): boolean => isNative() && !!window.webkit?.messageHandlers?.tapeQuery;
 
+/** Whether this app build can discard and restart a running recording. */
+export const canDiscardRecording = (): boolean => isNative() && !!window.tapeNative?.features?.includes("discardRecording");
+
 export const native = {
   permissions: () => query<Permissions>({ type: "permissions" }),
   requestPermission: (permission: Permission) => query<Permissions>({ type: "requestPermission", permission }),
@@ -81,6 +90,8 @@ export const native = {
   diagnostics: () => query<string>({ type: "diagnostics" }),
   history: () => query<NativeHistory>({ type: "history" }),
   toggleRecording: () => post({ type: "toggleRecording" }),
+  discardRecording: () => post({ type: "discardRecording" }),
+  restartRecording: () => post({ type: "restartRecording" }),
   titlebar: (height: number, controls: Rect[]) => post({ type: "titlebar", height, controls }),
 
   /** The app writes to the macOS pasteboard; the browser falls back to the Clipboard API. */

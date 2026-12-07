@@ -61,6 +61,8 @@ const daemonApi = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ title }),
     }),
+  /** Moves the recording to the Trash. The daemon refuses the one still recording. */
+  remove: (id: string) => get<{ ok: boolean }>(`/api/recordings/${id}`, { method: "DELETE" }),
   agents: (signal?: AbortSignal) => get<AgentList>("/api/agents", { signal }),
   setup: (signal?: AbortSignal) => get<SetupReport>("/api/setup", { signal }),
   settings: (signal?: AbortSignal) => get<TapeSettings>("/api/settings", { signal }),
