@@ -1,16 +1,18 @@
-import { PlugIcon, SparklesIcon } from "lucide-react";
+import { PlugIcon, SparklesIcon, Trash2Icon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/toast";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, type Recording } from "../api.ts";
 import { TapeMark } from "../brand.tsx";
 import { CopyButton } from "../CopyButton.tsx";
 import { clock, language, when } from "../format.ts";
 import { Header, RecordButton } from "../Header.tsx";
-import { useHealth, useRecordings, useSettings, useSetupReport } from "../queries.ts";
+import { useDeleteRecording, useHealth, useRecordings, useSettings, useSetupReport } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
 import { LocalTitles } from "./LocalTitles.tsx";
@@ -88,7 +90,12 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
   );
 }
 
-const STATUS_VARIANT = { recording: "record", processing: "warning", failed: "destructive", ready: "outline" } as const;
+const STATUS_VARIANT = {
+  recording: "record",
+  processing: "warning",
+  failed: "destructive",
+  ready: "outline",
+} as const;
 
 function RecordingCard({ r }: { r: Recording }) {
   const ready = r.status === "ready";
@@ -120,6 +127,7 @@ function RecordingCard({ r }: { r: Recording }) {
           />
         )}
         {r.durationMs != null && <Badge className="absolute right-2 bottom-2 bg-black/75 text-white">{clock(r.durationMs)}</Badge>}
+        {(ready || r.status === "failed") && <DeleteButton id={r.id} />}
       </div>
       <CardHeader>
         <CardTitle className="min-w-0 truncate" dir="auto" title={title}>
@@ -151,6 +159,39 @@ function RecordingCard({ r }: { r: Recording }) {
         </CardAction>
       </CardHeader>
     </Card>
+  );
+}
+
+/**
+ * Moves the recording to the macOS Trash, so a slip is undone from Finder: no confirmation. Recording and processing
+ * cards have none; the daemon still writes into their folder. It sits on the poster's corner, so it takes no width from
+ * the title, and shows on hover or focus, so a grid of cards does not read as a grid of trash cans; always shown where
+ * there is no hover. Above the title link's ::after, which covers the card.
+ */
+function DeleteButton({ id }: { id: string }) {
+  const remove = useDeleteRecording();
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Move to Trash"
+            className="absolute top-2 right-2 z-10 bg-black/75 text-white opacity-0 group-focus-within/card:opacity-100 group-hover/card:opacity-100 hover:bg-destructive hover:text-white [@media(hover:none)]:opacity-100"
+            onClick={() =>
+              remove.mutate(id, {
+                onSuccess: () => toast.success("Moved to the Trash"),
+                onError: (err) => toast.error(`Could not delete: ${err.message}`),
+              })
+            }
+          />
+        }
+      >
+        <Trash2Icon />
+      </TooltipTrigger>
+      <TooltipContent side="bottom">Move to Trash</TooltipContent>
+    </Tooltip>
   );
 }
 

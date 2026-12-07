@@ -55,6 +55,21 @@ describe("library", () => {
     expect(await browser.evaluate(() => navigator.clipboard.readText())).toBe(ref);
   });
 
+  test("Move to Trash removes that recording and keeps the others", async ({ app, browser, request, services, recording }) => {
+    // Added after `recording`, so newest-first it shows before it: the test deletes the second card shown.
+    const other = await services[browser.name as "chromium" | "webkit"].add();
+    const target = browser.locator(`[data-slot=card]:has(${card(recording)})`);
+    await app.open("/");
+    await browser.locator(card(other)).waitFor();
+
+    await target.hover();
+    await target.getByRole("button", "Move to Trash").tap();
+
+    await expect(browser.locator(card(recording))).toHaveCount(0);
+    expect((await request.get(`/api/recordings/${recording}`)).status).toBe(404);
+    await expect(browser.locator(card(other))).toHaveCount(1);
+  });
+
   test("dragging a card carries its tape:// ref", async ({ app, browser, request, recording }) => {
     const { ref } = await stored(request, recording);
     await app.open("/");

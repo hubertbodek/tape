@@ -182,6 +182,25 @@ export function useRename(id: string) {
   });
 }
 
+/**
+ * Moves a recording to the Trash. Its card leaves the list at once and comes back if the daemon refuses; the
+ * stream's `removed` event tells every other window.
+ */
+export function useDeleteRecording() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.remove(id),
+    onMutate: async (id) => {
+      await qc.cancelQueries({ queryKey: keys.recordings, exact: true });
+      const previous = qc.getQueryData<Recording[]>(keys.recordings);
+      qc.setQueryData<Recording[]>(keys.recordings, (list) => list?.filter((r) => r.id !== id));
+      return { previous };
+    },
+    onError: (_err, _id, ctx) => qc.setQueryData(keys.recordings, ctx?.previous),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.recordings }),
+  });
+}
+
 /** Tape's settings (data retention) and the upgrade notice. */
 export function useSettings() {
   return useQuery({

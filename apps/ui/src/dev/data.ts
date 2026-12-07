@@ -33,6 +33,12 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
       r.title = title.slice(0, 200) || undefined;
       return later(r);
     },
+    remove: (id) => {
+      const i = f.recordings.findIndex((r) => r.id === id);
+      if (i < 0) return fail(`recording ${id} not found`);
+      f.recordings.splice(i, 1);
+      return later({ ok: true });
+    },
     agents: () => later(f.agents, 400),
     installAgent: (id) =>
       dataset === "worst"
@@ -40,7 +46,13 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
             `Command failed: claude mcp add -s user tape -- /Users/aleksandra.wisniewska-kowalczyk/.nvm/versions/node/v22.18.0/bin/node /Users/aleksandra.wisniewska-kowalczyk/Developer/worktrees/tape/apps/daemon/src/mcp/main.ts\nMCP server tape already exists in user config (/Users/aleksandra.wisniewska-kowalczyk/.claude.json). Remove it first with: claude mcp remove -s user tape`,
             800,
           )
-        : later({ ...(f.agents.agents.find((a) => a.id === id) as AgentStatus), connection: "connected" }, 800),
+        : later(
+            {
+              ...(f.agents.agents.find((a) => a.id === id) as AgentStatus),
+              connection: "connected",
+            },
+            800,
+          ),
     titles: () =>
       later({
         active: "deterministic",
