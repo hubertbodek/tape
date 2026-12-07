@@ -9,7 +9,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import type { TitleStatus } from "../api.ts";
 import { CopyButton } from "../CopyButton.tsx";
-import { useTitleModelPull, useTitles } from "../queries.ts";
+import { useSelectTitleModel, useTitleModelPull, useTitles } from "../queries.ts";
 
 /** Local AI title setup: shows active on-device engine, 1-click Ollama pull, and agent setup prompt. */
 export function LocalTitles({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -40,12 +40,21 @@ export function LocalTitles({ open, onClose }: { open: boolean; onClose: () => v
   );
 }
 
+function hasRecommendedModel(models: string[], recommended: string): boolean {
+  const target = recommended.toLowerCase();
+  return models.some((m) => {
+    const lower = m.toLowerCase();
+    return lower === target || (target === "gemma3:4b" && lower === "gemma3:latest");
+  });
+}
+
 function LocalTitlesBody() {
   const titles = useTitles();
   const pull = useTitleModelPull();
+  const selectModel = useSelectTitleModel();
   const [terminalOpen, setTerminalOpen] = useState(false);
   const status = titles.data;
-  const error = pull.error?.message ?? (titles.isRefetchError ? titles.error.message : null);
+  const error = pull.error?.message ?? selectModel.error?.message ?? (titles.isRefetchError ? titles.error.message : null);
 
   if (!status) {
     return (
@@ -64,7 +73,12 @@ function LocalTitlesBody() {
       ? Math.min(100, Math.round((pulling.completed / pulling.total) * 100))
       : null;
   const aiReady = status.active === "apple" || status.active === "ollama";
-  const canOneClickPull = status.ollama.running && status.active === "deterministic" && !isPulling;
+  const hasRecommended = hasRecommendedModel(status.ollama.models, status.ollama.recommendedModel);
+  const canOneClickPull =
+    status.ollama.running && status.active !== "apple" && status.active !== "disabled" && !hasRecommended && !isPulling;
+  const showModelPicker = status.active === "ollama" && status.ollama.models.length > 1;
+  const selectedModel = status.ollama.selectedModel ?? null;
+  const autoModel = status.ollama.models[0];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-auto px-6 py-5 type-body-sm">
@@ -119,6 +133,69 @@ function LocalTitlesBody() {
           )}
         </ItemActions>
       </Item>
+
+      {showModelPicker && (
+        <section data-testid="title-model-picker" className="flex flex-col gap-2">
+          <div className="flex items-baseline justify-between gap-2">
+            <h3 className="type-heading">Ollama model</h3>
+            {status.ollama.modelLocked && <span className="type-code text-muted-foreground">Locked by TAPE_OLLAMA_MODEL</span>}
+          </div>
+          <fieldset className="flex flex-col gap-1" disabled={selectModel.isPending || status.ollama.modelLocked}>
+            <legend className="sr-only">Ollama model for local titles</legend>
+            <label
+              data-title-model="auto"
+              className={cn(
+                "flex cursor-pointer items-center gap-3 border px-3 py-2 type-body-sm",
+                !status.ollama.modelLocked && selectedModel === null
+                  ? "border-foreground/40 bg-muted"
+                  : "border-transparent hover:bg-muted/60",
+                status.ollama.modelLocked && "cursor-not-allowed opacity-60",
+              )}
+            >
+              <input
+                type="radio"
+                name="title-model"
+                className="accent-foreground"
+                checked={!status.ollama.modelLocked && selectedModel === null}
+                onChange={() => selectModel.mutate(null)}
+              />
+              <span className="flex-1">
+                Auto
+                {autoModel && <span className="text-muted-foreground"> ({autoModel})</span>}
+              </span>
+            </label>
+            {status.ollama.models.map((m) => {
+              const checked = status.ollama.modelLocked ? status.model === m : selectedModel === m;
+              const recommended =
+                m.toLowerCase() === status.ollama.recommendedModel.toLowerCase() ||
+                (status.ollama.recommendedModel.toLowerCase() === "gemma3:4b" && m.toLowerCase() === "gemma3:latest");
+              return (
+                <label
+                  key={m}
+                  data-title-model={m}
+                  className={cn(
+                    "flex cursor-pointer items-center gap-3 border px-3 py-2 type-body-sm",
+                    checked ? "border-foreground/40 bg-muted" : "border-transparent hover:bg-muted/60",
+                    status.ollama.modelLocked && "cursor-not-allowed opacity-60",
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="title-model"
+                    className="accent-foreground"
+                    checked={checked}
+                    onChange={() => selectModel.mutate(m)}
+                  />
+                  <span className="flex-1 type-code">
+                    {m}
+                    {recommended && <span className="font-sans text-muted-foreground"> (recommended)</span>}
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+        </section>
+      )}
 
       <div className="flex items-start gap-2.5 border bg-muted/20 px-3.5 py-2.5 text-muted-foreground">
         <ShieldCheckIcon className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
@@ -183,7 +260,7 @@ export function engineDescription(s: TitleStatus): string {
     case "apple":
       return "macOS on-device language model generates concise titles automatically.";
     case "ollama":
-      return `Running locally at ${s.ollama.url}. ${s.ollama.models.length > 1 ? `Installed models: ${s.ollama.models.join(", ")}.` : "New recordings get AI titles automatically."}`;
+      return `Running locally at ${s.ollama.url}. New recordings get AI titles automatically.`;
     case "disabled":
       return "TAPE_AUTO_TITLE is disabled in the daemon environment.";
     case "deterministic":

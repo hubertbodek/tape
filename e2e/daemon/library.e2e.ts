@@ -119,6 +119,7 @@ describe("Local AI titles", () => {
 
     // Only the button clicked says "Copied" (the dialog's other Copy button stays silent).
     await expect(browser.locator("[data-testid=local-titles] [aria-live]").filter({ hasText: "Copied" })).toHaveCount(1);
+    expect(setup.agentPrompt).toContain("gemma3:4b");
     expect(await browser.evaluate(() => navigator.clipboard.readText())).toBe(setup.agentPrompt);
   });
 });

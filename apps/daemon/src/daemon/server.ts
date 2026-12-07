@@ -14,7 +14,14 @@ import pkg from "../../package.json" with { type: "json" };
 import { RELEASE, UI_DIR as BUILT_UI_DIR } from "../core/layout.ts";
 import { applyPatch, DAY_MS, expired, loadSettings, retentionActive, saveSettings, settingsView } from "../core/retention.ts";
 import { recordingLink, recordingRef, RecordingStore, viewerPathFor } from "../core/store.ts";
-import { getTitleStatus, pullOllamaModel, RECOMMENDED_OLLAMA_MODEL } from "../core/title.ts";
+import {
+  generateTitle,
+  getTitleStatus,
+  isValidOllamaModelName,
+  pullOllamaModel,
+  RECOMMENDED_OLLAMA_MODEL,
+  type TitleOptions,
+} from "../core/title.ts";
 import type {
   CapturedEvent,
   CaptureScope,
@@ -192,10 +199,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const home = dirname(store.root);
   const extensionFolder = opts.extensionFolder ?? join(home, "extension");
   const models = createModels({ dir: join(home, "models"), ...opts.models, onChange: broadcastModels });
+  const titleOpts = (): TitleOptions => ({
+    preferredOllamaModel: settings.titleModel ?? null,
+    ...opts.process?.title,
+  });
   const processOpts = (): ProcessOptions => ({
     model: () => models.path("whisper"),
     vad: () => (existsSync(models.path("vad")) ? models.path("vad") : null),
     ...opts.process,
+    title: titleOpts(),
     onStatus: broadcastUi,
   });
   let sweep: Promise<void> = Promise.resolve();
@@ -564,14 +576,34 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         return json(res, 200, status);
       }
       if (path === "/api/titles" && method === "GET") {
-        return json(res, 200, await getTitleStatus(opts.process?.title, titlePull));
+        return json(res, 200, await getTitleStatus(titleOpts(), titlePull));
+      }
+      if (path === "/api/titles/model" && method === "PUT") {
+        const body = (await readBody(req, 16 * 1024)) as { model?: unknown };
+        const raw = body.model;
+        if (raw !== null && raw !== undefined && typeof raw !== "string") {
+          return json(res, 400, { error: "model must be a string or null" });
+        }
+        const trimmed = typeof raw === "string" ? raw.trim() : "";
+        if (trimmed && !isValidOllamaModelName(trimmed)) {
+          return json(res, 400, { error: `Invalid model name: ${raw}` });
+        }
+        const nextSettings = { ...settings };
+        if (trimmed) nextSettings.titleModel = trimmed;
+        else delete nextSettings.titleModel;
+        await saveSettings(home, nextSettings);
+        settings = nextSettings;
+        log(`title model set to ${trimmed || "auto"}`);
+        const status = await getTitleStatus(titleOpts(), titlePull);
+        broadcastTitles(status);
+        return json(res, 200, status);
       }
       if (path === "/api/titles/pull" && method === "POST") {
         const body = (await readBody(req)) as { model?: string };
         const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : RECOMMENDED_OLLAMA_MODEL;
-        if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,120}$/.test(model)) return json(res, 400, { error: `Invalid model name: ${model}` });
-        if (titlePullJob) return json(res, 202, await getTitleStatus(opts.process?.title, titlePull));
-        const current = await getTitleStatus(opts.process?.title);
+        if (!isValidOllamaModelName(model)) return json(res, 400, { error: `Invalid model name: ${model}` });
+        if (titlePullJob) return json(res, 202, await getTitleStatus(titleOpts(), titlePull));
+        const current = await getTitleStatus(titleOpts());
         if (!current.ollama.running) {
           return json(res, 400, { error: `Local Ollama is not running at ${current.ollama.url}` });
         }
@@ -580,7 +612,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         broadcastTitles(initial);
         log(`pulling local Ollama title model: ${model}`);
         let lastBroadcast = 0;
-        titlePullJob = pullOllamaModel(model, opts.process?.title, (p) => {
+        titlePullJob = pullOllamaModel(model, titleOpts(), (p) => {
           titlePull = p;
           const now = Date.now();
           if (now - lastBroadcast >= 150 || p.status === "success") {
@@ -591,7 +623,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           .then(async () => {
             titlePull = null;
             titlePullJob = null;
-            const next = await getTitleStatus(opts.process?.title, null);
+            if (settings.titleModel && settings.titleModel !== model) {
+              const nextSettings = { ...settings, titleModel: model };
+              await saveSettings(home, nextSettings);
+              settings = nextSettings;
+            }
+            const next = await getTitleStatus(titleOpts(), null);
             broadcastTitles(next);
             log(`pulled local Ollama title model: ${model}`);
           })
@@ -599,7 +636,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
             const message = err instanceof Error ? err.message : String(err);
             titlePull = { model, status: "failed", error: message };
             titlePullJob = null;
-            const next = await getTitleStatus(opts.process?.title, titlePull);
+            const next = await getTitleStatus(titleOpts(), titlePull);
             broadcastTitles(next);
             log(`failed to pull Ollama model ${model}: ${message}`);
           });
@@ -697,6 +734,18 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
             freezeEvents(id).then(() => processRecording(store, id, processOpts())),
           );
           return json(res, 202, { ok: true });
+        }
+        if (sub === "title" && method === "POST") {
+          const current = await store.readMeta(id);
+          const [events, transcript] = await Promise.all([store.readEvents(id, current), store.readTranscript(id)]);
+          const generated = await generateTitle({ transcript, language: current.transcript?.language, events }, titleOpts());
+          if (!generated) return json(res, 422, { error: "Could not generate a title for this recording" });
+          const meta = await store.updateMeta(id, (mm) => {
+            mm.title = generated.title;
+            mm.titleGenerated = true;
+          });
+          broadcastUi(meta);
+          return json(res, 200, { ...withRefs(meta), source: generated.source });
         }
         if (sub === "events") return json(res, 200, await store.readEvents(id));
         if (sub === "transcript") return json(res, 200, (await store.readTranscript(id)) ?? []);

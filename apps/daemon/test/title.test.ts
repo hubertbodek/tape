@@ -70,17 +70,25 @@ describe("buildTitlePrompt", () => {
     const transcript: TranscriptSegment[] = [{ startMs: 1000, endMs: 4000, text: "The save button fails with 422." }];
 
     const prompt = buildTitlePrompt({ transcript, language: "en", events });
-    expect(prompt).toContain("Language: en");
+    expect(prompt).toContain("Required output language: English (en)");
     expect(prompt).toContain("Voiceover: The save button fails with 422.");
     expect(prompt).toContain("Page: Invoice #412 (localhost:3000/invoices/412)");
     expect(prompt).toContain("Failed requests: PATCH /api/invoices/412 → 422");
     expect(prompt).toContain("Console errors: Unhandled form error at stack.ts:12");
     expect(prompt).toContain("Clicks: Save changes");
     expect(prompt).not.toMatch(/supersecret|sk-live|123-45-6789|nope|hidden|secret=1/);
+
+    const plPrompt = buildTitlePrompt({
+      transcript: [{ startMs: 0, endMs: 2000, text: "Brzydki scrollbar w dialogu." }],
+      language: "pl",
+      events: [],
+    });
+    expect(plPrompt).toContain("Required output language: Polish (pl)");
   });
 
   it("returns null when there is no speech and no events", () => {
     expect(buildTitlePrompt({ transcript: null, events: [] })).toBeNull();
+    expect(buildTitlePrompt({ transcript: null, language: "pl", events: [] })).toBeNull();
   });
 });
 
@@ -139,7 +147,7 @@ describe("local-only guards & Ollama model selection", () => {
     expect(isLoopbackUrl("https://localhost:11434")).toBe(false);
   });
 
-  it("skips embedding models and picks the smallest chat model", () => {
+  it("skips embedding models and ranks recommended & sweet-spot chat models ahead of tiny, thinking or huge models", () => {
     expect(
       pickOllamaModel([
         { name: "nomic-embed-text:latest", size: 274_000_000 },
@@ -148,6 +156,25 @@ describe("local-only guards & Ollama model selection", () => {
         { name: "bge-m3:latest", size: 1_200_000_000 },
       ]),
     ).toBe("qwen2.5:1.5b");
+
+    expect(
+      pickOllamaModel([
+        { name: "qwen2.5:1.5b", size: 986_000_000 },
+        { name: "qwen3:4b", size: 2_500_000_000 },
+        { name: "gemma3:4b", size: 3_400_000_000 },
+        { name: "gemma4:e2b", size: 7_500_000_000 },
+      ]),
+    ).toBe("gemma3:4b");
+
+    expect(
+      pickOllamaModel([
+        { name: "qwen2.5:1.5b", size: 986_000_000 },
+        { name: "qwen3:4b", size: 2_500_000_000 },
+        { name: "llama3.2:3b", size: 2_000_000_000 },
+        { name: "llama3.1:70b", size: 40_000_000_000 },
+      ]),
+    ).toBe("llama3.2:3b");
+
     expect(pickOllamaModel([{ name: "nomic-embed-text:latest", size: 274_000_000 }])).toBeNull();
   });
 });
@@ -169,13 +196,13 @@ describe("generateTitle cascade", () => {
     expect(res).toEqual({ title: "Save button 500 error", source: "apple" });
   });
 
-  it("falls through from unavailable Apple helper to local Ollama, auto-detecting the smallest chat model", async () => {
+  it("falls through from unavailable Apple helper to local Ollama via /api/chat and respects preferred model + gemma4 think:false", async () => {
     const dir = await tempHome();
     const unavailable = join(dir, "unavailable.sh");
     await writeFile(unavailable, "#!/bin/sh\nexit 2\n");
     await chmod(unavailable, 0o755);
 
-    const seen: { model?: string; prompt?: string } = {};
+    const seen: Array<{ model: string; user: string; think?: boolean }> = [];
     const server = createServer(async (req, res) => {
       if (req.url === "/api/tags") {
         res.writeHead(200, { "content-type": "application/json" });
@@ -183,30 +210,45 @@ describe("generateTitle cascade", () => {
           JSON.stringify({
             models: [
               { name: "nomic-embed-text:latest", size: 100 },
-              { name: "llama3:8b", size: 5000 },
-              { name: "qwen2.5:1.5b", size: 1000 },
+              { name: "qwen2.5:1.5b", size: 986_000_000 },
+              { name: "gemma3:4b", size: 3_400_000_000 },
+              { name: "gemma4:e2b", size: 7_500_000_000 },
             ],
           }),
         );
       }
-      if (req.url === "/api/generate") {
+      if (req.url === "/api/chat") {
         const chunks: Buffer[] = [];
         for await (const c of req) chunks.push(c as Buffer);
-        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { model: string; prompt: string };
-        seen.model = body.model;
-        seen.prompt = body.prompt;
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+          model: string;
+          messages: Array<{ role: string; content: string }>;
+          think?: boolean;
+        };
+        const userMsg = body.messages.find((m) => m.role === "user")?.content ?? "";
+        seen.push({ model: body.model, user: userMsg, think: body.think });
         res.writeHead(200, { "content-type": "application/json" });
-        return res.end(JSON.stringify({ response: "<think>ok</think>\nTitle: Settings save returns 500." }));
+        return res.end(JSON.stringify({ message: { content: "<think>ok</think>\nTitle: Settings save returns 500." } }));
       }
       res.writeHead(404).end();
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     const port = (server.address() as { port: number }).port;
     try {
-      const res = await generateTitle(sampleInput, { appleHelper: unavailable, ollamaUrl: `http://127.0.0.1:${port}` });
-      expect(res).toEqual({ title: "Settings save returns 500", source: "ollama" });
-      expect(seen.model).toBe("qwen2.5:1.5b");
-      expect(seen.prompt).toContain("Voiceover: The save button fails with a 500 error.");
+      const auto = await generateTitle(sampleInput, { appleHelper: unavailable, ollamaUrl: `http://127.0.0.1:${port}` });
+      expect(auto).toEqual({ title: "Settings save returns 500", source: "ollama" });
+      expect(seen[0]?.model).toBe("gemma3:4b");
+      expect(seen[0]?.think).toBeUndefined();
+      expect(seen[0]?.user).toContain("Voiceover: The save button fails with a 500 error.");
+
+      const chosen = await generateTitle(sampleInput, {
+        appleHelper: unavailable,
+        ollamaUrl: `http://127.0.0.1:${port}`,
+        preferredOllamaModel: "gemma4:e2b",
+      });
+      expect(chosen).toEqual({ title: "Settings save returns 500", source: "ollama" });
+      expect(seen[1]?.model).toBe("gemma4:e2b");
+      expect(seen[1]?.think).toBe(false);
     } finally {
       await new Promise<void>((r) => server.close(() => r()));
     }
@@ -299,14 +341,15 @@ describe("title status and local Ollama pull API", () => {
     expect(noOllama.ollama.installed).toBe(false);
     expect(noOllama.ollama.running).toBe(false);
     expect(noOllama.setup.command).toContain("brew install ollama");
-    expect(noOllama.setup.agentPrompt).toContain("qwen2.5:1.5b");
+    expect(noOllama.setup.agentPrompt).toContain("gemma3:4b");
 
-    await expect(pullOllamaModel("qwen2.5:1.5b", { ollamaUrl: "https://remote.example.com" })).rejects.toThrow(/loopback/i);
+    await expect(pullOllamaModel("gemma3:4b", { ollamaUrl: "https://remote.example.com" })).rejects.toThrow(/loopback/i);
     await expect(pullOllamaModel("bad model; rm -rf /", { ollamaUrl: "http://127.0.0.1:11434" })).rejects.toThrow(/Invalid model/i);
   });
 
-  it("exposes GET /api/titles and POST /api/titles/pull with streaming progress and SSE updates", async () => {
+  it("exposes GET /api/titles, PUT /api/titles/model, POST /api/titles/pull and POST /api/recordings/:id/title", async () => {
     const pulledModels: Array<{ name: string; size: number }> = [];
+    const seenChatModels: string[] = [];
     const mockOllama = createServer(async (req, res) => {
       if (req.url === "/api/tags") {
         res.writeHead(200, { "content-type": "application/json" });
@@ -320,17 +363,26 @@ describe("title status and local Ollama pull API", () => {
         res.write(`${JSON.stringify({ status: "pulling manifest" })}\n`);
         res.write(`${JSON.stringify({ status: "downloading", completed: 500, total: 1000 })}\n`);
         await new Promise((r) => setTimeout(r, 40));
-        pulledModels.push({ name: body.name, size: 986_000_000 });
+        pulledModels.push({ name: body.name, size: 3_400_000_000 });
         res.write(`${JSON.stringify({ status: "success" })}\n`);
         return res.end();
+      }
+      if (req.url === "/api/chat" && req.method === "POST") {
+        const chunks: Buffer[] = [];
+        for await (const c of req) chunks.push(c as Buffer);
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { model: string };
+        seenChatModels.push(body.model);
+        res.writeHead(200, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ message: { content: `Title from ${body.model}` } }));
       }
       res.writeHead(404).end();
     });
     await new Promise<void>((r) => mockOllama.listen(0, "127.0.0.1", r));
     const ollamaPort = (mockOllama.address() as { port: number }).port;
 
+    const store = new RecordingStore(await tempHome());
     const daemon = await startDaemon({
-      store: new RecordingStore(await tempHome()),
+      store,
       log: () => {},
       process: { title: { appleHelper: null, ollamaUrl: `http://127.0.0.1:${ollamaPort}` } },
     });
@@ -340,7 +392,7 @@ describe("title status and local Ollama pull API", () => {
       expect(before.active).toBe("deterministic");
       expect(before.ollama.running).toBe(true);
       expect(before.ollama.models).toEqual([]);
-      expect(before.setup.command).toBe("ollama pull qwen2.5:1.5b");
+      expect(before.setup.command).toBe("ollama pull gemma3:4b");
 
       const bad = await fetch(`${daemon.url}/api/titles/pull`, {
         method: "POST",
@@ -352,11 +404,11 @@ describe("title status and local Ollama pull API", () => {
       const started = await fetch(`${daemon.url}/api/titles/pull`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model: "qwen2.5:1.5b" }),
+        body: JSON.stringify({ model: "gemma3:4b" }),
       });
       expect(started.status).toBe(202);
       const startedBody = (await started.json()) as TitleStatus;
-      expect((startedBody.ollama.pulling as TitlePullProgress | null)?.model).toBe("qwen2.5:1.5b");
+      expect((startedBody.ollama.pulling as TitlePullProgress | null)?.model).toBe("gemma3:4b");
 
       let after = startedBody;
       for (let i = 0; i < 40 && after.active !== "ollama"; i++) {
@@ -364,9 +416,50 @@ describe("title status and local Ollama pull API", () => {
         after = (await (await fetch(`${daemon.url}/api/titles`)).json()) as TitleStatus;
       }
       expect(after.active).toBe("ollama");
-      expect(after.model).toBe("qwen2.5:1.5b");
-      expect(after.ollama.models).toEqual(["qwen2.5:1.5b"]);
+      expect(after.model).toBe("gemma3:4b");
+      expect(after.ollama.models).toEqual(["gemma3:4b"]);
+      expect(after.ollama.selectedModel).toBeNull();
       expect(after.ollama.pulling).toBeNull();
+
+      // Add a second model and verify explicit selection persists and drives POST /api/recordings/:id/title.
+      pulledModels.push({ name: "llama3.2:3b", size: 2_000_000_000 });
+      const badSelect = await fetch(`${daemon.url}/api/titles/model`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "bad model!" }),
+      });
+      expect(badSelect.status).toBe(400);
+
+      const selected = (await (
+        await fetch(`${daemon.url}/api/titles/model`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model: "llama3.2:3b" }),
+        })
+      ).json()) as TitleStatus;
+      expect(selected.model).toBe("llama3.2:3b");
+      expect(selected.ollama.selectedModel).toBe("llama3.2:3b");
+
+      const rec = await store.create({ startedAtMs: START, title: "Old bad title" });
+      await writeTranscript(store.dir(rec.id), [{ startMs: 0, endMs: 2000, text: "Brzydki scrollbar w dialogu." }]);
+      const regen = await fetch(`${daemon.url}/api/recordings/${rec.id}/title`, { method: "POST" });
+      expect(regen.status).toBe(200);
+      const regenBody = (await regen.json()) as RecordingMeta & { source: string };
+      expect(regenBody.title).toBe("Title from llama3.2:3b");
+      expect(regenBody.titleGenerated).toBe(true);
+      expect(regenBody.source).toBe("ollama");
+      expect(seenChatModels).toEqual(["llama3.2:3b"]);
+
+      // Switching back to Auto restores gemma3:4b.
+      const auto = (await (
+        await fetch(`${daemon.url}/api/titles/model`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model: null }),
+        })
+      ).json()) as TitleStatus;
+      expect(auto.model).toBe("gemma3:4b");
+      expect(auto.ollama.selectedModel).toBeNull();
     } finally {
       await daemon.close();
       await new Promise<void>((r) => mockOllama.close(() => r()));
