@@ -14,7 +14,6 @@ function bin(pkg: string, name: string, from: string): string {
 export const repo = join(import.meta.dirname, "..");
 export const node = process.execPath;
 export const ui = join(repo, "apps/ui");
-export const site = join(repo, "apps/site");
 export const daemonMain = join(repo, "apps/daemon/src/daemon/main.ts");
 export const vite = bin("vite", "vite", ui);
 

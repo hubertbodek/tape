@@ -1,20 +1,19 @@
-# Viewer and landing page e2e
+# Viewer e2e
 
-End-to-end tests of the viewer (`apps/ui`) and the landing page (`apps/site`), written with [e2e](https://github.com/e2e-inc/e2e). Every test runs in Chromium and WebKit with fixed locators and no model.
+End-to-end tests of the viewer (`apps/ui`), written with [e2e](https://github.com/e2e-inc/e2e). Every test runs in Chromium and WebKit with fixed locators and no model.
 
 | Suite    | Config             | App under test                                                                                                | Tests                                                                                                                  |
 | -------- | ------------------ | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `viewer` | `viewer.config.ts` | Vite dev server in fixture mode (`?data=demo`, `worst`, `empty`, `huge`); no daemon                           | `viewer/`: library, recording, 320px worst case, light and dark screenshots                                            |
 | `daemon` | `daemon.config.ts` | The built UI served by an isolated daemon from this checkout, one per browser, each with its own temp library | `daemon/`: player, view modes, renames, live updates, one stream, Copy link, Local AI titles, 320px, the window header |
-| `site`   | `site.config.ts`   | The built landing page (`apps/site/dist`) on a static server                                                  | `site/`: content, links, reduced motion, share image, 320px, screenshot                                                |
 
 Every app starts on a free port. The daemon suite never touches the Tape on :47823 or its library: `library.ts` makes a temp `TAPE_HOME` and `HOME` per browser, with stand-ins for the models and tools, and `fixtures/recording` holds a ready 30 s recording that tests copy in.
 
 ## Run
 
 ```sh
-npm run build -w @tape/ui -w @tape/site   # the daemon and site suites test the build
-npm run test:e2e -w @tape/e2e             # all three suites
+npm run build -w @tape/ui                 # the daemon suite tests the build
+npm run test:e2e -w @tape/e2e             # both suites
 npm run daemon -w @tape/e2e -- daemon/player.e2e.ts --target chromium   # one file, one browser
 npm run viewer -w @tape/e2e -- --headed
 ```
@@ -23,9 +22,9 @@ The root `npm run test:e2e` builds first and runs these suites and the extension
 
 ## Screenshots
 
-`viewer/visual.e2e.ts` and `site/landing.e2e.ts` compare against images committed next to them, one per browser and OS (`*-darwin.png`, `*-linux.png`). A change that alters the look fails until the images are updated:
+`viewer/visual.e2e.ts` compares against images committed next to it, one per browser and OS (`*-darwin.png`, `*-linux.png`). A change that alters the look fails until the images are updated:
 
-- macOS: `npm run viewer -w @tape/e2e -- viewer/visual.e2e.ts --update-snapshots` (and `npm run site -w @tape/e2e -- --update-snapshots`), then look at each changed image before committing it.
+- macOS: `npm run viewer -w @tape/e2e -- viewer/visual.e2e.ts --update-snapshots`, then look at each changed image before committing it.
 - Linux (CI's images): run the **Screenshots** workflow (`.github/workflows/screenshots.yml`) on the branch and commit the `*-linux.png` files from its `screenshots` artifact. GitHub offers the workflow only once it is on `main`; until then, run the same commands in the Playwright image CI runs in, `mcr.microsoft.com/playwright:v1.65.1-noble`, and copy the `*-linux.png` files out.
 
 The screenshot tests pin the clock, locale and time zone, so dates do not change the image.

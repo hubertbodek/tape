@@ -50,7 +50,7 @@ Tape is an npm workspaces monorepo run with [Turborepo](https://turborepo.com).
 | `apps/ui`        | React + Vite app with Tailwind CSS and shadcn/ui on UI SDK (preset `b3XobElBXE`, `components.json`): library, recording viewer, setup, doctor, and Connect Agent. The same build runs in the Tape window and in any browser. Add components with `npx shadcn@latest add <name>` from `apps/ui`. |
 | `apps/extension` | Chromium MV3 extension, loaded unpacked. No build step.                                                                                                                                                                                                                                         |
 | `apps/site`      | Astro, static output: the public landing page. `npm run dev -w @tape/site` serves it; `.github/workflows/site.yml` builds it on pull requests and deploys it to GitHub Pages from `main`.                                                                                                       |
-| `e2e`            | End-to-end tests of the viewer and the landing page in Chromium and WebKit, written with [e2e](https://github.com/e2e-inc/e2e); see [`e2e/README.md`](e2e/README.md).                                                                                                                           |
+| `e2e`            | End-to-end tests of the viewer in Chromium and WebKit, written with [e2e](https://github.com/e2e-inc/e2e); see [`e2e/README.md`](e2e/README.md).                                                                                                                                                |
 | `assets/brand`   | Brand mark and logos. `swift assets/brand/render-icons.swift` renders the app and extension icons from the mark's geometry.                                                                                                                                                                     |
 | `scripts`        | Repo scripts: `install.sh`, `tape-use.sh`, `version.mts`, `third-party-notices.mts`.                                                                                                                                                                                                            |
 
@@ -85,7 +85,7 @@ Stale copies of `Tape.app` (old builds in worktrees or scratch folders) are unre
 npm run dev              # Vite on :5173 with hot reload (proxies /api to the daemon) + daemon in watch mode
 npm run build            # builds apps/ui into apps/ui/dist, which the daemon serves
 npm test                 # daemon unit + integration tests (real ffmpeg, real whisper if the model is present) and swift test
-npm run test:e2e         # the extension in Playwright's Chromium, then the viewer and landing page e2e suites (e2e/README.md)
+npm run test:e2e         # the extension in Playwright's Chromium, then the viewer e2e suites (e2e/README.md)
 npm run typecheck        # tsc for daemon and UI, swift build for the macOS app
 npm run format           # format the repo with oxfmt
 npm run format:check     # check formatting with oxfmt
@@ -136,13 +136,13 @@ For security vulnerabilities, follow [SECURITY.md](SECURITY.md) instead of openi
 
 ## Verification and pull requests
 
-CI (`.github/workflows/ci.yml`) runs `npm run format:check`, `npm run version:check`, `npm run notices:check`, `npm run typecheck`, `npm test`, and `npm run test:e2e` across parallel `ubuntu-latest` (JS/TS static checks and script tests) and `macos-15` (Swift build/tests, daemon tests, and extension e2e) jobs, plus an `ubuntu-latest` job for the viewer and landing page e2e suites in Chromium and WebKit, behind the `format, typecheck, test, e2e` gate check.
+CI (`.github/workflows/ci.yml`) runs `npm run format:check`, `npm run version:check`, `npm run notices:check`, `npm run typecheck`, `npm test`, and `npm run test:e2e` across parallel `ubuntu-latest` (JS/TS static checks and script tests) and `macos-15` (Swift build/tests, daemon tests, and extension e2e) jobs, plus an `ubuntu-latest` job for the viewer e2e suites in Chromium and WebKit, behind the `format, typecheck, test, e2e` gate check.
 
 ### Proof rules (including for coding agents)
 
 If you use a coding agent, or if you change anything under `apps/daemon`, `apps/extension`, or `apps/ui`, follow the full rules in [AGENTS.md](AGENTS.md) before opening a PR:
 
-1. `npm run typecheck`, `npm test`, and `npm run format:check` must pass. Run `npm run test:e2e` when `apps/extension`, `apps/ui` or `apps/site` changed.
+1. `npm run typecheck`, `npm test`, and `npm run format:check` must pass. Run `npm run test:e2e` when `apps/extension` or `apps/ui` changed.
 2. Prove changes to `apps/daemon`, `apps/extension`, or `apps/ui` in the running product using the `verify-tape` skill (`.agents/skills/verify-tape/SKILL.md`): launch an isolated daemon (which never touches your running Tape), run doctor, run the journey for every touched feature, and clean up. If no check covers the behaviour you changed, add one (viewer UI behaviour to the `e2e/` suites, the rest to `journey.ts`) and confirm it fails without your change.
 3. Put the proof in your PR description: the run directory, `N/N checks passed`, the evidence paths, screenshots for UI changes, and every human step left unverified (such as recording through `Tape.app` with ScreenCaptureKit).
 

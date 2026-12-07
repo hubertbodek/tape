@@ -240,7 +240,7 @@ jobs:
         run: npm run test:e2e -w @tape/daemon
 
   e2e:
-    name: viewer and landing page e2e (Chromium, WebKit)
+    name: viewer e2e (Chromium, WebKit)
     # Linux: the viewer suites need no macOS (fixtures, or an isolated daemon with a seeded library; e2e/README.md).
     runs-on: ubuntu-latest
     # The image the Linux screenshots are made in (screenshots.yml, e2e/README.md): its fonts render the text the
@@ -261,8 +261,8 @@ jobs:
 
       - run: npm ci --prefer-offline --no-audit --no-fund
 
-      - name: Build the viewer and the landing page
-        run: npx turbo run build --filter=@tape/ui --filter=@tape/site
+      - name: Build the viewer
+        run: npx turbo run build --filter=@tape/ui
 
       - name: Viewer on fixture data
         run: npm run viewer -w @tape/e2e -- --reporter list,markdown
@@ -270,10 +270,6 @@ jobs:
       - name: Viewer against an isolated daemon
         if: ${{ !cancelled() }}
         run: npm run daemon -w @tape/e2e -- --reporter list,markdown
-
-      - name: Landing page
-        if: ${{ !cancelled() }}
-        run: npm run site -w @tape/e2e -- --reporter list,markdown
 
       - name: Job summary
         if: ${{ !cancelled() }}

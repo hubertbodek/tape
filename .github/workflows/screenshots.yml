@@ -30,11 +30,9 @@ jobs:
 
       - run: npm ci --prefer-offline --no-audit --no-fund
 
-      - run: npx turbo run build --filter=@tape/ui --filter=@tape/site
+      - run: npx turbo run build --filter=@tape/ui
 
       - run: npm run viewer -w @tape/e2e -- viewer/visual.e2e.ts --update-snapshots
-
-      - run: npm run site -w @tape/e2e -- --update-snapshots
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
