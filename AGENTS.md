@@ -37,6 +37,14 @@ A PR with no issue skips all three steps. A stop hook (`scripts/issue-sync-hook.
 
 The user runs one Tape (`~/Applications/Tape.app`, daemon on :47823) for all worktrees. `npm run tape:use` and `npm run app:build` stop it and start it from your checkout, so run them only when the user asks (they then need `-- --yes`). Prove changes with the `verify-tape` skill, which never touches it.
 
+## End-to-end tests
+
+End-to-end tests use e2e; read `.agents/skills/e2e/SKILL.md` before writing or running one. In Tape:
+
+- The configs live in `e2e/`, not in a root `e2e.config.ts`. `e2e/README.md` says which suite a test belongs in. Run commands from `e2e/` or with `-w @tape/e2e`.
+- Tests in `e2e/viewer` and `e2e/daemon` gate merges, so they use locators and `expect` only, no `agent.*` steps: CI has no model.
+- After upgrading e2e, refresh the skill with `npm run skill:update -w @tape/e2e`.
+
 ## Viewer data (`apps/ui`)
 
 - Read daemon data through the hooks in `apps/ui/src/queries.ts` (TanStack Query). Never fetch in `useEffect`: that path has no cancellation, no deduplication and no shared cache, and an older response can overwrite a newer one.

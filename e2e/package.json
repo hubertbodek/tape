@@ -9,6 +9,8 @@
     "viewer": "E2E_TELEMETRY_DISABLED=1 e2e run --config viewer.config.ts",
     "daemon": "E2E_TELEMETRY_DISABLED=1 e2e run --config daemon.config.ts",
     "explore": "E2E_TELEMETRY_DISABLED=1 e2e explore --config explore.config.ts",
+    "bugbash": "node bugbash.ts",
+    "skill:update": "rm -rf ../.agents/skills/e2e && cp -R ../node_modules/e2e/skills/e2e ../.agents/skills/e2e",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
