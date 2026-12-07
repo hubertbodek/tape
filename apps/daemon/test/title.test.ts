@@ -410,8 +410,10 @@ describe("title status and local Ollama pull API", () => {
       const startedBody = (await started.json()) as TitleStatus;
       expect((startedBody.ollama.pulling as TitlePullProgress | null)?.model).toBe("gemma3:4b");
 
+      // The mock lists the model in /api/tags before it streams "success", so `active` can turn to "ollama"
+      // while the pull is still finishing. Wait for both.
       let after = startedBody;
-      for (let i = 0; i < 40 && after.active !== "ollama"; i++) {
+      for (let i = 0; i < 40 && (after.active !== "ollama" || after.ollama.pulling); i++) {
         await new Promise((r) => setTimeout(r, 25));
         after = (await (await fetch(`${daemon.url}/api/titles`)).json()) as TitleStatus;
       }
