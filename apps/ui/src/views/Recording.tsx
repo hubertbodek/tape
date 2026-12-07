@@ -465,9 +465,8 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
               {...player.videoProps}
             />
             {view.captions && spoken && (
-              <div className="v-caption dark" data-slot="caption">
-                <span className="type-tag text-record">Voice</span>
-                <span className="type-body">“{spoken.text}”</span>
+              <div className="v-caption dark type-body" data-slot="caption">
+                {spoken.text}
               </div>
             )}
           </div>
