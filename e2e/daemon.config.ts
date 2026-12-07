@@ -31,7 +31,8 @@ export function target(browser: "chromium" | "webkit") {
           TAPE_PORT: "{port}",
           TAPE_URL: "http://127.0.0.1:{port}",
         }),
-        log: `.e2e/logs/daemon-${browser}.log`,
+        // bugbash.ts gives each charter its own, since its four daemons run at once.
+        log: process.env.E2E_DAEMON_LOG ?? `.e2e/logs/daemon-${browser}.log`,
       },
     },
   } as const;

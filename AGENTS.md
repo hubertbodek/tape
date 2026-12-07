@@ -43,6 +43,7 @@ End-to-end tests use e2e; read `.agents/skills/e2e/SKILL.md` before writing or r
 
 - The configs live in `e2e/`, not in a root `e2e.config.ts`. `e2e/README.md` says which suite a test belongs in. Run commands from `e2e/` or with `-w @tape/e2e`.
 - Tests in `e2e/viewer` and `e2e/daemon` gate merges, so they use locators and `expect` only, no `agent.*` steps: CI has no model.
+- `npm run explore` and `npm run bugbash` (`e2e/README.md` → Bug bash) spend the user's Claude Code usage: run them only when asked, on their `claude` login, never with an API key.
 - After upgrading e2e, refresh the skill with `npm run skill:update -w @tape/e2e`.
 
 ## Viewer data (`apps/ui`)

@@ -43,12 +43,12 @@ npm run bugbash -w @tape/e2e                      # every charter
 npm run bugbash -w @tape/e2e -- changed rename    # some of them
 ```
 
-`bugbash.ts` builds the UI, then runs its charters four at a time, each an `e2e explore` on its own daemon and library: `changed` (what the branch changed since `origin/main`), `library`, `player`, `rename` and `requests`. A charter takes up to 15 minutes of your Claude Code usage. Logs, `summary.md`, screenshots and videos land in `.e2e/bugbash/`.
+`bugbash.ts` builds the UI, then runs its charters four at a time, each an `e2e explore` on its own daemon and library: `changed` (what the branch changed since `origin/main`; it ends `skipped` when no user can see the change), `library`, `player`, `rename` and `requests`. A charter takes up to 15 minutes of your Claude Code usage (`rename` took 6). Logs, `summary.md`, screenshots and videos land in `.e2e/bugbash/`; a full bash clears the previous one's first. Stopping the script stops its charters.
 
 Findings are leads, not bugs. Prove each one as the e2e skill's `references/bug-bash.md` says (steps 4 to 7):
 
 1. Merge duplicates. Drop the findings the screenshot contradicts, the fixture explains, or the code says are intended.
-2. Write a repro for each one left in `bugbash/<slug>.e2e.ts`, tagged `bugbash`: the steps as `agent.act`, the expected behaviour as a closing `agent.assert`. Run it with `npx e2e run bugbash/<slug>.e2e.ts --config explore.config.ts`. It must fail on the reported defect; one that passes was not a bug, so delete it.
+2. Write a repro for each one left in `bugbash/<slug>.e2e.ts`, tagged `bugbash`: the steps as `agent.act`, the expected behaviour as a closing `agent.assert`. Run it from `e2e/` with `npx e2e run bugbash/<slug>.e2e.ts --config explore.config.ts --output .e2e/bugbash/verify-<slug>`. It must fail on the reported defect. One that passes twice did not reproduce: delete it.
 3. Fix the bug. Once the repro passes, rewrite it with locators and `expect` (below) into `viewer/` or `daemon/`, where CI runs it, and delete the repro. The merge suites never select `bugbash/`.
 
 ## Writing a test
