@@ -108,7 +108,7 @@ Kills only `TAPE_DAEMON_PID`, and only after confirming it is `daemon/main.ts` (
 | `move-app.sh` | `$S/move-app.sh "$RUN"`                              | Release runs only: moves the app copy to another folder and starts its daemon from there.    |
 | `cleanup.sh`  | `$S/cleanup.sh "$RUN" [--purge-data]`                | Stops only what launch started; evidence survives.                                           |
 
-Repo scripts reused: `apps/daemon/scripts/mcp-call.ts` (forwards `TAPE_*` to the MCP child; the SDK's stdio transport passes only `HOME`/`PATH`-style variables otherwise), `apps/daemon/scripts/ui-screenshots.ts`. The automated suites (`npm test`, `npm run test:e2e`, `npm run typecheck`) complement this skill; they do not replace a journey.
+Repo scripts reused: `apps/daemon/scripts/mcp-call.ts` (forwards `TAPE_*` to the MCP child; the SDK's stdio transport passes only `HOME`/`PATH`-style variables otherwise), `apps/daemon/scripts/ui-screenshots.ts`. The automated suites (`npm test`, `npm run test:e2e`, `npm run typecheck`) complement this skill; they do not replace a journey. For the viewer UI they carry the checks: the player, view modes, renames, Copy link, 320px and the window header are tests in `e2e/` (`e2e/README.md`), and the journey keeps the viewer on the recording it captured.
 
 ## Human steps
 

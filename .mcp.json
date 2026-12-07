@@ -1,5 +1,10 @@
 {
   "mcpServers": {
-    "tape": { "command": "node", "args": ["apps/daemon/src/mcp/main.ts"] }
+    "tape": { "command": "node", "args": ["apps/daemon/src/mcp/main.ts"] },
+    "e2e": {
+      "command": "npx",
+      "args": ["--no-install", "e2e", "mcp", "--config", "e2e/agent.config.ts", "--target", "chromium"],
+      "env": { "E2E_TELEMETRY_DISABLED": "1" }
+    }
   }
 }

@@ -6,8 +6,8 @@ Read by Codex and Antigravity directly, and by Claude Code through `CLAUDE.md`.
 
 A change to `apps/daemon`, `apps/extension` or `apps/ui` is done once it is **proven in the running product**. Do this before opening a PR or saying the work is finished:
 
-1. `npm run typecheck`, `npm test` and `npm run format:check` pass. Add `npm run test:e2e` when `apps/extension` changed.
-2. Run the `verify-tape` skill (`.agents/skills/verify-tape/SKILL.md`): launch, doctor, then the journey for each feature you touched (`features/`), then cleanup. If the journey has no check for the behaviour you changed, add one to `journey.ts` and confirm it fails without your change. Done means `N/N checks passed` with the new check included.
+1. `npm run typecheck`, `npm test` and `npm run format:check` pass. Add `npm run test:e2e` when `apps/extension` or `apps/ui` changed: it runs the extension's tests and the viewer suites in `e2e/` (`e2e/README.md`).
+2. Run the `verify-tape` skill (`.agents/skills/verify-tape/SKILL.md`): launch, doctor, then the journey for each feature you touched (`features/`), then cleanup. If nothing checks the behaviour you changed, add a check and confirm it fails without your change: viewer UI behaviour goes in a test under `e2e/`, the rest in `journey.ts`. Done means `N/N checks passed` (and the e2e suites green) with the new check included.
 3. Put the proof in the PR description: the run dir, `N/N checks passed`, the evidence paths, screenshots for UI changes, and every human step left unverified (SKILL.md → Human steps).
 
 For `apps/macos`, step 1 covers the Swift build and tests. Recording through the app is a human step; say so in the PR.

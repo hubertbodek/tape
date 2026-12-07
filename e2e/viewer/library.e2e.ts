@@ -1,0 +1,77 @@
+// The library on fixture data: what each dataset shows, and the worst case at the narrowest phone width.
+import { describe, test } from "@e2e-dev/web";
+import { expect } from "e2e";
+import { overflow } from "./layout.ts";
+
+describe("library", () => {
+  test("lists the recordings, newest first", async ({ app, screen }) => {
+    await app.open("/?data=demo");
+
+    await expect(screen.getByRole("heading", "Recordings")).toBeVisible();
+    await expect(screen.getByRole("main").getByRole("link")).toHaveText([
+      "Checkout fails on save",
+      "Login redirect loop",
+      "Search results flicker",
+    ]);
+  });
+
+  test("an empty library says how to record", async ({ app, screen }) => {
+    await app.open("/?data=empty");
+
+    await expect(screen.getByText("Nothing on tape yet")).toBeVisible();
+    await expect(screen.getByRole("main").getByRole("link")).toHaveCount(0);
+  });
+
+  test("lists a thousand recordings", async ({ app, screen }) => {
+    await app.open("/?data=huge");
+
+    await expect(screen.getByRole("main").getByRole("link")).toHaveCount(1000);
+  });
+
+  test("a card opens its recording", async ({ app, browser, screen }) => {
+    await app.open("/?data=demo");
+
+    await screen.getByRole("link", "Login redirect loop").tap();
+
+    await expect(browser).toHaveURL("/r/m2p7demo?data=demo");
+    await expect(screen.getByRole("textbox", "Recording title")).toHaveValue("Login redirect loop");
+  });
+
+  test("the worst case fits a 320px screen", async ({ app, browser, screen }) => {
+    await browser.setViewport({ width: 320, height: 700 });
+    await app.open("/?data=worst");
+    await screen.getByRole("main").getByRole("link").first().waitFor();
+
+    // Every card stays inside main's padding, not only inside the viewport: a 300px card in a 280px column clips its border.
+    const fit = await browser.evaluate(() => {
+      const main = document.querySelector("main")!;
+      const column = main.getBoundingClientRect().right - parseFloat(getComputedStyle(main).paddingRight);
+      return [...main.querySelectorAll("[data-slot=card]")].filter((c) => c.getBoundingClientRect().right > column + 0.5).length;
+    });
+
+    expect(fit).toBe(0);
+    expect(await overflow(browser)).toBeLessThanOrEqual(0);
+  });
+
+  test("Connect agent lists every agent", async ({ app, screen }) => {
+    await app.open("/connect?data=demo");
+
+    const dialog = screen.getByRole("dialog", "Connect your agent");
+    await expect(dialog.getByRole("tablist", "Agents").getByRole("tab")).toHaveText([
+      /Claude Code/,
+      /Claude Desktop/,
+      /Codex/,
+      /Cursor/,
+      /VS Code/,
+      /Other agents/,
+    ]);
+  });
+
+  test("Local AI titles offers the setup prompt", async ({ app, screen }) => {
+    await app.open("/titles?data=demo");
+
+    const dialog = screen.getByRole("dialog", "Local AI titles");
+    await expect(dialog.getByRole("button", "Copy prompt")).toBeVisible();
+    await expect(dialog).toContainText(/public weights only/i);
+  });
+});

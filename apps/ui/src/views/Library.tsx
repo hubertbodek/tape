@@ -41,9 +41,9 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
           <SparklesIcon data-icon="inline-start" className="max-sm:m-0" />
           <span className="max-sm:hidden">Titles</span>
         </Button>
-        <Button variant="outline" onClick={() => navigate("/connect")}>
-          <PlugIcon data-icon="inline-start" />
-          Connect agent
+        <Button variant="outline" aria-label="Connect agent" onClick={() => navigate("/connect")}>
+          <PlugIcon data-icon="inline-start" className="max-sm:m-0" />
+          <span className="max-sm:hidden">Connect agent</span>
         </Button>
         <RecordButton health={health} />
       </Header>

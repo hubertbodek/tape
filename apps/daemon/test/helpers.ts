@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,48 +7,20 @@ import { findTool } from "../src/core/media.ts";
 import type { CapturedEvent } from "../src/core/types.ts";
 
 const FIXTURES = join(tmpdir(), "tape-test-fixtures");
-const LOCK_STALE_MS = 120_000;
-const SLEEP = new Int32Array(new SharedArrayBuffer(4));
-
-function sleepSync(ms: number): void {
-  Atomics.wait(SLEEP, 0, 0, ms);
-}
 
 /**
- * Builds `out` once across concurrent test workers: one worker takes an atomic lock directory and
- * publishes via temp file + rename, while sibling workers wait for the finished file instead of
- * encoding a duplicate copy in parallel.
+ * Builds `out` once: `make` writes a temp file that then takes the final name, so a reader never
+ * copies a half-written video because `out` already exists. Vitest's global setup
+ * (`test/fixtures.setup.ts`) builds the fixtures before any worker starts, so workers only read them.
  */
 function cached(out: string, make: (tmp: string) => void): string {
   if (existsSync(out)) return out;
-  const lock = `${out}.lock`;
-  while (!existsSync(out)) {
-    try {
-      mkdirSync(lock);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) {
-          rmSync(lock, { recursive: true, force: true });
-          continue;
-        }
-      } catch {
-        continue;
-      }
-      sleepSync(50);
-      continue;
-    }
-    const tmp = `${out}.${process.pid}.tmp${out.slice(out.lastIndexOf("."))}`;
-    try {
-      if (!existsSync(out)) {
-        make(tmp);
-        renameSync(tmp, out);
-      }
-    } finally {
-      rmSync(tmp, { force: true });
-      rmSync(lock, { recursive: true, force: true });
-    }
-    return out;
+  const tmp = `${out}.${process.pid}.tmp${out.slice(out.lastIndexOf("."))}`;
+  try {
+    make(tmp);
+    renameSync(tmp, out);
+  } finally {
+    rmSync(tmp, { force: true });
   }
   return out;
 }
