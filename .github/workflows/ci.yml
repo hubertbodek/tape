@@ -18,10 +18,12 @@ concurrency:
 env:
   TURBO_TELEMETRY_DISABLED: "1"
   E2E_TELEMETRY_DISABLED: "1"
-  # The image the e2e suites run in (.github/ci-image), pinned by digest: nothing a test sees changes without a commit.
-  # Here rather than in a file, so a job pulls it before its checkout. ci-image.yml prints the line for a new image;
-  # screenshots.yml reads it from here.
-  CI_IMAGE: ghcr.io/hubertbodek/tape-ci@sha256:a14870befad7acfca19943bf23e7aec0e0e0f70d11daed99dc505813b402111c
+  # The images the e2e suites run in (.github/ci-image), pinned by digest: nothing a test sees changes without a commit.
+  # Both browsers, and WebKit alone (smaller, for the WebKit jobs); one ci-image.yml run builds both from the same
+  # packages and prints these lines. Here rather than in a file, so a job pulls before its checkout; screenshots.yml
+  # reads CI_IMAGE from here.
+  CI_IMAGE: ghcr.io/hubertbodek/tape-ci@sha256:a6a6b7a8204472b137b830364c1a88cf3e2c1613ba7b135e23ca0548dcf6528b
+  CI_IMAGE_WEBKIT: ghcr.io/hubertbodek/tape-ci-webkit@sha256:ca97d75b934eaca5a1383fa205d73ffa376e927a6c8beeb41985f1903baba1e0
 # Every job here but `macos` runs on Linux and finishes in under a minute; the whole run is as long as its slowest
 # job. Jobs pin ubuntu-24.04 rather than ubuntu-latest, which moves to a new release without a commit.
 jobs:
@@ -97,35 +99,37 @@ jobs:
       fail-fast: false
       matrix:
         # The viewer suite builds the UI itself, on fixture data; the daemon suite runs the built UI on an isolated
-        # daemon. WebKit runs in the CI image (CI_IMAGE above), as it needs ~130 system packages the runner lacks, and
-        # so do the viewer's screenshots, which need the fonts they were made with. The daemon suite's Chromium runs on
-        # the runner, which has Chrome's libraries: restoring the browser takes ~4 s, pulling the image ~20 s. Shards
-        # keep each job's tests to ~15 s, as the pull already takes the rest of the minute.
+        # daemon. WebKit runs in a CI image (CI_IMAGE_WEBKIT above), as it needs ~130 system packages the runner lacks,
+        # and so do the viewer's Chromium screenshots (CI_IMAGE), which need the fonts they were made with. The daemon
+        # suite's Chromium runs on the runner, which has Chrome's libraries: restoring the browser takes ~4 s, pulling
+        # an image ~15 s. Shards keep each job's tests to ~15 s, as the pull already takes the rest of the minute.
         include:
-          - { name: "viewer, chromium", suite: viewer, docker: true, args: "--target chromium" }
-          - { name: "viewer, webkit 1/3", suite: viewer, docker: true, args: "--target webkit --shard 1/3" }
-          - { name: "viewer, webkit 2/3", suite: viewer, docker: true, args: "--target webkit --shard 2/3" }
-          - { name: "viewer, webkit 3/3", suite: viewer, docker: true, args: "--target webkit --shard 3/3" }
+          - { name: "viewer, chromium", suite: viewer, image: both, args: "--target chromium" }
+          - { name: "viewer, webkit 1/3", suite: viewer, image: webkit, args: "--target webkit --shard 1/3" }
+          - { name: "viewer, webkit 2/3", suite: viewer, image: webkit, args: "--target webkit --shard 2/3" }
+          - { name: "viewer, webkit 3/3", suite: viewer, image: webkit, args: "--target webkit --shard 3/3" }
           - { name: "daemon, chromium 1/3", suite: daemon, args: "--target chromium --shard 1/3" }
           - { name: "daemon, chromium 2/3", suite: daemon, args: "--target chromium --shard 2/3" }
           - { name: "daemon, chromium 3/3", suite: daemon, args: "--target chromium --shard 3/3" }
-          - { name: "daemon, webkit 1/6", suite: daemon, docker: true, args: "--target webkit --shard 1/6" }
-          - { name: "daemon, webkit 2/6", suite: daemon, docker: true, args: "--target webkit --shard 2/6" }
-          - { name: "daemon, webkit 3/6", suite: daemon, docker: true, args: "--target webkit --shard 3/6" }
-          - { name: "daemon, webkit 4/6", suite: daemon, docker: true, args: "--target webkit --shard 4/6" }
-          - { name: "daemon, webkit 5/6", suite: daemon, docker: true, args: "--target webkit --shard 5/6" }
-          - { name: "daemon, webkit 6/6", suite: daemon, docker: true, args: "--target webkit --shard 6/6" }
+          - { name: "daemon, webkit 1/6", suite: daemon, image: webkit, args: "--target webkit --shard 1/6" }
+          - { name: "daemon, webkit 2/6", suite: daemon, image: webkit, args: "--target webkit --shard 2/6" }
+          - { name: "daemon, webkit 3/6", suite: daemon, image: webkit, args: "--target webkit --shard 3/6" }
+          - { name: "daemon, webkit 4/6", suite: daemon, image: webkit, args: "--target webkit --shard 4/6" }
+          - { name: "daemon, webkit 5/6", suite: daemon, image: webkit, args: "--target webkit --shard 5/6" }
+          - { name: "daemon, webkit 6/6", suite: daemon, image: webkit, args: "--target webkit --shard 6/6" }
     steps:
       # First, and in the background: the pull takes ~20 s, as long as the rest of the setup. setsid and no handle on
       # the step's output, as the runner waits for a step's output to close before it moves on. Up to 3 attempts of
       # 120 s: a registry that stalls fails the job with its output within minutes, instead of at the job's timeout.
       - name: Pull the CI image in the background
-        if: matrix.docker
+        if: matrix.image
+        env:
+          IMAGE: ${{ matrix.image == 'webkit' && env.CI_IMAGE_WEBKIT || env.CI_IMAGE }}
         run: |
           setsid bash -c '
             for attempt in 1 2 3; do
               echo "attempt $attempt"
-              if timeout --kill-after=10 120 docker pull -q "$CI_IMAGE"; then touch "$RUNNER_TEMP/image.ok"; exit 0; fi
+              if timeout --kill-after=10 120 docker pull -q "$IMAGE"; then touch "$RUNNER_TEMP/image.ok"; exit 0; fi
               sleep 2
             done
             touch "$RUNNER_TEMP/image.failed"
@@ -135,20 +139,23 @@ jobs:
         with:
           persist-credentials: false
 
+      # The suites, the daemon they start and the UI they build: ~40% less to restore than every workspace's.
       - uses: ./.github/actions/node-deps
+        with:
+          workspaces: e2e apps/ui apps/daemon
 
       - uses: ./.github/actions/playwright-browsers
-        if: ${{ !matrix.docker }}
+        if: ${{ !matrix.image }}
         with:
           browsers: chromium --only-shell
 
       # The daemon serves the built UI. The viewer suite builds its own, with the fixtures (viewer.serve.ts).
       - name: Build the viewer
         if: matrix.suite == 'daemon'
-        run: npx turbo run build --filter=@tape/ui
+        run: npm run build -w @tape/ui
 
       - name: Wait for the CI image
-        if: matrix.docker
+        if: matrix.image
         run: |
           until [[ -e "$RUNNER_TEMP/image.ok" || -e "$RUNNER_TEMP/image.failed" ]]; do sleep 0.2; done
           if [[ -e "$RUNNER_TEMP/image.failed" ]]; then cat "$RUNNER_TEMP/image.log"; exit 1; fi
@@ -159,19 +166,19 @@ jobs:
         env:
           SUITE: ${{ matrix.suite }}
           ARGS: ${{ matrix.args }}
-          DOCKER: ${{ matrix.docker }}
+          IMAGE: ${{ matrix.image && (matrix.image == 'webkit' && env.CI_IMAGE_WEBKIT || env.CI_IMAGE) || '' }}
         run: |
           cmd=(node_modules/.bin/e2e run --config "$SUITE.config.ts" --reporter list,markdown)
           [[ -x "${cmd[0]}" ]] || cmd[0]=../node_modules/.bin/e2e
           # shellcheck disable=SC2206 # ARGS holds the matrix's flags, split on purpose.
           cmd+=($ARGS)
-          if [[ "$DOCKER" != "true" ]]; then exec "${cmd[@]}"; fi
+          if [[ -z "$IMAGE" ]]; then exec "${cmd[@]}"; fi
           node_dir="$(dirname "$(dirname "$(command -v node)")")"
           exec docker run --rm --init --ipc=host \
             --user "$(id -u):$(id -g)" -e HOME=/tmp -e CI -e E2E_TELEMETRY_DISABLED -e TURBO_TELEMETRY_DISABLED \
             -v "$node_dir:$node_dir:ro" -e "PATH=$node_dir/bin:/usr/local/bin:/usr/bin:/bin" \
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" \
-            "$CI_IMAGE" "${cmd[@]}"
+            "$IMAGE" "${cmd[@]}"
 
       - name: Job summary
         if: ${{ !cancelled() }}
