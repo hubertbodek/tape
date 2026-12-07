@@ -1,7 +1,14 @@
 name: Node and dependencies
 description: >-
-  Node 22 and every workspace's node_modules, restored whole from the cache when package-lock.json is unchanged (a
-  few seconds), installed with npm ci otherwise.
+  Node 22 and the workspaces' node_modules, restored whole from the cache when package-lock.json is unchanged (a few
+  seconds), installed with npm ci otherwise.
+
+inputs:
+  workspaces:
+    description: >-
+      Only these workspaces' dependencies (paths, space-separated), without the root's: a smaller cache to restore. All
+      of them when empty.
+    default: ""
 
 runs:
   using: composite
@@ -14,7 +21,8 @@ runs:
         # help npm ci, which then runs once.
         package-manager-cache: false
 
-    # Keyed on the exact Node version: a change of Node runs npm ci again instead of reusing what an older one built.
+    # Keyed on the exact Node version (a change of Node runs npm ci again instead of reusing what an older one built)
+    # and on the workspaces installed.
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       id: cache
       with:
@@ -22,8 +30,14 @@ runs:
           node_modules
           apps/*/node_modules
           e2e/node_modules
-        key: node-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.node.outputs.node-version }}-${{ hashFiles('package-lock.json') }}
+        key: node-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.node.outputs.node-version }}-${{ inputs.workspaces || 'all' }}-${{ hashFiles('package-lock.json') }}
 
     - if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
-      run: npm ci --no-audit --no-fund
+      env:
+        WORKSPACES: ${{ inputs.workspaces }}
+      run: |
+        args=()
+        for w in $WORKSPACES; do args+=(--workspace "$w"); done
+        [[ ${#args[@]} -eq 0 ]] || args+=(--include-workspace-root=false)
+        npm ci --no-audit --no-fund "${args[@]}"

@@ -1,6 +1,7 @@
 // Reads of the viewer's player and layout that no role or label shows: the <video> element's state and the
 // viewer's data attributes. Tests wait on them with expect.poll.
 import type { Browser } from "@e2e-dev/web";
+import { expect } from "e2e";
 
 export interface PlayerState {
   controls: boolean;
@@ -81,21 +82,44 @@ export const videoReady = async (browser: Browser): Promise<boolean> => {
 };
 
 /**
- * From now on, records where each seek of the video goes, as it starts (the `seeking` event). Read it with `seeks`.
- * WebKit on Linux (GStreamer) rewinds a video seeked to its very end back to 0:00 a moment later, so `currentTime`
- * read after End depends on how soon the read comes; the seek's target does not.
+ * Records where each seek of the video goes, as it starts (the `seeking` event, caught on the document so a video
+ * mounted later counts too). Add it with `browser.addInitScript(recordSeeks)` before `app.open`, or run it with
+ * `browser.evaluate(recordSeeks)` on an open page; read it with `seeks` and `seekedTo`.
+ *
+ * Tests of where a key or click seeks read the seek's target, which the viewer sets, not `currentTime` afterwards,
+ * which the media engine reports: WebKit on Linux (GStreamer) moves a seeked video back to 0:00 a moment later when
+ * it was seeked to its very end, and, rarely, when it was seeked again while an earlier seek was still running.
  */
-export const watchSeeks = (browser: Browser) =>
-  browser.evaluate(() => {
-    const w = window as unknown as { __seeks: number[] };
-    const v = document.querySelector("video")!;
-    w.__seeks = [];
-    v.addEventListener("seeking", () => w.__seeks.push(v.currentTime));
-    return null;
-  });
+export const recordSeeks = () => {
+  const w = window as unknown as { __seeks: number[] };
+  w.__seeks = [];
+  document.addEventListener("seeking", (e) => w.__seeks.push((e.target as HTMLVideoElement).currentTime), true);
+  return null;
+};
 
-/** The seek targets since `watchSeeks`, in seconds, oldest first. */
-export const seeks = (browser: Browser): Promise<number[]> => browser.evaluate(() => (window as unknown as { __seeks: number[] }).__seeks);
+/** The seek targets since `recordSeeks`, in seconds, oldest first. */
+export const seeks = (browser: Browser): Promise<number[]> =>
+  browser.evaluate(() => (window as unknown as { __seeks?: number[] }).__seeks ?? []);
+
+/**
+ * Waits until a seek since the previous `seekedTo` went to `target` (within `near`) and the video has finished it, so
+ * the next step never seeks while this one still runs. A rewind the engine makes afterwards (`recordSeeks`) changes
+ * nothing. Returns every seek target so far.
+ */
+export async function seekedTo(browser: Browser, target: number): Promise<number[]> {
+  const since = () =>
+    browser.evaluate(() => {
+      const w = window as unknown as { __seeks?: number[]; __seekMark?: number };
+      return (w.__seeks ?? []).slice(w.__seekMark ?? 0);
+    });
+  await expect.poll(async () => (await since()).some((t) => near(t, target))).toBe(true);
+  await expect.poll(() => browser.evaluate(() => document.querySelector("video")!.seeking)).toBe(false);
+  return browser.evaluate(() => {
+    const w = window as unknown as { __seeks: number[]; __seekMark?: number };
+    w.__seekMark = w.__seeks.length;
+    return w.__seeks;
+  });
+}
 
 /** Drops focus from whatever has it, so a key reaches the page's own shortcuts. */
 export const blur = (browser: Browser) =>

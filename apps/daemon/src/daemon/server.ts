@@ -1,5 +1,6 @@
-import { createReadStream, existsSync } from "node:fs";
-import { mkdir, rename, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, open, rename } from "node:fs/promises";
+import { pipeline } from "node:stream";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, extname, join } from "node:path";
@@ -134,18 +135,28 @@ async function readBody(req: IncomingMessage, max = 8 * 1024 * 1024): Promise<un
 }
 
 async function sendFile(req: IncomingMessage, res: ServerResponse, file: string, type?: string) {
-  let info;
+  // Opened once, then read through that handle: the file can go meanwhile (a recording moved to the Trash while the
+  // library loads its poster), and a file that went before the open is a 404, never an error with no handler, which
+  // would end the daemon.
+  let handle;
   try {
-    info = await stat(file);
+    handle = await open(file);
   } catch {
     return json(res, 404, { error: "not found" });
   }
+  const info = await handle.stat().catch(async (err: Error) => {
+    await handle.close();
+    throw err;
+  });
   const contentType = type ?? MIME[extname(file)] ?? "application/octet-stream";
   const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
+  let start = 0;
+  let end = info.size - 1;
   if (range) {
-    const start = range[1] ? Number(range[1]) : Math.max(0, info.size - Number(range[2]));
-    const end = range[1] && range[2] ? Math.min(Number(range[2]), info.size - 1) : info.size - 1;
+    start = range[1] ? Number(range[1]) : Math.max(0, info.size - Number(range[2]));
+    end = range[1] && range[2] ? Math.min(Number(range[2]), info.size - 1) : info.size - 1;
     if (start >= info.size || start > end) {
+      await handle.close();
       res.writeHead(416, { "content-range": `bytes */${info.size}` });
       return res.end();
     }
@@ -155,11 +166,17 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, file: string,
       "content-range": `bytes ${start}-${end}/${info.size}`,
       "accept-ranges": "bytes",
     });
-    createReadStream(file, { start, end }).pipe(res);
-    return;
+  } else {
+    res.writeHead(200, { "content-type": contentType, "content-length": info.size, "accept-ranges": "bytes", "cache-control": "no-cache" });
   }
-  res.writeHead(200, { "content-type": contentType, "content-length": info.size, "accept-ranges": "bytes", "cache-control": "no-cache" });
-  createReadStream(file).pipe(res);
+  // An empty file: a read stream with end -1 would read it all the same, so send nothing.
+  if (info.size === 0) {
+    await handle.close();
+    return res.end();
+  }
+  // pipeline, not pipe: a client that goes away (a seek drops its range request) closes the file too, and a read that
+  // fails midway ends the response, which the client sees cut short.
+  pipeline(handle.createReadStream({ start, end }), res, () => {});
 }
 
 export { EXTENSION_IDS };

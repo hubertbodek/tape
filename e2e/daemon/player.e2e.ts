@@ -4,7 +4,7 @@
 import type { Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { refBase, stored } from "./page.ts";
-import { blur, clockOf, near, player, seeks, videoReady, watchSeeks } from "./player.ts";
+import { blur, clockOf, player, recordSeeks, seekedTo, seeks, videoReady } from "./player.ts";
 import { describe, test } from "./test.ts";
 
 /** Waits until the video plays and its time has moved. */
@@ -34,6 +34,8 @@ const tooltipShown = (browser: Browser) =>
 
 describe("player", () => {
   test.beforeEach(async ({ app, browser, recording }) => {
+    // Where each seek goes (player.ts recordSeeks): the seek tests check the targets, not where the video ends up.
+    await browser.addInitScript(recordSeeks);
     await app.open(`/r/${recording}`);
     if (!(await videoReady(browser))) throw new Error("the video did not load");
   });
@@ -133,69 +135,68 @@ describe("player", () => {
 
     await screen.getByRole("slider", "Tape position").tap();
 
-    await expect.poll(async () => near((await player(browser)).t, half)).toBe(true);
-    const state = await player(browser);
-    expect(state.time?.startsWith(clockOf(state.t))).toBe(true);
+    await seekedTo(browser, half);
+    expect((await player(browser)).time?.startsWith(clockOf(half))).toBe(true);
   });
 
   test("→ on the focused TapeStrip steps 5 s once", async ({ browser, screen }) => {
     await screen.getByRole("slider", "Tape position").tap();
     await expect.poll(async () => (await player(browser)).focus).toBe("Tape position");
-    const from = (await player(browser)).t;
+    const before = await seekedTo(browser, (await player(browser)).duration / 2);
+    const from = before.at(-1)!;
 
     // The strip's own arrow handler steps; the page's global one must not step again.
     await browser.keyboard.press("ArrowRight");
 
-    await expect.poll(async () => near((await player(browser)).t - from, 5)).toBe(true);
+    await seekedTo(browser, from + 5);
+    expect(await seeks(browser)).toHaveLength(before.length + 1);
   });
 
   test("End jumps to the end", async ({ browser }) => {
     await blur(browser);
-    await watchSeeks(browser);
     const { duration } = await player(browser);
 
     await browser.keyboard.press("End");
 
-    // The seek End asked for: WebKit on Linux rewinds a video at its end to 0:00 right after (player.ts watchSeeks).
-    await expect.poll(async () => (await seeks(browser))[0] ?? -1).toBeCloseTo(duration, 0);
+    await seekedTo(browser, duration);
   });
 
   test("Home jumps to the start", async ({ browser }) => {
     await blur(browser);
     await browser.keyboard.press("l"); // 0:10
-    await expect.poll(async () => near((await player(browser)).t, 10)).toBe(true);
+    await seekedTo(browser, 10);
 
     await browser.keyboard.press("Home");
 
-    await expect.poll(async () => (await player(browser)).t).toBe(0);
+    await seekedTo(browser, 0);
   });
 
   test("→ steps 5 s, L 10 s forward and J 10 s back", async ({ browser }) => {
     await blur(browser);
 
     await browser.keyboard.press("ArrowRight");
-    await expect.poll(async () => near((await player(browser)).t, 5)).toBe(true);
+    await seekedTo(browser, 5);
     await browser.keyboard.press("l");
-    await expect.poll(async () => near((await player(browser)).t, 15)).toBe(true);
+    await seekedTo(browser, 15);
     await browser.keyboard.press("j");
 
-    await expect.poll(async () => near((await player(browser)).t, 5)).toBe(true);
+    await seekedTo(browser, 5);
   });
 
   test("→ steps 5 s right after clicking an event row", async ({ browser }) => {
     // Clicking a row seeks there and takes no focus (as in WebKit), so the arrows still step.
     await browser.locator("[data-event='tab'] button").filter({ hasText: "Switched to" }).first().tap();
-    await expect.poll(async () => (await player(browser)).t).toBeGreaterThan(1);
-    const from = (await player(browser)).t;
+    // The row's moment: 0.3 s before its event, at 12 s.
+    await seekedTo(browser, 11.7);
 
     await browser.keyboard.press("ArrowRight");
 
-    await expect.poll(async () => near((await player(browser)).t - from, 5)).toBe(true);
+    await seekedTo(browser, 16.7);
   });
 
   test("Space plays right after clicking an event row", async ({ browser }) => {
     await browser.locator("[data-event='tab'] button").filter({ hasText: "Switched to" }).first().tap();
-    await expect.poll(async () => (await player(browser)).t).toBeGreaterThan(1);
+    await seekedTo(browser, 11.7);
 
     await browser.keyboard.press("Space");
 
@@ -222,7 +223,7 @@ describe("player", () => {
     const { ref } = await stored(request, recording);
     await blur(browser);
     await browser.keyboard.press("ArrowRight"); // 0:05
-    await expect.poll(async () => near((await player(browser)).t, 5)).toBe(true);
+    await seekedTo(browser, 5);
 
     await browser.keyboard.press("Shift+C");
 
@@ -235,7 +236,7 @@ describe("player", () => {
     const { ref } = await stored(request, recording);
     await blur(browser);
     await browser.keyboard.press("l"); // 0:10
-    await expect.poll(async () => near((await player(browser)).t, 10)).toBe(true);
+    await seekedTo(browser, 10);
 
     await screen.getByRole("button", "Copy moment ref").tap();
 
@@ -404,7 +405,7 @@ describe("player", () => {
     await browser.keyboard.press("ArrowLeft");
 
     await expect.poll(async () => (await player(browser)).volume).toBeLessThan(before.volume);
-    expect((await player(browser)).t).toBe(before.t);
+    expect(await seeks(browser)).toEqual([]);
   });
 
   test("Space plays after closing the speed menu by clicking the picture", async ({ browser, screen }) => {

@@ -4,7 +4,7 @@ import type { Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { EVENTS, TRANSCRIPT } from "../fixtures/recording.ts";
 import { countStreams, live } from "./page.ts";
-import { blur, layout, player, videoReady, type Layout } from "./player.ts";
+import { blur, layout, player, recordSeeks, seeks, videoReady, type Layout } from "./player.ts";
 import { describe, test } from "./test.ts";
 
 /** Presses a page shortcut, then waits until the layout shows what it should. */
@@ -152,12 +152,12 @@ describe("view modes", () => {
       await tracks.tap();
       await expect.poll(async () => (await layout(browser)).tape).toBe("tracks");
       await tracks.focus();
-      const before = (await player(browser)).t;
+      await browser.evaluate(recordSeeks);
 
       await browser.keyboard.press("ArrowLeft");
 
       await expect.poll(async () => (await layout(browser)).tape).toBe("bar");
-      expect((await player(browser)).t).toBe(before);
+      expect(await seeks(browser)).toEqual([]);
     });
 
     test("each mode remembers its own tape size", async ({ browser, screen }) => {
@@ -197,10 +197,12 @@ describe("view modes", () => {
       const canvas = await browser.locator("[data-slot=dock-canvas]").boundingBox();
       if (!canvas) throw new Error("the expanded tape has no canvas");
       const duration = (await player(browser)).duration;
+      // Where the click seeks, not where the video then reports it is (player.ts recordSeeks).
+      await browser.evaluate(recordSeeks);
 
       await clickAt(browser, canvas.x + canvas.width * 0.75, canvas.y + canvas.height - 10);
 
-      await expect.poll(async () => Math.abs((await player(browser)).t - duration * 0.75)).toBeLessThan(0.5);
+      await expect.poll(async () => (await seeks(browser)).some((t) => Math.abs(t - duration * 0.75) < 0.5)).toBe(true);
     });
 
     test("E collapses the expanded tape again", async ({ browser, screen }) => {
