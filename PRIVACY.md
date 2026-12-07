@@ -68,7 +68,7 @@ Both files are checked against pinned SHA-256 hashes before use.
 
 ### Third-party AI agents (MCP)
 
-Tape's MCP server runs locally over stdio and never pushes recordings on its own. When you paste a recording link into an AI coding agent (such as Claude Code, Claude Desktop, Codex, Cursor, or VS Code), that agent decides which transcript lines, screen frames, network requests, or console logs to read and sends them to its model provider under that provider's privacy policy and terms.
+Tape's MCP server runs locally over stdio and never pushes recordings on its own. When you paste a recording link into an AI coding agent (such as Claude Code, Claude Desktop, Codex, Cursor, Antigravity, or VS Code), that agent decides which transcript lines, screen frames, network requests, or console logs to read and sends them to its model provider under that provider's privacy policy and terms.
 
 ## Data storage, retention, and deletion
 

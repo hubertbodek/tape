@@ -48,7 +48,7 @@ Tape opens on **Set up Tape** on first launch, and whenever a permission, the tr
    - Open `chrome://extensions` in Chrome, Helium, Arc, Brave, or another Chromium browser.
    - Turn on **Developer mode**, press **Load unpacked**, and pick `~/Library/Application Support/Tape/extension` (press ⌘⇧G in the file dialog to paste the path).
    - Setup turns done as soon as the extension connects. If the popup stays disconnected after an update, remove the extension and load it unpacked again.
-4. **Connect an agent.** Press **Connect agent…** (or menu bar → **Connect Agent…**, or `open tape://connect`). Pick Claude Code, Claude Desktop, Codex, Cursor, or VS Code and press **Add**, or copy the manual command/JSON for another agent.
+4. **Connect an agent.** Press **Connect agent…** (or menu bar → **Connect Agent…**, or `open tape://connect`). Pick Claude Code, Claude Desktop, Codex, Cursor, Antigravity, or VS Code and press **Add**, or copy the manual command/JSON for another agent.
 
 To check setup later, open menu bar → **Doctor…** (`tape://doctor`, or `http://localhost:47823/doctor`).
 
@@ -83,7 +83,7 @@ Agents run Tape's MCP server over stdio through a stable launcher script:
 /bin/sh ~/Library/Application\ Support/Tape/bin/tape-mcp
 ```
 
-Tape rewrites that launcher on every start to point at the running `Tape.app`, so moving or updating the app does not require re-registering your agents. **Connect Agent…** registers it for Claude Code, Claude Desktop, Codex, Cursor, and VS Code, and shows the manual command or JSON for each (for example, `claude mcp add -s user tape -- /bin/sh '/Users/<you>/Library/Application Support/Tape/bin/tape-mcp'`).
+Tape rewrites that launcher on every start to point at the running `Tape.app`, so moving or updating the app does not require re-registering your agents. **Connect Agent…** registers it for Claude Code, Claude Desktop, Codex, Cursor, Antigravity, and VS Code, and shows the manual command or JSON for each (for example, `claude mcp add -s user tape -- /bin/sh '/Users/<you>/Library/Application Support/Tape/bin/tape-mcp'`).
 
 | Tool              | What it returns                                                                                                                                                                                                                                                                                                                             |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

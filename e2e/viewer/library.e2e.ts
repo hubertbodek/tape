@@ -62,12 +62,13 @@ describe("library", () => {
       /Claude Desktop/,
       /Codex/,
       /Cursor/,
+      /Antigravity/,
       /VS Code/,
       /Other agents/,
     ]);
     // Each tab leads with the agent's logo.
-    await expect(browser.locator("[role=tab] [data-agent-icon]")).toHaveCount(6);
-    for (const id of ["claude-code", "claude-desktop", "codex", "cursor", "vscode", "other"]) {
+    await expect(browser.locator("[role=tab] [data-agent-icon]")).toHaveCount(7);
+    for (const id of ["claude-code", "claude-desktop", "codex", "cursor", "antigravity", "vscode", "other"]) {
       await expect(browser.locator(`[role=tab] [data-agent-icon="${id}"]`)).toBeVisible();
     }
     // The selected agent's logo takes its brand colour; the rest stay neutral.

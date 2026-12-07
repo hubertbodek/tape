@@ -138,7 +138,7 @@ export function Setup({ doctor }: { doctor: boolean }) {
               <p className="text-muted-foreground">
                 {agentDone
                   ? `Connected to ${connectedAgents.map((a) => a.name).join(", ")}. Paste a recording link into it and ask what went wrong.`
-                  : "Agents read recordings through Tape's MCP server. Tape can add it to Claude Code, Claude Desktop, Codex, Cursor and VS Code."}
+                  : "Agents read recordings through Tape's MCP server. Tape can add it to Claude Code, Claude Desktop, Codex, Cursor, Antigravity and VS Code."}
               </p>
               <div>
                 <Button variant={agentDone ? "outline" : "default"} onClick={() => setConnectOpen(true)}>
