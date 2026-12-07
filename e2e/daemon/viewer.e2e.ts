@@ -1,7 +1,7 @@
 // The viewer, as a person opens the pasted link /r/<id>.
 import { expect } from "e2e";
 import { EVENTS, TRANSCRIPT } from "../fixtures/recording.ts";
-import { countStreams, stored, streams } from "./page.ts";
+import { countStreams, live, stored, streams } from "./page.ts";
 import { describe, test } from "./test.ts";
 
 describe("viewer", () => {
@@ -27,8 +27,9 @@ describe("viewer", () => {
 
   test("shows a rename from outside without a reload", async ({ app, browser, request, screen, recording }) => {
     const title = `Renamed outside ${recording}`;
+    await browser.addInitScript(countStreams);
     await app.open(`/r/${recording}`);
-    await browser.locator("[data-event]").first().waitFor();
+    await live(browser);
 
     await request.patch(`/api/recordings/${recording}`, { json: { title } });
 
@@ -37,8 +38,9 @@ describe("viewer", () => {
 
   test("tab title follows a rename from outside", async ({ app, browser, request, recording }) => {
     const title = `Renamed outside ${recording}`;
+    await browser.addInitScript(countStreams);
     await app.open(`/r/${recording}`);
-    await browser.locator("[data-event]").first().waitFor();
+    await live(browser);
 
     await request.patch(`/api/recordings/${recording}`, { json: { title } });
 
@@ -50,6 +52,7 @@ describe("viewer", () => {
     await browser.addInitScript(countStreams);
     await app.open(`/r/${recording}`);
     await browser.locator("[data-event]").first().waitFor();
+    await live(browser);
 
     // Something the stream delivers, so every component that reads it has had its chance to connect.
     await request.patch(`/api/recordings/${recording}`, { json: { title } });
@@ -76,6 +79,9 @@ describe("viewer", () => {
     await title.fill(typed);
 
     await Promise.all([browser.waitForResponse({ method: "PATCH", url: `**/api/recordings/${recording}` }), title.press("Enter")]);
+    // The tab title comes from the server's data: once it shows the rename, a refetch or stream update has had its
+    // chance to overwrite the field with something stale.
+    await expect(browser).toHaveTitle(`${typed} · Tape`);
 
     await expect(title).toHaveValue(typed);
   });

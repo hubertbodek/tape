@@ -26,7 +26,7 @@ The root `npm run test:e2e` builds first and runs these suites and the extension
 `viewer/visual.e2e.ts` and `site/landing.e2e.ts` compare against images committed next to them, one per browser and OS (`*-darwin.png`, `*-linux.png`). A change that alters the look fails until the images are updated:
 
 - macOS: `npm run viewer -w @tape/e2e -- viewer/visual.e2e.ts --update-snapshots` (and `npm run site -w @tape/e2e -- --update-snapshots`), then look at each changed image before committing it.
-- Linux (CI's images): run the **Screenshots** workflow (`.github/workflows/screenshots.yml`) on the branch and commit the `*-linux.png` files from its `screenshots` artifact.
+- Linux (CI's images): run the **Screenshots** workflow (`.github/workflows/screenshots.yml`) on the branch and commit the `*-linux.png` files from its `screenshots` artifact. GitHub offers the workflow only once it is on `main`; until then, run the same commands in the Playwright image CI matches, `mcr.microsoft.com/playwright:v1.65.1-noble`, and copy the `*-linux.png` files out.
 
 The screenshot tests pin the clock, locale and time zone, so dates do not change the image.
 

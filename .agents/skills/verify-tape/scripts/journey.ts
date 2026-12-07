@@ -854,6 +854,21 @@ try {
   const failedRow = viewer.locator("[data-event='network']", { hasText: "500" }).first();
   check("viewer shows the 500 request", (await failedRow.count()) > 0);
   check("viewer shows the tab switch", (await viewer.locator("[data-event='tab']", { hasText: "Switched to" }).count()) > 0);
+  // The e2e suites play a fixture clip; this is the clip this run's capture and ffmpeg made, in the browser.
+  const played = await viewer.locator("video").evaluate(
+    (v: HTMLVideoElement) =>
+      new Promise<{ t: number; error: number | null }>((done) => {
+        const finish = () => done({ t: v.currentTime, error: v.error?.code ?? null });
+        v.muted = true;
+        v.addEventListener("error", finish, { once: true });
+        v.play().then(
+          () => setTimeout(finish, 1000),
+          () => finish(),
+        );
+      }),
+  );
+  check("player: this run's recording plays in the browser", played.error === null && played.t > 0.3, JSON.stringify(played));
+  await viewer.locator("video").evaluate((v: HTMLVideoElement) => v.pause());
   if (await failedRow.count()) await failedRow.locator("button").first().click();
   await viewer.waitForTimeout(500);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording.png") });

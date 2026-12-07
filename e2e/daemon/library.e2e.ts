@@ -1,7 +1,7 @@
 // The library at /, and the Local AI titles dialog over it (/titles). Other tests add recordings to the same
 // library at the same time, so each test finds its own card by its link.
 import { expect } from "e2e";
-import { countStreams, stored, streams } from "./page.ts";
+import { countStreams, live, stored, streams } from "./page.ts";
 import { describe, test } from "./test.ts";
 
 describe("library", () => {
@@ -15,8 +15,10 @@ describe("library", () => {
 
   test("shows a rename without a reload", async ({ app, browser, request, recording }) => {
     const title = `Listed live ${recording}`;
+    await browser.addInitScript(countStreams);
     await app.open("/");
     await browser.locator(card(recording)).waitFor();
+    await live(browser);
 
     await request.patch(`/api/recordings/${recording}`, { json: { title } });
 
@@ -28,6 +30,7 @@ describe("library", () => {
     await browser.addInitScript(countStreams);
     await app.open("/");
     await browser.locator(card(recording)).waitFor();
+    await live(browser);
 
     // Something the stream delivers, so every component that reads it has had its chance to connect.
     await request.patch(`/api/recordings/${recording}`, { json: { title } });

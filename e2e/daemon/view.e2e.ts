@@ -2,6 +2,7 @@
 // the Failed filter and full screen. Each mode keeps its own panel and tape size.
 import type { Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { countStreams, live } from "./page.ts";
 import { blur, layout, player, videoReady, type Layout } from "./player.ts";
 import { describe, test } from "./test.ts";
 
@@ -18,17 +19,22 @@ const seek = (browser: Browser, s: number) =>
     return null;
   }, s);
 
-/** CSS animations running in the next frame on elements matched by `selector` (or inside them, with `closest`). */
+/**
+ * In the next frame: the CSS animations running on elements matched by `selector` (or inside them, with `closest`),
+ * and whether a dialog is open, so "no animation" cannot pass because nothing happened yet.
+ */
 const animationsNextFrame = (browser: Browser, selector: string) =>
   browser.evaluate(
     (sel: string) =>
-      new Promise<number>((done) =>
+      new Promise<{ anims: number; present: boolean }>((done) =>
         requestAnimationFrame(() =>
-          done(
-            document
+          done({
+            anims: document
               .getAnimations()
               .filter((a) => a instanceof CSSAnimation && !!((a.effect as KeyframeEffect).target as Element | null)?.closest(sel)).length,
-          ),
+            // The dialog itself: other [data-slot^=dialog] parts (the trigger) stay on the page.
+            present: !!document.querySelector("[role=dialog]"),
+          }),
         ),
       ),
     selector,
@@ -57,8 +63,11 @@ const FULL = (l: Layout) => l.full && l.mode === "full";
 
 describe("view modes", () => {
   test.beforeEach(async ({ app, browser, recording }) => {
+    // Two tests rename the recording from outside, so the stream must be connected before they PATCH.
+    await browser.addInitScript(countStreams);
     await app.open(`/r/${recording}`);
     if (!(await videoReady(browser))) throw new Error("the video did not load");
+    await live(browser);
     await blur(browser);
   });
 
@@ -237,24 +246,30 @@ describe("view modes", () => {
       await key(browser, "f", FULL);
 
       await browser.keyboard.press("e");
-      const anims = await browser.evaluate(
+      // The dock must be open in that same frame, so a key that did nothing cannot pass as "no animation".
+      const next = await browser.evaluate(
         () =>
-          new Promise<number>((done) =>
-            requestAnimationFrame(() => done(document.querySelector("[data-slot=caption]")?.getAnimations().length ?? -1)),
+          new Promise<{ anims: number; dock: boolean }>((done) =>
+            requestAnimationFrame(() =>
+              done({
+                anims: document.querySelector("[data-slot=caption]")?.getAnimations().length ?? -1,
+                dock: (document.querySelector(".v-dock")?.getClientRects().length ?? 0) > 0,
+              }),
+            ),
           ),
       );
 
-      expect(anims).toBe(0);
+      expect(next).toEqual({ anims: 0, dock: true });
     });
   });
 
   describe("shortcut sheet", () => {
     test("? opens the shortcut sheet at once, with no animation", async ({ browser, screen }) => {
       await browser.keyboard.press("?");
-      const anims = await animationsNextFrame(browser, "[role=dialog], [data-slot^=dialog]");
+      const next = await animationsNextFrame(browser, "[role=dialog], [data-slot^=dialog]");
 
       await expect(screen.getByRole("dialog", "Keyboard")).toBeVisible();
-      expect(anims).toBe(0);
+      expect(next).toEqual({ anims: 0, present: true });
     });
 
     test("Esc closes the shortcut sheet at once, with no animation", async ({ browser, screen }) => {
@@ -262,10 +277,11 @@ describe("view modes", () => {
       await screen.getByRole("dialog", "Keyboard").waitFor();
 
       await browser.keyboard.press("Escape");
-      const anims = await animationsNextFrame(browser, "[role=dialog], [data-slot^=dialog]");
+      const next = await animationsNextFrame(browser, "[role=dialog], [data-slot^=dialog]");
 
       await expect(screen.getByRole("dialog")).toHaveCount(0);
-      expect(anims).toBe(0);
+      // Base UI unmounts the popup a frame or two later, once it sees no exit animation to wait for.
+      expect(next.anims).toBe(0);
     });
   });
 

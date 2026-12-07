@@ -64,17 +64,21 @@ export const layout = (browser: Browser): Promise<Layout> =>
     };
   });
 
-/** Waits until the video has its metadata (duration), as the controls need it. */
-export const videoReady = (browser: Browser): Promise<boolean> =>
-  browser.evaluate(
+/** Waits until the video is on the page and has its metadata (duration), as the controls need it. */
+export const videoReady = async (browser: Browser): Promise<boolean> => {
+  // The viewer shows a placeholder until the recording's meta arrives, then mounts the <video>.
+  await browser.locator("video").waitFor();
+  return browser.evaluate(
     () =>
       new Promise<boolean>((resolve) => {
         const v = document.querySelector("video")!;
+        if (v.error) return resolve(false);
         if (v.readyState >= 1) return resolve(true);
         v.addEventListener("loadedmetadata", () => resolve(true), { once: true });
         v.addEventListener("error", () => resolve(false), { once: true });
       }),
   );
+};
 
 /** Drops focus from whatever has it, so a key reaches the page's own shortcuts. */
 export const blur = (browser: Browser) =>
