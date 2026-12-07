@@ -80,6 +80,23 @@ export const videoReady = async (browser: Browser): Promise<boolean> => {
   );
 };
 
+/**
+ * From now on, records where each seek of the video goes, as it starts (the `seeking` event). Read it with `seeks`.
+ * WebKit on Linux (GStreamer) rewinds a video seeked to its very end back to 0:00 a moment later, so `currentTime`
+ * read after End depends on how soon the read comes; the seek's target does not.
+ */
+export const watchSeeks = (browser: Browser) =>
+  browser.evaluate(() => {
+    const w = window as unknown as { __seeks: number[] };
+    const v = document.querySelector("video")!;
+    w.__seeks = [];
+    v.addEventListener("seeking", () => w.__seeks.push(v.currentTime));
+    return null;
+  });
+
+/** The seek targets since `watchSeeks`, in seconds, oldest first. */
+export const seeks = (browser: Browser): Promise<number[]> => browser.evaluate(() => (window as unknown as { __seeks: number[] }).__seeks);
+
 /** Drops focus from whatever has it, so a key reaches the page's own shortcuts. */
 export const blur = (browser: Browser) =>
   browser.evaluate(() => {

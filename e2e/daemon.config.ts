@@ -41,6 +41,16 @@ export function target(browser: "chromium" | "webkit") {
 export default defineConfig({
   tests: "daemon/**/*.e2e.ts",
   output: ".e2e/daemon",
+  // Every test adds a recording of its own (daemon/test.ts), so any test runs beside any other. CI sets no worker
+  // count of its own: the runner would use one there.
+  fullyParallel: true,
+  workers: 4,
+  // No retries, in CI either (where the runner would default to one): a test that passes only on a second try is a
+  // flaky test, and a retry would hide it.
+  retries: 0,
+  // A trace snapshots the screen after every step, which costs more than the steps. To see a failure's steps, run the
+  // test again with --trace.
+  trace: "off",
   services: { chromium: library, webkit: library },
   targets: [target("chromium"), target("webkit")],
 });

@@ -5,7 +5,20 @@ import { join } from "node:path";
 import { chromium, type BrowserContext } from "playwright";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { silentVideo } from "../helpers.ts";
-import { EXTENSION_SRC, startSession, startSite, type Session, type TestSite } from "./setup.ts";
+import {
+  armed,
+  EXTENSION_SRC,
+  extensionWorker,
+  noPlaywrightTimeouts,
+  seen,
+  startSession,
+  startSite,
+  stored,
+  until,
+  watch,
+  type Session,
+  type TestSite,
+} from "./setup.ts";
 
 let site: TestSite;
 let session: Session;
@@ -49,14 +62,13 @@ it("captures a tab whose page was loaded before the extension could hook it", as
       headless: true,
       args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
     });
+    noPlaywrightTimeouts(ctx);
+    const worker = await extensionWorker(ctx);
+    await watch(worker);
     const page = await ctx.newPage();
     await page.goto(site.url);
     expect(await page.evaluate(() => "__tapeHooked" in window)).toBe(false);
-    const end = Date.now() + 15_000;
-    while (daemon.extensions().length <= before) {
-      if (Date.now() > end) throw new Error("second extension never connected");
-      await new Promise((r) => setTimeout(r, 100));
-    }
+    await until(() => daemon.extensions().length > before, "the second extension to connect");
 
     const created = (await (
       await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
@@ -65,10 +77,17 @@ it("captures a tab whose page was loaded before the extension could hook it", as
       videoPath: string;
       startedAtMs: number;
     };
-    await page.waitForFunction(() => "__tapeHooked" in window, null, { timeout: 5000 });
-    await page.waitForTimeout(300);
+    await armed(worker, page, created.id); // the injection the recording start does, hook and relay
+    expect(await page.evaluate(() => "__tapeHooked" in window)).toBe(true);
     await page.click("#save"); // same document as before: no reload
-    await page.waitForTimeout(1500);
+    // Stop once what is checked below reached the daemon, not after a guess at how long that takes.
+    await stored(
+      daemon,
+      created.id,
+      (e) => e.kind === "network" && e.url.endsWith("/api/save") && e.resourceType === "fetch",
+      (e) => e.kind === "click" && e.text === "Save changes",
+      (e) => e.kind === "console" && e.message.includes("Boom after save"),
+    );
     await copyFile(silentVideo(), created.videoPath);
     await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
       method: "POST",
@@ -88,7 +107,7 @@ it("captures a tab whose page was loaded before the extension could hook it", as
 }, 60_000);
 
 it("captures an XHR opened while idle and sent after recording starts", async () => {
-  const { daemon, context } = session;
+  const { daemon, context, worker } = session;
   const page = await context.newPage();
   await page.goto(site.url);
   // Open the XHR before recording starts; send it only after recording starts.
@@ -105,9 +124,13 @@ it("captures an XHR opened while idle and sent after recording starts", async ()
     videoPath: string;
     startedAtMs: number;
   };
-  await page.waitForTimeout(500);
+  await armed(worker, page, created.id);
   await page.evaluate(() => (window as unknown as { __idleXhr: XMLHttpRequest }).__idleXhr.send());
-  await page.waitForTimeout(1200);
+  await stored(
+    daemon,
+    created.id,
+    (e) => e.kind === "network" && e.url.endsWith("/api/me") && e.resourceType === "xhr" && !!e.responseBody,
+  );
 
   await copyFile(silentVideo(), created.videoPath);
   await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
@@ -124,16 +147,24 @@ it("captures an XHR opened while idle and sent after recording starts", async ()
   });
 
   // Reusing the same XHR object while idle must not trigger a stale loadend listener in a later recording.
-  await page.evaluate(() => {
-    const xhr = (window as unknown as { __idleXhr: XMLHttpRequest }).__idleXhr;
-    xhr.open("GET", "/api/me");
-    xhr.send();
-  });
-  await page.waitForTimeout(400);
+  // Both requests finish before that recording starts, in the page and in the worker: a webRequest report
+  // the worker got only after the start would be captured by design, and fail this for the wrong reason.
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const xhr = (window as unknown as { __idleXhr: XMLHttpRequest }).__idleXhr;
+        xhr.open("GET", "/api/me?reused");
+        xhr.addEventListener("loadend", resolve, { once: true });
+        xhr.send();
+      }),
+  );
+  const finished = (end: string) => async () => (await seen(worker)).some((c) => c.via === "webRequest" && c.url?.endsWith(end));
+  await until(finished("/api/me"), "the worker to see the first request finish");
+  await until(finished("/api/me?reused"), "the worker to see the reused request finish");
   const second = (await (
     await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
   ).json()) as { id: string; videoPath: string; startedAtMs: number };
-  await page.waitForTimeout(400);
+  await armed(worker, page, second.id);
   await copyFile(silentVideo(), second.videoPath);
   await fetch(`${daemon.url}/api/recordings/${second.id}/stop`, {
     method: "POST",

@@ -56,15 +56,23 @@ const sampleRightEdge = (browser: Browser, png: string) =>
 describe("dialogs", () => {
   // Light only: dark's background (#0a0a0a) under the backdrop changes by one level, so its gutter never shows.
   test("the scrollbar's gutter dims with the page", async ({ app, browser, screen }) => {
-    await app.open("/?data=huge");
-    await screen.getByRole("main").getByRole("link").first().waitFor();
+    // The demo library scrolls in a window this short. A long library (?data=huge) shows the same, but opening a modal
+    // over 1,000 cards takes seconds of script and style work.
+    await browser.setViewport({ width: 1280, height: 400 });
+    await app.open("/?data=demo");
+    await screen.getByRole("link", "Search results flicker").waitFor();
+    const scrolls = await browser.evaluate(() => document.documentElement.scrollHeight > innerHeight);
 
     await screen.getByRole("button", "Local AI titles").tap();
     await screen.getByRole("dialog", "Local AI titles").waitFor();
-    await expect.poll(() => browser.evaluate(() => document.getAnimations().length)).toBe(0);
+    // The backdrop fades in over 200 ms: wait for it, and for any other animation, to end. Not a poll on
+    // getAnimations().length: WebKit keeps finished animations there until its next rendering update, which a loaded
+    // machine delays for seconds.
+    await browser.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => null))).then(() => null));
     await paintGutter(browser);
     const { gutter, beside } = await sampleRightEdge(browser, (await readFile(await app.screenshot("dialog-open"))).toString("base64"));
 
+    expect(scrolls).toBe(true);
     // The largest difference over red, green and blue, out of 255.
     expect(Math.max(...gutter.map((channel, i) => Math.abs(channel - beside[i]!)))).toBeLessThanOrEqual(2);
   });
