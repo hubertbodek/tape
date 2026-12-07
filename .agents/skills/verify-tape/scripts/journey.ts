@@ -859,6 +859,7 @@ try {
     (v: HTMLVideoElement) =>
       new Promise<{ t: number; error: number | null }>((done) => {
         const finish = () => done({ t: v.currentTime, error: v.error?.code ?? null });
+        setTimeout(finish, 5000); // a stall with no media error fails the check instead of hanging the journey
         v.muted = true;
         v.addEventListener("error", finish, { once: true });
         v.play().then(

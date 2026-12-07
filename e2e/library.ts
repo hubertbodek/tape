@@ -70,8 +70,10 @@ export const libraryWith = (seed: readonly (string | undefined)[] = []) =>
           TAPE_FFMPEG: join(bin, "ffmpeg"),
           TAPE_FFPROBE: join(bin, "ffprobe"),
           TAPE_WHISPER: join(bin, "whisper-cli"),
-          // Titles stay deterministic: no Ollama, whatever runs on this machine.
+          // Titles stay deterministic: no Ollama, whatever runs on this machine, and no Apple FoundationModels from a
+          // Tape built in this checkout (apps/macos/.build) on macOS 26. A helper path that does not exist turns it off.
           TAPE_OLLAMA_URL: "http://127.0.0.1:1",
+          TAPE_TITLE_HELPER: join(root, "no-title-helper"),
         },
         add,
       };

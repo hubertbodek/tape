@@ -78,10 +78,10 @@ describe("viewer", () => {
     await app.open(`/r/${recording}`);
     await title.fill(typed);
 
-    await Promise.all([browser.waitForResponse({ method: "PATCH", url: `**/api/recordings/${recording}` }), title.press("Enter")]);
-    // The tab title comes from the server's data: once it shows the rename, a refetch or stream update has had its
-    // chance to overwrite the field with something stale.
-    await expect(browser).toHaveTitle(`${typed} · Tape`);
+    await title.press("Enter");
+    // The toast comes from the rename's onSuccess, after the mutation has refetched the recording: a stale overwrite
+    // of the field would show by now.
+    await screen.getByText("Title saved").waitFor();
 
     await expect(title).toHaveValue(typed);
   });
