@@ -14,12 +14,12 @@ import { GET_TAPE, GITHUB } from "../links";
       single tape:// ref your coding agent can read.
     </p>
     <div class="actions">
-      <a class="get" href={GET_TAPE.href}>
+      <a class="get" href={GET_TAPE.href} data-umami-event="get-tape" data-umami-event-place="hero">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"
           ><path d={GET_TAPE.icon}></path></svg
         >{GET_TAPE.label}
       </a>
-      <a class="source" href={GITHUB}>Source on GitHub</a>
+      <a class="source" href={GITHUB} data-umami-event="github" data-umami-event-place="hero">Source on GitHub</a>
     </div>
     <div class="mono meta">macOS 15+ · free and open source · MIT</div>
   </div>
