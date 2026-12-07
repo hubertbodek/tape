@@ -61,7 +61,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # Only the daemon's dependencies: about a quarter of every workspace's to restore.
       - uses: ./.github/actions/node-deps
+        with:
+          workspaces: apps/daemon
 
       # The daemon tests build their fixture videos with ffmpeg. whisper-cli and the model are left out on purpose: the
       # transcription test skips without them.
@@ -79,6 +82,8 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/node-deps
+        with:
+          workspaces: apps/daemon
 
       # The real extension in Playwright's full Chromium (`channel: "chromium"`): the headless shell loads no
       # extensions. The runner image has Chrome's system libraries.
