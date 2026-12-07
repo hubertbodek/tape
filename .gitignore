@@ -6,3 +6,4 @@ apps/macos/.build/
 test-results/
 *.tsbuildinfo
 apps/site/.astro/
+.e2e/

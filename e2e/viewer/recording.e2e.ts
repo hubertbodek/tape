@@ -1,0 +1,57 @@
+// A recording's page on fixture data. The video is missing on purpose (fixtures have no media): the player is covered
+// against a real daemon in daemon/player.e2e.ts.
+import { describe, test } from "@e2e-dev/web";
+import { expect } from "e2e";
+import { overflow } from "./layout.ts";
+
+describe("recording", () => {
+  test("lists the recording's events", async ({ app, browser, screen }) => {
+    await app.open("/r/k3x9demo?data=demo");
+
+    await expect(screen.getByRole("textbox", "Recording title")).toHaveValue("Checkout fails on save");
+    // Six captured events and the two voiceover lines, on one timeline.
+    await expect(browser.locator("[data-event]")).toHaveCount(8);
+  });
+
+  test("the filter keeps the events that match", async ({ app, browser, screen }) => {
+    await app.open("/r/k3x9demo?data=demo");
+    await browser.locator("[data-event]").first().waitFor();
+
+    await screen.getByRole("textbox", "Filter events").fill("api/save");
+
+    await expect(browser.locator("[data-event]")).toHaveCount(1);
+    await expect(browser.locator("[data-event='network']")).toContainText("500");
+  });
+
+  test("the Failed chip keeps failed requests and errors", async ({ app, browser, screen }) => {
+    await app.open("/r/k3x9demo?data=demo");
+    await browser.locator("[data-event]").first().waitFor();
+
+    await screen.getByRole("button", "Failed 2").tap();
+
+    await expect(screen.getByRole("button", "Failed 2")).toHaveAttribute("aria-pressed", "true");
+    await expect(browser.locator("[data-event]")).toHaveCount(2);
+  });
+
+  test("the worst case has no horizontal overflow at 320px", async ({ app, browser }) => {
+    await browser.setViewport({ width: 320, height: 700 });
+    await app.open("/r/w1long?data=worst");
+    await browser.locator("[data-event]").first().waitFor();
+
+    expect(await overflow(browser)).toBeLessThanOrEqual(0);
+  });
+
+  test("an unknown recording says it is unavailable", async ({ app, screen }) => {
+    await app.open("/r/nosuchrec?data=demo");
+
+    await expect(screen.getByText("Recording unavailable")).toBeVisible();
+    await expect(screen.getByText("recording nosuchrec not found")).toBeVisible();
+  });
+
+  test("an unknown address shows Page not found", async ({ app, browser, screen }) => {
+    await app.open("/nowhere?data=demo");
+
+    await expect(screen.getByText("Page not found")).toBeVisible();
+    await expect(browser).toHaveTitle("Page not found · Tape");
+  });
+});
