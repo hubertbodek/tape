@@ -156,6 +156,19 @@ function agents(over: Partial<Record<string, Partial<AgentList["agents"][number]
       },
     },
     {
+      id: "antigravity",
+      name: "Antigravity",
+      installed: true,
+      canInstall: true,
+      connection: "missing",
+      afterInstall: "Refresh Manage MCP Servers in Antigravity, or restart it, to load Tape.",
+      manual: {
+        kind: "json",
+        file: "/Users/jane/.gemini/config/mcp_config.json",
+        text: JSON.stringify({ mcpServers: { tape: { command: node, args: [entry] } } }, null, 2),
+      },
+    },
+    {
       id: "vscode",
       name: "VS Code",
       installed: true,

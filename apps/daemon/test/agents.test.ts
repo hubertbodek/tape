@@ -99,6 +99,20 @@ describe("agents", () => {
     expect(await readFile(LAUNCHER, "utf8")).toContain(ENTRY);
   });
 
+  it("adds Tape to Antigravity's mcp_config.json, which Antigravity creates empty", async () => {
+    const file = join(home, ".gemini", "config", "mcp_config.json");
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, "");
+    const agents = createAgents(options({ hasApp: () => false }));
+
+    const before = await agents.status("antigravity");
+    expect(before).toMatchObject({ installed: true, canInstall: true, connection: "missing" });
+    expect(before!.manual).toMatchObject({ kind: "json", file });
+
+    expect((await agents.install("antigravity")).connection).toBe("connected");
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ mcpServers: { tape: { command: "/bin/sh", args: [LAUNCHER] } } });
+  });
+
   it("refuses to overwrite a config that is not valid JSON", async () => {
     await mkdir(join(home, ".cursor"));
     await writeFile(join(home, ".cursor", "mcp.json"), "{ nope");
@@ -167,7 +181,7 @@ describe("agents over HTTP", () => {
   it("lists agents and installs one; other sites cannot", async () => {
     const list = (await (await fetch(`${daemon.url}/api/agents`)).json()) as { server: unknown; agents: { id: string }[] };
     expect(list.server).toEqual({ command: "/bin/sh", args: [LAUNCHER] });
-    expect(list.agents.map((a) => a.id)).toEqual(["claude-code", "claude-desktop", "codex", "cursor", "vscode", "other"]);
+    expect(list.agents.map((a) => a.id)).toEqual(["claude-code", "claude-desktop", "codex", "cursor", "antigravity", "vscode", "other"]);
 
     const evil = await fetch(`${daemon.url}/api/agents/cursor/install`, { method: "POST", headers: { origin: "https://evil.example" } });
     expect(evil.status).toBe(403);

@@ -1,5 +1,5 @@
 // Registers Tape's MCP server with coding agents: Claude Code, Codex and VS Code through their own
-// CLIs, Claude Desktop and Cursor by editing their JSON config. Every agent gets the same stdio
+// CLIs, Claude Desktop, Cursor and Antigravity by editing their JSON config. Every agent gets the same stdio
 // command, `/bin/sh <TAPE_HOME>/bin/tape-mcp` (launcher.ts), so a registration survives moving or
 // updating Tape.app. Registrations of anything else (an older Tape's Node and entry) show as stale.
 // The launcher path has a space (Application Support) and Cursor splits an args-less command on
@@ -64,10 +64,18 @@ function defaultWhich(home: string) {
 }
 
 async function readJson(file: string): Promise<Record<string, unknown> | null> {
+  let text: string;
   try {
-    return JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+    text = await readFile(file, "utf8");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+  // Antigravity creates its mcp_config.json empty; an empty file holds no servers yet.
+  if (!text.trim()) return null;
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch {
     throw new Error(`${file} is not valid JSON; fix or remove it and try again`);
   }
 }
@@ -248,6 +256,15 @@ export function createAgents(opts: AgentOptions = {}) {
       join(home, ".cursor", "mcp.json"),
       "mcpServers",
       "Cursor picks it up in Settings → MCP; restart Cursor if it does not.",
+    ),
+    // Antigravity's global MCP config (the IDE and the app share it): Manage MCP Servers → View raw config.
+    antigravity: jsonAgent(
+      "antigravity",
+      "Antigravity",
+      "Antigravity",
+      join(home, ".gemini", "config", "mcp_config.json"),
+      "mcpServers",
+      "Refresh Manage MCP Servers in Antigravity, or restart it, to load Tape.",
     ),
     vscode: {
       async status() {

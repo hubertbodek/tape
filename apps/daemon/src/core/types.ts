@@ -127,7 +127,7 @@ export interface TranscriptSegment {
 
 // --- API shapes (not stored) ---
 
-export type AgentId = "claude-code" | "claude-desktop" | "codex" | "cursor" | "vscode" | "other";
+export type AgentId = "claude-code" | "claude-desktop" | "codex" | "cursor" | "antigravity" | "vscode" | "other";
 
 /** "stale": registered, but with another command or path (an old checkout, a moved Node). */
 export type Connection = "connected" | "stale" | "missing" | "unknown";

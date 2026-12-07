@@ -4,6 +4,10 @@ Each release's section becomes its notes on GitHub Releases. Write new entries u
 
 ## [Unreleased]
 
+### Added
+
+- **Connect Agent…** registers Tape with Antigravity too, in `~/.gemini/config/mcp_config.json`.
+
 ## [0.1.0] - 2026-12-07
 
 The first downloadable build: a self-signed Tape.app on a DMG, for macOS 15 or newer on Apple silicon. macOS blocks it until you allow it once under System Settings → Privacy & Security → **Open Anyway** (README → Install).
