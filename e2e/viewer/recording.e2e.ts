@@ -41,6 +41,33 @@ describe("recording", () => {
     expect(await overflow(browser)).toBeLessThanOrEqual(0);
   });
 
+  test("a long title stays on one line that never scrolls", async ({ app, browser, screen }) => {
+    await app.open("/r/w1long?data=worst");
+    await screen.getByRole("textbox", "Recording title").waitFor();
+
+    const field = await browser.evaluate(() => {
+      const el = document.querySelector<HTMLElement>("[aria-label='Recording title']")!;
+      return { tag: el.tagName, scrolls: el.scrollHeight > el.clientHeight, ellipsis: getComputedStyle(el).textOverflow };
+    });
+    expect(field).toEqual({ tag: "INPUT", scrolls: false, ellipsis: "ellipsis" });
+  });
+
+  test("the pointer on a cut-off title shows the whole title", async ({ app, screen }) => {
+    await app.open("/r/w1long?data=worst");
+
+    await screen.getByRole("textbox", "Recording title").hover();
+
+    await expect(screen.getByRole("tooltip")).toContainText("Safari vs Chrome (second attempt, slow)");
+  });
+
+  test("the recording's facts sit in the header, not next to the title", async ({ app, browser, screen }) => {
+    await app.open("/r/k3x9demo?data=demo");
+    await screen.getByRole("textbox", "Recording title").waitFor();
+
+    await expect(browser.locator("header [data-slot=facts]")).toContainText("2880×1800");
+    await expect(browser.locator(".v-title [data-slot=facts]")).toHaveCount(0);
+  });
+
   test("an unknown recording says it is unavailable", async ({ app, screen }) => {
     await app.open("/r/nosuchrec?data=demo");
 
