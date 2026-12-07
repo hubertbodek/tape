@@ -70,6 +70,11 @@ describe("library", () => {
     for (const id of ["claude-code", "claude-desktop", "codex", "cursor", "vscode", "other"]) {
       await expect(browser.locator(`[role=tab] [data-agent-icon="${id}"]`)).toBeVisible();
     }
+    // The selected agent's logo takes its brand colour; the rest stay neutral.
+    const color = (id: string) =>
+      browser.evaluate((id) => getComputedStyle(document.querySelector(`[data-agent-icon="${id}"]`)!).color, id);
+    expect(await color("claude-code")).toBe("rgb(217, 119, 87)");
+    expect(await color("vscode")).not.toBe("rgb(0, 152, 255)");
   });
 
   test("Local AI titles offers the setup prompt", async ({ app, screen }) => {

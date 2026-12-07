@@ -1,7 +1,16 @@
-// Logos of the agents in "Connect your agent", drawn in currentColor on a 24-unit grid.
+// Logos of the agents in "Connect your agent", drawn in currentColor on a 24-unit grid. Each sets --agent-brand to
+// its brand colour for the caller to switch to (hover, selected); Cursor and Other agents have none and stay neutral.
 // Claude, Claude Code, Codex and Cursor come from @lobehub/icons (MIT); VS Code from simple-icons 13 (CC0).
 import { EllipsisIcon } from "lucide-react";
+import type { CSSProperties } from "react";
 import { cn } from "@/lib/utils";
+
+const BRAND: Record<string, string> = {
+  "claude-code": "#D97757",
+  "claude-desktop": "#D97757",
+  codex: "#7A9DFF",
+  vscode: "#0098FF",
+};
 
 const PATHS: Record<string, string> = {
   "claude-code":
@@ -19,6 +28,7 @@ const PATHS: Record<string, string> = {
 /** The agent's logo; agents without one (Other agents) get an ellipsis. */
 export function AgentIcon({ id, className }: { id: string; className?: string }) {
   const d = PATHS[id];
+  const style = BRAND[id] ? ({ "--agent-brand": BRAND[id] } as CSSProperties) : undefined;
   if (!d) return <EllipsisIcon aria-hidden="true" data-agent-icon={id} className={cn("size-4 shrink-0", className)} />;
   return (
     <svg
@@ -28,6 +38,7 @@ export function AgentIcon({ id, className }: { id: string; className?: string })
       aria-hidden="true"
       data-agent-icon={id}
       className={cn("size-4 shrink-0", className)}
+      style={style}
     >
       <path d={d} />
     </svg>
