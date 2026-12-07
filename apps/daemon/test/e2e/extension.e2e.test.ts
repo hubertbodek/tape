@@ -16,7 +16,6 @@ let site: TestSite;
 let session: Session;
 
 beforeAll(async () => {
-  silentVideo();
   [site, session] = await Promise.all([startSite(), startSession()]);
 }, 60_000);
 
@@ -170,4 +169,24 @@ it("reconnects within seconds when the daemon restarts", async () => {
     if (Date.now() - started > 5000) throw new Error("extension did not reconnect within 5 s");
     await new Promise((r) => setTimeout(r, 100));
   }
+
+  // Connected is not enough: a recording on the restarted daemon must still receive the page's events.
+  const { daemon, context } = session;
+  const page = await context.newPage();
+  await page.goto(site.url);
+  const created = (await (
+    await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+  ).json()) as { id: string; videoPath: string; startedAtMs: number };
+  await page.waitForTimeout(500);
+  await page.evaluate(() => fetch("/api/me?from=after-restart"));
+  await page.waitForTimeout(1200);
+  await copyFile(silentVideo(), created.videoPath);
+  await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
+    method: "POST",
+    body: JSON.stringify({ startedAtMs: created.startedAtMs }),
+  });
+  await daemon.processed(created.id);
+  const events = await daemon.store.readEvents(created.id);
+  expect(events.filter((e) => e.kind === "network" && e.url.endsWith("/api/me?from=after-restart"))).toHaveLength(1);
+  await page.close();
 }, 30_000);

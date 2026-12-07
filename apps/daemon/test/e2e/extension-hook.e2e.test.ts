@@ -4,37 +4,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type BrowserContext } from "playwright";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { RecordingStore } from "../../src/core/store.ts";
-import { startDaemon, type Daemon } from "../../src/daemon/server.ts";
 import { silentVideo } from "../helpers.ts";
-import { EXTENSION_SRC, startSession, startSite, type TestSite } from "./setup.ts";
+import { EXTENSION_SRC, startSession, startSite, type Session, type TestSite } from "./setup.ts";
 
 let site: TestSite;
+let session: Session;
 
 beforeAll(async () => {
-  silentVideo();
   site = await startSite();
+  session = await startSession();
 }, 60_000);
 
 afterAll(async () => {
+  await session?.close();
   site?.close();
 });
 
 it("captures a tab whose page was loaded before the extension could hook it", async () => {
   // A copy of the extension without manifest content scripts: the only way into the page is the
   // injection the service worker does when a recording starts. That is the situation of a tab
-  // that was open before the extension was installed.
+  // that was open before the extension was installed. It joins the session's daemon as a second
+  // client, so the recording start must reach both extensions.
+  const { daemon } = session;
   const work = await mkdtemp(join(tmpdir(), "tape-ext-noscripts-"));
-  let daemon: Daemon | undefined;
   let ctx: BrowserContext | undefined;
   try {
-    daemon = await startDaemon({
-      store: new RecordingStore(join(work, "home")),
-      port: 0,
-      process: { transcribe: false },
-      flushMs: 800,
-      log: () => {},
-    });
     const ext = join(work, "ext");
     await cp(EXTENSION_SRC, ext, { recursive: true });
     const manifest = JSON.parse(await readFile(join(ext, "manifest.json"), "utf8"));
@@ -48,6 +42,8 @@ it("captures a tab whose page was loaded before the extension could hook it", as
     expect(sw.split(installInjection)).toHaveLength(2); // exactly once: setRecording's injection must stay
     await writeFile(join(ext, "sw.js"), sw.replace(installInjection, 'await chrome.storage.local.remove("recording");\n'));
 
+    // Counted before launch: the new worker may connect before launchPersistentContext returns.
+    const before = daemon.extensions().length;
     ctx = await chromium.launchPersistentContext(join(work, "profile"), {
       channel: "chromium",
       headless: true,
@@ -57,8 +53,8 @@ it("captures a tab whose page was loaded before the extension could hook it", as
     await page.goto(site.url);
     expect(await page.evaluate(() => "__tapeHooked" in window)).toBe(false);
     const end = Date.now() + 15_000;
-    while (daemon.extensions().length === 0) {
-      if (Date.now() > end) throw new Error("extension never connected");
+    while (daemon.extensions().length <= before) {
+      if (Date.now() > end) throw new Error("second extension never connected");
       await new Promise((r) => setTimeout(r, 100));
     }
 
@@ -87,70 +83,64 @@ it("captures a tab whose page was loaded before the extension could hook it", as
     expect(events.some((e) => e.kind === "console" && e.message.includes("Boom after save"))).toBe(true);
   } finally {
     await ctx?.close();
-    await daemon?.close();
     await rm(work, { recursive: true, force: true });
   }
 }, 60_000);
 
 it("captures an XHR opened while idle and sent after recording starts", async () => {
-  const session = await startSession();
-  try {
-    const { daemon, context } = session;
-    const page = await context.newPage();
-    await page.goto(site.url);
-    // Open the XHR before recording starts; send it only after recording starts.
-    await page.evaluate(() => {
-      const xhr = new XMLHttpRequest();
-      xhr.open("GET", "/api/me");
-      (window as unknown as { __idleXhr: XMLHttpRequest }).__idleXhr = xhr;
-    });
+  const { daemon, context } = session;
+  const page = await context.newPage();
+  await page.goto(site.url);
+  // Open the XHR before recording starts; send it only after recording starts.
+  await page.evaluate(() => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("GET", "/api/me");
+    (window as unknown as { __idleXhr: XMLHttpRequest }).__idleXhr = xhr;
+  });
 
-    const created = (await (
-      await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
-    ).json()) as {
-      id: string;
-      videoPath: string;
-      startedAtMs: number;
-    };
-    await page.waitForTimeout(500);
-    await page.evaluate(() => (window as unknown as { __idleXhr: XMLHttpRequest }).__idleXhr.send());
-    await page.waitForTimeout(1200);
+  const created = (await (
+    await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+  ).json()) as {
+    id: string;
+    videoPath: string;
+    startedAtMs: number;
+  };
+  await page.waitForTimeout(500);
+  await page.evaluate(() => (window as unknown as { __idleXhr: XMLHttpRequest }).__idleXhr.send());
+  await page.waitForTimeout(1200);
 
-    await copyFile(silentVideo(), created.videoPath);
-    await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
-      method: "POST",
-      body: JSON.stringify({ startedAtMs: created.startedAtMs }),
-    });
-    await daemon.processed(created.id);
-    const events = await daemon.store.readEvents(created.id);
-    const idleXhr = events.find((e) => e.kind === "network" && e.url.endsWith("/api/me"));
-    expect(idleXhr).toMatchObject({
-      resourceType: "xhr",
-      status: 200,
-      responseBody: '{"id":7,"name":"Ada"}',
-    });
+  await copyFile(silentVideo(), created.videoPath);
+  await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
+    method: "POST",
+    body: JSON.stringify({ startedAtMs: created.startedAtMs }),
+  });
+  await daemon.processed(created.id);
+  const events = await daemon.store.readEvents(created.id);
+  const idleXhr = events.find((e) => e.kind === "network" && e.url.endsWith("/api/me"));
+  expect(idleXhr).toMatchObject({
+    resourceType: "xhr",
+    status: 200,
+    responseBody: '{"id":7,"name":"Ada"}',
+  });
 
-    // Reusing the same XHR object while idle must not trigger a stale loadend listener in a later recording.
-    await page.evaluate(() => {
-      const xhr = (window as unknown as { __idleXhr: XMLHttpRequest }).__idleXhr;
-      xhr.open("GET", "/api/me");
-      xhr.send();
-    });
-    await page.waitForTimeout(400);
-    const second = (await (
-      await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
-    ).json()) as { id: string; videoPath: string; startedAtMs: number };
-    await page.waitForTimeout(400);
-    await copyFile(silentVideo(), second.videoPath);
-    await fetch(`${daemon.url}/api/recordings/${second.id}/stop`, {
-      method: "POST",
-      body: JSON.stringify({ startedAtMs: second.startedAtMs }),
-    });
-    await daemon.processed(second.id);
-    const secondEvents = await daemon.store.readEvents(second.id);
-    expect(secondEvents.filter((e) => e.kind === "network")).toHaveLength(0);
-    await page.close();
-  } finally {
-    await session.close();
-  }
+  // Reusing the same XHR object while idle must not trigger a stale loadend listener in a later recording.
+  await page.evaluate(() => {
+    const xhr = (window as unknown as { __idleXhr: XMLHttpRequest }).__idleXhr;
+    xhr.open("GET", "/api/me");
+    xhr.send();
+  });
+  await page.waitForTimeout(400);
+  const second = (await (
+    await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+  ).json()) as { id: string; videoPath: string; startedAtMs: number };
+  await page.waitForTimeout(400);
+  await copyFile(silentVideo(), second.videoPath);
+  await fetch(`${daemon.url}/api/recordings/${second.id}/stop`, {
+    method: "POST",
+    body: JSON.stringify({ startedAtMs: second.startedAtMs }),
+  });
+  await daemon.processed(second.id);
+  const secondEvents = await daemon.store.readEvents(second.id);
+  expect(secondEvents.filter((e) => e.kind === "network")).toHaveLength(0);
+  await page.close();
 }, 60_000);

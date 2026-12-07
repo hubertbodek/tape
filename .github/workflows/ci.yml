@@ -242,7 +242,9 @@ jobs:
   check:
     name: format, typecheck, test, e2e
     needs: [js, macos, daemon]
-    if: ${{ !cancelled() }}
+    # always(), not !cancelled(): GitHub counts a skipped job as a passing required check, so a gate
+    # skipped on a cancelled run would let the PR merge. Running it makes a cancelled job fail the gate.
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
