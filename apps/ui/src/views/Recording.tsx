@@ -10,8 +10,9 @@ import { Item } from "@/components/ui/item";
 import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { api, type IndexedEvent, type Recording as Meta, type TranscriptSegment } from "../api.ts";
 import { CopyButton } from "../CopyButton.tsx";
@@ -37,7 +38,13 @@ import { isApi, TapeStrip } from "./TapeStrip.tsx";
 import "./viewer.css";
 
 type Tab = "timeline" | "network" | "console" | "transcript";
-type SayRow = { kind: "say"; ms: number; end: number; text: string; index?: undefined };
+type SayRow = {
+  kind: "say";
+  ms: number;
+  end: number;
+  text: string;
+  index?: undefined;
+};
 type Row = IndexedEvent | SayRow;
 
 const TABS: { id: Tab; label: string }[] = [
@@ -57,7 +64,12 @@ const NO_EVENTS: IndexedEvent[] = [];
 const NO_SEGMENTS: TranscriptSegment[] = [];
 
 function rowsFor(tab: Tab, events: IndexedEvent[], transcript: TranscriptSegment[]): Row[] {
-  const say: SayRow[] = transcript.map((s) => ({ kind: "say", ms: s.startMs, end: s.endMs, text: s.text }));
+  const say: SayRow[] = transcript.map((s) => ({
+    kind: "say",
+    ms: s.startMs,
+    end: s.endMs,
+    text: s.text,
+  }));
   if (tab === "transcript") return say;
   if (tab === "network") return events.filter((e) => e.kind === "network");
   if (tab === "console") return events.filter((e) => e.kind === "console");
@@ -98,7 +110,11 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
     [events, transcript],
   );
   const stats = useMemo(
-    () => ({ events: counts.timeline, failed: events.filter(failed).length, errors: events.filter(isError).length }),
+    () => ({
+      events: counts.timeline,
+      failed: events.filter(failed).length,
+      errors: events.filter(isError).length,
+    }),
     [counts.timeline, events],
   );
 
@@ -396,11 +412,15 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
           {view.mode === "theater" && meta ? (
             <span className="flex min-w-0 items-baseline gap-3">
               <b className="truncate type-heading">{title}</b>
-              <Facts meta={meta} short className="max-lg:hidden" />
+              <Facts meta={meta} short className="max-w-1/2 shrink-0 max-lg:hidden" />
             </span>
           ) : (
-            <span className="min-w-0 truncate type-code text-muted-foreground" title={meta?.ref}>
-              {meta ? (meta.number != null ? `tape://${meta.number}` : `tape://r/${id}`) : id}
+            // The recording's ref and its facts: what it is, when it was made and how. The title row below stays the title's.
+            <span className="flex min-w-0 items-baseline gap-3">
+              <span className="shrink-0 type-code text-muted-foreground" title={meta?.ref}>
+                {meta ? (meta.number != null ? `tape://${meta.number}` : `tape://r/${id}`) : id}
+              </span>
+              {meta && <Facts meta={meta} className="min-w-0 max-md:hidden" />}
             </span>
           )}
           <span className="flex-1" />
@@ -416,16 +436,7 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
       </div>
 
       <div className="v-title flex flex-col gap-3">
-        {meta ? (
-          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-            <div className="min-w-0 flex-[1_1_16rem]">
-              <TitleInput meta={meta} />
-            </div>
-            <Facts meta={meta} className="ml-auto" />
-          </div>
-        ) : (
-          <TitleSkeleton />
-        )}
+        {meta ? <TitleInput meta={meta} /> : <TitleSkeleton />}
         {meta?.status === "failed" && (
           <Alert variant="destructive">
             <AlertTitle>This recording failed</AlertTitle>
@@ -472,7 +483,7 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
           </div>
           <div className="v-topbar dark">
             <b className="truncate type-heading">{title}</b>
-            {meta && <Facts meta={meta} short className="max-md:hidden" />}
+            {meta && <Facts meta={meta} short className="max-w-1/2 shrink-0 max-md:hidden" />}
             <span className="flex-1" />
             <button
               type="button"
@@ -611,16 +622,11 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   );
 }
 
-/** The title field and its line of facts, in the row they load into, at their loaded heights. */
+/** The title field, at its loaded height. */
 function TitleSkeleton() {
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1" aria-hidden="true">
-      <div className="flex h-[30px] min-w-0 flex-[1_1_16rem] items-center">
-        <Skeleton className="h-5 w-2/3 max-w-96" />
-      </div>
-      <div className="ml-auto flex h-[18px] w-64 max-w-full items-center">
-        <Skeleton className="h-3 w-full" />
-      </div>
+    <div className="flex h-[30px] items-center" aria-hidden="true">
+      <Skeleton className="h-5 w-2/3 max-w-96" />
     </div>
   );
 }
@@ -642,26 +648,40 @@ function TitleInput({ meta }: { meta: Meta }) {
       onSettled: () => setDraft((d) => (d === title ? null : d)),
     });
   }
+  // One line that never scrolls at rest: a title too long for it ends in an ellipsis, and the pointer on it shows the
+  // whole title. Focus scrolls the text sideways like any field, so the end can be edited.
+  const value = draft ?? saved;
+  const field = useRef<HTMLInputElement>(null);
   return (
-    // A textarea that grows with its text, so a 200-character title reads in full. Enter still saves; newlines never get in.
-    <Textarea
-      aria-label="Recording title"
-      placeholder="Untitled recording"
-      rows={1}
-      dir="auto"
-      className="-ml-2 min-h-0 resize-none border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input md:type-title! dark:bg-transparent"
-      maxLength={200}
-      value={draft ?? saved}
-      onFocus={() => setDraft((d) => d ?? saved)}
-      onChange={(e) => setDraft(e.target.value.replace(/\s*\n\s*/g, " "))}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          e.currentTarget.blur();
-        }
+    <Tooltip
+      delay={400}
+      onOpenChange={(open, details) => {
+        const el = field.current;
+        if (open && (!el || el === document.activeElement || el.scrollWidth <= el.clientWidth)) details.cancel();
       }}
-    />
+    >
+      {/* The trigger is a wrapper: the tooltip makes its trigger a button, and this field has to stay a text field. */}
+      <TooltipTrigger render={<div className="min-w-0" />}>
+        <Input
+          ref={field}
+          aria-label="Recording title"
+          placeholder="Untitled recording"
+          dir="auto"
+          className="-ml-2 h-[30px] w-[calc(100%+0.5rem)] truncate border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input md:type-title! dark:bg-transparent"
+          maxLength={200}
+          value={value}
+          onFocus={() => setDraft((d) => d ?? saved)}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+        />
+      </TooltipTrigger>
+      <TooltipContent side="bottom" align="start" className="max-w-md">
+        {value}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -687,7 +707,12 @@ function useScrollEdges(ref: { current: HTMLElement | null }) {
 }
 
 function Facts({ meta, short, className }: { meta: Meta; short?: boolean; className?: string }) {
-  const f: string[] = [new Date(meta.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })];
+  const f: string[] = [
+    new Date(meta.createdAt).toLocaleString(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }),
+  ];
   if (meta.durationMs != null) f.push(durationClock(meta.durationMs));
   if (meta.video?.width) f.push(`${meta.video.width}×${meta.video.height}`);
   f.push(meta.video?.hasAudio ? "mic" : "no audio");
@@ -698,15 +723,14 @@ function Facts({ meta, short, className }: { meta: Meta; short?: boolean; classN
   return (
     <div
       className={cn(
-        "flex flex-wrap gap-x-2 gap-y-1 type-tag text-muted-foreground",
-        // One line next to a title: up to half the width, and a fact that doesn't fit drops whole onto a hidden second line.
-        short ? "h-[1lh] max-w-1/2 shrink-0 overflow-hidden" : "min-w-0 max-w-full",
+        // One line: a fact that doesn't fit drops whole onto a hidden second line.
+        "flex h-[1lh] flex-wrap gap-x-2 overflow-hidden type-tag text-muted-foreground",
         className,
       )}
       data-slot="facts"
     >
       {f.map((x, i) => (
-        <span key={x} className={short ? "whitespace-nowrap" : "min-w-0 wrap-anywhere"}>
+        <span key={x} className="whitespace-nowrap">
           {i > 0 && <span className="mr-2">·</span>}
           {x}
         </span>
