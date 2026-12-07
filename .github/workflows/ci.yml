@@ -243,6 +243,11 @@ jobs:
     name: viewer and landing page e2e (Chromium, WebKit)
     # Linux: the viewer suites need no macOS (fixtures, or an isolated daemon with a seeded library; e2e/README.md).
     runs-on: ubuntu-latest
+    # The image the Linux screenshots are made in (screenshots.yml, e2e/README.md): its fonts render the text the
+    # screenshots compare, and its browsers are the ones @e2e-dev/web's playwright-core (1.65.1) drives. Move the tag
+    # with that version.
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-noble
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -255,19 +260,6 @@ jobs:
           cache: npm
 
       - run: npm ci --prefer-offline --no-audit --no-fund
-
-      - name: Read the Playwright version e2e drives
-        id: versions
-        run: echo "playwright=$(node -p 'require("./package-lock.json").packages["node_modules/@e2e-dev/web/node_modules/playwright-core"]?.version ?? require("./package-lock.json").packages["node_modules/playwright-core"].version')" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: browsers-cache
-        with:
-          path: ~/.cache/ms-playwright
-          key: e2e-browsers-${{ runner.os }}-${{ steps.versions.outputs.playwright }}
-
-      # The system libraries are not cached: --with-deps installs them, and the browsers when the cache missed.
-      - run: npx e2e-web install chromium webkit --with-deps
 
       - name: Build the viewer and the landing page
         run: npx turbo run build --filter=@tape/ui --filter=@tape/site

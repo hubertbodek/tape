@@ -14,6 +14,9 @@ env:
 jobs:
   screenshots:
     runs-on: ubuntu-latest
+    # The same image as ci.yml's e2e job, so the images match what CI compares.
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-noble
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,8 +29,6 @@ jobs:
           cache: npm
 
       - run: npm ci --prefer-offline --no-audit --no-fund
-
-      - run: npx e2e-web install chromium webkit --with-deps
 
       - run: npx turbo run build --filter=@tape/ui --filter=@tape/site
 
