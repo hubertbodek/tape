@@ -231,8 +231,10 @@ describe("transcription waits for the model", () => {
     try {
       const res = await fetch(`${daemon.url}/api/models/download`, { method: "POST" });
       expect(res.status).toBe(202);
+      // No budget: the download and the pass after it can outlast any fixed one on a loaded runner, and the
+      // test's timeout ends a wait for a transcription that never starts.
       let m = await store.readMeta(meta.id);
-      for (let i = 0; i < 200 && m.transcript?.status === "waiting"; i++) {
+      while (m.transcript?.status === "waiting") {
         await new Promise((r) => setTimeout(r, 50));
         m = await store.readMeta(meta.id);
       }
@@ -316,8 +318,8 @@ describe("GET /api/setup", () => {
     fx.stall(1024 * 1024);
     await fetch(`${daemon.url}/api/models/download`, { method: "POST" });
     const part = join(home, "models", "ggml-large-v3-turbo.bin.part");
-    for (let i = 0; i < 100 && !(existsSync(part) && (await stat(part)).size === 1024 * 1024); i++)
-      await new Promise((r) => setTimeout(r, 20));
+    // Until the first megabyte is on disk, with no budget (the test's timeout ends a download that never starts).
+    while (!(existsSync(part) && (await stat(part)).size === 1024 * 1024)) await new Promise((r) => setTimeout(r, 20));
     const res = await fetch(`${daemon.url}/api/models/download`, { method: "DELETE" });
     expect(res.status).toBe(200);
     const [w] = (await res.json()) as { status: string; error?: string; bytes: number }[];

@@ -2,6 +2,7 @@
 // the Failed filter and full screen. Each mode keeps its own panel and tape size.
 import type { Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { EVENTS, TRANSCRIPT } from "../fixtures/recording.ts";
 import { countStreams, live } from "./page.ts";
 import { blur, layout, player, videoReady, type Layout } from "./player.ts";
 import { describe, test } from "./test.ts";
@@ -302,8 +303,10 @@ describe("view modes", () => {
       const chip = screen.getByRole("button", /^Failed \d+$/);
       const failed = Number((await chip.textContent())?.match(/\d+/)?.[0]);
       const rows = browser.locator("[data-event]");
-      await expect.poll(() => rows.count()).toBeGreaterThan(failed);
-      const all = await rows.count();
+      // Every event and voiceover line. Events and transcript load apart, so a count taken once some rows show can
+      // miss the transcript's.
+      const all = EVENTS.length + TRANSCRIPT.length;
+      await rows.nth(all - 1).waitFor();
       await chip.tap();
       await expect(rows).toHaveCount(failed);
 
@@ -363,12 +366,21 @@ describe("view modes", () => {
       await browser.keyboard.press("Space");
       await expect.poll(async () => isIdle(await controls(browser)), { timeout: 6_000 }).toBe(true);
 
-      await browser.keyboard.press("ArrowRight");
-      const opacity = await browser.evaluate(
-        () => new Promise<string>((done) => requestAnimationFrame(() => done(getComputedStyle(document.querySelector(".v-ctl")!).opacity))),
-      );
+      // The controls' opacity at the moment the viewer leaves idle, where a fade in would still read 0. Read then, not
+      // a frame later: a loaded machine can hold the next frame back past the 2.6 s that hide the controls again.
+      await browser.evaluate(() => {
+        const viewer = document.querySelector<HTMLElement>(".viewer")!;
+        new MutationObserver((_, observer) => {
+          if ("idle" in viewer.dataset) return;
+          (window as unknown as { __wakeOpacity: string }).__wakeOpacity = getComputedStyle(document.querySelector(".v-ctl")!).opacity;
+          observer.disconnect();
+        }).observe(viewer, { attributes: true, attributeFilter: ["data-idle"] });
+        return null;
+      });
 
-      expect(opacity).toBe("1");
+      await browser.keyboard.press("ArrowRight");
+
+      await expect.poll(() => browser.evaluate(() => (window as unknown as { __wakeOpacity?: string }).__wakeOpacity ?? null)).toBe("1");
     });
 
     test("with the expanded tape the controls keep the theme background, not the black stage", async ({ browser }) => {

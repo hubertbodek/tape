@@ -13,7 +13,7 @@ import { RecordingStore } from "../src/core/store.ts";
 import { modelPath } from "../src/core/transcribe.ts";
 import { EXTENSION_IDS, startDaemon, type Daemon } from "../src/daemon/server.ts";
 import { createServer } from "../src/mcp/server.ts";
-import { fixtureVideo, jpegSize, sampleEvents, silentVideo, tempHome } from "./helpers.ts";
+import { fixtureVideo, HAS_SPEECH, jpegSize, sampleEvents, silentVideo, tempHome } from "./helpers.ts";
 
 type ToolResult = { content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>; isError?: boolean };
 
@@ -33,6 +33,9 @@ describe("media", () => {
     });
     // Past the end clamps to the last frame instead of failing.
     expect((await extractFrame(video, 60_000, { size: "small", durationMs: info.durationMs })).length).toBeGreaterThan(1000);
+    // A container that reports a longer duration than its video stream (audio outlasting the picture) still gives a
+    // frame: ffmpeg fails on a seek past the last frame, and extractFrame steps back.
+    expect((await extractFrame(video, 60_000, { size: "small", durationMs: info.durationMs + 400 })).length).toBeGreaterThan(1000);
 
     const grid = await overviewGrid(video, info.durationMs);
     expect(grid.times).toHaveLength(12);
@@ -230,7 +233,8 @@ describe("recording → MCP", () => {
       m.status = "processing";
       m.transcript = { status: "pending" };
     });
-    const server = createServer(pendingStore, { processingWaitMs: 2000, processingPollMs: 20 });
+    // A wait far longer than the 60 ms the "processing" takes, so a slow runner still sees it finish in the call.
+    const server = createServer(pendingStore, { processingWaitMs: 50_000, processingPollMs: 20 });
     const [a, b] = InMemoryTransport.createLinkedPair();
     const waitClient = new Client({ name: "wait-test", version: "1" });
     await Promise.all([server.connect(a), waitClient.connect(b)]);
@@ -256,7 +260,7 @@ describe("recording → MCP", () => {
     }
   });
 
-  it.skipIf(!existsSync(modelPath()))("transcribes the Polish voiceover locally", async () => {
+  it.skipIf(!HAS_SPEECH || !existsSync(modelPath()))("transcribes the Polish voiceover locally", async () => {
     const res = await call("get_transcript", { recording: id, format: "text" });
     const said = res.content[0]!.text!.toLowerCase();
     expect(said).toMatch(/zapisz/);
@@ -296,12 +300,10 @@ describe("daemon", () => {
     });
   }
 
-  const until = async (cond: () => boolean, ms = 3000) => {
-    const end = Date.now() + ms;
-    while (!cond()) {
-      if (Date.now() > end) throw new Error("timed out");
-      await new Promise((r) => setTimeout(r, 20));
-    }
+  // No budget of its own: a loaded runner can take longer than any fixed one, and the test's timeout ends a
+  // wait for something that never happens.
+  const until = async (cond: () => boolean | Promise<boolean>) => {
+    while (!(await cond())) await new Promise((r) => setTimeout(r, 20));
   };
 
   it("names the browser by the app that owns the connection, not by what the extension reports", async () => {
@@ -366,8 +368,13 @@ describe("daemon", () => {
 
     ext.ws.send(JSON.stringify({ type: "events", recordingId: created.id, events: sampleEvents(created.startedAtMs) }));
     await copyFile(silentVideo(), created.videoPath);
-    await until(() => true, 10);
-    await new Promise((r) => setTimeout(r, 100));
+    // The socket and the stop request race; stop only once the batch is on disk and its source is named on the
+    // recording (a stop during that meta.json write would race it), not after a guess at how long that takes.
+    await until(
+      async () =>
+        (await daemon.store.readRawEvents(created.id)).length === sampleEvents(0).length &&
+        !!(await daemon.store.readMeta(created.id)).sources?.length,
+    );
 
     const stopRes = await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
       method: "POST",
@@ -531,7 +538,10 @@ describe("daemon", () => {
   });
 
   it("counts a stopped recording in /api/health processing until its processing ends", async () => {
-    const d = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, log: () => {}, flushMs: 200 });
+    // The wait for the extension's last batch stays open until the checks below are done, however slow the runner.
+    let endFlush!: () => void;
+    const flushWindow = new Promise<void>((r) => (endFlush = r));
+    const d = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, log: () => {}, flushWindow: () => flushWindow });
     const post = (path: string) =>
       fetch(`${d.url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
     const processing = async () => ((await (await fetch(`${d.url}/api/health`)).json()) as { processing: number }).processing;
@@ -551,10 +561,12 @@ describe("daemon", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ events: [{ kind: "console", t: rec.startedAtMs + 100, level: "error", message: "flush-batch" }] }),
       });
+      endFlush();
       await d.processed(rec.id);
       expect(await processing()).toBe(0);
       expect(((await (await fetch(`${d.url}/api/recordings/${rec.id}/events`)).json()) as unknown[]).length).toBe(1);
     } finally {
+      endFlush(); // close() waits for the job
       await d.close();
     }
   });

@@ -1,0 +1,67 @@
+name: CI image
+
+# Builds .github/ci-image/Dockerfile, the image ci.yml and screenshots.yml run WebKit and the screenshots in, and pushes
+# it to ghcr.io/<owner>/tape-ci. It runs on any branch whose push changes the Dockerfile (or this file), and by hand.
+# The workflows use the digest in ci.yml's CI_IMAGE, so a new image takes effect only when a commit writes its digest
+# there: copy the line from this run's summary. A Playwright update in package-lock.json needs a new image too: run
+# this workflow on the branch that makes it.
+on:
+  push:
+    paths:
+      - .github/ci-image/Dockerfile
+      - .github/workflows/ci-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ci-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to ghcr.io
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+
+      # The browsers' revisions come from the playwright-core the e2e runner (@e2e-dev/web) resolves to in the lockfile.
+      # zstd layers: a runner unpacks them several times faster than gzip ones.
+      - name: Build and push
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          version="$(node -e '
+            const lock = require("./package-lock.json").packages;
+            const core = lock["node_modules/@e2e-dev/web/node_modules/playwright-core"] ?? lock["node_modules/playwright-core"];
+            if (!core) throw new Error("no playwright-core for @e2e-dev/web in package-lock.json");
+            console.log(core.version);
+          ')"
+          image="ghcr.io/${OWNER,,}/tape-ci"
+          docker buildx create --use --driver docker-container > /dev/null
+          docker buildx build .github/ci-image \
+            --build-arg "PLAYWRIGHT_VERSION=$version" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "dev.tape.playwright=$version" \
+            --metadata-file "$RUNNER_TEMP/meta.json" \
+            --output "type=image,name=$image:$GITHUB_SHA,push=true,compression=zstd,compression-level=3,force-compression=true,oci-mediatypes=true"
+          ref="$image@$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/meta.json")"
+          echo "$ref"
+          {
+            echo "Playwright $version. To use this image, set \`CI_IMAGE\` in \`.github/workflows/ci.yml\` to it:"
+            echo
+            echo '```'
+            echo "CI_IMAGE: $ref"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
