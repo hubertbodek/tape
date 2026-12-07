@@ -116,10 +116,14 @@ const queue = CHARTERS.filter((c) => wanted.length === 0 || wanted.includes(c.sl
 // A full bash starts clean, so nothing from an earlier one reads as this one's.
 if (wanted.length === 0) for (const c of CHARTERS) await clean(c.slug);
 
-if (queue.some((c) => c.changedSince)) spawnSync("git", ["fetch", "--quiet", "origin", "main"], { stdio: "inherit" });
+// A diff against a stale origin/main would review the wrong change, so without a fresh one `changed` stays out.
+if (queue.some((c) => c.changedSince) && spawnSync("git", ["fetch", "--quiet", "origin", "main"], { stdio: "inherit" }).status !== 0) {
+  console.error("Could not fetch origin/main: skipping the changed charter.");
+  queue.splice(0, queue.length, ...queue.filter((c) => !c.changedSince));
+}
 // The daemon serves the built UI: build this checkout's, as `npm run test:e2e` does, so the bash walks the code under review.
 const build = spawnSync("npm", ["run", "build", "-w", "@tape/ui"], { cwd: "..", stdio: "inherit" });
-if (build.status !== 0) process.exit(build.status ?? 1);
+if (build.status !== 0) process.exit(2);
 
 // Charters run in process groups of their own, so a Ctrl-C reaches each one once, from here: e2e takes a second
 // signal as "force" and a third as "exit now", which skips closing the browser and Claude Code and writing the report.
