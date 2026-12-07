@@ -2,10 +2,10 @@
 
 End-to-end tests of the viewer (`apps/ui`), written with [e2e](https://github.com/e2e-inc/e2e). Every test runs in Chromium and WebKit with fixed locators and no model.
 
-| Suite    | Config             | App under test                                                                                                | Tests                                                                                                                  |
-| -------- | ------------------ | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `viewer` | `viewer.config.ts` | Vite dev server in fixture mode (`?data=demo`, `worst`, `empty`, `huge`); no daemon                           | `viewer/`: library, recording, 320px worst case, light and dark screenshots                                            |
-| `daemon` | `daemon.config.ts` | The built UI served by an isolated daemon from this checkout, one per browser, each with its own temp library | `daemon/`: player, view modes, renames, live updates, one stream, Copy link, Local AI titles, 320px, the window header |
+| Suite    | Config             | App under test                                                                                                | Tests                                                                                                                                        |
+| -------- | ------------------ | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `viewer` | `viewer.config.ts` | Vite dev server in fixture mode (`?data=demo`, `worst`, `empty`, `huge`); no daemon                           | `viewer/`: library, recording, 320px worst case, light and dark screenshots                                                                  |
+| `daemon` | `daemon.config.ts` | The built UI served by an isolated daemon from this checkout, one per browser, each with its own temp library | `daemon/`: player, view modes, renames, live updates, one stream, Copy ref and tape:// deep links, Local AI titles, 320px, the window header |
 
 Every app starts on a free port. The daemon suite never touches the Tape on :47823 or its library: `library.ts` makes a temp `TAPE_HOME` and `HOME` per browser, with stand-ins for the models and tools, and `fixtures/recording` holds a ready 30 s recording that tests copy in.
 

@@ -2,17 +2,32 @@ import Foundation
 
 struct CreatedRecording: Decodable {
     let id: String
+    let number: Int?
     let videoPath: String
     let link: String
+    let ref: String?
+
+    var agentRef: String { ref ?? link }
 }
 
 struct RecordingSummary: Decodable {
     let id: String
+    let number: Int?
     let title: String?
     let createdAt: String
     let durationMs: Double?
     let status: String
     let link: String
+    let ref: String?
+
+    var agentRef: String { ref ?? link }
+}
+
+struct ResolvedRecording: Decodable {
+    let id: String
+    let number: Int?
+    let ref: String
+    let viewerPath: String
 }
 
 struct Health: Decodable {
@@ -250,6 +265,16 @@ final class Daemon {
         guard let (data, _) = try? await session.data(from: base.appendingPathComponent("api/recordings")),
               let all = try? JSONDecoder().decode([RecordingSummary].self, from: data) else { return [] }
         return Array(all.prefix(limit))
+    }
+
+    /// Resolves a tape:// ref (number, slug, @time, #event, latest, id) through the daemon into a viewer path.
+    func resolve(ref: String) async -> ResolvedRecording? {
+        var comps = URLComponents(url: base.appendingPathComponent("api/resolve"), resolvingAgainstBaseURL: false)
+        comps?.queryItems = [URLQueryItem(name: "ref", value: ref)]
+        guard let url = comps?.url,
+              let (data, response) = try? await session.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? JSONDecoder().decode(ResolvedRecording.self, from: data)
     }
 
     private func post<T: Decodable>(_ path: String, body: [String: Any]) async throws -> T {

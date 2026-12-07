@@ -15,8 +15,8 @@ import { keys, useAgents } from "../queries.ts";
 
 const PROMPTS = [
   "List my recent Tape recordings",
-  "Open my latest Tape recording and tell me what went wrong",
-  "Find failed requests and console errors in my latest Tape recording",
+  "Inspect tape://latest and tell me what went wrong",
+  "Find failed requests and console errors in tape://latest",
 ];
 
 const MONOGRAM: Record<string, string> = {

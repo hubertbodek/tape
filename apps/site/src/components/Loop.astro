@@ -12,11 +12,11 @@ const STEPS = [
     ms: 4800,
     caption: "Show the bug and say what is wrong. Clicks, typing, requests and console errors are captured as you go.",
   },
-  { label: "One timeline", ms: 3400, caption: "Stop. Voice and events land on one timeline, and the link is on your clipboard." },
+  { label: "One timeline", ms: 3400, caption: "Stop. Voice and events land on one timeline, and the tape:// ref is on your clipboard." },
   {
     label: "Agent reads it",
     ms: 6000,
-    caption: "Paste the link to your agent. It reads the recording over MCP and pulls only what it needs.",
+    caption: "Paste the ref to your agent. It reads the recording over MCP and pulls only what it needs.",
   },
 ];
 const TRAVEL = 4200;
@@ -44,7 +44,7 @@ const LINES = [
 ];
 
 const AGENT = [
-  { text: "> coupon is broken, see localhost:47823/r/k3f9q2", kind: "prompt" },
+  { text: "> coupon is broken, see tape://42", kind: "prompt" },
   { text: "● tape · get_recording  → 0:31, 9 lines", kind: "call" },
   { text: '● tape · get_network(index: [12])  → 422 {"error":"code is required"}', kind: "call" },
   { text: "● tape · get_frames(at: 0:09, region: form)", kind: "call" },
@@ -111,7 +111,7 @@ const LANES: { name: string; lane?: Lane }[] = [
         <span class="status"
           ><span class="lamp"></span><span class="status-text"><span class="rec">Recording</span><span class="stopped">Stopped · 0:31</span></span></span
         >
-        <span class="mono link">localhost:47823/r/k3f9q2 · copied</span>
+        <span class="mono link">tape://42 · copied</span>
       </div>
 
       <div class="lanes">

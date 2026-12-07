@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { clock, vttTime } from "../src/core/format.ts";
 import { filterEvents, paginate, renderEvent } from "../src/core/query.ts";
-import { dropFallbackDuplicates, indexEvents, parseRecordingRef, RecordingStore } from "../src/core/store.ts";
+import { dropFallbackDuplicates, indexEvents, parseRecordingRef, recordingRef, RecordingStore, slugifyTitle } from "../src/core/store.ts";
 import { findTool } from "../src/core/media.ts";
 import { buildTimeline, renderOverview } from "../src/core/timeline.ts";
 import { parseWhisperJson, toPlainText, toVtt } from "../src/core/transcribe.ts";
@@ -23,11 +23,70 @@ const meta: RecordingMeta = {
 const events = indexEvents(sampleEvents(START), meta);
 
 describe("recording refs", () => {
-  it("accepts ids and links", () => {
-    expect(parseRecordingRef("abc123def0")).toBe("abc123def0");
-    expect(parseRecordingRef("http://localhost:47823/r/abc123def0")).toBe("abc123def0");
-    expect(parseRecordingRef("https://tape.example.com/r/abc123def0?t=12#x")).toBe("abc123def0");
-    expect(() => parseRecordingRef("../../etc/passwd")).toThrow();
+  it("parses tape:// URIs, slugs, anchors, shorthands, embedded refs, and legacy links", () => {
+    expect(parseRecordingRef("tape://42")).toEqual({ target: { kind: "number", number: 42 } });
+    expect(parseRecordingRef("tape://42/coupon-returns-422")).toEqual({ target: { kind: "number", number: 42 } });
+    expect(parseRecordingRef("tape://42/@0:09")).toEqual({ target: { kind: "number", number: 42 }, atMs: 9000 });
+    expect(parseRecordingRef("tape://42/@0:09-0:18")).toEqual({ target: { kind: "number", number: 42 }, atMs: 9000, toMs: 18_000 });
+    expect(parseRecordingRef("tape://42@1:02:03.500")).toEqual({ target: { kind: "number", number: 42 }, atMs: 3_723_500 });
+    expect(parseRecordingRef("tape://42#12")).toEqual({ target: { kind: "number", number: 42 }, eventIndex: 12 });
+    expect(parseRecordingRef("tape://42/coupon-returns-422#12")).toEqual({ target: { kind: "number", number: 42 }, eventIndex: 12 });
+    expect(parseRecordingRef("tape://latest")).toEqual({ target: { kind: "latest" } });
+    expect(parseRecordingRef("tape://latest/@0:05")).toEqual({ target: { kind: "latest" }, atMs: 5000 });
+    expect(parseRecordingRef("tape://r/abc123def0")).toEqual({ target: { kind: "id", id: "abc123def0" } });
+    expect(parseRecordingRef("tape://r/abc123def0#4")).toEqual({ target: { kind: "id", id: "abc123def0" }, eventIndex: 4 });
+    // Explicit /r/<id> paths always treat ID_RE tokens as literal recording IDs, never numbers or command names.
+    expect(parseRecordingRef("tape://r/123456")).toEqual({ target: { kind: "id", id: "123456" } });
+    expect(parseRecordingRef("tape://r/library")).toEqual({ target: { kind: "id", id: "library" } });
+    expect(parseRecordingRef("http://localhost:47823/r/123456")).toEqual({ target: { kind: "id", id: "123456" } });
+    expect(parseRecordingRef("tape://abc123def0")).toEqual({ target: { kind: "id", id: "abc123def0" } });
+    expect(parseRecordingRef("Check [tape://42/@0:09], please.")).toEqual({ target: { kind: "number", number: 42 }, atMs: 9000 });
+    expect(parseRecordingRef("tape#42")).toEqual({ target: { kind: "number", number: 42 } });
+    expect(parseRecordingRef("tape:42#7")).toEqual({ target: { kind: "number", number: 42 }, eventIndex: 7 });
+    expect(parseRecordingRef("#42")).toEqual({ target: { kind: "number", number: 42 } });
+    expect(parseRecordingRef("42")).toEqual({ target: { kind: "number", number: 42 } });
+    expect(parseRecordingRef("latest")).toEqual({ target: { kind: "latest" } });
+    expect(parseRecordingRef("abc123def0")).toEqual({ target: { kind: "id", id: "abc123def0" } });
+    expect(parseRecordingRef("http://localhost:47823/r/abc123def0")).toEqual({ target: { kind: "id", id: "abc123def0" } });
+    expect(parseRecordingRef("https://tape.example.com/r/abc123def0?t=12#x")).toEqual({ target: { kind: "id", id: "abc123def0" } });
+    expect(parseRecordingRef("http://localhost:47823/r/abc123def0?at=9000#5")).toEqual({
+      target: { kind: "id", id: "abc123def0" },
+      atMs: 9000,
+      eventIndex: 5,
+    });
+  });
+
+  it("rejects traversal, command hosts, invalid ranges, and junk", () => {
+    for (const bad of [
+      "",
+      "../../etc/passwd",
+      "tape://start",
+      "tape://settings",
+      "tape://0",
+      "tape://42/../etc",
+      "tape://42/@0:20-0:10",
+      "tape://42/@999999999999999999999ms",
+      "tape://42#abc",
+      "tape://r/",
+      "#0",
+    ]) {
+      expect(() => parseRecordingRef(bad), bad).toThrow();
+    }
+  });
+
+  it("formats canonical refs and ASCII slugs", () => {
+    expect(slugifyTitle("Zamówienie się nie zapisuje — Łódź")).toBe("zamowienie-sie-nie-zapisuje-lodz");
+    expect(slugifyTitle("結帳頁面錯誤")).toBe("");
+    expect(slugifyTitle(123 as unknown)).toBe("");
+    expect(recordingRef({ id: "abc123def0", number: 42 })).toBe("tape://42");
+    expect(recordingRef({ id: "abc123def0", number: 42, title: "Coupon returns 422" }, { slug: true })).toBe(
+      "tape://42/coupon-returns-422",
+    );
+    expect(recordingRef({ id: "abc123def0", number: 42, title: "結帳頁面錯誤" }, { slug: true })).toBe("tape://42");
+    expect(recordingRef({ id: "abc123def0", number: 42, title: "Coupon returns 422" }, { slug: true, atMs: 9000 })).toBe("tape://42/@0:09");
+    expect(recordingRef({ id: "abc123def0", number: 42 }, { atMs: 9000, toMs: 18_000 })).toBe("tape://42/@0:09-0:18");
+    expect(recordingRef({ id: "abc123def0", number: 42 }, { eventIndex: 12 })).toBe("tape://42#12");
+    expect(recordingRef({ id: "abc123def0" })).toBe("tape://r/abc123def0");
   });
 });
 
@@ -169,15 +228,27 @@ describe("timeline", () => {
     expect(lines.some((l) => l.includes("rendered settings"))).toBe(false);
     expect(lines.some((l) => l.includes("console.error: Save failed"))).toBe(true);
   });
-  it("renders an overview with a link and guide", () => {
-    const text = renderOverview(meta, events, transcript);
-    expect(text).toContain("# Recording abc123def0");
-    expect(text).toContain("/r/abc123def0");
+  it("renders an overview with a tape:// ref, focused anchors, and guide", () => {
+    const numbered = { ...meta, number: 7, title: "Save failed" };
+    const text = renderOverview(numbered, events, transcript);
+    expect(text).toContain("# Tape #7: Save failed");
+    expect(text).toContain("Ref: tape://7/save-failed (id: abc123def0)");
     expect(text).toContain("## Timeline");
     expect(text).toContain("get_frames");
     expect(
       renderOverview({ ...meta, captureScope: "activeTab", sources: [{ id: "s", name: "Helium", kind: "chromium" }] }, events, null),
     ).toContain("Browser capture: Helium (chromium), the active tab only.");
+
+    const failed = events.find((e) => e.kind === "network" && e.status === 500)!;
+    const focusedEvent = renderOverview(numbered, events, transcript, { eventIndex: failed.index });
+    expect(focusedEvent).toContain(`## Focused event (#${failed.index})`);
+    expect(focusedEvent).toContain('{"error":"db timeout"}');
+    expect(focusedEvent).toContain(`Frame timestamp: ${failed.ms} ms`);
+
+    const focusedMoment = renderOverview(numbered, events, transcript, { atMs: 1500 });
+    expect(focusedMoment).toContain("## Focused moment (0:01)");
+    expect(focusedMoment).toContain('Voiceover: "Klikam zapisz"');
+    expect(focusedMoment).toContain("Frame timestamp: 1500 ms");
   });
 });
 
@@ -277,15 +348,76 @@ describe("tab events", () => {
 });
 
 describe("RecordingStore", () => {
-  it("creates, appends, lists and survives a torn last line", async () => {
+  it("creates, assigns monotonic numbers, resolves refs, appends, lists and survives a torn last line", async () => {
+    const home = await tempHome();
+    const store = new RecordingStore(home);
+    const m1 = await store.create({ startedAtMs: START });
+    const m2 = await store.create({ startedAtMs: START + 1000 });
+    expect(m1.status).toBe("recording");
+    expect(m1.number).toBe(1);
+    expect(m2.number).toBe(2);
+
+    // Deleting #2 never reuses number 2; next recording is #3.
+    rmSync(store.dir(m2.id), { recursive: true, force: true });
+    const m3 = await store.create({ startedAtMs: START + 2000 });
+    expect(m3.number).toBe(3);
+
+    // Removing .counter recovers from existing recordings without colliding.
+    rmSync(join(store.root, ".counter"), { force: true });
+    const m4 = await store.create({ startedAtMs: START + 3000 });
+    expect(m4.number).toBe(4);
+
+    // Concurrent creates across separate store instances (simulating separate processes) never collide.
+    const stores = [store, new RecordingStore(home), new RecordingStore(home), new RecordingStore(home)];
+    const created = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => stores[i % stores.length]!.create({ startedAtMs: START + (4 + i) * 1000 })),
+    );
+    expect(created.map((m) => m.number).sort((a, b) => a! - b!)).toEqual([5, 6, 7, 8, 9, 10, 11, 12]);
+
+    // A stale .counter lower than existing recordings/claims never causes duplicate numbers.
+    writeFileSync(join(store.root, ".counter"), "2\n");
+    const m13 = await store.create({ startedAtMs: START + 12_000 });
+    expect(m13.number).toBe(13);
+
+    // Resolving by tape:// number, latest (skips live recording when a finished one exists), and bare id.
+    await store.updateMeta(m1.id, (mm) => {
+      mm.status = "ready";
+    });
+    expect((await store.resolve("tape://1")).meta.id).toBe(m1.id);
+    expect((await store.resolve("tape://latest")).meta.id).toBe(m1.id);
+    expect((await store.resolve(m1.id)).meta.id).toBe(m1.id);
+
+    await store.appendEvents(m1.id, sampleEvents(START).slice(0, 3));
+    const { appendFile } = await import("node:fs/promises");
+    await appendFile(store.file(m1.id, "events.jsonl"), '{"kind":"cons');
+    expect(await store.readRawEvents(m1.id)).toHaveLength(3);
+    expect((await store.list()).map((x) => x.id)).toContain(m1.id);
+    await expect(store.readMeta("zzzzzzzzzz")).rejects.toThrow(/not found/);
+    await expect(store.resolve("tape://999")).rejects.toThrow(/Recording #999 not found/);
+  });
+
+  it("waitUntilProcessed polls until status leaves processing", async () => {
     const store = new RecordingStore(await tempHome());
     const m = await store.create({ startedAtMs: START });
-    expect(m.status).toBe("recording");
-    await store.appendEvents(m.id, sampleEvents(START).slice(0, 3));
-    const { appendFile } = await import("node:fs/promises");
-    await appendFile(store.file(m.id, "events.jsonl"), '{"kind":"cons');
-    expect(await store.readRawEvents(m.id)).toHaveLength(3);
-    expect((await store.list()).map((x) => x.id)).toEqual([m.id]);
-    await expect(store.readMeta("zzzzzzzzzz")).rejects.toThrow(/not found/);
+    await store.updateMeta(m.id, (mm) => {
+      mm.status = "processing";
+    });
+    setTimeout(() => {
+      void store.updateMeta(m.id, (mm) => {
+        mm.status = "ready";
+      });
+    }, 60);
+    const done = await store.waitUntilProcessed(m.id, { timeoutMs: 2000, pollMs: 20 });
+    expect(done.status).toBe("ready");
+
+    // Deleting a recording while waiting aborts immediately instead of polling to timeout.
+    const gone = await store.create({ startedAtMs: START + 1000 });
+    await store.updateMeta(gone.id, (mm) => {
+      mm.status = "processing";
+    });
+    setTimeout(() => {
+      rmSync(store.dir(gone.id), { recursive: true, force: true });
+    }, 30);
+    await expect(store.waitUntilProcessed(gone.id, { timeoutMs: 2000, pollMs: 20 })).rejects.toThrow(/not found/);
   });
 });

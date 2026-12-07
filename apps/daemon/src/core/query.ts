@@ -57,7 +57,7 @@ export function filterEvents(events: IndexedEvent[], f: EventFilter): IndexedEve
   }
 
   return events.filter((e) => {
-    if (wantIndex) return wantIndex.has(e.index);
+    if (wantIndex && !wantIndex.has(e.index)) return false;
     if (f.fromMs !== undefined && e.ms < f.fromMs) return false;
     if (f.toMs !== undefined && e.ms > f.toMs) return false;
     if (types) {
@@ -65,7 +65,8 @@ export function filterEvents(events: IndexedEvent[], f: EventFilter): IndexedEve
       if (!types.has(group)) return false;
     }
     if (e.kind === "network") {
-      if (!f.assets && !isApiCall(e) && !isFailure(e)) return false;
+      // Explicit index lookup still inspects page assets (scripts, images, styles) even when `assets` is false.
+      if (!wantIndex && !f.assets && !isApiCall(e) && !isFailure(e)) return false;
       if (f.statusCode?.length && !statusMatches(e, f.statusCode)) return false;
       if (f.method?.length && !f.method.some((m) => m.toUpperCase() === e.method.toUpperCase())) return false;
       if (f.host?.length && !f.host.some((h) => hostOf(e.url).includes(h) || e.url.includes(h))) return false;

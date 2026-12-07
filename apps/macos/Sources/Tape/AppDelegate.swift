@@ -2,6 +2,43 @@ import AppKit
 import AVFoundation
 import ScreenCaptureKit
 
+/// Parsed destination of a `tape://` URL delivered by macOS Launch Services.
+enum TapeURLRoute: Equatable {
+    case start, stop, toggle, library, connect, setup, doctor, settings
+    case recording(String)
+
+    static func parse(_ raw: String) -> TapeURLRoute? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("tape://") else { return nil }
+        let rest = String(trimmed.dropFirst("tape://".count))
+        if rest.isEmpty { return .toggle }
+
+        let separators = CharacterSet(charactersIn: "/@#?")
+        let headEnd = rest.rangeOfCharacter(from: separators)?.lowerBound ?? rest.endIndex
+        let head = String(rest[..<headEnd]).lowercased()
+        let tail = String(rest[headEnd...])
+
+        switch head {
+        case "start": return .start
+        case "stop": return .stop
+        case "toggle": return .toggle
+        case "library": return .library
+        case "connect": return .connect
+        case "setup": return .setup
+        case "doctor": return .doctor
+        case "settings": return .settings
+        case "latest": return .recording(trimmed)
+        case "r":
+            guard tail.hasPrefix("/"), tail.count > 1 else { return nil }
+            return .recording(trimmed)
+        default:
+            let isNumber = head.count <= 9 && head.first != "0" && !head.isEmpty && head.allSatisfy(\.isASCII) && head.allSatisfy(\.isNumber)
+            let isId = (6...32).contains(head.count) && head.allSatisfy { ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") }
+            return (isNumber || isId) ? .recording(trimmed) : nil
+        }
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     private var item: NSStatusItem!
     /// Sparkle, in release builds only (nil in dev builds).
@@ -14,7 +51,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private var startedAt: Date?
     private var tick: Timer?
     private var busy = false
-    private var lastLink: String?
+    private var lastRef: String?
+    private var lastNumber: Int?
+    private var navigationGeneration = 0
     private var daemonError: String?
     private var health: Health?
     private var recent: [RecordingSummary] = []
@@ -55,8 +94,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         Task { @MainActor in
             daemonError = await daemon.ensureRunning()
             await refresh()
-            // First run, and whenever something is missing later: open on the setup screen.
-            if setupNeeded { window.show(path: "/setup") }
+            // First run, and whenever something is missing later: open on the setup screen,
+            // unless a tape:// deep link already navigated the window.
+            if setupNeeded && navigationGeneration == 0 { window.show(path: "/setup") }
         }
     }
 
@@ -64,18 +104,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         daemon.stopChild()
     }
 
-    /// tape://start, tape://stop, tape://toggle, tape://library, tape://connect, tape://setup, tape://doctor, tape://settings — for Raycast, scripts and tests.
+    /// tape://start, tape://stop, tape://toggle, tape://library, tape://connect, tape://setup, tape://doctor, tape://settings,
+    /// and recording refs like tape://42, tape://42/slug, tape://42/@0:09, tape://42#12, tape://latest, tape://r/<id>.
     @objc func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
-        guard let s = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: s) else { return }
-        switch url.host {
-        case "start": if current == nil { toggle() }
-        case "stop": if current != nil { toggle() }
-        case "library": openWindow(path: "/")
-        case "connect": openWindow(path: "/connect")
-        case "setup": openWindow(path: "/setup")
-        case "doctor": openWindow(path: "/doctor")
-        case "settings": openWindow(path: "/settings")
-        default: toggle()
+        guard let s = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue else { return }
+        guard let route = TapeURLRoute.parse(s) else {
+            NSLog("Tape: ignoring unrecognized URL: \(s)")
+            return
+        }
+        switch route {
+        case .start: if current == nil { toggle() }
+        case .stop: if current != nil { toggle() }
+        case .toggle: toggle()
+        case .library: openWindow(path: "/")
+        case .connect: openWindow(path: "/connect")
+        case .setup: openWindow(path: "/setup")
+        case .doctor: openWindow(path: "/doctor")
+        case .settings: openWindow(path: "/settings")
+        case .recording(let ref): openRecording(ref: ref)
         }
     }
 
@@ -147,10 +193,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         do {
             let result = try await recorder.stop()
             try await daemon.stop(id: rec.id, result: result)
-            lastLink = rec.link
-            copy(rec.link)
+            let ref = rec.agentRef
+            lastRef = ref
+            lastNumber = rec.number
+            copy(ref)
             NSSound(named: "Pop")?.play()
-            flash("Link copied")
+            flash(rec.number.map { "Copied #\($0)" } ?? "Copied")
         } catch {
             try? await daemon.stop(id: rec.id, result: nil, discard: true)
             fail(error.localizedDescription)
@@ -204,21 +252,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         menu.addItem(tabs)
         menu.addItem(.separator())
 
-        if let lastLink {
-            let copyItem = NSMenuItem(title: "Copy Last Link", action: #selector(copyLast), keyEquivalent: "c")
+        if let lastRef {
+            let copyItem = NSMenuItem(title: "Copy Last Tape", action: #selector(copyLast), keyEquivalent: "c")
             copyItem.target = self
-            copyItem.toolTip = lastLink
+            copyItem.toolTip = lastRef
             menu.addItem(copyItem)
         }
         if !recent.isEmpty {
             menu.addItem(disabled("Recent"))
             for r in recent {
                 let dur = r.durationMs.map { String(format: "%d:%02d", Int($0 / 1000) / 60, Int($0 / 1000) % 60) } ?? r.status
-                let title = "\(r.title ?? shortDate(r.createdAt))  ·  \(dur)"
+                let prefix = r.number.map { "#\($0)  " } ?? ""
+                let title = "\(prefix)\(r.title ?? shortDate(r.createdAt))  ·  \(dur)"
                 let mi = NSMenuItem(title: title, action: #selector(openRecent(_:)), keyEquivalent: "")
-                mi.representedObject = r.link
+                mi.representedObject = r
                 mi.target = self
-                mi.toolTip = "Open in the Tape window; ⌥-click copies the link"
+                mi.toolTip = "Open in the Tape window; ⌥-click copies \(r.agentRef)"
                 menu.addItem(mi)
             }
         }
@@ -317,16 +366,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     @objc private func copyLast() {
-        if let lastLink { copy(lastLink) }
+        if let lastRef {
+            copy(lastRef)
+            flash(lastNumber.map { "Copied #\($0)" } ?? "Copied")
+        }
     }
 
     @objc private func openRecent(_ sender: NSMenuItem) {
-        guard let link = sender.representedObject as? String else { return }
+        guard let rec = sender.representedObject as? RecordingSummary else { return }
         if NSEvent.modifierFlags.contains(.option) {
-            copy(link)
-            flash("Link copied")
-        } else if let path = URL(string: link)?.path {
-            openWindow(path: path)
+            copy(rec.agentRef)
+            flash(rec.number.map { "Copied #\($0)" } ?? "Copied")
+        } else {
+            openWindow(path: "/r/\(rec.id)")
+        }
+    }
+
+    private func openRecording(ref: String) {
+        navigationGeneration += 1
+        let gen = navigationGeneration
+        Task { @MainActor in
+            daemonError = await daemon.ensureRunning()
+            guard navigationGeneration == gen else { return }
+            if let resolved = await daemon.resolve(ref: ref) {
+                guard navigationGeneration == gen else { return }
+                window.show(path: resolved.viewerPath, forceReload: true)
+            } else {
+                guard navigationGeneration == gen else { return }
+                fail("Recording not found: \(ref)")
+                window.show(path: "/r/unavailable", forceReload: true)
+            }
         }
     }
 
@@ -360,8 +429,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     private func openWindow(path: String) {
+        navigationGeneration += 1
+        let gen = navigationGeneration
         Task { @MainActor in
             daemonError = await daemon.ensureRunning()
+            guard navigationGeneration == gen else { return }
             window.show(path: path)
         }
     }

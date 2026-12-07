@@ -9,6 +9,8 @@ export type RecordingStatus = "recording" | "processing" | "ready" | "failed";
 
 export interface RecordingMeta {
   id: string;
+  /** Monotonic local tape number (#1, #2, ...) for human-friendly tape://N refs. Absent on older recordings. */
+  number?: number;
   title?: string;
   /** The title came from auto-titling, not the user: processing may replace it with a better one (after a waiting transcript). */
   titleGenerated?: boolean;

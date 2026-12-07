@@ -29,11 +29,11 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         return daemonBase
     }
 
-    /// Shows the window. `path` navigates to a page (e.g. "/r/<id>"); nil keeps the current page.
-    func show(path: String? = nil) {
+    /// Shows the window. `path` navigates to a page (e.g. "/r/<id>?at=9000"); nil keeps the current page.
+    func show(path: String? = nil, forceReload: Bool = false) {
         let (window, webView) = ensureWindow()
         if let path, let url = URL(string: path, relativeTo: uiBase)?.absoluteURL {
-            if webView.url != url { webView.load(URLRequest(url: url)) }
+            if forceReload || webView.url != url { webView.load(URLRequest(url: url)) }
         } else if webView.url == nil {
             webView.load(URLRequest(url: uiBase))
         }
