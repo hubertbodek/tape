@@ -11,7 +11,7 @@ interface Charter {
   readonly slug: string;
   /** A persona from explore.config.ts. */
   readonly agent: "default" | "skeptic" | "fuzzer";
-  /** Omitted with `changedSince`: e2e then plans from the diff, and ends `skipped` when no user can see the change. */
+  /** Omitted with `changedSince`: e2e then plans from the diff, and may end early when no user can see the change. */
   readonly goal?: string;
   /** Explore only what the branch changed since its merge base with this ref. */
   readonly changedSince?: string;
@@ -53,7 +53,9 @@ const EXIT: Record<number, string> = {
   4: "runner error",
   130: "interrupted",
 };
-const label = (code: number | string) => (typeof code === "string" ? `stopped by ${code}` : (EXIT[code] ?? `exit ${code}`));
+/** A string code is a signal that stopped the charter, or why it never started. */
+const label = (code: number | string) =>
+  typeof code === "string" ? (code.startsWith("SIG") ? `stopped by ${code}` : code) : (EXIT[code] ?? `exit ${code}`);
 
 process.chdir(import.meta.dirname);
 const require = createRequire(import.meta.url);
@@ -116,9 +118,10 @@ const queue = CHARTERS.filter((c) => wanted.length === 0 || wanted.includes(c.sl
 // A full bash starts clean, so nothing from an earlier one reads as this one's.
 if (wanted.length === 0) for (const c of CHARTERS) await clean(c.slug);
 
+const results: { slug: string; code: number | string }[] = [];
 // A diff against a stale origin/main would review the wrong change, so without a fresh one `changed` stays out.
 if (queue.some((c) => c.changedSince) && spawnSync("git", ["fetch", "--quiet", "origin", "main"], { stdio: "inherit" }).status !== 0) {
-  console.error("Could not fetch origin/main: skipping the changed charter.");
+  for (const c of queue.filter((c) => c.changedSince)) results.push({ slug: c.slug, code: "not run: could not fetch origin/main" });
   queue.splice(0, queue.length, ...queue.filter((c) => !c.changedSince));
 }
 // The daemon serves the built UI: build this checkout's, as `npm run test:e2e` does, so the bash walks the code under review.
@@ -127,14 +130,19 @@ if (build.status !== 0) process.exit(2);
 
 // Charters run in process groups of their own, so a Ctrl-C reaches each one once, from here: e2e takes a second
 // signal as "force" and a third as "exit now", which skips closing the browser and Claude Code and writing the report.
+// The copies npm and the terminal send with the first one are dropped; a Ctrl-C a second later forces. e2e handles
+// only SIGINT and SIGTERM, so a closed terminal's SIGHUP goes on as SIGTERM.
 const running = new Set<ChildProcess>();
 let stopping = false;
+let lastStop = 0;
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
   process.on(signal, () => {
-    if (stopping) return;
+    if (Date.now() - lastStop < 1000) return;
+    lastStop = Date.now();
+    if (!stopping && running.size > 0) console.error(`Stopping ${running.size} charter(s)… (Ctrl-C again to force)`);
     stopping = true;
     queue.length = 0;
-    for (const child of running) child.kill(signal);
+    for (const child of running) child.kill(signal === "SIGHUP" ? "SIGTERM" : signal);
   });
 process.on("exit", () => {
   for (const child of running) child.kill("SIGTERM");
@@ -166,7 +174,6 @@ function explore({ slug, agent, goal, changedSince }: Charter): Promise<number |
   );
 }
 
-const results: { slug: string; code: number | string }[] = [];
 const next = async (): Promise<void> => {
   const charter = queue.shift();
   if (!charter || stopping) return;
