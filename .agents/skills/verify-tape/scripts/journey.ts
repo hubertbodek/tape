@@ -454,19 +454,26 @@ try {
   await sleep(300);
   const created = await api<{
     id: string;
+    number: number;
     videoPath: string;
     startedAtMs: number;
+    ref: string;
     link: string;
   }>("/api/recordings", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ captureScope: "activeTab" }),
   });
-  console.log(`recording ${created.id}  ${created.link}`);
+  console.log(`recording #${created.number} (${created.id})  ${created.ref}`);
   check(
     "POST /api/recordings returns a videoPath inside the isolated TAPE_HOME",
     created.videoPath.startsWith(env.TAPE_HOME!),
     created.videoPath,
+  );
+  check(
+    "POST /api/recordings assigns tape number #1 and tape://1 ref",
+    created.number === 1 && created.ref === "tape://1",
+    JSON.stringify({ number: created.number, ref: created.ref }),
   );
   const watchCard = watch.locator("[data-slot=card]").filter({ has: watch.locator(`a[href="/r/${created.id}"]`) });
   const liveRecording = await watchCard
@@ -763,30 +770,53 @@ try {
     await writeFile(join(EVIDENCE, "mcp", `${name}.txt`), text + "\n");
     return { text, res };
   };
-  const link = `http://localhost:${PORT}/r/${created.id}`;
+  const saveIndex = save[0]!.index as number;
+  const resolvedMoment = await api<{ id: string; number: number; atMs: number; viewerPath: string }>(
+    `/api/resolve?ref=${encodeURIComponent("tape://1/@0:05")}`,
+  );
+  check(
+    "GET /api/resolve resolves tape://1/@0:05 to /r/<id>?at=5000",
+    resolvedMoment.id === created.id && resolvedMoment.number === 1 && resolvedMoment.viewerPath === `/r/${created.id}?at=5000`,
+    JSON.stringify(resolvedMoment),
+  );
+  const openRes = await fetch(`${BASE}/open?ref=${encodeURIComponent(`tape://1#${saveIndex}`)}`, { redirect: "manual" });
+  check(
+    "GET /open redirects tape://1#<index> to /r/<id>?event=<index>",
+    openRes.status === 302 && openRes.headers.get("location") === `/r/${created.id}?event=${saveIndex}`,
+    JSON.stringify({ status: openRes.status, location: openRes.headers.get("location") }),
+  );
+
   const list = await call("list_recordings", {});
-  // Isolation: the MCP server lists exactly the recordings in this run's TAPE_HOME, linked on this run's port.
+  // Isolation: the MCP server lists exactly the recordings in this run's TAPE_HOME, using tape:// refs (no localhost URLs).
   const onDisk = (await readdir(join(env.TAPE_HOME!, "recordings"))).filter((n) => /^[a-z0-9]{6,32}$/.test(n)).sort();
-  const listed = list.text
+  const listedIds = list.text
     .trim()
     .split("\n")
-    .map((l) => l.split(/\s+/)[0]!)
+    .map((l) => l.match(/\(id: ([a-z0-9]+)\)/)?.[1] ?? "")
     .sort();
   check(
-    "MCP list_recordings = this run's TAPE_HOME, links on the run port",
-    listed.includes(created.id) &&
-      JSON.stringify(listed) === JSON.stringify(onDisk) &&
+    "MCP list_recordings = this run's TAPE_HOME, using tape:// refs",
+    listedIds.includes(created.id) &&
+      JSON.stringify(listedIds) === JSON.stringify(onDisk) &&
       list.text
         .trim()
         .split("\n")
-        .every((l) => l.includes(`http://localhost:${PORT}/r/`)),
+        .every((l) => l.startsWith("tape://") && !l.includes("http://localhost:")),
     list.text,
   );
-  const overview = await call("get_recording", { recording: link });
+  const queried = await call("list_recordings", { query: "db timeout" });
   check(
-    "MCP get_recording header includes the generated title",
-    typeof meta.title === "string" && overview.text.includes(`# Recording ${created.id}: ${meta.title}`),
-    overview.text.split("\n")[0],
+    "MCP list_recordings(query) searches event content and returns a match snippet",
+    queried.text.includes("tape://1") && queried.text.includes("match:") && !queried.res.isError,
+    queried.text,
+  );
+  const overview = await call("get_recording", { recording: "tape://1" });
+  check(
+    "MCP get_recording accepts tape://1 and header includes #1 and the generated title",
+    typeof meta.title === "string" &&
+      overview.text.includes(`# Tape #1: ${meta.title}`) &&
+      overview.text.includes(`Ref: ${meta.ref} (id: ${created.id})`),
+    overview.text.split("\n").slice(0, 6).join(" | "),
   );
   check(
     "MCP get_recording timeline has the 500 and the click",
@@ -798,29 +828,55 @@ try {
     overview.text.includes(`Switched to tab "Settings" (${SITE}/?tab=other)`),
     overview.text,
   );
+  const overviewLatest = await call("get_recording", { recording: "tape://latest" });
+  check("MCP get_recording accepts tape://latest", overviewLatest.text === overview.text);
+  const focusedEvent = await call("get_recording", { recording: `tape://1#${saveIndex}` });
+  check(
+    "MCP get_recording with #event anchor expands the failed request body at the top",
+    focusedEvent.text.includes(`## Focused event (#${saveIndex})`) &&
+      focusedEvent.text.includes('{"error":"db timeout"}') &&
+      !focusedEvent.res.isError,
+    focusedEvent.text.slice(0, 400),
+  );
+  const focusedMoment = await call("get_recording", { recording: "tape://1/@0:01" });
+  check(
+    "MCP get_recording with @time anchor focuses that moment and reports exact ms",
+    focusedMoment.text.includes("## Focused moment (0:01)") &&
+      focusedMoment.text.includes("Frame timestamp: 1000 ms") &&
+      !focusedMoment.res.isError,
+    focusedMoment.text.slice(0, 400),
+  );
   const net = await call("get_network", {
-    recording: created.id,
-    statusCode: ["5xx"],
+    recording: `tape://1#${saveIndex}`,
   });
   check(
-    "MCP get_network 5xx returns POST /api/save → 500 with body",
+    "MCP get_network inherits #event anchor and returns POST /api/save → 500 with body",
     net.text.includes(`POST ${SITE}/api/save → 500`) && net.text.includes('{"error":"db timeout"}'),
     net.text,
   );
   const con = await call("get_console", {
-    recording: created.id,
+    recording: "tape://1",
     logLevel: ["error"],
   });
   check("MCP get_console errors include the exception", con.text.includes("Boom after save"), con.text);
   if (speech) {
     const tr = await call("get_transcript", {
-      recording: created.id,
+      recording: "tape://1",
       format: "text",
     });
     check("MCP get_transcript has the spoken words", /save/i.test(tr.text) && /timeout/i.test(tr.text), tr.text);
   }
+  const anchoredFrame = await call("get_frames", {
+    recording: "tape://1/@0:01",
+    size: "small",
+  });
+  check(
+    "MCP get_frames inherits @time anchor from tape://1/@0:01",
+    anchoredFrame.res.content.filter((c) => c.type === "image").length === 1 && anchoredFrame.text.includes("Frame at 0:01.000 (1000 ms)"),
+    anchoredFrame.text,
+  );
   const frames = await call("get_frames", {
-    recording: created.id,
+    recording: "tape://1",
     mode: "at",
     at: [1000, 2500],
     size: "small",
@@ -830,6 +886,18 @@ try {
     "MCP get_frames returns 2 JPEGs and saves them",
     frames.res.content.filter((c) => c.type === "image").length === 2 && frames.text.includes("Saved:"),
     frames.text,
+  );
+  const resources = await mcp.listResources();
+  const templates = await mcp.listResourceTemplates();
+  const readRes = await mcp.readResource({ uri: `tape://1#${saveIndex}` });
+  const readText = (readRes.contents[0] as { text?: string } | undefined)?.text ?? "";
+  check(
+    "MCP exposes tape://latest and tape://{+ref} resources with anchor support",
+    resources.resources.some((r) => r.uri === "tape://latest") &&
+      resources.resources.some((r) => r.uri === meta.ref) &&
+      templates.resourceTemplates.some((t) => t.uriTemplate === "tape://{+ref}") &&
+      readText.includes(`## Focused event (#${saveIndex})`),
+    JSON.stringify({ resources: resources.resources.map((r) => r.uri), templates: templates.resourceTemplates.map((t) => t.uriTemplate) }),
   );
   await mcp.close();
 
@@ -997,7 +1065,7 @@ try {
     JSON.stringify({ ...steps, duration: ps.duration }),
   );
   // Clicking an event row seeks there and takes no focus (as in WebKit): the arrows step and Space plays.
-  const row = viewer.locator("[data-event='tab']", { hasText: "Switched to" }).first().locator("button");
+  const row = viewer.locator("[data-event='tab']", { hasText: "Switched to" }).first().locator("> button");
   await row.click();
   await viewer.waitForTimeout(250);
   const rowT = (await state()).t;
@@ -1005,11 +1073,60 @@ try {
   const rowSpace = !(await key("Space")).paused;
   await key("k");
   check("player: → and Space work right after clicking an event row", near(rowStep, 5) && rowSpace, JSON.stringify({ rowStep, rowSpace }));
-  // Copy link sits in the header; after a click there Space must still reach the player.
-  await viewer.getByRole("button", { name: /^Copy link/ }).click();
+  // Copy ref sits in the header; after a click there Space must still reach the player, and clipboard gets tape://1/...
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: `http://localhost:${PORT}` });
+  await viewer.getByRole("button", { name: /^Copy ref/ }).click();
+  const headerClip = await viewer.evaluate(() => navigator.clipboard.readText()).catch((err: Error) => `error: ${err.message}`);
   const copySpace = !(await key("Space")).paused;
   await key("k");
-  check("player: Space plays right after clicking Copy link", copySpace);
+  check(
+    "player: Copy ref copies tape://1/... and Space still plays right after clicking it",
+    copySpace && headerClip.startsWith("tape://1/"),
+    JSON.stringify({ copySpace, headerClip }),
+  );
+  // Shift+C and the transport button both copy the moment ref at the current playhead without triggering captions.
+  await key("Home");
+  await key("ArrowRight"); // 0:05
+  await viewer.keyboard.press("Shift+C");
+  await viewer.waitForTimeout(150);
+  const momentClip = await viewer.evaluate(() => navigator.clipboard.readText()).catch((err: Error) => `error: ${err.message}`);
+  await key("ArrowRight"); // 0:10
+  await viewer.getByRole("button", { name: "Copy moment ref" }).click();
+  await viewer.waitForTimeout(150);
+  const momentBtnClip = await viewer.evaluate(() => navigator.clipboard.readText()).catch((err: Error) => `error: ${err.message}`);
+  check(
+    "player: Shift+C and Copy moment button copy tape://1/@0:05 and tape://1/@0:10",
+    momentClip === "tape://1/@0:05" && momentBtnClip === "tape://1/@0:10",
+    JSON.stringify({ momentClip, momentBtnClip }),
+  );
+  // Event row copy button and real pointer-driven drag-and-drop both produce tape://1#<index>.
+  await failedRow.hover();
+  await failedRow.getByRole("button", { name: `Copy tape://1#${saveIndex}` }).click();
+  await viewer.waitForTimeout(150);
+  const eventClip = await viewer.evaluate(() => navigator.clipboard.readText()).catch((err: Error) => `error: ${err.message}`);
+  await viewer.evaluate(() => {
+    const z = document.createElement("div");
+    z.id = "tape-drop-zone";
+    Object.assign(z.style, { position: "fixed", left: "16px", bottom: "16px", width: "160px", height: "80px", zIndex: "99999" });
+    z.addEventListener("dragover", (e) => e.preventDefault());
+    z.addEventListener("drop", (e) => {
+      e.preventDefault();
+      z.dataset.dropped = e.dataTransfer?.getData("text/plain") ?? "";
+    });
+    document.body.appendChild(z);
+  });
+  await failedRow.locator("> button").dragTo(viewer.locator("#tape-drop-zone"));
+  const draggedEventRef = await viewer.evaluate(() => {
+    const z = document.getElementById("tape-drop-zone");
+    const val = z?.dataset.dropped ?? "";
+    z?.remove();
+    return val;
+  });
+  check(
+    "viewer: event row copy button and pointer drag-and-drop emit tape://1#<index>",
+    eventClip === `tape://1#${saveIndex}` && draggedEventRef === `tape://1#${saveIndex}`,
+    JSON.stringify({ eventClip, draggedEventRef, expected: `tape://1#${saveIndex}` }),
+  );
   // Clicking a transport button while editing the title still saves the title and hands the keys back to the player.
   // The rename steps above left a title, so select it first: the typed text replaces it.
   await viewer.getByRole("textbox", { name: "Recording title" }).click();
@@ -1403,6 +1520,49 @@ try {
   });
   check("playhead moves every frame during playback", playhead.positions >= Math.min(20, playhead.frames * 0.5), JSON.stringify(playhead));
 
+  // Deep-link anchoring: /open?ref=tape://1/@0:05 seeks the video, and /open?ref=tape://1#<index> opens that event.
+  const deepPage = await context.newPage();
+  await deepPage.goto(`http://localhost:${PORT}/open?ref=${encodeURIComponent("tape://1/@0:05")}`);
+  await deepPage.locator("video").waitFor({ timeout: 10_000 });
+  const deepTime = await deepPage
+    .waitForFunction(
+      () => {
+        const v = document.querySelector("video") as HTMLVideoElement | null;
+        return v && v.readyState >= 1 && Math.abs(v.currentTime - 5) < 0.5 ? v.currentTime : false;
+      },
+      undefined,
+      { timeout: 10_000 },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+  check("viewer deep-link /open?ref=tape://1/@0:05 seeks to 0:05", deepTime);
+  await deepPage.goto(`http://localhost:${PORT}/open?ref=${encodeURIComponent(`tape://1#${saveIndex}`)}`);
+  const deepExpanded = await deepPage
+    .locator(`[data-key="e${saveIndex}"] > button[aria-expanded="true"]`)
+    .waitFor({ timeout: 10_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  const expectedEventS = Math.max(0, ((save[0]!.ms as number) - 300) / 1000);
+  const deepEventSeek = await deepPage
+    .waitForFunction(
+      (targetS) => {
+        const v = document.querySelector("video") as HTMLVideoElement | null;
+        return v && v.readyState >= 1 && Math.abs(v.currentTime - targetS) < 0.6;
+      },
+      expectedEventS,
+      { timeout: 10_000 },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+  check("viewer deep-link /open?ref=tape://1#<index> seeks and auto-expands that event row", deepExpanded && deepEventSeek);
+  await deepPage.close();
+
   streams = 0;
   await viewer.goto(`http://localhost:${PORT}/`);
   const card = viewer.locator(`a[href="/r/${created.id}"]`);
@@ -1429,22 +1589,40 @@ try {
   check("library shows a rename without a reload", liveInLibrary, await card.textContent());
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "library.png") });
 
-  // Copy link confirms on the button itself, and the link really lands on the clipboard.
-  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: `http://localhost:${PORT}` });
-  const copyButton = viewer.getByRole("button", { name: "Copy link for an agent" }).first();
+  // Copy ref confirms on the button itself, copies the tape:// ref, and dragging the card carries the same ref.
+  const expectedRef = (await api<{ ref: string }>(`/api/recordings/${created.id}`)).ref;
+  const copyButton = viewer.getByRole("button", { name: "Copy ref for an agent" }).first();
   await copyButton.click();
   const confirmed = await copyButton
-    .getByText("Copied", { exact: true })
-    .waitFor({ state: "visible", timeout: 2_000 })
+    .locator("[aria-live=polite]", { hasText: "Copied" })
+    .waitFor({ state: "attached", timeout: 2_000 })
     .then(
       () => true,
       () => false,
     );
   const clipboard = await viewer.evaluate(() => navigator.clipboard.readText()).catch((err: Error) => `error: ${err.message}`);
+  await viewer.evaluate(() => {
+    const z = document.createElement("div");
+    z.id = "tape-card-drop";
+    Object.assign(z.style, { position: "fixed", right: "16px", bottom: "16px", width: "160px", height: "80px", zIndex: "99999" });
+    z.addEventListener("dragover", (e) => e.preventDefault());
+    z.addEventListener("drop", (e) => {
+      e.preventDefault();
+      z.dataset.dropped = e.dataTransfer?.getData("text/plain") ?? "";
+    });
+    document.body.appendChild(z);
+  });
+  await viewer.locator("[data-slot=card]").first().dragTo(viewer.locator("#tape-card-drop"));
+  const draggedCardRef = await viewer.evaluate(() => {
+    const z = document.getElementById("tape-card-drop");
+    const val = z?.dataset.dropped ?? "";
+    z?.remove();
+    return val;
+  });
   check(
-    "library Copy link confirms on the button and copies the link",
-    confirmed && clipboard === link,
-    JSON.stringify({ confirmed, clipboard }),
+    "library Copy ref confirms on the button, copies tape://1/<slug>, and pointer drag-and-drop emits the same ref",
+    confirmed && clipboard === expectedRef && expectedRef.startsWith("tape://1/") && draggedCardRef === expectedRef,
+    JSON.stringify({ confirmed, clipboard, draggedCardRef, expectedRef }),
   );
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "library-copied.png") });
 
@@ -2740,7 +2918,7 @@ try {
   );
   await stopRetention();
 
-  await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${link}\n`);
+  await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${created.ref}\n`);
 
   // 14. Against a release app: Connect Agent → Add, then the person moves Tape.app to another folder
   //     and opens it. The agent's registration must keep working without registering again.

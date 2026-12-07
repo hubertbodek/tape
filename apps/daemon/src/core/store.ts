@@ -1,8 +1,29 @@
 import { randomBytes } from "node:crypto";
-import { appendFile, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import {
+  formatTimeAnchor,
+  ID_RE,
+  parseRecordingRef,
+  recordingRef,
+  RefError,
+  slugifyTitle,
+  viewerPathFor,
+  type ParsedRecordingRef,
+} from "./refs.ts";
 import type { CapturedEvent, IndexedEvent, RecordingMeta, TranscriptSegment } from "./types.ts";
+
+export { formatTimeAnchor, ID_RE, parseRecordingRef, recordingRef, RefError, slugifyTitle, viewerPathFor, type ParsedRecordingRef };
+
+export class RecordingNotFoundError extends Error {
+  readonly status = 404;
+  readonly code = "NOT_FOUND";
+  constructor(message: string) {
+    super(message);
+    this.name = "RecordingNotFoundError";
+  }
+}
 
 export const DEFAULT_PORT = 47823;
 
@@ -18,25 +39,15 @@ export function recordingLink(id: string, base = serverUrl()): string {
   return `${base.replace(/\/$/, "")}/r/${id}`;
 }
 
-const ID_RE = /^[a-z0-9]{6,32}$/;
-
-/** Accepts a bare id or any link that ends in /r/<id> (with optional query or hash). */
-export function parseRecordingRef(ref: string): string {
-  const trimmed = ref.trim();
-  if (ID_RE.test(trimmed)) return trimmed;
-  const m = trimmed.match(/\/r\/([a-z0-9]{6,32})(?:[/?#]|$)/);
-  if (m) return m[1]!;
-  throw new Error(`Not a Tape recording id or link: ${ref}`);
-}
-
 export function newRecordingId(): string {
-  // 10 chars of base36: short enough to read aloud, enough entropy for one person's library.
+  // 10 chars of base36: unique directory name on disk; user-facing refs use the sequential tape number.
   const bytes = randomBytes(10);
   return Array.from(bytes, (b) => (b % 36).toString(36)).join("");
 }
 
 export class RecordingStore {
   readonly root: string;
+  private seqLock: Promise<void> = Promise.resolve();
 
   constructor(home = tapeHome()) {
     this.root = join(home, "recordings");
@@ -51,18 +62,124 @@ export class RecordingStore {
     return join(this.dir(id), name);
   }
 
+  /**
+   * Allocates the next monotonic local tape number (#1, #2, ...) for this library.
+   * Each number is claimed atomically via `O_CREAT | O_EXCL` under `<root>/.numbers/<n>`, so
+   * concurrent processes can never collide or need stale-lock reclamation, and deleted recordings
+   * never reuse numbers. `<root>/.counter` is maintained as a best-effort high-water mark.
+   */
+  private async nextNumber(): Promise<number> {
+    let allocated = 1;
+    const run = this.seqLock.then(async () => {
+      const claimsDir = join(this.root, ".numbers");
+      await mkdir(claimsDir, { recursive: true });
+      const counterPath = join(this.root, ".counter");
+      let current = 0;
+      try {
+        const parsed = Number.parseInt((await readFile(counterPath, "utf8")).trim(), 10);
+        if (Number.isSafeInteger(parsed) && parsed > 0) current = parsed;
+      } catch {
+        // Missing or unreadable counter: recover from existing recordings and claims below.
+      }
+      const [existing, claims] = await Promise.all([this.list(), readdir(claimsDir).catch(() => [] as string[])]);
+      for (const m of existing) {
+        if (typeof m.number === "number" && Number.isSafeInteger(m.number) && m.number > current) current = m.number;
+      }
+      for (const name of claims) {
+        if (/^\d+$/.test(name)) {
+          const n = Number.parseInt(name, 10);
+          if (Number.isSafeInteger(n) && n > current) current = n;
+        }
+      }
+      let candidate = current + 1;
+      for (;;) {
+        try {
+          const fh = await open(join(claimsDir, String(candidate)), "wx");
+          await fh.close();
+          allocated = candidate;
+          break;
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+            candidate++;
+            continue;
+          }
+          throw err;
+        }
+      }
+      try {
+        const latest = Number.parseInt((await readFile(counterPath, "utf8").catch(() => "")).trim(), 10);
+        if (!Number.isSafeInteger(latest) || allocated > latest) {
+          const tmp = `${counterPath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+          await writeFile(tmp, `${allocated}\n`);
+          await rename(tmp, counterPath);
+        }
+      } catch {
+        // Claim files in `.numbers/` remain authoritative even if the watermark write races.
+      }
+    });
+    this.seqLock = run.catch(() => {});
+    await run;
+    return allocated;
+  }
+
   async create(meta: Omit<RecordingMeta, "id" | "createdAt" | "status"> & Partial<RecordingMeta>): Promise<RecordingMeta> {
     const id = meta.id ?? newRecordingId();
+    const number = meta.number ?? (await this.nextNumber());
     await mkdir(this.dir(id), { recursive: true });
     const full: RecordingMeta = {
       createdAt: new Date().toISOString(),
       status: "recording",
       ...meta,
       id,
+      number,
     };
     await this.writeMeta(full);
     await writeFile(this.file(id, "events.jsonl"), "", { flag: "a" });
     return full;
+  }
+
+  /** Resolves a tape:// ref, number, "latest", id, or legacy URL into its RecordingMeta and parsed anchor. */
+  async resolve(ref: string | ParsedRecordingRef): Promise<{ meta: RecordingMeta; parsed: ParsedRecordingRef }> {
+    const parsed = typeof ref === "string" ? parseRecordingRef(ref) : ref;
+    const { target } = parsed;
+    if (target.kind === "id") {
+      return { meta: await this.readMeta(target.id), parsed };
+    }
+    const all = await this.list();
+    if (target.kind === "latest") {
+      const latest = all.find((m) => m.status !== "recording") ?? all[0];
+      if (!latest) throw new RecordingNotFoundError("No recordings yet");
+      return { meta: latest, parsed };
+    }
+    const byNumber = all.find((m) => m.number === target.number);
+    if (byNumber) return { meta: byNumber, parsed };
+    // Fallback if a legacy recording happened to have an all-digit id.
+    const asId = String(target.number);
+    if (ID_RE.test(asId) && (await this.exists(asId))) {
+      return { meta: await this.readMeta(asId), parsed };
+    }
+    throw new RecordingNotFoundError(`Recording #${target.number} not found`);
+  }
+
+  /**
+   * Waits briefly while a just-stopped recording finishes probing/transcription so an immediate paste
+   * after stop returns the complete transcript in one call. Never waits while still actively recording.
+   */
+  async waitUntilProcessed(id: string, opts: { timeoutMs?: number; pollMs?: number } = {}): Promise<RecordingMeta> {
+    const timeoutMs = opts.timeoutMs ?? 15_000;
+    const pollMs = opts.pollMs ?? 250;
+    let meta = await this.readMeta(id);
+    if (meta.status !== "processing" || timeoutMs <= 0) return meta;
+    const deadline = Date.now() + timeoutMs;
+    while (meta.status === "processing" && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, Math.min(pollMs, Math.max(10, deadline - Date.now()))));
+      try {
+        meta = await this.readMeta(id);
+      } catch (err) {
+        if (err instanceof RecordingNotFoundError || (err as NodeJS.ErrnoException).code === "ENOENT") throw err;
+      }
+    }
+    return meta;
   }
 
   async exists(id: string): Promise<boolean> {
@@ -78,7 +195,7 @@ export class RecordingStore {
     try {
       return JSON.parse(await readFile(this.file(id, "meta.json"), "utf8")) as RecordingMeta;
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new Error(`Recording ${id} not found in ${this.root}`);
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new RecordingNotFoundError(`Recording ${id} not found`);
       throw err;
     }
   }

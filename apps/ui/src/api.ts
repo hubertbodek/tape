@@ -25,7 +25,7 @@ export type {
   TitleStatus,
   TranscriptSegment,
 };
-export type Recording = RecordingMeta & { link: string };
+export type Recording = RecordingMeta & { link: string; ref: string };
 
 export interface Health {
   ok: boolean;

@@ -2,10 +2,10 @@
 
 ## Sub-features
 
-- Library `/`: heading "Recordings", cards with poster, duration badge, title (or "Untitled recording"), date and "<lang> transcript", status badge when not ready, **Copy link** button; header shows "Browser: <name>" or "No browser extension connected"; **Titles** button (opens the **Local AI titles** dialog, `/titles`); **Connect agent** button; empty state with ⌃⌥⌘R hint.
+- Library `/`: heading "Recordings", cards with poster, duration badge, title (or "Untitled recording"), tape `#number`, date and "<lang> transcript", status badge when not ready, **Copy ref** button (`tape://<n>/<slug>`), draggable card (`text/plain` = ref); header shows "Browser: <name>" or "No browser extension connected"; **Titles** button (opens the **Local AI titles** dialog, `/titles`); **Connect agent** button; empty state with ⌃⌥⌘R hint.
 - Live updates through Server-Sent Events (`/api/stream`): new, stopped, processed and renamed recordings appear without reload. The page holds one stream connection (`useDaemonStream` in `apps/ui/src/queries.ts`), which invalidates the TanStack Query cache; the titles dialog's Ollama pull progress arrives on the same stream (`titles` event).
-- Recording `/r/<id>`: video with poster, editable title (saved on blur/Enter via `PATCH`; a renamed title is never replaced by auto-titling), Voiceover card synced to playback, facts line (date, duration, size, microphone, transcript, browser), **Copy link for agent**.
-- Event panel: tabs Timeline / Network / Console / Transcript with counts, **Filter…** box, rows that seek the video and expand to URL, status, bodies and headers.
+- Recording `/r/<id>` (plus `?at=<ms>` and `?event=<index>` from `/open?ref=tape://...`): video with poster, editable title (saved on blur/Enter via `PATCH`; a renamed title is never replaced by auto-titling), Voiceover card synced to playback, facts line (date, duration, size, microphone, transcript, browser), **Copy ref for agent**, playhead moment copy (`⇧C` / transport button → `tape://<n>/@M:SS`).
+- Event panel: tabs Timeline / Network / Console / Transcript with counts, **Filter…** box, rows that seek the video, expand to URL/status/bodies/headers, copy their `tape://<n>#<index>` (or `@M:SS`) ref on click, and drag out with `text/plain` set to that ref.
 - Connect agent `/connect`: agent list with **Add**, manual command/JSON.
 - The same build runs in a browser and in the Tape window (WKWebView); app-only controls (record button, native copy, header **Back** / **Forward**) appear only in the window.
 - Header **Back** / **Forward** (window only): enabled from the app's `canGoBack` / `canGoForward` (`tape:history` event + `history` query, `apps/ui/src/native.ts`); Back to the library returns to its scroll position.
@@ -29,7 +29,7 @@ Selectors (from `apps/ui/src`):
 | ---------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Library heading  | `getByRole("heading", { name: "Recordings" })`                                                                      |
 | A recording card | `a[href="/r/<id>"]`                                                                                                 |
-| Card copy button | `getByRole("button", { name: "Copy link for an agent" })`                                                           |
+| Card copy button | `getByRole("button", { name: "Copy ref for an agent" })`                                                            |
 | Event rows       | `[data-event]`, by kind `[data-event="network"]`, `"console"`, `"say"`, `"click"`… ; expand with the row's `button` |
 | Event tabs       | `getByRole("tablist", { name: "Events" })`, tabs "Timeline", "Network", "Console", "Transcript"                     |
 | Filter           | `getByRole("textbox", { name: "Filter events" })`                                                                   |

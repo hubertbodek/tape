@@ -1,5 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { SearchIcon, XIcon } from "lucide-react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { recordingRef } from "@tape/daemon/refs";
+import { CheckIcon, CopyIcon, SearchIcon, XIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,7 @@ import { api, type IndexedEvent, type Recording as Meta, type TranscriptSegment 
 import { CopyButton } from "../CopyButton.tsx";
 import { clock, count, durationClock } from "../format.ts";
 import { Header } from "../Header.tsx";
+import { native } from "../native.ts";
 import { useEvents, useRecording, useTranscript, useRename } from "../queries.ts";
 import {
   noFocusOnPress,
@@ -65,14 +67,14 @@ function rowsFor(tab: Tab, events: IndexedEvent[], transcript: TranscriptSegment
   return [...tl, ...say].sort((a, b) => a.ms - b.ms || (a.kind === "say" ? -1 : 1));
 }
 
-export function Recording({ id }: { id: string }) {
+export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number; eventIndex?: number }) {
   const video = useRef<HTMLVideoElement>(null);
   const tabList = useRef<HTMLDivElement>(null);
   useScrollEdges(tabList);
-  // Meta, events and transcript load in parallel; the daemon stream refetches them when the recording changes.
+  // Meta and transcript load in parallel; events key on ready vs live so finalized #index refs never reuse an in-flight pre-finalization fetch.
   const metaQuery = useRecording(id);
   const meta = metaQuery.data ?? null;
-  const eventsQuery = useEvents(id);
+  const eventsQuery = useEvents(id, meta?.status);
   const transcriptQuery = useTranscript(id);
   const events = eventsQuery.data ?? NO_EVENTS;
   const transcript = transcriptQuery.data ?? NO_SEGMENTS;
@@ -145,6 +147,20 @@ export function Recording({ id }: { id: string }) {
     if (v) seekTo(Math.min(endMs(), Math.max(0, v.currentTime * 1000 + by)));
   };
   const playState = () => (video.current?.paused ? "Paused" : "Play");
+  const copyMoment = useCallback(async () => {
+    if (!meta) return false;
+    const ms = readNow();
+    const ref = recordingRef(meta, { atMs: ms });
+    try {
+      await native.copy(ref);
+      showHud(`Copied @${clock(ms)}`);
+      return true;
+    } catch {
+      toast.error("Could not copy to the clipboard");
+      return false;
+    }
+  }, [meta, readNow, showHud]);
+
   const keys: KeyMap = {
     " ": () => (player.toggle(), playState()),
     k: () => (player.toggle(), playState()),
@@ -166,6 +182,9 @@ export function Recording({ id }: { id: string }) {
     ">": () => rateBy(1),
     ".": () => rateBy(1),
     c: () => (view.toggleCaptions(), view.captions ? "Captions off" : "Captions on"),
+    "Shift+c": () => {
+      void copyMoment();
+    },
     t: view.toggleTheater,
     f: view.toggleFull,
     p: view.togglePanel,
@@ -197,6 +216,116 @@ export function Recording({ id }: { id: string }) {
   }
   useViewerKeys(playable, keys, showHud);
 
+  // Deep-link time anchor (?at=9000 from tape://42/@0:09): seek once metadata is ready.
+  const appliedAt = useRef<string | null>(null);
+  useEffect(() => {
+    if (!playable || atMs === undefined) return;
+    const anchorKey = `${id}@${atMs}`;
+    if (appliedAt.current === anchorKey) return;
+    const v = video.current;
+    if (!v) return;
+    const apply = () => {
+      appliedAt.current = anchorKey;
+      const targetS = Number.isFinite(v.duration) ? Math.min(v.duration, atMs / 1000) : atMs / 1000;
+      v.currentTime = Math.max(0, targetS);
+      setNowMs(targetS * 1000);
+    };
+    if (v.readyState >= 1) {
+      apply();
+      return;
+    }
+    v.addEventListener("loadedmetadata", apply, { once: true });
+    return () => v.removeEventListener("loadedmetadata", apply);
+  }, [id, playable, atMs]);
+
+  // Deep-link event anchor (?event=12 or #12 from tape://42#12): seek video once finalized events and metadata are ready.
+  const eventsFinalized = meta?.status === "ready" || meta?.status === "failed";
+  const appliedEventSeek = useRef<string | null>(null);
+  useEffect(() => {
+    if (!playable || !eventsFinalized || eventIndex === undefined || !eventsQuery.isSuccess || eventsQuery.isPlaceholderData) return;
+    const anchorKey = `${id}#${eventIndex}`;
+    if (appliedEventSeek.current === anchorKey) return;
+    const ev = events.find((e) => e.index === eventIndex);
+    const v = video.current;
+    if (!ev || !v) return;
+    const targetMs = Math.max(0, ev.ms - 300);
+    const apply = () => {
+      appliedEventSeek.current = anchorKey;
+      const targetS = Number.isFinite(v.duration) ? Math.min(v.duration, targetMs / 1000) : targetMs / 1000;
+      v.currentTime = Math.max(0, targetS);
+      setNowMs(ev.ms);
+    };
+    if (v.readyState >= 1) {
+      apply();
+      return;
+    }
+    v.addEventListener("loadedmetadata", apply, { once: true });
+    return () => v.removeEventListener("loadedmetadata", apply);
+  }, [id, playable, eventsFinalized, eventIndex, eventsQuery.isSuccess, eventsQuery.isPlaceholderData, events]);
+
+  // Deep-link event anchor: reveal side panel, clear hiding filters, pick a tab containing the event, and expand detail.
+  const appliedEventRow = useRef<string | null>(null);
+  const [pendingScrollKey, setPendingScrollKey] = useState<string | null>(null);
+  const viewPanel = view.panel;
+  const togglePanel = view.togglePanel;
+  useEffect(() => {
+    if (eventIndex === undefined || !eventsFinalized || !eventsQuery.isSuccess || eventsQuery.isPlaceholderData || !meta) return;
+    const anchorKey = `${id}#${eventIndex}`;
+    if (appliedEventRow.current === anchorKey) return;
+    const ev = events.find((e) => e.index === eventIndex);
+    if (!ev) return;
+    appliedEventRow.current = anchorKey;
+
+    if (playable && !viewPanel) togglePanel();
+    setNeedle("");
+    setFailedOnly(false);
+
+    const rowKey = keyOf(ev);
+    const inCurrentTab = rowsFor(tab, events, transcript).some((r) => keyOf(r) === rowKey);
+    if (!inCurrentTab) {
+      const inTimeline = rowsFor("timeline", events, transcript).some((r) => keyOf(r) === rowKey);
+      if (inTimeline) setTab("timeline");
+      else if (ev.kind === "network") setTab("network");
+      else if (ev.kind === "console") setTab("console");
+    }
+    if (canOpen(ev)) {
+      setOpen((prev) => new Set(prev).add(rowKey));
+    }
+    setPendingScrollKey(rowKey);
+  }, [
+    id,
+    meta,
+    playable,
+    eventsFinalized,
+    eventIndex,
+    eventsQuery.isSuccess,
+    eventsQuery.isPlaceholderData,
+    events,
+    transcript,
+    tab,
+    viewPanel,
+    togglePanel,
+  ]);
+
+  // Scroll the focused deep-link row into view once the panel and target tab have rendered it.
+  useEffect(() => {
+    if (!pendingScrollKey || (playable && !viewPanel)) return;
+    let frame2 = 0;
+    const frame1 = requestAnimationFrame(() => {
+      frame2 = requestAnimationFrame(() => {
+        const row = document.querySelector<HTMLElement>(`.v-panel [data-key="${pendingScrollKey}"]`);
+        const box = row?.closest<HTMLElement>("[data-slot=tabs-content]");
+        if (!row || !box) return;
+        box.scrollTop = Math.max(0, row.offsetTop - box.offsetTop - box.clientHeight * 0.25);
+        setPendingScrollKey(null);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame1);
+      cancelAnimationFrame(frame2);
+    };
+  }, [pendingScrollKey, playable, viewPanel, tab, rows]);
+
   // While playing, keep the current row in view in the side panel (its own scroll, never the page).
   useEffect(() => {
     if (player.paused || !currentKey) return;
@@ -218,6 +347,17 @@ export function Recording({ id }: { id: string }) {
       });
     }
   }, []);
+
+  // Precompute shareable row refs only once processing is ready AND finalized events have loaded,
+  // so a ready meta never exposes pre-finalized #index refs from an earlier or in-flight fetch.
+  const rowRefs = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!meta || meta.status !== "ready" || !eventsQuery.isSuccess || eventsQuery.isPlaceholderData || eventsQuery.isFetching) return map;
+    for (const e of rows) {
+      map.set(keyOf(e), e.kind === "say" ? recordingRef(meta, { atMs: e.ms }) : recordingRef(meta, { eventIndex: e.index }));
+    }
+    return map;
+  }, [meta, rows, eventsQuery.isSuccess, eventsQuery.isPlaceholderData, eventsQuery.isFetching]);
 
   if (metaQuery.isError && !meta) {
     return (
@@ -259,7 +399,9 @@ export function Recording({ id }: { id: string }) {
               <Facts meta={meta} short className="max-lg:hidden" />
             </span>
           ) : (
-            <span className="min-w-0 truncate type-code text-muted-foreground">{id}</span>
+            <span className="min-w-0 truncate type-code text-muted-foreground" title={meta?.ref}>
+              {meta ? (meta.number != null ? `tape://${meta.number}` : `tape://r/${id}`) : id}
+            </span>
           )}
           <span className="flex-1" />
           {meta && meta.status !== "ready" && (
@@ -267,8 +409,8 @@ export function Recording({ id }: { id: string }) {
               {meta.status}
             </Badge>
           )}
-          <CopyButton text={meta?.link ?? ""} disabled={!meta} onMouseDown={noFocusOnPress}>
-            Copy link<span className="max-sm:hidden"> for agent</span>
+          <CopyButton text={meta?.ref ?? ""} title={meta?.ref} disabled={!meta} onMouseDown={noFocusOnPress}>
+            Copy ref<span className="max-sm:hidden"> for agent</span>
           </CopyButton>
         </Header>
       </div>
@@ -352,7 +494,16 @@ export function Recording({ id }: { id: string }) {
 
       {playable && (
         <div className={cn("v-ctl", floating && "dark")}>
-          <Transport player={player} view={view} nowMs={nowMs} durationMs={durationMs} hasAudio={hasAudio} stats={stats} />
+          <Transport
+            player={player}
+            view={view}
+            nowMs={nowMs}
+            durationMs={durationMs}
+            hasAudio={hasAudio}
+            stats={stats}
+            momentRef={meta ? recordingRef(meta, { atMs: nowMs }) : undefined}
+            onCopyMoment={meta ? copyMoment : undefined}
+          />
           {tape !== "expanded" && (
             <TapeStrip
               variant={tape}
@@ -434,7 +585,7 @@ export function Recording({ id }: { id: string }) {
                 rows.map((e) => {
                   const key = keyOf(e);
                   const now = e.kind === "say" ? nowMs >= e.ms && nowMs < e.end : key === currentKey;
-                  return <EventRow key={key} e={e} now={now} open={open.has(key)} onSeek={seek} />;
+                  return <EventRow key={key} e={e} rowRef={rowRefs.get(key)} now={now} open={open.has(key)} onSeek={seek} />;
                 })}
             </TabsContent>
           ))}
@@ -565,7 +716,54 @@ function Facts({ meta, short, className }: { meta: Meta; short?: boolean; classN
   );
 }
 
-const EventRow = memo(function EventRow({ e, now, open, onSeek }: { e: Row; now: boolean; open: boolean; onSeek: (e: Row) => void }) {
+function EventCopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  async function copy(ev: MouseEvent) {
+    ev.stopPropagation();
+    try {
+      await native.copy(text);
+    } catch {
+      toast.error("Could not copy to the clipboard");
+      return;
+    }
+    setCopied(true);
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopied(false), 1600);
+  }
+
+  return (
+    <span className="absolute top-1 right-1.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        aria-label={`Copy ${text}`}
+        title={`Copy ${text}`}
+        className="bg-muted/90 text-muted-foreground hover:bg-muted hover:text-foreground"
+        onMouseDown={noFocusOnPress}
+        onClick={copy}
+      >
+        {copied ? <CheckIcon className="text-success" /> : <CopyIcon />}
+      </Button>
+    </span>
+  );
+}
+
+const EventRow = memo(function EventRow({
+  e,
+  rowRef,
+  now,
+  open,
+  onSeek,
+}: {
+  e: Row;
+  rowRef?: string;
+  now: boolean;
+  open: boolean;
+  onSeek: (e: Row) => void;
+}) {
   const tone =
     e.kind === "say"
       ? "text-foreground"
@@ -579,17 +777,41 @@ const EventRow = memo(function EventRow({ e, now, open, onSeek }: { e: Row; now:
     <div
       data-event={e.kind}
       data-key={keyOf(e)}
+      data-ref={rowRef}
       className={cn(
-        "border-b [contain-intrinsic-size:auto_31px] [content-visibility:auto]",
+        "group relative border-b [contain-intrinsic-size:auto_31px] [content-visibility:auto]",
         now && "bg-record/10 shadow-[inset_2px_0_0_var(--record)]",
       )}
     >
       <Item
         size="xs"
         render={
-          <button type="button" aria-expanded={canOpen(e) ? open : undefined} onMouseDown={noFocusOnPress} onClick={() => onSeek(e)} />
+          <button
+            type="button"
+            draggable={!!rowRef}
+            onDragStart={(ev) => {
+              if (!rowRef) return;
+              ev.dataTransfer.setData("text/plain", rowRef);
+              ev.dataTransfer.setData("text/uri-list", rowRef);
+              ev.dataTransfer.effectAllowed = "copy";
+            }}
+            aria-expanded={canOpen(e) ? open : undefined}
+            onMouseDown={(ev) => {
+              // Do not call preventDefault() on a draggable row: WebKit (WKWebView) suppresses dragstart when mousedown is cancelled.
+              // Blur any focused editor (e.g. title) so edits save, and drop button focus on click so Space stays with the player.
+              if (!rowRef) {
+                noFocusOnPress(ev);
+              } else if (document.activeElement instanceof HTMLElement && document.activeElement !== ev.currentTarget) {
+                document.activeElement.blur();
+              }
+            }}
+            onClick={(ev) => {
+              ev.currentTarget.blur();
+              onSeek(e);
+            }}
+          />
         }
-        className="grid grid-cols-[52px_62px_minmax(0,1fr)] items-baseline gap-1.5 border-0 px-2.5 py-1.5 text-left hover:bg-muted"
+        className="grid grid-cols-[52px_62px_minmax(0,1fr)] items-baseline gap-1.5 border-0 py-1.5 pr-8 pl-2.5 text-left hover:bg-muted"
       >
         <span className="type-tag text-muted-foreground" title={e.index != null ? `#${e.index}` : undefined}>
           {clock(e.ms)}
@@ -602,6 +824,7 @@ const EventRow = memo(function EventRow({ e, now, open, onSeek }: { e: Row; now:
           <Summary e={e} />
         </span>
       </Item>
+      {rowRef && <EventCopyButton text={rowRef} />}
       {open && e.kind !== "say" && (
         <div className="mx-2.5 mb-2 max-h-[340px] overflow-auto border bg-background px-2.5 py-2 type-code whitespace-pre-wrap wrap-anywhere">
           <Detail e={e} />

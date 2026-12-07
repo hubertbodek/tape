@@ -1,21 +1,58 @@
 // A handful of routes do not need a router library: / (library), /r/<id> (recording), /setup, /doctor and /settings.
+import { parseTimeAnchor } from "@tape/daemon/refs";
 import { useMemo, useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from "react";
 
 export type Route =
   | { name: "library"; connect?: boolean; titles?: boolean }
-  | { name: "recording"; id: string }
+  | { name: "recording"; id: string; atMs?: number; toMs?: number; eventIndex?: number }
   | { name: "setup"; doctor: boolean }
   | { name: "settings" }
   | { name: "notFound" };
 
-export function parse(pathname: string): Route {
+function parseNonNegInt(raw: string | null): number | undefined {
+  if (!raw || !/^\d+$/.test(raw)) return undefined;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) ? n : undefined;
+}
+
+export function parse(pathname: string, search = "", hash = ""): Route {
   if (pathname === "/" || pathname === "/index.html") return { name: "library" };
   if (pathname === "/connect") return { name: "library", connect: true };
   if (pathname === "/titles") return { name: "library", titles: true };
   if (pathname === "/settings") return { name: "settings" };
   if (pathname === "/setup" || pathname === "/doctor") return { name: "setup", doctor: pathname === "/doctor" };
   const m = pathname.match(/^\/r\/([a-z0-9]+)\/?$/);
-  return m ? { name: "recording", id: m[1]! } : { name: "notFound" };
+  if (!m) return { name: "notFound" };
+  const params = new URLSearchParams(search);
+  let atMs: number | undefined;
+  let toMs: number | undefined;
+  const atRaw = params.get("at");
+  if (atRaw) {
+    const ms = parseNonNegInt(atRaw);
+    if (ms !== undefined) atMs = ms;
+    else {
+      try {
+        const parsed = parseTimeAnchor(atRaw);
+        if (parsed) {
+          atMs = parsed.atMs;
+          toMs = parsed.toMs;
+        }
+      } catch {}
+    }
+  }
+  const toRaw = parseNonNegInt(params.get("to"));
+  if (toRaw !== undefined && atMs !== undefined && toRaw >= atMs) toMs = toRaw;
+  let eventIndex = parseNonNegInt(params.get("event"));
+  if (eventIndex === undefined && hash.startsWith("#")) {
+    eventIndex = parseNonNegInt(hash.slice(1));
+  }
+  return {
+    name: "recording",
+    id: m[1]!,
+    ...(atMs !== undefined && { atMs }),
+    ...(toMs !== undefined && { toMs }),
+    ...(eventIndex !== undefined && { eventIndex }),
+  };
 }
 
 const NAV_EVENT = "tape:navigate";
@@ -86,16 +123,21 @@ export function navigate(to: string) {
 
 function subscribe(onChange: () => void) {
   window.addEventListener("popstate", onChange);
+  window.addEventListener("hashchange", onChange);
   window.addEventListener(NAV_EVENT, onChange);
   return () => {
     window.removeEventListener("popstate", onChange);
+    window.removeEventListener("hashchange", onChange);
     window.removeEventListener(NAV_EVENT, onChange);
   };
 }
 
 export function useRoute(): Route {
-  const pathname = useSyncExternalStore(subscribe, () => location.pathname);
-  return useMemo(() => parse(pathname), [pathname]);
+  const key = useSyncExternalStore(subscribe, () => `${location.pathname}\0${location.search}\0${location.hash}`);
+  return useMemo(() => {
+    const [pathname = "/", search = "", hash = ""] = key.split("\0");
+    return parse(pathname, search, hash);
+  }, [key]);
 }
 
 /** An <a> that navigates in place; modified clicks (⌘, middle button) keep their browser meaning. */
