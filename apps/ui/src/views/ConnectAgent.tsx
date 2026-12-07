@@ -10,6 +10,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { api, type AgentList, type AgentStatus } from "../api.ts";
+import { AgentIcon } from "../agentIcons.tsx";
 import { CopyButton } from "../CopyButton.tsx";
 import { keys, useAgents } from "../queries.ts";
 
@@ -18,15 +19,6 @@ const PROMPTS = [
   "Inspect tape://latest and tell me what went wrong",
   "Find failed requests and console errors in tape://latest",
 ];
-
-const MONOGRAM: Record<string, string> = {
-  "claude-code": "CC",
-  "claude-desktop": "C",
-  codex: "Cx",
-  cursor: "Cu",
-  vscode: "VS",
-  other: "…",
-};
 
 /** "Connect your agent": registers Tape's MCP server with an agent, or shows how to do it by hand. */
 export function ConnectAgent({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -94,9 +86,12 @@ function ConnectBody() {
         className="h-auto! w-[220px] shrink-0 items-stretch self-stretch justify-start overflow-auto border-r p-2 max-md:w-full max-md:flex-row max-md:border-r-0 max-md:border-b"
       >
         {data.agents.map((a) => (
-          <TabsTrigger key={a.id} value={a.id} className="h-auto flex-none gap-2.5 px-2 py-1.5 max-md:w-auto">
-            <span className="inline-flex size-6.5 shrink-0 items-center justify-center border bg-muted type-tag text-muted-foreground">
-              {MONOGRAM[a.id]}
+          <TabsTrigger key={a.id} value={a.id} className="group/agent h-auto flex-none gap-2.5 px-2 py-1.5 max-md:w-auto">
+            <span className="inline-flex size-6.5 shrink-0 items-center justify-center border bg-muted">
+              <AgentIcon
+                id={a.id}
+                className="size-3.5 group-hover/agent:text-(--agent-brand,currentColor) group-data-[selected]/agent:text-(--agent-brand,currentColor)"
+              />
             </span>
             <span className="flex-1 text-left whitespace-nowrap">{a.name}</span>
             {a.connection === "connected" && <span className="size-1.75 shrink-0 rounded-full bg-success" title="Connected" />}
