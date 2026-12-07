@@ -3,6 +3,7 @@
 // and must never fire while a text field has focus.
 import type { Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { refBase, stored } from "./page.ts";
 import { blur, clockOf, near, player, videoReady } from "./player.ts";
 import { describe, test } from "./test.ts";
 
@@ -183,12 +184,43 @@ describe("player", () => {
     await expect.poll(async () => (await player(browser)).paused).toBe(false);
   });
 
-  test("Space plays right after clicking Copy link", async ({ browser, screen }) => {
-    await screen.getByRole("button", /^Copy link/).tap();
+  test("Copy ref copies the recording's tape:// ref, and Space still plays right after", async ({
+    browser,
+    recording,
+    request,
+    screen,
+  }) => {
+    const { ref } = await stored(request, recording);
+    await screen.getByRole("button", /^Copy ref/).tap();
 
     await browser.keyboard.press("Space");
 
     await expect.poll(async () => (await player(browser)).paused).toBe(false);
+    expect(await browser.evaluate(() => navigator.clipboard.readText())).toBe(ref);
+  });
+
+  test("Shift+C copies a tape:// ref to the moment at the playhead", async ({ browser, recording, request }) => {
+    const { ref } = await stored(request, recording);
+    await blur(browser);
+    await browser.keyboard.press("ArrowRight"); // 0:05
+    await expect.poll(async () => near((await player(browser)).t, 5)).toBe(true);
+
+    await browser.keyboard.press("Shift+C");
+
+    await expect.poll(() => browser.evaluate(() => navigator.clipboard.readText())).toBe(`${refBase(ref)}/@0:05`);
+    // Shift+C is not C: the captions stay on.
+    await expect(browser.locator("button[aria-label=Captions]")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("the Copy moment button copies a tape:// ref to the playhead", async ({ browser, recording, request, screen }) => {
+    const { ref } = await stored(request, recording);
+    await blur(browser);
+    await browser.keyboard.press("l"); // 0:10
+    await expect.poll(async () => near((await player(browser)).t, 10)).toBe(true);
+
+    await screen.getByRole("button", "Copy moment ref").tap();
+
+    await expect.poll(() => browser.evaluate(() => navigator.clipboard.readText())).toBe(`${refBase(ref)}/@0:10`);
   });
 
   test("clicking Play while editing the title saves the title", async ({ browser, recording, request, screen }) => {

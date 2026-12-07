@@ -6,7 +6,7 @@ import { web } from "@e2e-dev/web";
 import { daemonMain, node } from "./apps.ts";
 import { library, type Library } from "./library.ts";
 
-// Copy link and Copy prompt are read back from the clipboard. WebKit grants writes without asking.
+// Copy ref and Copy prompt are read back from the clipboard. WebKit grants writes without asking.
 const CLIPBOARD = {
   chromium: { "clipboard-read": "grant", "clipboard-write": "grant" },
   webkit: { "clipboard-read": "grant" },

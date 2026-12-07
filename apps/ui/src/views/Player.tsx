@@ -14,6 +14,8 @@ import {
 } from "react";
 import {
   CaptionsIcon,
+  CheckIcon,
+  CopyIcon,
   MaximizeIcon,
   MenuIcon,
   MinimizeIcon,
@@ -323,7 +325,7 @@ export function useViewerKeys(enabled: boolean, keys: KeyMap, onHud: (text: stri
       if (t?.closest("[role=menu], [role=dialog]") && name !== "?" && name !== "Escape") return;
       if (name === " " && t?.closest("button, a[href], [role=tab], [role=menuitem], [role=radio]")) return;
       if (MOVES.has(name) && (e.shiftKey || t?.closest("input, [role=slider]"))) return;
-      const action = latest.current.keys[name];
+      const action = (e.shiftKey ? latest.current.keys[`Shift+${name}`] : undefined) ?? latest.current.keys[name];
       if (!action) return;
       e.preventDefault();
       if (e.repeat && !REPEATS.has(name)) return;
@@ -347,6 +349,7 @@ export const SHORTCUTS: [string, [string, string[]][]][] = [
       ["Mute", ["M"]],
       ["Volume", ["↑", "↓"]],
       ["Captions", ["C"]],
+      ["Copy moment ref", ["⇧", "C"]],
     ],
   ],
   [
@@ -440,6 +443,8 @@ export function Transport({
   durationMs,
   hasAudio,
   stats,
+  momentRef,
+  onCopyMoment,
 }: {
   player: Player;
   view: View;
@@ -447,10 +452,24 @@ export function Transport({
   durationMs: number;
   hasAudio: boolean;
   stats: Stats;
+  momentRef?: string;
+  onCopyMoment?: () => Promise<boolean>;
 }) {
   const { paused, muted, volume, rate } = player;
   const silent = muted || volume === 0 || !hasAudio;
   const full = view.mode === "full";
+  const [copiedMoment, setCopiedMoment] = useState(false);
+  const copyTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
+
+  async function copyMoment() {
+    if (!onCopyMoment) return;
+    if (!(await onCopyMoment())) return;
+    setCopiedMoment(true);
+    clearTimeout(copyTimer.current);
+    copyTimer.current = window.setTimeout(() => setCopiedMoment(false), 1600);
+  }
+
   return (
     <div className="v-transport" data-slot="transport">
       <Tip label={paused ? "Play" : "Pause"} keys={["Space", "K"]}>
@@ -458,11 +477,18 @@ export function Transport({
           {paused ? <PlayIcon className="fill-current" /> : <PauseIcon className="fill-current" />}
         </Button>
       </Tip>
-      <span className="mr-1.5 ml-3.5 type-counter whitespace-nowrap" data-slot="time">
+      <span className="mr-1 ml-3.5 type-counter whitespace-nowrap" data-slot="time">
         <b className="font-medium">{clock(nowMs)}</b>
         <span className="mx-1 text-muted-foreground">/</span>
         <span className="text-muted-foreground">{durationClock(durationMs)}</span>
       </span>
+      {onCopyMoment && (
+        <Tip label={momentRef ? `Copy ${momentRef}` : "Copy moment ref"} keys={["⇧", "C"]}>
+          <Button variant="ghost" size="icon-sm" aria-label="Copy moment ref" className={cn(KEY_BUTTON, "mr-1")} onClick={copyMoment}>
+            {copiedMoment ? <CheckIcon className="text-success" /> : <CopyIcon />}
+          </Button>
+        </Tip>
+      )}
       <span className="flex-1" />
       <StatLine stats={stats} className="v-stats mr-3" />
       <Tip label={view.captions ? "Hide captions" : "Show captions"} keys={["C"]}>

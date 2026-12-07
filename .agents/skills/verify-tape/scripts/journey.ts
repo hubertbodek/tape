@@ -454,19 +454,26 @@ try {
   await sleep(300);
   const created = await api<{
     id: string;
+    number: number;
     videoPath: string;
     startedAtMs: number;
+    ref: string;
     link: string;
   }>("/api/recordings", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ captureScope: "activeTab" }),
   });
-  console.log(`recording ${created.id}  ${created.link}`);
+  console.log(`recording #${created.number} (${created.id})  ${created.ref}`);
   check(
     "POST /api/recordings returns a videoPath inside the isolated TAPE_HOME",
     created.videoPath.startsWith(env.TAPE_HOME!),
     created.videoPath,
+  );
+  check(
+    "POST /api/recordings assigns tape number #1 and tape://1 ref",
+    created.number === 1 && created.ref === "tape://1",
+    JSON.stringify({ number: created.number, ref: created.ref }),
   );
   const watchCard = watch.locator("[data-slot=card]").filter({ has: watch.locator(`a[href="/r/${created.id}"]`) });
   const liveRecording = await watchCard
@@ -763,30 +770,53 @@ try {
     await writeFile(join(EVIDENCE, "mcp", `${name}.txt`), text + "\n");
     return { text, res };
   };
-  const link = `http://localhost:${PORT}/r/${created.id}`;
+  const saveIndex = save[0]!.index as number;
+  const resolvedMoment = await api<{ id: string; number: number; atMs: number; viewerPath: string }>(
+    `/api/resolve?ref=${encodeURIComponent("tape://1/@0:05")}`,
+  );
+  check(
+    "GET /api/resolve resolves tape://1/@0:05 to /r/<id>?at=5000",
+    resolvedMoment.id === created.id && resolvedMoment.number === 1 && resolvedMoment.viewerPath === `/r/${created.id}?at=5000`,
+    JSON.stringify(resolvedMoment),
+  );
+  const openRes = await fetch(`${BASE}/open?ref=${encodeURIComponent(`tape://1#${saveIndex}`)}`, { redirect: "manual" });
+  check(
+    "GET /open redirects tape://1#<index> to /r/<id>?event=<index>",
+    openRes.status === 302 && openRes.headers.get("location") === `/r/${created.id}?event=${saveIndex}`,
+    JSON.stringify({ status: openRes.status, location: openRes.headers.get("location") }),
+  );
+
   const list = await call("list_recordings", {});
-  // Isolation: the MCP server lists exactly the recordings in this run's TAPE_HOME, linked on this run's port.
+  // Isolation: the MCP server lists exactly the recordings in this run's TAPE_HOME, using tape:// refs (no localhost URLs).
   const onDisk = (await readdir(join(env.TAPE_HOME!, "recordings"))).filter((n) => /^[a-z0-9]{6,32}$/.test(n)).sort();
-  const listed = list.text
+  const listedIds = list.text
     .trim()
     .split("\n")
-    .map((l) => l.split(/\s+/)[0]!)
+    .map((l) => l.match(/\(id: ([a-z0-9]+)\)/)?.[1] ?? "")
     .sort();
   check(
-    "MCP list_recordings = this run's TAPE_HOME, links on the run port",
-    listed.includes(created.id) &&
-      JSON.stringify(listed) === JSON.stringify(onDisk) &&
+    "MCP list_recordings = this run's TAPE_HOME, using tape:// refs",
+    listedIds.includes(created.id) &&
+      JSON.stringify(listedIds) === JSON.stringify(onDisk) &&
       list.text
         .trim()
         .split("\n")
-        .every((l) => l.includes(`http://localhost:${PORT}/r/`)),
+        .every((l) => l.startsWith("tape://") && !l.includes("http://localhost:")),
     list.text,
   );
-  const overview = await call("get_recording", { recording: link });
+  const queried = await call("list_recordings", { query: "db timeout" });
   check(
-    "MCP get_recording header includes the generated title",
-    typeof meta.title === "string" && overview.text.includes(`# Recording ${created.id}: ${meta.title}`),
-    overview.text.split("\n")[0],
+    "MCP list_recordings(query) searches event content and returns a match snippet",
+    queried.text.includes("tape://1") && queried.text.includes("match:") && !queried.res.isError,
+    queried.text,
+  );
+  const overview = await call("get_recording", { recording: "tape://1" });
+  check(
+    "MCP get_recording accepts tape://1 and header includes #1 and the generated title",
+    typeof meta.title === "string" &&
+      overview.text.includes(`# Tape #1: ${meta.title}`) &&
+      overview.text.includes(`Ref: ${meta.ref} (id: ${created.id})`),
+    overview.text.split("\n").slice(0, 6).join(" | "),
   );
   check(
     "MCP get_recording timeline has the 500 and the click",
@@ -798,29 +828,55 @@ try {
     overview.text.includes(`Switched to tab "Settings" (${SITE}/?tab=other)`),
     overview.text,
   );
+  const overviewLatest = await call("get_recording", { recording: "tape://latest" });
+  check("MCP get_recording accepts tape://latest", overviewLatest.text === overview.text);
+  const focusedEvent = await call("get_recording", { recording: `tape://1#${saveIndex}` });
+  check(
+    "MCP get_recording with #event anchor expands the failed request body at the top",
+    focusedEvent.text.includes(`## Focused event (#${saveIndex})`) &&
+      focusedEvent.text.includes('{"error":"db timeout"}') &&
+      !focusedEvent.res.isError,
+    focusedEvent.text.slice(0, 400),
+  );
+  const focusedMoment = await call("get_recording", { recording: "tape://1/@0:01" });
+  check(
+    "MCP get_recording with @time anchor focuses that moment and reports exact ms",
+    focusedMoment.text.includes("## Focused moment (0:01)") &&
+      focusedMoment.text.includes("Frame timestamp: 1000 ms") &&
+      !focusedMoment.res.isError,
+    focusedMoment.text.slice(0, 400),
+  );
   const net = await call("get_network", {
-    recording: created.id,
-    statusCode: ["5xx"],
+    recording: `tape://1#${saveIndex}`,
   });
   check(
-    "MCP get_network 5xx returns POST /api/save → 500 with body",
+    "MCP get_network inherits #event anchor and returns POST /api/save → 500 with body",
     net.text.includes(`POST ${SITE}/api/save → 500`) && net.text.includes('{"error":"db timeout"}'),
     net.text,
   );
   const con = await call("get_console", {
-    recording: created.id,
+    recording: "tape://1",
     logLevel: ["error"],
   });
   check("MCP get_console errors include the exception", con.text.includes("Boom after save"), con.text);
   if (speech) {
     const tr = await call("get_transcript", {
-      recording: created.id,
+      recording: "tape://1",
       format: "text",
     });
     check("MCP get_transcript has the spoken words", /save/i.test(tr.text) && /timeout/i.test(tr.text), tr.text);
   }
+  const anchoredFrame = await call("get_frames", {
+    recording: "tape://1/@0:01",
+    size: "small",
+  });
+  check(
+    "MCP get_frames inherits @time anchor from tape://1/@0:01",
+    anchoredFrame.res.content.filter((c) => c.type === "image").length === 1 && anchoredFrame.text.includes("Frame at 0:01.000 (1000 ms)"),
+    anchoredFrame.text,
+  );
   const frames = await call("get_frames", {
-    recording: created.id,
+    recording: "tape://1",
     mode: "at",
     at: [1000, 2500],
     size: "small",
@@ -830,6 +886,18 @@ try {
     "MCP get_frames returns 2 JPEGs and saves them",
     frames.res.content.filter((c) => c.type === "image").length === 2 && frames.text.includes("Saved:"),
     frames.text,
+  );
+  const resources = await mcp.listResources();
+  const templates = await mcp.listResourceTemplates();
+  const readRes = await mcp.readResource({ uri: `tape://1#${saveIndex}` });
+  const readText = (readRes.contents[0] as { text?: string } | undefined)?.text ?? "";
+  check(
+    "MCP exposes tape://latest and tape://{+ref} resources with anchor support",
+    resources.resources.some((r) => r.uri === "tape://latest") &&
+      resources.resources.some((r) => r.uri === meta.ref) &&
+      templates.resourceTemplates.some((t) => t.uriTemplate === "tape://{+ref}") &&
+      readText.includes(`## Focused event (#${saveIndex})`),
+    JSON.stringify({ resources: resources.resources.map((r) => r.uri), templates: templates.resourceTemplates.map((t) => t.uriTemplate) }),
   );
   await mcp.close();
 
@@ -849,7 +917,7 @@ try {
   await viewer.waitForTimeout(1000);
   check("viewer /r/<id> opens one /api/stream connection", streams === 1, `${streams} stream requests`);
 
-  // The rest of the viewer (player, view modes, renames, Copy link, Local AI titles, 320px, the window header) is
+  // The rest of the viewer (player, view modes, renames, Copy ref, tape:// deep links, Local AI titles, 320px, the window header) is
   // covered by the e2e suites against an isolated daemon: `npm run daemon -w @tape/e2e` (e2e/daemon/).
   const failedRow = viewer.locator("[data-event='network']", { hasText: "500" }).first();
   check("viewer shows the 500 request", (await failedRow.count()) > 0);
@@ -1974,7 +2042,7 @@ try {
   );
   await stopRetention();
 
-  await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${link}\n`);
+  await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${created.ref}\n`);
 
   // 14. Against a release app: Connect Agent → Add, then the person moves Tape.app to another folder
   //     and opens it. The agent's registration must keep working without registering again.

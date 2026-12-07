@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-Record your screen while you talk. Tape saves the video, transcribes your voice on this Mac, and captures the browser's network requests and console alongside. You hand an agent the link; it reads everything over MCP.
+Record your screen while you talk. Tape saves the video, transcribes your voice on this Mac, and captures the browser's network requests and console alongside. You hand an agent a `tape://` ref; it reads everything over MCP.
 
 **[hubertbodek.github.io/tape](https://hubertbodek.github.io/tape/)** · [Download](https://github.com/hubertbodek/tape/releases)
 
@@ -68,11 +68,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for manual setup, worktrees, and developm
 
 ## Recording
 
-- Press **⌃⌥⌘R**, click the menu bar icon, or run `open tape://start` / `open tape://stop`. `tape://library`, `tape://connect`, `tape://setup`, `tape://doctor`, and `tape://settings` open those views in the Tape window.
+- Press **⌃⌥⌘R**, click the menu bar icon, or run `open tape://start` / `open tape://stop`. `tape://library`, `tape://connect`, `tape://setup`, `tape://doctor`, and `tape://settings` open those views in the Tape window; `tape://<number>` (or `tape://42/@0:09`, `tape://42#12`, `tape://latest`) opens a recording directly in Tape at that moment or event.
 - Tape records the display under the mouse pointer and your microphone (toggle **Record Microphone** in the menu bar).
 - **Capture Active Tab Only** is on by default: network requests, console logs, clicks, and typing come only from the browser tab in front, following you when you switch tabs. Background tabs' events never leave the browser. Turn it off in the menu bar to capture every open tab.
-- When you stop, Tape copies the link (`http://localhost:47823/r/<id>`) to your clipboard. Paste it to your agent.
-- **Open Library** (⌘L in the menu) opens the Tape window. Recent recordings in the menu open there too (⌥-click copies the link). The same library is available at `http://localhost:47823` in any browser.
+- When you stop, Tape copies the recording's ref (`tape://42`) to your clipboard. Paste it to your agent on its own (your spoken voiceover acts as the prompt) or inline in a message. In the viewer, press **⇧C** to copy a moment (`tape://42/@0:09`), click copy on any event (`tape://42#12`), or drag a recording card or event straight into your agent.
+- **Open Library** (⌘L in the menu) opens the Tape window. Recent recordings in the menu open there too (⌥-click copies the ref). The same library is available at `http://localhost:47823` in any browser.
 - Recordings older than 2 weeks go to the Trash, checked when Tape starts and about once a day. Choose 1 week, 30 days, 90 days or Never under **Settings…** (⌘, or the gear in the window's header, `tape://settings`). A recording that is still recording or processing is never moved.
 
 ## Connecting an agent and MCP tools
@@ -85,15 +85,17 @@ Agents run Tape's MCP server over stdio through a stable launcher script:
 
 Tape rewrites that launcher on every start to point at the running `Tape.app`, so moving or updating the app does not require re-registering your agents. **Connect Agent…** registers it for Claude Code, Claude Desktop, Codex, Cursor, and VS Code, and shows the manual command or JSON for each (for example, `claude mcp add -s user tape -- /bin/sh '/Users/<you>/Library/Application Support/Tape/bin/tape-mcp'`).
 
-| Tool              | What it returns                                                                                                                                                                                                                                                                                            |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_recording`   | Start here. One timeline of voiceover, navigations, tab switches, clicks, typing, API calls, and console errors as `[M:SS #index]`.                                                                                                                                                                        |
-| `get_frames`      | JPEG frames: `overview` grid, `at` timestamps, or `window`. `size` is `small`, `medium`, `large`, or `full`; `region` crops into part of the screen; `saveTo` writes files to disk.                                                                                                                        |
-| `get_transcript`  | Local voiceover transcript as WebVTT, plain text, or JSON segments.                                                                                                                                                                                                                                        |
-| `get_network`     | Network requests. Text output includes bodies for failed requests and `index` queries (trimmed to 4,096 characters) and adds headers with `headers: true`; `format: "json"` returns all stored fields. Filters: `statusCode` (`4xx`, `failed`), `method`, `host`, `contentType`, `index`, `fromMs`/`toMs`. |
-| `get_console`     | Console output (`error`, `warn`, `info`, `log`, `debug`), uncaught errors, and unhandled rejections with stack traces.                                                                                                                                                                                     |
-| `get_events`      | All captured events in time order, including clicks with CSS selectors and typed changes.                                                                                                                                                                                                                  |
-| `list_recordings` | Recent recordings with durations, status, and links.                                                                                                                                                                                                                                                       |
+| Tool              | What it returns                                                                                                                                                                                                                                                                                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_recording`   | Start here. Accepts `tape://42`, `tape://42/slug`, `tape://42/@0:09`, `tape://42/@0:09-0:18`, `tape://42#12`, `tape://latest`, or a recording id. Waits briefly if transcription is still finishing, expands any focused event or moment, and returns one merged timeline as `[M:SS #index]`.                                               |
+| `get_frames`      | JPEG frames: `overview` grid, `at` timestamps, or `window` (inherits `@time`, `@from-to`, or `#index` anchors from the ref). `size` is `small`, `medium`, `large`, or `full`; `region` crops into part of the screen; `saveTo` writes files to disk.                                                                                        |
+| `get_transcript`  | Local voiceover transcript as WebVTT, plain text, or JSON segments.                                                                                                                                                                                                                                                                         |
+| `get_network`     | Network requests (inherits `#index` / `@time` anchors from the ref). Text output includes bodies for failed requests and `index` queries (trimmed to 4,096 characters) and adds headers with `headers: true`; `format: "json"` returns all stored fields. Filters: `statusCode`, `method`, `host`, `contentType`, `index`, `fromMs`/`toMs`. |
+| `get_console`     | Console output (`error`, `warn`, `info`, `log`, `debug`), uncaught errors, and unhandled rejections with stack traces.                                                                                                                                                                                                                      |
+| `get_events`      | All captured events in time order, including clicks with CSS selectors and typed changes.                                                                                                                                                                                                                                                   |
+| `list_recordings` | Recent recordings with durations, status, and `tape://` refs. Pass `query` to search titles, transcripts, URLs, console errors, clicks, and typed text.                                                                                                                                                                                     |
+
+Tape also exposes recordings as MCP resources at `tape://latest` and `tape://{+ref}`.
 
 ## Data, privacy, and security
 

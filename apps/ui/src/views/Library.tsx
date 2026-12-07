@@ -50,7 +50,8 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
       <main className="mx-auto flex max-w-[1180px] flex-col gap-1 px-5 pt-6 pb-16">
         <h1 className="type-display">Recordings</h1>
         <p className="type-body text-muted-foreground">
-          Give an agent a link; it reads the video, your voiceover and the browser's network and console over MCP.
+          Give an agent a <code className="type-code">tape://</code> ref; it reads the video, your voiceover and the browser's network and
+          console over MCP.
         </p>
         <SetupBanner />
         <RetentionNotice />
@@ -94,7 +95,17 @@ function RecordingCard({ r }: { r: Recording }) {
   const title = r.title || "Untitled recording";
   const transcript = r.transcript?.status === "done" ? `${language(r.transcript.language)} transcript`.trim() : null;
   return (
-    <Card size="sm" className="relative pt-0 transition-shadow hover:ring-foreground/25">
+    <Card
+      size="sm"
+      draggable
+      data-ref={r.ref}
+      onDragStart={(e) => {
+        e.dataTransfer.setData("text/plain", r.ref);
+        e.dataTransfer.setData("text/uri-list", r.ref);
+        e.dataTransfer.effectAllowed = "copy";
+      }}
+      className="relative pt-0 transition-shadow hover:ring-foreground/25"
+    >
       <div className="relative aspect-video bg-muted">
         {/* Lazy, so a library of a thousand recordings does not fetch a thousand posters at once. A missing poster leaves the muted box. */}
         {ready && (
@@ -103,6 +114,7 @@ function RecordingCard({ r }: { r: Recording }) {
             alt=""
             loading="lazy"
             decoding="async"
+            draggable={false}
             className="absolute inset-0 size-full object-cover"
             onError={(e) => (e.currentTarget.hidden = true)}
           />
@@ -117,6 +129,12 @@ function RecordingCard({ r }: { r: Recording }) {
           </Link>
         </CardTitle>
         <CardDescription className="min-w-0 truncate">
+          {r.number != null && (
+            <>
+              <span className="type-code">#{r.number}</span>
+              {" · "}
+            </>
+          )}
           {when(r.createdAt)}
           {transcript && ` · ${transcript}`}
         </CardDescription>
@@ -127,8 +145,8 @@ function RecordingCard({ r }: { r: Recording }) {
         )}
         <CardAction className="flex items-center gap-2">
           {!ready && <Badge variant={STATUS_VARIANT[r.status]}>{r.status}</Badge>}
-          <CopyButton text={r.link} variant="outline" size="sm" className="relative" aria-label="Copy link for an agent">
-            Copy link
+          <CopyButton text={r.ref} title={r.ref} variant="outline" size="sm" className="relative" aria-label="Copy ref for an agent">
+            Copy ref
           </CopyButton>
         </CardAction>
       </CardHeader>

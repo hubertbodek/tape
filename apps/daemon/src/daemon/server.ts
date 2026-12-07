@@ -13,7 +13,7 @@ import { allowedExtensionOrigins, chromeWebStoreUrl, EXTENSION_IDS, resolveChrom
 import pkg from "../../package.json" with { type: "json" };
 import { RELEASE, UI_DIR as BUILT_UI_DIR } from "../core/layout.ts";
 import { applyPatch, DAY_MS, expired, loadSettings, retentionActive, saveSettings, settingsView } from "../core/retention.ts";
-import { recordingLink, RecordingStore } from "../core/store.ts";
+import { recordingLink, recordingRef, RecordingStore, viewerPathFor } from "../core/store.ts";
 import { getTitleStatus, pullOllamaModel, RECOMMENDED_OLLAMA_MODEL } from "../core/title.ts";
 import type {
   CapturedEvent,
@@ -214,6 +214,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   let activeStartedAt = 0;
   let activeScope: CaptureScope = "activeTab";
   const knownSources = new Map<string, Set<string>>(); // recording -> source ids written to meta
+  const frozenEvents = new Set<string>(); // recordings whose events.jsonl is immutable
+  const eventWriteChains = new Map<string, Promise<void>>(); // serialized per-recording addEvents writes
+  const stopping = new Set<string>(); // recordings mid-stop before track() takes over
   const processing = new Map<string, Promise<RecordingMeta>>();
   /** Jobs still running (ffprobe, the poster, whisper-cli); /api/health reports how many. */
   const running = new Set<Promise<RecordingMeta>>();
@@ -285,7 +288,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           await processing.get(meta.id)?.catch(() => {});
           const now = await store.readMeta(meta.id).catch(() => null);
           if (now?.transcript?.status !== "waiting") continue;
-          const job = track(meta.id, processRecording(store, meta.id, processOpts()));
+          const job = track(
+            meta.id,
+            freezeEvents(meta.id).then(() => processRecording(store, meta.id, processOpts())),
+          );
           // One recording deleted mid-pass must not stop the others, or the next pass.
           await job.catch((err: Error) => log(`transcribing ${meta.id}: ${err.message}`));
         }
@@ -381,19 +387,41 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     return diagnosticsText({ health: health(), setup, release: RELEASE, node: process.version, logPath: logFile(), log });
   }
 
+  async function freezeEvents(recordingId: string): Promise<void> {
+    frozenEvents.add(recordingId);
+    await (eventWriteChains.get(recordingId) ?? Promise.resolve());
+  }
+
   async function addEvents(recordingId: string, raw: unknown[], source?: CaptureSource) {
-    if (!(await store.exists(recordingId))) return;
-    const events: CapturedEvent[] = sanitizeEvents(raw, source?.id);
-    await store.appendEvents(recordingId, events);
-    if (source) {
-      const seen = knownSources.get(recordingId) ?? new Set();
-      if (!seen.has(source.id)) {
-        seen.add(source.id);
-        knownSources.set(recordingId, seen);
-        await store.updateMeta(recordingId, (m) => {
-          m.sources = [...(m.sources ?? []).filter((s) => s.id !== source.id), source];
-        });
+    if (frozenEvents.has(recordingId)) return;
+    const prev = eventWriteChains.get(recordingId) ?? Promise.resolve();
+    const next = prev.then(async () => {
+      const meta = await store.readMeta(recordingId).catch(() => null);
+      // Freeze events once finalized or probed so shared #index refs stay immutable,
+      // even if a waiting transcript later triggers retranscription.
+      if (!meta || meta.status === "ready" || meta.status === "failed" || meta.video) {
+        frozenEvents.add(recordingId);
+        return;
       }
+      const events: CapturedEvent[] = sanitizeEvents(raw, source?.id);
+      await store.appendEvents(recordingId, events);
+      if (source) {
+        const seen = knownSources.get(recordingId) ?? new Set();
+        if (!seen.has(source.id)) {
+          seen.add(source.id);
+          knownSources.set(recordingId, seen);
+          await store.updateMeta(recordingId, (m) => {
+            m.sources = [...(m.sources ?? []).filter((s) => s.id !== source.id), source];
+          });
+        }
+      }
+    });
+    const tracked = next.catch(() => {});
+    eventWriteChains.set(recordingId, tracked);
+    try {
+      await next;
+    } finally {
+      if (eventWriteChains.get(recordingId) === tracked) eventWriteChains.delete(recordingId);
     }
   }
 
@@ -402,10 +430,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     if (activeId || starting) throw Object.assign(new Error(`Recording ${activeId ?? ""} is already running`.trim()), { status: 409 });
     const captureScope: CaptureScope = body.captureScope === "allTabs" ? "allTabs" : "activeTab";
     starting = true;
+    const validStartedAt =
+      typeof body.startedAtMs === "number" && Number.isFinite(body.startedAtMs) && Math.abs(body.startedAtMs) <= 8.64e15
+        ? body.startedAtMs
+        : Date.now();
     const meta = await store
       .create({
-        startedAtMs: body.startedAtMs ?? Date.now(),
-        title: body.title,
+        startedAtMs: validStartedAt,
+        title: typeof body.title === "string" ? body.title.slice(0, 200) || undefined : undefined,
         captureScope,
         host: { os: `macOS` },
       })
@@ -423,35 +455,44 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     id: string,
     body: { startedAtMs?: number; endedAtMs?: number; width?: number; height?: number; hasAudio?: boolean; discard?: boolean },
   ): Promise<RecordingMeta> {
-    if (activeId === id) activeId = null;
-    broadcastExt({ type: "stop", recordingId: id });
-    if (body.discard) {
-      await trash(id);
-      broadcastRemoved([id]);
-      log(`recording ${id} discarded`);
-      return { id, startedAtMs: 0, createdAt: "", status: "failed", error: "discarded" };
+    stopping.add(id);
+    try {
+      if (activeId === id) activeId = null;
+      broadcastExt({ type: "stop", recordingId: id });
+      if (body.discard) {
+        await trash(id);
+        broadcastRemoved([id]);
+        log(`recording ${id} discarded`);
+        return { id, startedAtMs: 0, createdAt: "", status: "failed", error: "discarded" };
+      }
+      const meta = await store.updateMeta(id, (m) => {
+        // The app knows the exact wall-clock time of the first video frame; prefer it.
+        if (body.startedAtMs) m.startedAtMs = body.startedAtMs;
+        m.endedAtMs = body.endedAtMs ?? Date.now();
+        m.status = "processing";
+      });
+      broadcastUi(meta);
+      log(`recording ${id} stopped, processing`);
+      const job = track(
+        id,
+        new Promise<void>((r) => setTimeout(r, flushMs))
+          .then(() => freezeEvents(id))
+          .then(() => processRecording(store, id, processOpts())),
+      );
+      job.then((m) => {
+        log(`recording ${id} ${m.status}${m.error ? `: ${m.error}` : ""} (transcript ${m.transcript?.status})`);
+        // The model may have landed while this one was processing, after the download's own pass listed recordings.
+        if (m.transcript?.status === "waiting") transcribeWaiting();
+      });
+      return meta;
+    } finally {
+      stopping.delete(id);
     }
-    const meta = await store.updateMeta(id, (m) => {
-      // The app knows the exact wall-clock time of the first video frame; prefer it.
-      if (body.startedAtMs) m.startedAtMs = body.startedAtMs;
-      m.endedAtMs = body.endedAtMs ?? Date.now();
-      m.status = "processing";
-    });
-    broadcastUi(meta);
-    log(`recording ${id} stopped, processing`);
-    const job = track(
-      id,
-      new Promise<void>((r) => setTimeout(r, flushMs)).then(() => processRecording(store, id, processOpts())),
-    );
-    job.then((m) => {
-      log(`recording ${id} ${m.status}${m.error ? `: ${m.error}` : ""} (transcript ${m.transcript?.status})`);
-      // The model may have landed while this one was processing, after the download's own pass listed recordings.
-      if (m.transcript?.status === "waiting") transcribeWaiting();
-    });
-    return meta;
   }
 
   async function trash(id: string) {
+    frozenEvents.delete(id);
+    knownSources.delete(id);
     const dir = store.dir(id);
     if (!existsSync(dir)) return;
     const target = trashRoot && existsSync(trashRoot) ? join(trashRoot, `tape-${id}`) : `${dir}.deleted-${Date.now()}`;
@@ -564,21 +605,59 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           });
         return json(res, 202, initial);
       }
+      const withRefs = (meta: RecordingMeta, slug = true) => ({
+        ...meta,
+        ref: recordingRef(meta, { slug }),
+        link: recordingLink(meta.id, `http://localhost:${port}`),
+      });
+
+      if (path === "/api/resolve" && method === "GET") {
+        const rawRef = url.searchParams.get("ref") ?? "";
+        try {
+          const { meta, parsed } = await store.resolve(rawRef);
+          return json(res, 200, {
+            id: meta.id,
+            ...(meta.number !== undefined && { number: meta.number }),
+            ref: recordingRef(meta, { slug: true }),
+            ...(parsed.atMs !== undefined && { atMs: parsed.atMs }),
+            ...(parsed.toMs !== undefined && { toMs: parsed.toMs }),
+            ...(parsed.eventIndex !== undefined && { eventIndex: parsed.eventIndex }),
+            viewerPath: viewerPathFor(meta.id, parsed),
+          });
+        } catch (err) {
+          const status = (err as { status?: number }).status;
+          if (status === 400 || status === 404) return json(res, status, { error: (err as Error).message });
+          log(`error GET /api/resolve: ${(err as Error).stack ?? err}`);
+          return json(res, 500, { error: "Failed to resolve recording reference" });
+        }
+      }
+      if (path === "/open" && method === "GET") {
+        const rawRef = url.searchParams.get("ref") ?? "";
+        try {
+          const { meta, parsed } = await store.resolve(rawRef);
+          res.writeHead(302, { location: viewerPathFor(meta.id, parsed), "cache-control": "no-store" });
+          return res.end();
+        } catch {
+          const index = join(UI_DIR, "index.html");
+          if (existsSync(index)) return sendFile(req, res, index);
+          res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+          return res.end(UI_MISSING);
+        }
+      }
       if (path === "/api/recordings" && method === "GET") {
         const all = await store.list();
         return json(
           res,
           200,
-          all.map((m) => ({ ...m, link: recordingLink(m.id, `http://localhost:${port}`) })),
+          all.map((m) => withRefs(m)),
         );
       }
       if (path === "/api/recordings" && method === "POST") {
         const meta = await startRecording((await readBody(req)) as { title?: string; startedAtMs?: number; captureScope?: string });
         return json(res, 201, {
-          ...meta,
+          ...withRefs(meta, false),
           dir: store.dir(meta.id),
           videoPath: store.file(meta.id, "video.mp4"),
-          link: recordingLink(meta.id, `http://localhost:${port}`),
         });
       }
 
@@ -587,8 +666,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         const id = m[1]!;
         const sub = m[2];
         if (!(await store.exists(id))) return json(res, 404, { error: `recording ${id} not found` });
-        if (!sub && method === "GET")
-          return json(res, 200, { ...(await store.readMeta(id)), link: recordingLink(id, `http://localhost:${port}`) });
+        if (!sub && method === "GET") return json(res, 200, withRefs(await store.readMeta(id)));
         if (!sub && method === "PATCH") {
           const body = (await readBody(req)) as { title?: string };
           const meta = await store.updateMeta(id, (mm) => {
@@ -597,7 +675,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
             delete mm.titleGenerated;
           });
           broadcastUi(meta);
-          return json(res, 200, meta);
+          return json(res, 200, withRefs(meta));
         }
         if (!sub && method === "DELETE") {
           if (activeId === id) return json(res, 409, { error: "stop the recording first" });
@@ -612,7 +690,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           return json(res, 200, { ok: true });
         }
         if (sub === "process" && method === "POST") {
-          track(id, processRecording(store, id, processOpts()));
+          if (activeId === id) return json(res, 409, { error: "stop the recording first" });
+          if (stopping.has(id) || busy.has(id)) return json(res, 202, { ok: true });
+          track(
+            id,
+            freezeEvents(id).then(() => processRecording(store, id, processOpts())),
+          );
           return json(res, 202, { ok: true });
         }
         if (sub === "events") return json(res, 200, await store.readEvents(id));
