@@ -20,6 +20,45 @@ env:
   E2E_TELEMETRY_DISABLED: "1"
 
 jobs:
+  # Decides which of the slow jobs a pull request needs, from the files it changes. A workflow-level `paths:` filter
+  # can't do this: a run that never starts never reports the required `check` job, and the PR stays blocked.
+  changes:
+    name: changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      macos: ${{ steps.filter.outputs.macos }}
+      daemon: ${{ steps.filter.outputs.daemon }}
+      e2e: ${{ steps.filter.outputs.e2e }}
+    steps:
+      # A pull_request run checks out the merge commit, so its first parent is the base and depth 2 is enough.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          # Pushes to main run every job, so every main commit gets a full result.
+          if [[ "$EVENT" != "pull_request" ]]; then
+            printf 'macos=true\ndaemon=true\ne2e=true\n' | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --name-only HEAD^1 HEAD | tee changed.txt
+          hit() { if grep -qE "$1" changed.txt; then echo true; else echo false; fi; }
+          # Changes to the dependencies or to this workflow run everything.
+          shared='^(package\.json|package-lock\.json|\.github/workflows/ci\.yml)$'
+          {
+            echo "macos=$(hit "^apps/macos/|^\.github/workflows/ci\.yml$")"
+            # The daemon tests pack apps/extension with scripts/pack-extension.mts and the store icon in assets/.
+            echo "daemon=$(hit "^(apps/daemon|apps/extension|scripts|assets)/|$shared")"
+            # The viewer suites build apps/ui and start an isolated daemon (e2e/README.md).
+            echo "e2e=$(hit "^(apps/ui|apps/daemon|e2e)/|^turbo\.json$|$shared")"
+          } | tee -a "$GITHUB_OUTPUT"
+
   js:
     name: format, notices, typecheck (JS/TS), scripts
     runs-on: ubuntu-latest
@@ -52,6 +91,8 @@ jobs:
 
   macos:
     name: macOS Swift build and test
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
     # macOS for the Swift app (swift build / swift test) and ScreenCaptureKit headers.
     runs-on: macos-15
     timeout-minutes: 20
@@ -88,6 +129,8 @@ jobs:
 
   daemon:
     name: daemon tests and extension e2e
+    needs: changes
+    if: needs.changes.outputs.daemon == 'true'
     # macOS for `say` (speech fixture) and `.app` bundle socket ownership (peer.ts).
     runs-on: macos-15
     timeout-minutes: 25
@@ -241,6 +284,8 @@ jobs:
 
   e2e:
     name: viewer e2e (Chromium, WebKit)
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
     # Linux: the viewer suites need no macOS (fixtures, or an isolated daemon with a seeded library; e2e/README.md).
     runs-on: ubuntu-latest
     # The image the Linux screenshots are made in (screenshots.yml, e2e/README.md): its fonts render the text the
@@ -287,19 +332,29 @@ jobs:
   # Single required status check referenced by the main branch ruleset.
   check:
     name: format, typecheck, test, e2e
-    needs: [js, macos, daemon, e2e]
+    needs: [changes, js, macos, daemon, e2e]
     # always(), not !cancelled(): GitHub counts a skipped job as a passing required check, so a gate
     # skipped on a cancelled run would let the PR merge. Running it makes a cancelled job fail the gate.
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # A job may be skipped only when `changes` ran and said its paths are untouched. A skip for any other reason
+      # (`changes` failed or the run was cancelled) leaves its output empty, not "false", and fails the gate.
       - name: Verify all jobs passed
         env:
+          CHANGES: ${{ needs.changes.result }}
           JS: ${{ needs.js.result }}
           MACOS: ${{ needs.macos.result }}
           DAEMON: ${{ needs.daemon.result }}
           E2E: ${{ needs.e2e.result }}
+          NEED_MACOS: ${{ needs.changes.outputs.macos }}
+          NEED_DAEMON: ${{ needs.changes.outputs.daemon }}
+          NEED_E2E: ${{ needs.changes.outputs.e2e }}
         run: |
-          echo "js=$JS macos=$MACOS daemon=$DAEMON e2e=$E2E"
-          [[ "$JS" == "success" && "$MACOS" == "success" && "$DAEMON" == "success" && "$E2E" == "success" ]]
+          echo "changes=$CHANGES js=$JS macos=$MACOS($NEED_MACOS) daemon=$DAEMON($NEED_DAEMON) e2e=$E2E($NEED_E2E)"
+          ok() { [[ "$1" == "success" || ( "$1" == "skipped" && "$2" == "false" ) ]]; }
+          [[ "$CHANGES" == "success" && "$JS" == "success" ]]
+          ok "$MACOS" "$NEED_MACOS"
+          ok "$DAEMON" "$NEED_DAEMON"
+          ok "$E2E" "$NEED_E2E"
