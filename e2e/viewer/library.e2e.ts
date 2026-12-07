@@ -53,7 +53,7 @@ describe("library", () => {
     expect(await overflow(browser)).toBeLessThanOrEqual(0);
   });
 
-  test("Connect agent lists every agent", async ({ app, screen }) => {
+  test("Connect agent lists every agent", async ({ app, browser, screen }) => {
     await app.open("/connect?data=demo");
 
     const dialog = screen.getByRole("dialog", "Connect your agent");
@@ -65,6 +65,11 @@ describe("library", () => {
       /VS Code/,
       /Other agents/,
     ]);
+    // Each tab leads with the agent's logo.
+    await expect(browser.locator("[role=tab] [data-agent-icon]")).toHaveCount(6);
+    for (const id of ["claude-code", "claude-desktop", "codex", "cursor", "vscode", "other"]) {
+      await expect(browser.locator(`[role=tab] [data-agent-icon="${id}"]`)).toBeVisible();
+    }
   });
 
   test("Local AI titles offers the setup prompt", async ({ app, screen }) => {
