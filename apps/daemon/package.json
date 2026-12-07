@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Stores recordings, runs whisper.cpp and ffmpeg, serves the UI and the MCP server.",
   "exports": {
-    "./types": "./src/core/types.ts"
+    "./types": "./src/core/types.ts",
+    "./refs": "./src/core/refs.ts"
   },
   "scripts": {
     "start": "node src/daemon/main.ts",

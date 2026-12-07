@@ -2,6 +2,7 @@
 // They enter through api.ts, the same boundary as the daemon's responses, so the components under test are untouched.
 // "worst" is the realistic worst case: the longest values the daemon accepts, every status at once, missing optional
 // fields, non-Latin text, a three-hour recording with 1,400 events. It is the regression test for the next layout change.
+import { recordingRef } from "@tape/daemon/refs";
 import type { AgentList, Health, IndexedEvent, Recording, TranscriptSegment } from "../api.ts";
 
 export const DATASETS = ["demo", "worst", "empty", "one", "huge"] as const;
@@ -28,17 +29,23 @@ function poster(w: number, h: number, shade: string, label: string): string {
 /** Fixture recordings carry their poster in `link`'s sibling field; api.ts reads it from here. */
 export const posters: Record<string, string> = {};
 
+let fixtureSeq = 1;
+
 function rec(
   id: string,
   over: Partial<Recording> & { createdAt: string },
   img?: { w: number; h: number; shade: string } | null,
 ): Recording {
   if (img) posters[id] = poster(img.w, img.h, img.shade, id);
+  const number = over.number ?? fixtureSeq++;
+  const title = over.title;
   return {
     id,
+    number,
     startedAtMs: Date.parse(over.createdAt),
     status: "ready",
     link: `http://localhost:47823/r/${id}`,
+    ref: recordingRef({ id, number, title }, { slug: true }),
     video: { file: "video.mp4", width: 2880, height: 1800, hasAudio: true },
     transcript: { status: "done", language: "en" },
     sources: [{ id: "ext1", name: "Helium 141", kind: "chromium" }],

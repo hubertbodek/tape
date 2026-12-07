@@ -55,5 +55,28 @@ export function windowBridge() {
 
 /** The recording's stored meta, as the daemon serves it. */
 export async function stored(request: { get(url: string): Promise<{ json(): Promise<unknown> }> }, id: string) {
-  return (await (await request.get(`/api/recordings/${id}`)).json()) as { title?: string; link: string };
+  return (await (await request.get(`/api/recordings/${id}`)).json()) as { title?: string; link: string; ref: string };
 }
+
+/** A recording's ref without its title slug or anchor: tape://42/save-button → tape://42; tape://r/<id> stays. */
+export const refBase = (ref: string) => ref.replace(/^(tape:\/\/(?:r\/)?[^/#]+).*$/, "$1");
+
+/**
+ * Puts a drop zone on the page that keeps the text/plain a drag carries, as a chat box or a terminal would. Read it
+ * back with `dropped`.
+ */
+export const dropZone = (browser: Browser) =>
+  browser.evaluate(() => {
+    const z = document.createElement("div");
+    z.id = "e2e-drop-zone";
+    Object.assign(z.style, { position: "fixed", left: "16px", bottom: "16px", width: "160px", height: "80px", zIndex: "99999" });
+    z.addEventListener("dragover", (e) => e.preventDefault());
+    z.addEventListener("drop", (e) => {
+      e.preventDefault();
+      z.dataset.dropped = e.dataTransfer?.getData("text/plain") ?? "";
+    });
+    document.body.appendChild(z);
+    return null;
+  });
+
+export const dropped = (browser: Browser) => browser.evaluate(() => document.getElementById("e2e-drop-zone")?.dataset.dropped ?? null);

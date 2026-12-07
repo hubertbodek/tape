@@ -1,7 +1,8 @@
 // The viewer, as a person opens the pasted link /r/<id>.
 import { expect } from "e2e";
 import { EVENTS, TRANSCRIPT } from "../fixtures/recording.ts";
-import { countStreams, live, stored, streams } from "./page.ts";
+import { countStreams, dropped, dropZone, live, refBase, stored, streams } from "./page.ts";
+import { near, player, videoReady } from "./player.ts";
 import { describe, test } from "./test.ts";
 
 describe("viewer", () => {
@@ -84,5 +85,46 @@ describe("viewer", () => {
     await screen.getByText("Title saved").waitFor();
 
     await expect(title).toHaveValue(typed);
+  });
+
+  test("an event row's copy button and drag both carry its tape://…#<index> ref", async ({ app, browser, request, screen, recording }) => {
+    const { ref } = await stored(request, recording);
+    const row = browser.locator("[data-event='network']").filter({ hasText: "500" });
+    await app.open(`/r/${recording}`);
+    const index = (await row.getAttribute("data-key"))?.slice(1);
+    const rowRef = `${refBase(ref)}#${index}`;
+    await expect(row).toHaveAttribute("data-ref", rowRef);
+
+    await row.hover();
+    await screen.getByRole("button", `Copy ${rowRef}`).tap();
+    await expect.poll(() => browser.evaluate(() => navigator.clipboard.readText())).toBe(rowRef);
+
+    await dropZone(browser);
+    await browser.locator(`[data-key="e${index}"] > button`).dragTo(browser.locator("#e2e-drop-zone"));
+    await expect.poll(() => dropped(browser)).toBe(rowRef);
+  });
+
+  test("/open?ref=…/@0:05 opens the recording at 0:05", async ({ app, browser, request, recording }) => {
+    const { ref } = await stored(request, recording);
+    const moment = `${refBase(ref)}/@0:05`;
+
+    await app.open(`/open?ref=${encodeURIComponent(moment)}`);
+
+    expect(await videoReady(browser)).toBe(true);
+    await expect.poll(async () => near((await player(browser)).t, 5)).toBe(true);
+  });
+
+  test("/open?ref=…#<index> seeks to that event and expands its row", async ({ app, browser, request, recording }) => {
+    const { ref } = await stored(request, recording);
+    await app.open(`/r/${recording}`);
+    const index = (await browser.locator("[data-event='network']").filter({ hasText: "500" }).getAttribute("data-key"))?.slice(1);
+    await app.open("/");
+
+    await app.open(`/open?ref=${encodeURIComponent(`${refBase(ref)}#${index}`)}`);
+
+    await expect(browser.locator(`[data-key="e${index}"] > button`)).toHaveAttribute("aria-expanded", "true");
+    expect(await videoReady(browser)).toBe(true);
+    // The save request is at 7.05 s; the viewer lands 0.3 s before it, so the click that sent it shows too.
+    await expect.poll(async () => Math.abs((await player(browser)).t - 6.75) < 0.6).toBe(true);
   });
 });

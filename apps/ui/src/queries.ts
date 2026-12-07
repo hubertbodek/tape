@@ -2,6 +2,7 @@
 // Components never fetch in an effect. They read a query; the stream says what changed and the cache refetches
 // only what is on screen. A refetch cancels the one it replaces, so an older response cannot overwrite a newer one.
 import { QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { recordingRef } from "@tape/daemon/refs";
 import { useEffect } from "react";
 import {
   api,
@@ -32,7 +33,8 @@ export const keys = {
   recordings: ["recordings"] as const,
   /** Prefix of everything about one recording: its meta, events and transcript. */
   recording: (id: string) => ["recording", id] as const,
-  events: (id: string) => ["recording", id, "events"] as const,
+  events: (id: string, phase?: "live" | "final") =>
+    phase ? (["recording", id, "events", phase] as const) : (["recording", id, "events"] as const),
   transcript: (id: string) => ["recording", id, "transcript"] as const,
   agents: ["agents"] as const,
   setup: ["setup"] as const,
@@ -77,10 +79,15 @@ export function useRecording(id: string | null) {
   return useQuery({ ...recordingQuery(id ?? ""), enabled: !!id });
 }
 
-export function useEvents(id: string) {
+export function useEvents(id: string, status?: RecordingMeta["status"]) {
+  const phase = status === "ready" || status === "failed" ? "final" : "live";
   return useQuery({
-    queryKey: keys.events(id),
+    queryKey: keys.events(id, phase),
     queryFn: ({ signal }) => api.events(id, signal),
+    // Wait for meta so a finalized recording fetches events under its own key,
+    // never reusing an in-flight pre-finalization fetch started while still processing.
+    enabled: status !== undefined,
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === id ? prev : undefined),
     ...bulk,
   });
 }
@@ -158,7 +165,12 @@ export function useRename(id: string) {
       await qc.cancelQueries({ queryKey: keys.recording(id), exact: true });
       const previous = qc.getQueryData<Recording>(keys.recording(id));
       // The daemon stores the same: at most 200 characters, and an empty title as none.
-      qc.setQueryData<Recording>(keys.recording(id), (m) => m && { ...m, title: title.slice(0, 200) || undefined });
+      const nextTitle = title.slice(0, 200) || undefined;
+      qc.setQueryData<Recording>(keys.recording(id), (m) => {
+        if (!m) return m;
+        const next = { ...m, title: nextTitle };
+        return { ...next, ref: recordingRef(next, { slug: true }) };
+      });
       return { previous };
     },
     onError: (_err, _title, ctx) => qc.setQueryData(keys.recording(id), ctx?.previous),

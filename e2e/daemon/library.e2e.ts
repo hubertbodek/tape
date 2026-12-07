@@ -1,7 +1,7 @@
 // The library at /, and the Local AI titles dialog over it (/titles). Other tests add recordings to the same
 // library at the same time, so each test finds its own card by its link.
 import { expect } from "e2e";
-import { countStreams, live, stored, streams } from "./page.ts";
+import { countStreams, dropped, dropZone, live, stored, streams } from "./page.ts";
 import { describe, test } from "./test.ts";
 
 describe("library", () => {
@@ -39,19 +39,34 @@ describe("library", () => {
     expect(await streams(browser)).toBe(1);
   });
 
-  test("Copy link confirms on the button and copies the recording's link", async ({ app, browser, request, recording }) => {
+  test("Copy ref confirms on the button and copies the recording's tape:// ref", async ({ app, browser, request, recording }) => {
     const button = browser
       .locator("[data-slot=card]")
       .filter({ has: browser.locator(card(recording)) })
-      .getByRole("button", "Copy link for an agent");
-    const { link } = await stored(request, recording);
+      .getByRole("button", "Copy ref for an agent");
+    const { ref } = await stored(request, recording);
     await app.open("/");
 
     await button.tap();
 
     // The label swaps to "Copied" in place; the live region says it to a screen reader.
     await expect(browser.locator(`[data-slot=card]:has(${card(recording)}) [aria-live]`)).toHaveText("Copied");
-    expect(await browser.evaluate(() => navigator.clipboard.readText())).toBe(link);
+    expect(ref).toMatch(/^tape:\/\//);
+    expect(await browser.evaluate(() => navigator.clipboard.readText())).toBe(ref);
+  });
+
+  test("dragging a card carries its tape:// ref", async ({ app, browser, request, recording }) => {
+    const { ref } = await stored(request, recording);
+    await app.open("/");
+    await browser.locator(card(recording)).waitFor();
+    await dropZone(browser);
+
+    // Other tests add recordings to the same library meanwhile: a new card can shift the grid under the pointer
+    // between finding the card and pressing on it, so a drag that picked up a neighbour is tried again.
+    await expect(async () => {
+      await browser.locator(`[data-slot=card]:has(${card(recording)})`).dragTo(browser.locator("#e2e-drop-zone"));
+      expect(await dropped(browser)).toBe(ref);
+    }).toPass({ timeout: 15_000 });
   });
 });
 

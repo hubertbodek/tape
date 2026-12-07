@@ -2,12 +2,13 @@
 
 ## Sub-features
 
-- `list_recordings`: newest first, with links on the configured base (`TAPE_URL` / `TAPE_PORT`).
-- `get_recording`: accepts an id or a link ending in `/r/<id>`; one timeline of voiceover, navigations, tab switches, clicks, typing, API calls and console errors as `[M:SS #index]`; a header with screen size, capture scope, browser, transcript status.
-- `get_frames`: `overview` grid (12 cells), `at` timestamps, `window` with `count`; `size` small/medium/large/full; `region` crop; `saveTo` writes JPEGs; max 30 frames; refuses while `status: "recording"`.
-- `get_transcript`: `vtt` / `text` / `json`; "still being made" while pending.
-- `get_network`: filters `statusCode` (`5xx`, `failed`), `method`, `host`, `contentType`, `index`, `fromMs`/`toMs`; failed requests carry bodies by default; `headers: true`.
-- `get_console`, `get_events`: levels, types, windows, pagination (`More: after=N`), `format: "json"`.
+- `list_recordings`: newest first, with `tape://` refs (`tape://<n>/<slug>`); optional `query` searches titles, transcripts, URLs, console errors, clicks and typed text.
+- `get_recording`: accepts `tape://<n>`, `tape://<n>/<slug>`, `tape://<n>/@M:SS`, `tape://<n>/@M:SS-M:SS`, `tape://<n>#<index>`, `tape://latest`, an id, or a legacy link; waits briefly while `status: "processing"`; auto-expands focused events (`#index`) or moments (`@time`) above one timeline of voiceover, navigations, tab switches, clicks, typing, API calls and console errors as `[M:SS #index]`.
+- `get_frames`: `overview` grid (12 cells), `at` timestamps, `window` with `count` (inherits `@time`, `@from-to` or `#index` anchors from the ref); `size` small/medium/large/full; `region` crop; `saveTo` writes JPEGs; max 30 frames; refuses while `status: "recording"`.
+- `get_transcript`: `vtt` / `text` / `json`; waits briefly while processing; "still being made" if still pending.
+- `get_network`: filters `statusCode` (`5xx`, `failed`), `method`, `host`, `contentType`, `index`, `fromMs`/`toMs` (inherits `#index` / `@time` anchors); failed requests carry bodies by default; `headers: true`.
+- `get_console`, `get_events`: levels, types, windows, pagination (`More: after=N`), `format: "json"` (inherit anchors).
+- Resources: `tape://latest` and `tape://{+ref}` (`resources/list`, `resources/templates/list`, `resources/read`).
 
 ## How to get to it (user POV)
 
