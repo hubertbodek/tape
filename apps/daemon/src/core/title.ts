@@ -28,8 +28,10 @@ export interface TitleOptions {
   appleHelper?: string | null;
   /** Local Ollama base URL (loopback only). Defaults to TAPE_OLLAMA_URL or http://127.0.0.1:11434. */
   ollamaUrl?: string | null;
-  /** Specific Ollama model name. When omitted, auto-detects the smallest installed chat model. */
+  /** Specific Ollama model override (takes precedence over settings and auto-detect). */
   ollamaModel?: string;
+  /** User-chosen Ollama model from Tape settings; ignored if uninstalled or overridden by TAPE_OLLAMA_MODEL. */
+  preferredOllamaModel?: string | null;
   /** Timeouts in milliseconds. */
   appleTimeoutMs?: number;
   ollamaProbeTimeoutMs?: number;
@@ -38,15 +40,27 @@ export interface TitleOptions {
   ollamaInstalled?: boolean;
 }
 
-export const RECOMMENDED_OLLAMA_MODEL = "qwen2.5:1.5b";
-export const RECOMMENDED_OLLAMA_SIZE = "~1 GB";
+export const RECOMMENDED_OLLAMA_MODEL = "gemma3:4b";
+export const RECOMMENDED_OLLAMA_SIZE = "~3.3 GB";
 
-export const TITLE_INSTRUCTIONS =
-  "Write a concise 3 to 7 word title for this screen recording. Match the language of the voiceover (or English if there is no voiceover). Output only the title itself: no quotes, no prefix, no trailing period.";
+export const TITLE_INSTRUCTIONS = [
+  "Generate a concise 3 to 7 word title for a developer screen recording.",
+  "Rules:",
+  "- Language: write strictly in the language of the voiceover (English only if there is no voiceover). Do not translate into English.",
+  "- Content: summarize the main UI topic, change, or action from the whole recording. Skip opening filler words. Only mention what is actually in the transcript or events — never invent bugs or details.",
+  "- Style: natural sentence-case phrase (like a GitHub issue title). Keep technical UI terms as spoken. No quotes, no prefix, no markdown, no trailing period.",
+  "- Output ONLY the title on a single line.",
+].join("\n");
 
 const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
 const OLLAMA_MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,120}$/;
 const NON_CHAT_MODEL = /(embed|rerank|bge-|minilm|nomic-embed|mxbai-embed|snowflake-arctic|whisper|tts)/i;
+/** Reasoning-first models that spend a short token budget on internal reasoning unless handled specially. */
+const THINKING_MODEL = /(?:^|[/:_-])(?:deepseek-r1|qwq|qwen3(?![a-z0-9._-]*instruct)|gemma4)(?:[:/_-]|$)/i;
+/** Models where Ollama's `think: false` cleanly disables thinking without leaking reasoning into content. */
+const THINK_OFF_MODEL = /(?:^|[/:_-])gemma4(?:[:/_-]|$)/i;
+const SWEET_SPOT_MIN_BYTES = 1_800_000_000;
+const SWEET_SPOT_MAX_BYTES = 6_500_000_000;
 const TITLE_PREFIX = /^(?:title|tytuł|tytul|summary|podsumowanie|recording|nagranie|subject)\s*:\s*/i;
 const FILLER_PREFIX =
   /^(?:(?:so|okay|ok|alright|all right|well|hey|hi|look|see|um+|uh+|uhm+|er+)\b|(?:zobacz(?:cie)?|słuchaj(?:cie)?|okej|ok|dobra|no więc|więc|hej|cześć|to jest|eee+|yyy+|mmm+)\b)[\s,.:;!-]+/iu;
@@ -57,6 +71,23 @@ const QUOTE_PAIRS: Array<[string, string]> = [
   ["„", "”"],
   ["«", "»"],
 ];
+const languageDisplayNames = new Intl.DisplayNames(["en"], { type: "language" });
+
+export function isValidOllamaModelName(name: string): boolean {
+  return OLLAMA_MODEL_NAME.test(name.trim());
+}
+
+function formatLanguage(code: string): string {
+  const clean = code.trim();
+  if (!clean) return "";
+  try {
+    const label = languageDisplayNames.of(clean);
+    if (label && label.toLowerCase() !== clean.toLowerCase()) return `${label} (${clean})`;
+  } catch {
+    // Unknown or non-standard language tag: fall back to the raw code.
+  }
+  return clean;
+}
 
 function autoTitleDisabled(opts: TitleOptions): boolean {
   if (opts.enabled === false) return true;
@@ -138,7 +169,8 @@ export function sanitizeTitle(raw: string, maxLength = 100): string | null {
 export function buildTitlePrompt(input: TitleInput): string | null {
   const lines: string[] = [];
   const speech = input.transcript?.length ? toPlainText(input.transcript) : "";
-  if (input.language) lines.push(`Language: ${input.language}`);
+  const language = input.language ? formatLanguage(input.language) : "";
+  if (language) lines.push(`Required output language: ${language}`);
   if (speech) lines.push(`Voiceover: ${clampWords(speech, 1000, true)}`);
 
   const tab =
@@ -186,7 +218,7 @@ export function buildTitlePrompt(input: TitleInput): string | null {
   if (clicks.length) lines.push(`Clicks: ${clicks.join(", ")}`);
 
   if (!speech && lines.length === 0) return null;
-  if (!speech && lines.length === 1 && lines[0]!.startsWith("Language:")) return null;
+  if (!speech && lines.length === 1 && lines[0]!.startsWith("Required output language:")) return null;
   return lines.join("\n");
 }
 
@@ -206,16 +238,45 @@ interface OllamaTag {
   size?: number;
 }
 
-/** Picks usable chat models sorted smallest-first for fast local titling. */
+function isRecommendedModel(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower === RECOMMENDED_OLLAMA_MODEL || lower === "gemma3:latest";
+}
+
+function modelTier(m: { name: string; size?: number }): number {
+  if (isRecommendedModel(m.name)) return 0;
+  const thinking = THINKING_MODEL.test(m.name);
+  if (thinking) return 3;
+  if (m.size === undefined) return 1;
+  if (m.size >= SWEET_SPOT_MIN_BYTES && m.size <= SWEET_SPOT_MAX_BYTES) return 1;
+  if (m.size < SWEET_SPOT_MIN_BYTES) return 2;
+  return 3;
+}
+
+/**
+ * Picks usable chat models ordered by local titling quality and speed:
+ * 0. Recommended model (gemma3:4b)
+ * 1. Fast multilingual sweet-spot instruction models (1.8–6.5 GB), smallest first
+ * 2. Tiny instruction models (< 1.8 GB), largest first
+ * 3. Reasoning-first or heavy (> 6.5 GB) models, smallest first
+ */
 export function usableOllamaModels(models: OllamaTag[]): string[] {
   return models
     .filter((m): m is { name: string; size?: number } => typeof m.name === "string" && m.name.trim().length > 0)
     .filter((m) => !NON_CHAT_MODEL.test(m.name))
-    .sort((a, b) => (a.size ?? Number.MAX_SAFE_INTEGER) - (b.size ?? Number.MAX_SAFE_INTEGER))
+    .sort((a, b) => {
+      const ta = modelTier(a);
+      const tb = modelTier(b);
+      if (ta !== tb) return ta - tb;
+      const sa = a.size ?? Number.MAX_SAFE_INTEGER;
+      const sb = b.size ?? Number.MAX_SAFE_INTEGER;
+      // Among tiny (<1.8 GB) models, prefer the larger one (e.g. 1.5B over 0.5B); otherwise smallest/fastest first.
+      return ta === 2 ? sb - sa : sa - sb;
+    })
     .map((m) => m.name);
 }
 
-/** Picks the smallest installed chat model (skipping embedding/audio models) for fast local titling. */
+/** Picks the best installed chat model for fast, multilingual local titling. */
 export function pickOllamaModel(models: OllamaTag[]): string | null {
   return usableOllamaModels(models)[0] ?? null;
 }
@@ -277,8 +338,10 @@ export async function getTitleStatus(opts: TitleOptions = {}, pulling: TitlePull
     }
   }
 
-  const configuredModel = opts.ollamaModel ?? process.env.TAPE_OLLAMA_MODEL;
-  const ollamaModel = configuredModel || models[0];
+  const hardModel = opts.ollamaModel ?? process.env.TAPE_OLLAMA_MODEL;
+  const preferredModel = opts.preferredOllamaModel?.trim() || null;
+  const selectedModel = hardModel ? null : preferredModel && models.includes(preferredModel) ? preferredModel : null;
+  const ollamaModel = hardModel || selectedModel || models[0];
   const ollamaReady = running && !!ollamaModel;
 
   let active: TitleEngine;
@@ -303,6 +366,8 @@ export async function getTitleStatus(opts: TitleOptions = {}, pulling: TitlePull
       installed: installed || running,
       running,
       models,
+      selectedModel,
+      modelLocked: !!hardModel,
       recommendedModel: RECOMMENDED_OLLAMA_MODEL,
       recommendedSize: RECOMMENDED_OLLAMA_SIZE,
       pulling,
@@ -453,29 +518,37 @@ export async function tryOllama(prompt: string, opts: TitleOptions = {}): Promis
       const res = await fetch(`${baseUrl}/api/tags`, { signal: AbortSignal.timeout(opts.ollamaProbeTimeoutMs ?? 800) });
       if (!res.ok) return null;
       const body = (await res.json()) as { models?: OllamaTag[] };
-      model = pickOllamaModel(body.models ?? []) ?? undefined;
+      const available = usableOllamaModels(body.models ?? []);
+      const preferred = opts.preferredOllamaModel?.trim();
+      model = preferred && available.includes(preferred) ? preferred : available[0];
     } catch {
       return null;
     }
   }
   if (!model) return null;
 
+  const payload: Record<string, unknown> = {
+    model,
+    messages: [
+      { role: "system", content: TITLE_INSTRUCTIONS },
+      { role: "user", content: `${prompt}\n\nTitle:` },
+    ],
+    stream: false,
+    options: { temperature: 0.2, num_predict: 48 },
+  };
+  if (THINK_OFF_MODEL.test(model)) payload.think = false;
+
   try {
-    const res = await fetch(`${baseUrl}/api/generate`, {
+    const res = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        model,
-        system: TITLE_INSTRUCTIONS,
-        prompt,
-        stream: false,
-        options: { temperature: 0.2, num_predict: 48 },
-      }),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(opts.ollamaTimeoutMs ?? 15_000),
     });
     if (!res.ok) return null;
-    const body = (await res.json()) as { response?: string };
-    return typeof body.response === "string" ? sanitizeTitle(body.response) : null;
+    const body = (await res.json()) as { message?: { content?: string }; response?: string };
+    const text = typeof body.message?.content === "string" ? body.message.content : body.response;
+    return typeof text === "string" ? sanitizeTitle(text) : null;
   } catch {
     return null;
   }

@@ -2042,6 +2042,150 @@ try {
   );
   await stopRetention();
 
+  // 13b. Local AI titles with multiple Ollama models: auto-picks gemma3:4b over qwen2.5:1.5b, lets the user
+  //      switch models in /titles (persisted to settings.json), and regenerates titles via /api/chat.
+  let titleOllama: ReturnType<typeof createServer> | undefined;
+  let titleProc: ChildProcess | undefined;
+  try {
+    const seenChats: Array<{ model: string; user: string }> = [];
+    titleOllama = createServer(async (req, res) => {
+      if (req.url === "/api/tags") {
+        res.writeHead(200, { "content-type": "application/json" });
+        return res.end(
+          JSON.stringify({
+            models: [
+              { name: "qwen2.5:1.5b", size: 986_000_000 },
+              { name: "gemma3:4b", size: 3_400_000_000 },
+            ],
+          }),
+        );
+      }
+      if (req.url === "/api/chat" && req.method === "POST") {
+        const chunks: Buffer[] = [];
+        for await (const c of req) chunks.push(c as Buffer);
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+          model: string;
+          messages: Array<{ role: string; content: string }>;
+        };
+        const userMsg = body.messages.find((m) => m.role === "user")?.content ?? "";
+        seenChats.push({ model: body.model, user: userMsg });
+        res.writeHead(200, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ message: { content: `Niechcany scrollbar w dialogach (${body.model})` } }));
+      }
+      res.writeHead(404).end();
+    });
+    const ollamaPort = await new Promise<number>((r) =>
+      titleOllama!.listen(0, "127.0.0.1", () => r((titleOllama!.address() as { port: number }).port)),
+    );
+    const titlePort = await new Promise<number>((resolvePort) => {
+      const s = createServer();
+      s.listen(0, "127.0.0.1", () => {
+        const p = (s.address() as { port: number }).port;
+        s.close(() => resolvePort(p));
+      });
+    });
+    const TITLE_BASE = `http://127.0.0.1:${titlePort}`;
+    const titleHome = join(runDir, "titles-home");
+    const titleRecDir = join(titleHome, "recordings", "titlerec01");
+    await mkdir(titleRecDir, { recursive: true });
+    await writeFile(join(titleHome, "settings.json"), JSON.stringify({ retentionDays: null, noticeDismissed: true }));
+    await writeFile(
+      join(titleRecDir, "meta.json"),
+      JSON.stringify({
+        id: "titlerec01",
+        createdAt: new Date().toISOString(),
+        startedAtMs: Date.now() - 10_000,
+        durationMs: 5_000,
+        status: "ready",
+        title: "Stary słaby tytuł",
+        titleGenerated: true,
+        transcript: { status: "done", language: "pl", model: "ggml-large-v3-turbo.bin" },
+      }),
+    );
+    await writeFile(
+      join(titleRecDir, "transcript.json"),
+      JSON.stringify([{ startMs: 0, endMs: 4000, text: "Gdy otwieram ten dialog to pojawia się brzydki scrollbar." }]),
+    );
+    const titleLog = (await import("node:fs")).createWriteStream(join(runDir, "titles-daemon.log"), { flags: "a" });
+    const titleEnv: NodeJS.ProcessEnv = {
+      ...(RES ? { USER: process.env.USER, TMPDIR: process.env.TMPDIR ?? "/tmp" } : process.env),
+      HOME: join(runDir, "fake-home"),
+      TAPE_HOME: titleHome,
+      TAPE_PORT: String(titlePort),
+      TAPE_URL: `http://localhost:${titlePort}`,
+      TAPE_OLLAMA_URL: `http://127.0.0.1:${ollamaPort}`,
+      TAPE_TITLE_HELPER: join(runDir, "no-title-helper"),
+      PATH: RES ? `${HELPERS}:/usr/bin:/bin:/usr/sbin:/sbin` : `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`,
+    };
+    titleProc = RES
+      ? spawn("/usr/bin/sandbox-exec", ["-f", SANDBOX, join(HELPERS, "node"), join(RES, "daemon", "main.mjs")], {
+          cwd: RES,
+          env: titleEnv,
+          stdio: ["ignore", "pipe", "pipe"],
+        })
+      : spawn(process.execPath, [join(REPO, "apps", "daemon", "src", "daemon", "main.ts")], {
+          env: titleEnv,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+    titleProc.stdout!.pipe(titleLog);
+    titleProc.stderr!.pipe(titleLog);
+    for (let end = Date.now() + 10_000; !(await retAnswers(TITLE_BASE)) && Date.now() < end; await sleep(100));
+
+    const initialTitles = await api<{ active: string; model?: string; ollama: { models: string[]; selectedModel?: string | null } }>(
+      "/api/titles",
+      undefined,
+      TITLE_BASE,
+    );
+    check(
+      "local titles: auto-picks gemma3:4b ahead of smaller qwen2.5:1.5b",
+      initialTitles.active === "ollama" &&
+        initialTitles.model === "gemma3:4b" &&
+        initialTitles.ollama.selectedModel === null &&
+        initialTitles.ollama.models[0] === "gemma3:4b",
+      JSON.stringify(initialTitles),
+    );
+
+    const titlePage = await context.newPage();
+    await titlePage.setViewportSize({ width: 1280, height: 900 });
+    await titlePage.goto(`http://localhost:${titlePort}/titles`);
+    await titlePage.getByTestId("title-model-picker").waitFor({ timeout: 5_000 });
+    await titlePage.screenshot({ path: join(EVIDENCE, "ui", "local-titles-models.png") });
+    await titlePage.locator('[data-title-model="qwen2.5:1.5b"]').click();
+    const switchedToQwen = await waitFor(async () => {
+      const s = await api<{ model?: string; ollama: { selectedModel?: string | null } }>("/api/titles", undefined, TITLE_BASE).catch(
+        () => null,
+      );
+      return s?.model === "qwen2.5:1.5b" && s?.ollama.selectedModel === "qwen2.5:1.5b";
+    });
+    await titlePage.locator('[data-title-model="auto"]').click();
+    const backToAuto = await waitFor(async () => {
+      const s = await api<{ model?: string; ollama: { selectedModel?: string | null } }>("/api/titles", undefined, TITLE_BASE).catch(
+        () => null,
+      );
+      return s?.model === "gemma3:4b" && s?.ollama.selectedModel === null;
+    });
+    await titlePage.close();
+    check(
+      "local titles: /titles model picker switches to qwen2.5:1.5b and back to Auto (gemma3:4b)",
+      switchedToQwen && backToAuto,
+      JSON.stringify({ switchedToQwen, backToAuto }),
+    );
+
+    const regen = await api<{ title?: string; source?: string }>("/api/recordings/titlerec01/title", { method: "POST" }, TITLE_BASE);
+    check(
+      "local titles: POST /api/recordings/:id/title uses /api/chat with explicit language and updates meta",
+      regen.source === "ollama" &&
+        regen.title === "Niechcany scrollbar w dialogach (gemma3:4b)" &&
+        seenChats.length === 1 &&
+        seenChats[0]?.model === "gemma3:4b" &&
+        (seenChats[0]?.user.includes("Required output language: Polish (pl)") ?? false),
+      JSON.stringify({ regen, seenChats }),
+    );
+  } finally {
+    titleProc?.kill("SIGTERM");
+    titleOllama?.close();
+  }
+
   await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${created.ref}\n`);
 
   // 14. Against a release app: Connect Agent → Add, then the person moves Tape.app to another folder

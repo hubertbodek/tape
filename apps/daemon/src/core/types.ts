@@ -203,6 +203,10 @@ export interface TitleStatus {
     installed: boolean;
     running: boolean;
     models: string[];
+    /** User-chosen Ollama model from settings, or null when Tape picks automatically. */
+    selectedModel?: string | null;
+    /** True when TAPE_OLLAMA_MODEL (or daemon config) overrides the UI model choice. */
+    modelLocked?: boolean;
     recommendedModel: string;
     recommendedSize: string;
     pulling?: TitlePullProgress | null;

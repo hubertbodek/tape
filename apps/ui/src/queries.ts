@@ -156,6 +156,15 @@ export function useTitleModelPull() {
   });
 }
 
+/** Saves the preferred Ollama model (or null for Auto) and updates the cached title status immediately. */
+export function useSelectTitleModel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (model: string | null) => api.selectTitleModel(model),
+    onSuccess: (status) => qc.setQueryData<TitleStatus>(keys.titles, status),
+  });
+}
+
 /** Renames a recording. The new title shows at once and rolls back if the daemon refuses it. */
 export function useRename(id: string) {
   const qc = useQueryClient();

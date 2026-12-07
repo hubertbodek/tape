@@ -80,6 +80,12 @@ const daemonApi = {
   pauseModels: () => get<ModelState[]>("/api/models/download", { method: "DELETE" }),
   installAgent: (id: string) => get<AgentStatus>(`/api/agents/${id}/install`, { method: "POST" }),
   titles: (signal?: AbortSignal) => get<TitleStatus>("/api/titles", { signal }),
+  selectTitleModel: (model: string | null) =>
+    get<TitleStatus>("/api/titles/model", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model }),
+    }),
   pullTitleModel: (model?: string) =>
     get<TitleStatus>("/api/titles/pull", {
       method: "POST",

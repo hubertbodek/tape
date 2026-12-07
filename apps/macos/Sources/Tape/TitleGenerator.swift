@@ -6,8 +6,14 @@ import FoundationModels
 /// On-device recording title generator backed by Apple FoundationModels (macOS 26+).
 /// Invoked by the daemon as `Tape --generate-title` with the compact prompt on stdin.
 enum TitleGenerator {
-    static let instructions =
-        "Write a concise 3 to 7 word title for this screen recording. Match the language of the voiceover (or English if there is no voiceover). Output only the title itself: no quotes, no prefix, no trailing period."
+    static let instructions = """
+        Generate a concise 3 to 7 word title for a developer screen recording.
+        Rules:
+        - Language: write strictly in the language of the voiceover (English only if there is no voiceover). Do not translate into English.
+        - Content: summarize the main UI topic, change, or action from the whole recording. Skip opening filler words. Only mention what is actually in the transcript or events — never invent bugs or details.
+        - Style: natural sentence-case phrase (like a GitHub issue title). Keep technical UI terms as spoken. No quotes, no prefix, no markdown, no trailing period.
+        - Output ONLY the title on a single line.
+        """
 
     private static let quotePairs: [(String, String)] = [
         ("\"", "\""),
