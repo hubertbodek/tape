@@ -1,6 +1,6 @@
 # Privacy policy
 
-This policy applies to the **Tape** macOS app, local daemon, and MCP server, and to the **Tape Capture** browser extension.
+This policy applies to the **Tape** macOS app, local daemon, and MCP server, and to the **Tape Capture** browser extension. The last section covers the Tape website.
 
 ## Summary
 
@@ -94,6 +94,10 @@ To remove all Tape data from your Mac:
 5. Clear saved app preferences with `defaults delete app.tape.recorder`.
 6. Remove **Tape Capture** from `chrome://extensions`.
 7. Remove the `tape` MCP server entry from any agents you connected.
+
+## The Tape website
+
+The website at `https://hubertbodek.github.io/tape/` is hosted on GitHub Pages, so GitHub sees your IP address when you open it, under [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement). The website counts visits with [Umami Cloud](https://umami.is), a cookieless analytics service: it records the page, the referring site, your browser, operating system, device type, screen size, language and country, and which of the "Get Tape" and GitHub links you click. It sets no cookies and stores nothing in your browser. Umami derives the country from your IP address without storing the address, under [Umami's privacy policy](https://umami.is/privacy). Content blockers that block Umami stop all of this. None of it applies to the Tape app or extension, which send no analytics.
 
 ## Questions
 

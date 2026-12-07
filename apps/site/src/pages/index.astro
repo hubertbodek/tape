@@ -3,6 +3,7 @@ import { Font } from "astro:assets";
 import Hero from "../components/Hero.astro";
 import Loop from "../components/Loop.astro";
 import Footer from "../components/Footer.astro";
+import { UMAMI } from "../links";
 import "../styles/global.css";
 
 const title = "Tape: screen recordings your coding agent can read";
@@ -35,6 +36,7 @@ const ogImage = new URL(`${base}/og.png`, Astro.site).href;
     <meta name="twitter:card" content="summary_large_image" />
     <Font cssVariable="--font-geist" preload />
     <Font cssVariable="--font-geist-mono" preload />
+    <script is:inline defer src={UMAMI.src} data-website-id={UMAMI.websiteId} data-domains={UMAMI.domains}></script>
   </head>
   <body>
     <main>
