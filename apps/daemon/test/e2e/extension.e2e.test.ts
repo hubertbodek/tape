@@ -52,7 +52,7 @@ it("captures network, console, clicks and typing from a real page", async () => 
     created.id,
     (e) => url(e, "/api/save") && e.kind === "network" && e.resourceType === "fetch",
     // webRequest's copy of the same request too (its id starts with "w"): the one-request check below proves they merge,
-    // and a stop would drop a copy the worker still holds.
+    // and a copy the worker still holds at the stop could miss that window.
     (e) => url(e, "/api/save") && e.kind === "network" && e.requestId.startsWith("w"),
     (e) => url(e, "/api/me") && e.kind === "network" && e.responseBody !== undefined,
     (e) => url(e, "/missing.png"),
@@ -184,7 +184,7 @@ it("with the active-tab setting, keeps only the tab in front", async () => {
   await judged("back-after-switch");
   await judged("front-after-switch");
   // A last request from the tab in front: the worker sends what it kept in order, so once this one is stored, so is
-  // anything it kept before it. A stop drops what the worker still holds, which would hide a request it wrongly kept.
+  // anything it kept before it. What the worker still holds at the stop could miss the flush window, which would hide a request it wrongly kept.
   await back.evaluate(() => fetch("/api/me?from=last"));
   await stored(
     daemon,
@@ -225,27 +225,21 @@ it("names the browser by the app it runs as, not only by what the extension repo
   expect(session.daemon.extensions()[0]!.name).toMatch(new RegExp(`^${app} \\d+$`));
 });
 
+/** sw.js's buffer, for the code below that runs in the service worker. */
+declare const buffer: Array<{ message?: string }>;
+
 it("stores an event the worker still holds when the recording stops", async () => {
-  const { daemon, context } = session;
-  const worker = context.serviceWorkers()[0]!;
+  const { daemon, context, worker } = session;
   const page = await context.newPage();
   await page.goto(site.url);
   const created = (await (
     await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
   ).json()) as { id: string; videoPath: string; startedAtMs: number };
-  const onDisk = async (message: string) =>
-    (await daemon.store.readRawEvents(created.id)).some((e) => e.kind === "console" && e.message === message);
-  // Until the page's events reach the daemon, and the daemon has named the browser on the recording: that
-  // write follows a browser's first batch, so the batch the stop brings is not the first.
-  for (;;) {
-    await page.evaluate(() => console.warn("warm-up"));
-    if ((await onDisk("warm-up")) && (await daemon.store.readMeta(created.id)).sources?.length) break;
-    await page.waitForTimeout(100);
-  }
+  await armed(worker, page, created.id);
 
-  // sw.js sends its buffer every 300 ms, on a timer a test cannot stop, so an event that reaches the buffer on
-  // its own is sometimes sent before the stop arrives. The worker's `push` keeps the page's last event back
-  // here, and it goes into the buffer when the stop reaches `setRecording`: the worker holds it at every stop.
+  // sw.js sends its buffer on a 300 ms timer a test cannot stop, so an event that reaches the buffer on its own
+  // is sometimes sent before the stop arrives. The worker's `push` keeps the page's last event back here, and it
+  // goes into the buffer when the stop reaches `setRecording`: the worker holds it at every stop.
   type WorkerScope = {
     push(e: { message?: string }): void;
     setRecording(r: object | null): Promise<void>;
@@ -265,7 +259,7 @@ it("stores an event the worker still holds when the recording stops", async () =
     g.setRecording = (r) => {
       if (r) return setRecording(r);
       Object.assign(g, { push, setRecording });
-      if (last) push(last);
+      if (last) buffer.push(last);
       return setRecording(null);
     };
   });
@@ -277,7 +271,9 @@ it("stores an event the worker still holds when the recording stops", async () =
     body: JSON.stringify({ startedAtMs: created.startedAtMs }),
   });
   await daemon.processed(created.id);
-  expect(await onDisk("last moment")).toBe(true);
+  // events.jsonl itself: the indexed read keeps only what falls inside the video.
+  const events = await daemon.store.readRawEvents(created.id);
+  expect(events.some((e) => e.kind === "console" && e.message === "last moment")).toBe(true);
   await page.close();
 });
 

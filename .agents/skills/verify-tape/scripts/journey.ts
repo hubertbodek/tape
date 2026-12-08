@@ -600,6 +600,8 @@ try {
     setRecording(r: object | null): Promise<void>;
     lastMoment: Promise<void>;
   };
+  // sw.js's buffer, for the code below that runs in the service worker.
+  declare const buffer: Array<{ message?: string }>;
   const worker = context.serviceWorkers()[0]!;
   await worker.evaluate(() => {
     const g = globalThis as unknown as WorkerScope;
@@ -616,7 +618,7 @@ try {
     g.setRecording = (r) => {
       if (r) return setRecording(r);
       Object.assign(g, { push, setRecording });
-      if (last) push(last);
+      if (last) buffer.push(last);
       return setRecording(null);
     };
   });
