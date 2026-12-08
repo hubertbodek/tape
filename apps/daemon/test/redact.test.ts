@@ -9,6 +9,7 @@ import { addFound, addFromOcr, applyPatch, iou, masksAt, masksFor } from "../src
 import { detectSecrets, findSecrets, randomLooking, scrubText, spanBox } from "../src/core/secrets.ts";
 import { RecordingStore } from "../src/core/store.ts";
 import type { OcrFrame, Redactions } from "../src/core/types.ts";
+import { defaultLauncher } from "../src/daemon/launcher.ts";
 import { startDaemon } from "../src/daemon/server.ts";
 import { createServer } from "../src/mcp/server.ts";
 import { fakeOcrHelper, grayPixels, screenVideo, tempHome } from "./helpers.ts";
@@ -76,10 +77,26 @@ describe("secret detection", () => {
       "started at 1765190400000 on port 5432",
       'placeholder: "Enter your API key"',
       "Error: connect ECONNREFUSED 127.0.0.1:5432",
+      "LOG_PASSTHROUGH=enabled",
+      "SECRETARY_EMAIL_ALIAS=office-desk",
+      "GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}",
+      "TOKEN: Expired",
+      "PASSWORD: Forgot your password?",
+      "password: string;",
+      "  token: z.string().min(8),",
     ];
     for (const line of clean) expect(findSecrets([line]), line).toEqual([]);
     expect(randomLooking("9fceb02d0ae598e95dc970b74767f19372d61af8")).toBe(false);
     expect(randomLooking(RANDOM)).toBe(true);
+  });
+
+  it("finds passwords of digits, and quoted passwords whatever their characters", () => {
+    expect(kinds("DATABASE_PASSWORD=7583952841")).toEqual([["env-secret", "7583952841"]]);
+    expect(kinds('DATABASE_PASSWORD="my(passphrase)2026"')).toEqual([["env-secret", '"my(passphrase)2026"']]);
+    expect(kinds("DB_PASSWORD=1234")).toEqual([]);
+    expect(kinds("  DB_PASSWORD: s3cr3tPw")).toEqual([["env-secret", "s3cr3tPw"]]);
+    expect(kinds("- password: hunter2xyz")).toEqual([["env-secret", "hunter2xyz"]]);
+    expect(kinds('{"password": "abc1234"}')).toEqual([["env-secret", "abc1234"]]);
   });
 
   it("scrubs secrets from screen text, line by line", () => {
@@ -98,9 +115,12 @@ describe("secret detection", () => {
     expect(found!.box.x).toBeLessThanOrEqual(0.1 + 25 * char - char);
     expect(found!.box.x).toBeGreaterThan(0.1 + 18 * char);
     expect(found!.box.x + found!.box.w).toBeGreaterThanOrEqual(0.1 + 59 * char + char);
-    expect(found!.box.x + found!.box.w).toBeLessThan(0.1 + 66 * char);
+    expect(found!.box.x + found!.box.w, "the comment's end stays readable").toBeLessThan(0.1 + 68 * char);
     expect(found!.box.y).toBeLessThan(0.5);
     expect(found!.box.y + found!.box.h).toBeGreaterThan(0.52);
+    const ending = `Secret key for the live dashboard  ${STRIPE}`;
+    const last = spanBox({ text: ending, box: { x: 0.1, y: 0.5, w: 0.5, h: 0.02 } }, ending.length - STRIPE.length, ending.length);
+    expect(last.x + last.w, "a secret that ends the line is masked to its end").toBeGreaterThanOrEqual(0.6);
     const whole = spanBox({ text: STRIPE, box: { x: 0.2, y: 0.1, w: 0.3, h: 0.02 } }, 0, STRIPE.length);
     expect(whole.x).toBeLessThanOrEqual(0.2);
     expect(whole.x + whole.w).toBeGreaterThanOrEqual(0.5);
@@ -115,10 +135,10 @@ describe("redaction regions", () => {
     { ms: 7000, text: "bye", blocks: [{ text: "bye", box }] },
   ];
 
-  it("keeps a keyframe's secrets masked until the next keyframe, and marks those frames read", () => {
+  it("keeps a keyframe's secrets masked until the next keyframe, leaving get_frames to read the exact frames", () => {
     const r: Redactions = { regions: [], scanned: [] };
     addFromOcr(r, frames, 9000);
-    expect(r.scanned).toEqual([0, 3000, 7000]);
+    expect(r.scanned, "processing samples its own frames, not the ones get_frames sends").toEqual([]);
     expect(r.regions).toMatchObject([{ kind: "api-key", fromMs: 3000, toMs: 6999, enabled: true, source: "auto" }]);
     expect(masksAt(r.regions, 2999)).toEqual([]);
     expect(masksAt(r.regions, 5000)).toHaveLength(1);
@@ -126,11 +146,17 @@ describe("redaction regions", () => {
     expect(JSON.stringify(r)).not.toContain(STRIPE.slice(8));
   });
 
-  it("does not add a secret again where a region covers it, on or off", () => {
+  it("does not add a secret again where a region masks it whole, or where the user turned it off", () => {
     const r: Redactions = { regions: [], scanned: [] };
     addFromOcr(r, frames, 9000);
     const spot = r.regions[0]!.box;
-    expect(addFound(r, [{ kind: "api-key", box: { ...spot, x: spot.x + 0.005 } }], 4000, 4000)).toBe(0);
+    const inside = { x: spot.x + 0.01, y: spot.y, w: spot.w / 2, h: spot.h };
+    expect(addFound(r, [{ kind: "api-key", box: inside }], 4000, 4000)).toBe(0);
+    // Moved a little: most of it is masked, but its end would show.
+    const moved = { ...spot, x: spot.x + spot.w * 0.2 };
+    expect(iou(spot, moved)).toBeGreaterThan(0.5);
+    expect(addFound(r, [{ kind: "api-key", box: moved }], 4000, 4000), "moved: masked whole").toBe(1);
+    r.regions.pop();
     r.regions[0]!.enabled = false;
     expect(addFound(r, [{ kind: "api-key", box: spot }], 4500, 4500), "turned off stays off").toBe(0);
     expect(addFound(r, [{ kind: "api-key", box: { x: 0.6, y: 0.6, w: 0.2, h: 0.05 } }], 4500, 4500), "moved: a new region").toBe(1);
@@ -150,8 +176,25 @@ describe("redaction regions", () => {
     const drawn = r.regions[1]!.id;
     applyPatch(r, { remove: [auto, drawn] }, 9000);
     expect(r.regions.map((g) => g.id)).toEqual([auto]);
-    expect(() => applyPatch(r, { add: [{ box: { x: 0.9, y: 0, w: 0.5, h: 0.1 } }] }, 9000)).toThrow(/0\.\.1/);
+    applyPatch(r, { add: [{ box: { x: 0.9, y: 0, w: 0.5, h: 0.1 } }] }, 9000);
+    expect(r.regions.pop()!.box.w, "past the edge: cut at the frame").toBeCloseTo(0.1);
+    expect(() => applyPatch(r, { add: [{ box: { x: 1.5, y: 0, w: 0.1, h: 0.1 } }] }, 9000)).toThrow(/0\.\.1/);
     expect(() => applyPatch(r, { add: [{ box: { x: 0, y: 0, w: 0, h: 0.1 } }] }, 9000)).toThrow(/positive/);
+    expect(() => applyPatch(r, { add: [{ box: { x: 1, y: 0, w: 0.00005, h: 0.1 } }] }, 9000), "nothing left inside").toThrow(/positive/);
+    expect(() => applyPatch(r, { add: [{ box: { x: 0, y: 0, w: 0.1, h: 0.1 }, fromMs: Infinity }] }, 9000)).toThrow(/ms/);
+    expect(() => applyPatch(r, { remove: 1 } as never, 9000)).toThrow(/remove/);
+    expect(() => applyPatch(r, { enabled: { [auto]: true }, add: [{ box: { x: 2, y: 0, w: 1, h: 1 } }] }, 9000)).toThrow();
+    expect(r.regions[0]!.enabled, "a bad patch changes nothing").toBe(false);
+  });
+
+  it("keeps every write when two processes update redactions.json at once", async () => {
+    const home = await tempHome();
+    const [a, b] = [new RecordingStore(home), new RecordingStore(home)];
+    const { id } = await a.create({ startedAtMs: Date.now(), durationMs: 6000, status: "ready" });
+    const add = (s: RecordingStore, x: number) =>
+      s.updateRedactions(id, (r) => applyPatch(r, { add: [{ box: { x, y: 0, w: 0.01, h: 0.01 } }] }, 6000));
+    await Promise.all(Array.from({ length: 20 }, (_, i) => add(i % 2 ? a : b, i / 25)));
+    expect((await a.readRedactions(id)).regions).toHaveLength(20);
   });
 });
 
@@ -217,6 +260,7 @@ describe("the viewer's redactions API", () => {
       expect(removed.regions.map((r) => r.id)).toEqual([auto]);
 
       expect((await patch({ add: [{ box: { x: 2, y: 0, w: 1, h: 1 } }] })).status).toBe(400);
+      expect((await patch({ remove: 1 })).status).toBe(400);
       expect((await patch({ enabled: { [auto]: true } }, { origin: "https://evil.example" })).status).toBe(403);
       expect((await store.readRedactions(meta.id)).regions[0]!.enabled).toBe(false);
     } finally {
@@ -288,6 +332,17 @@ describe("get_frames masks secrets in every mode", () => {
     for (const col of [0, 1, 2, 3]) expect(px.at((col + 0.6) / 4, (0.6 + 0) / 3)).toBeLessThan(30);
   });
 
+  it("passes an empty OCR helper setting on to agents' MCP servers, so it stays off there", () => {
+    const saved = process.env.TAPE_OCR_HELPER;
+    process.env.TAPE_OCR_HELPER = "";
+    try {
+      expect(defaultLauncher().env).toHaveProperty("TAPE_OCR_HELPER", "");
+    } finally {
+      if (saved === undefined) delete process.env.TAPE_OCR_HELPER;
+      else process.env.TAPE_OCR_HELPER = saved;
+    }
+  });
+
   it("a box turned off in the viewer is no longer masked", async () => {
     const [drawn] = (await store.readRedactions(id)).regions;
     await store.updateRedactions(id, (r) => applyPatch(r, { enabled: { [drawn!.id]: false } }, 6000));
@@ -295,6 +350,25 @@ describe("get_frames masks secrets in every mode", () => {
     expect(texts(res)[0]).toBe("Frame at 0:01.000 (1000 ms)");
     expect(pixels(res).at(0.6, 0.6)).toBeGreaterThan(220);
     await store.updateRedactions(id, (r) => applyPatch(r, { enabled: { [drawn!.id]: true } }, 6000));
+  });
+
+  it("leaves the screen text under a drawn box out of what agents read", async () => {
+    const keyframes = (await store.readKeyframes(id)) ?? [0];
+    const blocks = [
+      { text: "Saved 3 invoices", box: { x: 0.05, y: 0.1, w: 0.3, h: 0.04 } },
+      { text: "Codename ZEPHYR launch", box: { x: 0.55, y: 0.6, w: 0.3, h: 0.04 } },
+    ];
+    await writeFile(
+      store.file(id, "ocr.json"),
+      JSON.stringify(keyframes.map((ms) => ({ ms, text: blocks.map((b) => b.text).join("\n"), blocks }))),
+    );
+    const read = (name: string, args: Record<string, unknown>) =>
+      client.callTool({ name, arguments: args }).then((r) => texts(r as ToolResult).join("\n"));
+    const recording = await read("get_recording", { recording: "tape://1/@0:01" });
+    expect(recording).toContain("Saved 3 invoices");
+    expect(recording).not.toContain("ZEPHYR");
+    expect(await read("get_frames", { recording: "tape://1", mode: "changes", size: "small" })).not.toContain("ZEPHYR");
+    expect(await read("list_recordings", { query: "ZEPHYR" })).toContain("No recordings match");
   });
 });
 
@@ -342,7 +416,7 @@ describe.skipIf(!onMac)("secrets read on screen (fake OCR helper)", () => {
     const raw = await readFile(store.file(id, "redactions.json"), "utf8");
     expect(raw).not.toContain(STRIPE.slice(8));
     const r = JSON.parse(raw) as Redactions;
-    expect(r.scanned).toEqual([0, 2000]);
+    expect(r.scanned).toEqual([]);
     expect(r.regions).toMatchObject([{ kind: "api-key", fromMs: 2000, toMs: 6000, source: "auto", enabled: true }]);
   });
 
@@ -382,5 +456,17 @@ describe.skipIf(!onMac)("secrets read on screen (fake OCR helper)", () => {
     const fm = await masksFor(store, id, store.file(id, "video.mp4"), [3500], { durationMs: 6000, helper: broken });
     expect(fm.note).toMatch(/failed to read 1 frame/);
     expect(fm.labels.get(3500)).toBe("API key");
+  });
+
+  it("does not count a frame the helper could not read as read", async () => {
+    const unreadable = join(dirname(helper), "unreadable.sh");
+    await writeFile(
+      unreadable,
+      `#!/usr/bin/env node\nconst f = process.argv.slice(process.argv.indexOf("--") + 1);\nconsole.log(JSON.stringify(f.map((file) => ({ file, error: "could not decode" }))));\n`,
+      { mode: 0o755 },
+    );
+    const fm = await masksFor(store, id, store.file(id, "video.mp4"), [4500], { durationMs: 6000, helper: unreadable });
+    expect(fm.note).toMatch(/could not read 1 frame/);
+    expect((await store.readRedactions(id)).scanned).not.toContain(4500);
   });
 });

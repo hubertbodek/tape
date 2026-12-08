@@ -25,7 +25,9 @@ type Box = RedactionRegion["box"];
 /** Smaller than this (a fraction of the picture each way) is a click, not a box. */
 const MIN_SIDE = 0.01;
 
-const covers = (r: RedactionRegion, ms: number) => r.enabled && ms >= r.fromMs && ms <= r.toMs;
+/** The player reports its time a few times a second, so a region found in one frame shows for half a second. */
+const MIN_SHOWN_MS = 500;
+const covers = (r: RedactionRegion, ms: number) => r.enabled && ms >= r.fromMs && ms <= Math.max(r.toMs, r.fromMs + MIN_SHOWN_MS);
 
 /** "Redacted 2 regions": opens the list of what agents do not see. */
 export function Redactions({

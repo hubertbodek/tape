@@ -7,7 +7,7 @@ import { z } from "zod";
 import { clock, oneLine, quote } from "../core/format.ts";
 import { evenlySpaced, extractFrame, mapLimit, overviewGrid, overviewTimes, visualChanges, type FrameSize } from "../core/media.ts";
 import { filterEvents, paginate, renderEvent, summarize, type EventFilter, type RenderOptions } from "../core/query.ts";
-import { masksFor, type FrameMasks } from "../core/redact.ts";
+import { iou, masksAt, masksFor, type FrameMasks } from "../core/redact.ts";
 import { scrubText } from "../core/secrets.ts";
 import { RecordingNotFoundError, recordingRef, RecordingStore, RefError, type ParsedRecordingRef } from "../core/store.ts";
 import { thin } from "../core/screen.ts";
@@ -62,10 +62,22 @@ const networkArgs = {
   assets: z.boolean().optional().describe("Include scripts, images and styles that loaded fine. Default false"),
 };
 
-/** ocr.json as agents see it: secrets in the text replaced by "[redacted: …]", and no boxes. */
+/**
+ * ocr.json as agents see it: secrets in the text replaced by "[redacted: …]", the lines under a box the user drew
+ * left out, and no boxes.
+ */
 async function readAgentOcr(store: RecordingStore, id: string): Promise<OcrFrame[] | null> {
-  const ocr = await store.readOcr(id);
-  return ocr && ocr.map((f) => ({ ms: f.ms, text: scrubText(f.text), blocks: [] }));
+  const [ocr, redactions] = await Promise.all([store.readOcr(id), store.readRedactions(id)]);
+  const drawn = redactions.regions.filter((r) => r.source === "manual");
+  return (
+    ocr &&
+    ocr.map((f) => {
+      const hidden = masksAt(drawn, f.ms);
+      const shown = hidden.length ? f.blocks.filter((b) => !hidden.some((r) => iou(r.box, b.box) > 0)) : f.blocks;
+      const text = shown.length === f.blocks.length ? f.text : shown.map((b) => b.text).join("\n");
+      return { ms: f.ms, text: scrubText(text), blocks: [] };
+    })
+  );
 }
 
 /** What the agent is told about masked frames: once per call, then per frame. */

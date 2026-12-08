@@ -99,12 +99,15 @@ export async function recognizeImages(
   return out;
 }
 
-/** The text on screen at each of `times` (ms). For callers that already know their moments, e.g. redaction. */
+/**
+ * The text on screen at each of `times` (ms). For callers that already know their moments, e.g. redaction.
+ * `failed` marks a frame the helper could not read (its text is empty, not known to be).
+ */
 export async function ocrAt(
   video: string,
   times: number[],
   opts: { helper: string; durationMs?: number; timeoutMs?: number },
-): Promise<OcrFrame[]> {
+): Promise<Array<OcrFrame & { failed?: true }>> {
   const dir = await mkdtemp(join(tmpdir(), "tape-ocr-"));
   try {
     const files = await mapLimit(times, 4, async (ms) => {
@@ -117,6 +120,7 @@ export async function ocrAt(
       ms,
       text: pages[i]?.text ?? "",
       blocks: pages[i]?.blocks ?? [],
+      ...(!pages[i] && { failed: true as const }),
     }));
   } finally {
     await rm(dir, { recursive: true, force: true });

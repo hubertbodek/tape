@@ -47,15 +47,20 @@ const JWT = /eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)?/g;
 /** user:password@ in a URL: the password. */
 const URL_PASSWORD = /[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:([^\s@/]+)@/gi;
 /**
- * KEY=value in a .env file, a shell or an INI file (aws_secret_access_key = …): the value, when the key names a secret.
- * camelCase keys are code, where the value is an expression; quoted literals there are QUOTED_PAIR's.
+ * KEY=value in a .env file, a shell or an INI file (aws_secret_access_key = …), or KEY: value in YAML: the value, when
+ * the key names a secret. camelCase keys are code, where the value is an expression; quoted literals there are
+ * QUOTED_PAIR's.
  */
-const ENV_LINE = /(?:^|[\s;$#>])(?:export\s+|set\s+)?([A-Z][A-Z0-9_]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)*)\s*=\s*(.*?)\s*$/;
+const ENV_LINE = /(?:^|[\s;$#>-])(?:export\s+|set\s+)?([A-Z][A-Z0-9_]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)*)\s*(=|:\s)\s*(.*?)\s*$/;
 /** An Authorization header's credentials, in a curl command or a request dump. */
 const BEARER = /\b(?:Bearer|Basic|Token)\s+([A-Za-z0-9._~+/=-]{16,})/g;
-const ENV_SECRET_KEY = /PASS(?:WORD|WD)?|PWD|SECRET|TOKEN|(?:^|_)KEY$|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIALS?|(?:^|_)AUTH(?:_|$)/;
+// Whole words inside the key: PASSWORD and DBPASSWORD, not LOG_PASSTHROUGH or SECRETARY.
+const ENV_SECRET_KEY =
+  /PASS(?:WORD|WD|PHRASE)?(?![A-Z])|PWD|SECRET(?![A-Z])|TOKEN(?![A-Z])|(?:^|_)KEY$|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIALS?|(?:^|_)AUTH(?:_|$)/;
+/** A key whose value may be all digits: a numeric password, where TOKEN_TTL=3600 or API_KEY_ID=42 is not one. */
+const NUMERIC_PASSWORD_KEY = /PASS(?:WORD|WD|PHRASE)?(?![A-Z])|PWD|(?:^|_)PIN$/;
 /** "key": "value" in JSON, YAML, TOML or code: the quoted value, when the key names a secret. */
-const QUOTED_PAIR = /(["']?)([A-Za-z][\w.-]*)\1\s*[:=]\s*(["'])([^"'\s]{8,})\3/g;
+const QUOTED_PAIR = /(["']?)([A-Za-z][\w.-]*)\1\s*[:=]\s*(["'])([^"'\s]{6,})\3/g;
 const QUOTED_SECRET_KEY = /pass(?:word|wd)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential/i;
 const PEM_BEGIN = /BEGIN [A-Z0-9 ]*PRIVATE KEY/;
 const PEM_END = /END [A-Z0-9 ]*PRIVATE KEY/;
@@ -67,17 +72,22 @@ const TOKEN = /[A-Za-z0-9+/_=-]{24,}/g;
 /** Stripe object ids (cus_…, pi_…) are references an agent needs, not secrets. */
 const OBJECT_ID = /^(?:acct|ch|cus|evt|in|pi|pm|price|prod|req|seti|sub|txn|cs|po|re|src|tok)_[A-Za-z0-9_]+$/;
 
-function placeholder(value: string): boolean {
+/**
+ * True for a value that is no secret: a placeholder, a number, a path, or code. A quoted value is a literal, so
+ * brackets and dots in it are the secret's own characters; `numeric` allows a password of six or more digits.
+ */
+function placeholder(value: string, opts: { numeric?: boolean } = {}): boolean {
+  const quoted = /^(["']).+\1$/.test(value.trim());
   const v = value.replace(/^["']|["']$/g, "").trim();
   return (
     v.length < 4 ||
-    /^\d+$/.test(v) ||
+    (/^\d+$/.test(v) && !(opts.numeric && v.length >= 6)) ||
     /^(?:true|false|null|none|undefined|changeme|example|placeholder|secret|password)$/i.test(v) ||
-    /^(?:<.*>|\$\{?\w+\}?|your[_-].*|x{3,}|\*{3,}|•{3,}|\.{3,})$/i.test(v) ||
+    /^(?:<.*>|\$\w+|\$\{.*\}|your[_-].*|x{3,}|\*{3,}|•{3,}|\.{3,})$/i.test(v) ||
     /^(?:[a-z][a-z0-9+.-]*:\/\/|\/|\.\/|~\/)/i.test(v) ||
-    /process\.env|os\.environ|getenv|[()]/.test(v) ||
-    // An expression in code: config.apiKey, self.token
-    /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+;?$/.test(v)
+    /process\.env|os\.environ|getenv/.test(v) ||
+    // An expression in code: getToken(), config.apiKey, self.token
+    (!quoted && (/[()]/.test(v) || /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+;?$/.test(v)))
   );
 }
 
@@ -177,10 +187,13 @@ export function findSecrets(lines: readonly string[]): SecretSpan[] {
       if (!placeholder(m[1]!)) add(line, at, at + m[1]!.length, "password");
     }
     const env = ENV_LINE.exec(text);
+    const value = env?.[3] ?? "";
     // A lowercase key set to a bare name without digits is code (token = data), not a value.
-    const code = env && /[a-z]/.test(env[1]!) && /^[A-Za-z_$][\w$]*;?$/.test(env[2]!) && !/\d/.test(env[2]!);
-    if (env && !code && ENV_SECRET_KEY.test(env[1]!.toUpperCase()) && !placeholder(env[2]!)) {
-      const value = env[2]!;
+    const code = env && /[a-z]/.test(env[1]!) && /^[A-Za-z_$][\w$]*;?$/.test(value) && !/\d/.test(value);
+    // After a colon, prose is as likely as YAML ("TOKEN: Expired"): one word with a digit or a symbol only.
+    const prose = env?.[2] !== "=" && (/\s/.test(value) || /^[A-Za-z]+$/.test(value));
+    const key = env?.[1]!.toUpperCase() ?? "";
+    if (env && !code && !prose && ENV_SECRET_KEY.test(key) && !placeholder(value, { numeric: NUMERIC_PASSWORD_KEY.test(key) })) {
       add(line, text.lastIndexOf(value), text.lastIndexOf(value) + value.length, "env-secret");
     }
     for (const m of text.matchAll(QUOTED_PAIR)) {
@@ -227,8 +240,10 @@ export function spanBox(block: OcrBlock, start: number, end: number): OcrBox {
   let x0 = box.x;
   let x1 = box.x + box.w;
   if ((end - start) / n < 0.6) {
-    x0 = Math.max(box.x - char / 2, box.x + start * char - 2 * char);
-    x1 = Math.min(box.x + box.w + char / 2, box.x + end * char + 2 * char);
+    // Counting characters drifts in a proportional font, more the further along the line: the margin grows with it,
+    // and a secret that ends the line is masked to its end.
+    x0 = Math.max(box.x - char / 2, box.x + start * char - Math.max(2, start * 0.1) * char);
+    x1 = n - end <= 3 ? x1 + char / 2 : Math.min(box.x + box.w + char / 2, box.x + end * char + Math.max(2, end * 0.1) * char);
   }
   const y0 = clamp01(box.y - box.h * 0.2);
   const y1 = clamp01(box.y + box.h * 1.2);

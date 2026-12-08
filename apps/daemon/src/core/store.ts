@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { appendFile, mkdir, open, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readdir, readFile, rename, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -297,17 +297,23 @@ export class RecordingStore {
 
   /**
    * Reads redactions.json, applies `patch` and writes it whole. The daemon (the viewer's toggles) and each agent's MCP
-   * server (frames read on demand) both write it, so callers do their slow work first and patch with what they found.
+   * server (frames read on demand) both write it, so callers do their slow work first and patch with what they found,
+   * and the read and write happen under a lock directory every process respects.
    */
   async updateRedactions(id: string, patch: (r: Redactions) => void): Promise<Redactions> {
     const run = (this.redactionLocks.get(id) ?? Promise.resolve()).then(async () => {
-      const r = await this.readRedactions(id);
-      patch(r);
       const target = this.file(id, "redactions.json");
-      const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-      await writeFile(tmp, JSON.stringify(r));
-      await rename(tmp, target);
-      return r;
+      const release = await lockDir(`${target}.lock`);
+      try {
+        const r = await this.readRedactions(id);
+        patch(r);
+        const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+        await writeFile(tmp, JSON.stringify(r));
+        await rename(tmp, target);
+        return r;
+      } finally {
+        await release();
+      }
     });
     this.redactionLocks.set(
       id,
@@ -372,4 +378,25 @@ export function dropFallbackDuplicates(events: CapturedEvent[]): CapturedEvent[]
     times.splice(i, 1); // each hook event absorbs one fallback
     return false;
   });
+}
+
+/** A lock held by another process this long is left over from a crash: a read and a write take milliseconds. */
+const STALE_LOCK_MS = 10_000;
+
+/** Takes the lock directory `dir` (mkdir is atomic across processes), waiting for its holder; returns its release. */
+async function lockDir(dir: string): Promise<() => Promise<void>> {
+  for (let wait = 5; ; wait = Math.min(wait * 2, 100)) {
+    try {
+      await mkdir(dir);
+      return () => rmdir(dir).catch(() => undefined);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      const held = await stat(dir).then(
+        (s) => Date.now() - s.mtimeMs,
+        () => 0,
+      );
+      if (held > STALE_LOCK_MS) await rmdir(dir).catch(() => undefined);
+      else await new Promise((r) => setTimeout(r, wait));
+    }
+  }
 }

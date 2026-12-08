@@ -772,7 +772,8 @@ try {
         keyRegion.box.y < 0.2 &&
         redactions!.regions.length === 1 &&
         !redactionsRaw.includes(FAKE_KEY_TAIL.slice(4)) &&
-        redactions!.scanned.length === keyframes?.length,
+        // Processing samples its own frames; only get_frames' exact frames count as read (15000 is read below).
+        !redactions!.scanned.includes(15000),
       redactionsRaw,
     );
     check(
