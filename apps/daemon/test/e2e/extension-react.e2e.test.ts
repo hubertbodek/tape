@@ -15,7 +15,7 @@ import { startSession, type Session } from "./setup.ts";
 const APP_DIR = join(import.meta.dirname, "react-app");
 const APP_SRC = join(APP_DIR, "app.jsx");
 
-async function bundle(mode: "development" | "production"): Promise<string> {
+async function bundle(mode: "development" | "production", map: "inline" | "linked" = "inline"): Promise<string[]> {
   const out = await build({
     entryPoints: [APP_SRC],
     // Written next to the source so the map names it "../app.jsx", as a dev server's map names a project file.
@@ -26,11 +26,13 @@ async function bundle(mode: "development" | "production"): Promise<string> {
     jsx: "automatic",
     jsxDev: mode === "development",
     minify: mode === "production",
-    sourcemap: mode === "development" ? "inline" : false,
+    sourcemap: mode === "development" ? map : false,
     define: { "process.env.NODE_ENV": JSON.stringify(mode) },
     logLevel: "silent",
   });
-  return out.outputFiles[0]!.text;
+  // [script, map] for a linked map.
+  const byExt = (ext: string) => out.outputFiles.find((f) => f.path.endsWith(ext))?.text ?? "";
+  return [byExt(".js"), byExt(".js.map")];
 }
 
 const html = (body: string) => `<!doctype html><html><body>${body}</body></html>`;
@@ -52,17 +54,31 @@ const LEGACY = html(`<div id="root"><button id="legacy">Pay now</button></div>
 
 let session: Session;
 let site: { server: Server; url: string };
+// /held/app.js.map: the request is answered only when the test calls releaseMap, so a click's source lookup stays open.
+let mapRequested: Promise<void>;
+let releaseMap: () => void = () => {};
 
 beforeAll(async () => {
-  const [dev, prod] = await Promise.all([bundle("development"), bundle("production")]);
+  const [[dev], [prod], [held, heldMap]] = await Promise.all([
+    bundle("development"),
+    bundle("production"),
+    bundle("development", "linked"),
+  ]);
+  let mapArrived: () => void;
+  mapRequested = new Promise((r) => (mapArrived = r));
   const server = createServer((req, res) => {
-    const js = req.url === "/dev/app.js" ? dev : req.url === "/prod/app.js" ? prod : null;
+    if (req.url === "/held/app.js.map") {
+      mapArrived();
+      releaseMap = () => res.writeHead(200, { "content-type": "application/json" }).end(heldMap);
+      return;
+    }
+    const js = req.url === "/dev/app.js" ? dev : req.url === "/prod/app.js" ? prod : req.url === "/held/app.js" ? held : null;
     if (js) {
       res.writeHead(200, { "content-type": "text/javascript" });
       return res.end(js);
     }
     const page =
-      req.url === "/dev/" || req.url === "/prod/"
+      req.url === "/dev/" || req.url === "/prod/" || req.url === "/held/"
         ? html(`<div id="root"></div><script src="${req.url}app.js"></script>`)
         : req.url === "/legacy/"
           ? LEGACY
@@ -77,6 +93,7 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
+  releaseMap();
   await session?.close();
   site?.server.close();
 });
@@ -163,5 +180,39 @@ it("records the React component stack and source file of a click, once, and neve
   expect(user).toContain("component: App > BillingCard > SaveButton");
   expect(user).toContain(`source: app.jsx:${buttonLine}:`);
   await client.close();
+  await page.close();
+}, 60_000);
+
+it("stores a click whose source lookup is still running when the recording stops", async () => {
+  const { daemon, context } = session;
+  const created = (await (
+    await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+  ).json()) as { id: string; videoPath: string; startedAtMs: number };
+  await new Promise((r) => setTimeout(r, 500));
+
+  const page = await context.newPage();
+  await page.goto(`${site.url}/held/`);
+  await page.getByRole("button", { name: "Save card" }).click();
+  // The worker asked for the map, so the click is in the worker and waiting for a lookup that will not finish.
+  await mapRequested;
+
+  await copyFile(silentVideo(), created.videoPath);
+  await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
+    method: "POST",
+    body: JSON.stringify({ startedAtMs: created.startedAtMs }),
+  });
+  await daemon.processed(created.id);
+  const raw = await readFile(join(daemon.store.root, created.id, "events.jsonl"), "utf8");
+  const clicks = raw
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l) as ClickEvent & { kind: string })
+    .filter((e) => e.kind === "click");
+  // Stored at stop with its components and the browser's position in the served script (the map never arrived).
+  expect(clicks).toHaveLength(1);
+  expect(clicks[0]).toMatchObject({
+    selector: 'button[data-testid="save"]',
+    component: { name: "SaveButton", stack: ["App", "BillingCard", "SaveButton"], source: { file: "held/app.js" } },
+  });
   await page.close();
 }, 60_000);
