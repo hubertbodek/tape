@@ -96,6 +96,8 @@ const daemonApi = {
     }),
   videoUrl: (id: string) => `/api/recordings/${id}/video`,
   posterUrl: (id: string) => `/api/recordings/${id}/poster.jpg`,
+  /** A screenshot's picture with its annotations. `revision` grows with each save, so an edited picture is fetched again. */
+  imageUrl: (id: string, revision = 1) => `/api/recordings/${id}/image.png?v=${revision}`,
 };
 
 // On the dev server, `?data=<name>` swaps the daemon for a fixture (src/dev). The branch is dropped from production builds.

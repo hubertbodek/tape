@@ -101,11 +101,12 @@ export function parseAnnotations(body: unknown): AnnotationsFile {
     crop = rect(b.crop);
     if (!crop) throw bad("crop must be a rectangle or null");
   }
-  return { version: 1, width: b.width, height: b.height, crop, items };
+  const scale = finite(b.scale) && b.scale >= 1 && b.scale <= 4 ? b.scale : undefined;
+  return { version: 1, width: b.width, height: b.height, ...(scale !== undefined && { scale }), crop, items };
 }
 
-export function emptyAnnotations(width: number, height: number): AnnotationsFile {
-  return { version: 1, width, height, crop: null, items: [] };
+export function emptyAnnotations(width: number, height: number, scale?: number): AnnotationsFile {
+  return { version: 1, width, height, ...(scale !== undefined && { scale }), crop: null, items: [] };
 }
 
 // --- context ---

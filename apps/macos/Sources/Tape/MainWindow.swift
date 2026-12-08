@@ -10,6 +10,13 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     var onToggleRecording: () -> Void = {}
     var onDiscardRecording: () -> Void = {}
     var onRestartRecording: () -> Void = {}
+    /// Opens the annotation editor on a screenshot: its id and its number.
+    var onEditScreenshot: (String, Int?) -> Void = { _, _ in }
+    /// The screenshot shortcut for the Settings page: what it is now, typing a new one (the reply is why
+    /// it was refused, or nil), and going back to the default.
+    var captureHotkey: () -> [String: Any] = { [:] }
+    var recordCaptureHotkey: @MainActor () async -> String? = { nil }
+    var resetCaptureHotkey: () -> String? = { nil }
     /// The Copy Diagnostics block, as the menu item copies it (AppDelegate).
     var diagnostics: @MainActor () async -> String = { "" }
 
@@ -39,7 +46,7 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         } else if webView.url == nil {
             webView.load(URLRequest(url: uiBase))
         }
-        NSApp.setActivationPolicy(.regular)
+        DockPresence.windowOpened()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
@@ -58,7 +65,7 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
         let marker = WKUserScript(
             // `features` lists the messages added after the first ones, so the page hides what an older app would drop.
-            source: "window.tapeNative = Object.freeze({ version: \(jsString(version)), features: Object.freeze([\"discardRecording\", \"restartRecording\"]) });",
+            source: "window.tapeNative = Object.freeze({ version: \(jsString(version)), features: Object.freeze([\"discardRecording\", \"restartRecording\", \"editScreenshot\", \"captureHotkey\"]) });",
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         )
@@ -132,7 +139,8 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     // MARK: NSWindowDelegate
 
     func windowWillClose(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        // An open screenshot editor keeps Tape in the Dock.
+        if let window { DockPresence.windowClosing(window) }
     }
 
     func windowDidEnterFullScreen(_ notification: Notification) { syncFullScreen() }
@@ -191,6 +199,9 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             onDiscardRecording()
         case "restartRecording":
             onRestartRecording()
+        case "editScreenshot":
+            guard let id = body["id"] as? String else { return }
+            onEditScreenshot(id, body["number"] as? Int)
         case "copy":
             guard let text = body["text"] as? String else { return }
             NSPasteboard.general.clearContents()
@@ -233,6 +244,14 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             Task { @MainActor in replyHandler(await self.diagnostics(), nil) }
         case "history":
             replyHandler(historyState, nil)
+        case "captureHotkey":
+            replyHandler(captureHotkey(), nil)
+        case "recordCaptureHotkey":
+            Task { @MainActor in
+                if let refused = await self.recordCaptureHotkey() { replyHandler(nil, refused) } else { replyHandler(self.captureHotkey(), nil) }
+            }
+        case "resetCaptureHotkey":
+            if let refused = resetCaptureHotkey() { replyHandler(nil, refused) } else { replyHandler(captureHotkey(), nil) }
         case "relaunch":
             replyHandler(nil, nil)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { Permissions.relaunch() }

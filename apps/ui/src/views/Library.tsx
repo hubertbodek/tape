@@ -1,4 +1,5 @@
 import { PlugIcon, SparklesIcon, Trash2Icon } from "lucide-react";
+import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,7 +11,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { api, type Recording } from "../api.ts";
 import { TapeMark } from "../brand.tsx";
 import { CopyButton } from "../CopyButton.tsx";
-import { clock, language, when } from "../format.ts";
+import { clock, count, language, when } from "../format.ts";
 import { Header, RecordButton } from "../Header.tsx";
 import { useDeleteRecording, useHealth, useRecordings, useSettings, useSetupReport } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
@@ -19,8 +20,20 @@ import { LocalTitles } from "./LocalTitles.tsx";
 import { RetentionNotice } from "./Settings.tsx";
 import { SetupBanner } from "./Setup.tsx";
 
+type Kind = "all" | "recording" | "screenshot";
+const isScreenshot = (r: Recording) => r.kind === "screenshot";
+const KINDS: { id: Kind; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "recording", label: "Recordings" },
+  { id: "screenshot", label: "Screenshots" },
+];
+
 export function Library({ connect = false, titles = false }: { connect?: boolean; titles?: boolean }) {
-  const list = useRecordings();
+  const all = useRecordings();
+  const [kind, setKind] = useState<Kind>("all");
+  // The filter exists once there is a screenshot to filter; a library of recordings only looks as it always did.
+  const mixed = !!all?.some(isScreenshot);
+  const list = all && mixed && kind !== "all" ? all.filter((r) => isScreenshot(r) === (kind === "screenshot")) : all;
   const health = useHealth();
   // The setup banner and the retention notice sit above the list, so it waits for both of their sources.
   const setupPending = useSetupReport().isPending;
@@ -57,9 +70,28 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
         </p>
         <SetupBanner />
         <RetentionNotice />
+        {all && mixed && !bannersPending && (
+          // Pressed buttons, not tabs: they filter one list and there is no panel to switch.
+          <div role="group" aria-label="Show" data-testid="library-kind" className="mt-4 flex gap-1">
+            {KINDS.map((k) => (
+              <Button
+                key={k.id}
+                size="sm"
+                variant={kind === k.id ? "secondary" : "ghost"}
+                aria-pressed={kind === k.id}
+                onClick={() => setKind(k.id)}
+              >
+                {k.label}
+                <span className="text-muted-foreground">
+                  {count(k.id === "all" ? all.length : all.filter((r) => isScreenshot(r) === (k.id === "screenshot")).length)}
+                </span>
+              </Button>
+            ))}
+          </div>
+        )}
         {/* The banners sit above the list, so nothing renders under the heading until /api/setup and /api/settings
             have answered: skeletons drawn first would be pushed down by a banner. */}
-        {bannersPending ? null : list && !list.length ? (
+        {bannersPending ? null : all && !all.length ? (
           <Empty className="mt-6 border bg-card py-16">
             <EmptyHeader>
               <EmptyMedia className="text-[40px] text-foreground">
@@ -81,6 +113,9 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
         ) : (
           <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-4">
             {list ? list.map((r) => <RecordingCard key={r.id} r={r} />) : [0, 1, 2].map((i) => <CardSkeleton key={i} />)}
+            {list && !list.length && (
+              <p className="type-body-sm text-muted-foreground">No recordings yet: the library holds screenshots only.</p>
+            )}
           </div>
         )}
       </main>
@@ -99,13 +134,15 @@ const STATUS_VARIANT = {
 
 function RecordingCard({ r }: { r: Recording }) {
   const ready = r.status === "ready";
-  const title = r.title || "Untitled recording";
+  const shot = isScreenshot(r);
+  const title = r.title || (shot ? "Untitled screenshot" : "Untitled recording");
   const transcript = r.transcript?.status === "done" ? `${language(r.transcript.language)} transcript`.trim() : null;
   return (
     <Card
       size="sm"
       draggable
       data-ref={r.ref}
+      data-kind={shot ? "screenshot" : "recording"}
       onDragStart={(e) => {
         e.dataTransfer.setData("text/plain", r.ref);
         e.dataTransfer.setData("text/uri-list", r.ref);
@@ -126,7 +163,11 @@ function RecordingCard({ r }: { r: Recording }) {
             onError={(e) => (e.currentTarget.hidden = true)}
           />
         )}
-        {r.durationMs != null && <Badge className="absolute right-2 bottom-2 bg-black/75 text-white">{clock(r.durationMs)}</Badge>}
+        {shot ? (
+          <Badge className="absolute right-2 bottom-2 bg-black/75 text-white">Screenshot</Badge>
+        ) : (
+          r.durationMs != null && <Badge className="absolute right-2 bottom-2 bg-black/75 text-white">{clock(r.durationMs)}</Badge>
+        )}
         {(ready || r.status === "failed") && <DeleteButton id={r.id} />}
       </div>
       <CardHeader>

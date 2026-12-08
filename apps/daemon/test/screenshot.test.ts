@@ -43,6 +43,7 @@ describe("screenshot: pure parts", () => {
       version: 1,
       width: 800,
       height: 600,
+      scale: 2,
       crop: { x: 10, y: 20, width: 300, height: 200 },
       items: [
         { type: "arrow", from: { x: 1, y: 2 }, to: { x: 30, y: 40 }, color: "#ff3b30", width: 6 },

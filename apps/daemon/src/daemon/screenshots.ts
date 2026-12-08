@@ -253,7 +253,8 @@ export function createScreenshots(deps: ScreenshotDeps) {
       return parseAnnotations(JSON.parse(await readFile(store.file(id, "annotations.json"), "utf8")));
     } catch {
       const original = pngSize(await readFile(store.file(id, "original.png")).catch(() => Buffer.alloc(0)));
-      return emptyAnnotations(original?.width ?? meta.screenshot?.width ?? 1, original?.height ?? meta.screenshot?.height ?? 1);
+      const shot = meta.screenshot;
+      return emptyAnnotations(original?.width ?? shot?.width ?? 1, original?.height ?? shot?.height ?? 1, shot?.scale);
     }
   }
 

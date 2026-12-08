@@ -105,6 +105,8 @@ export interface AnnotationsFile {
   /** Pixels of original.png. */
   width: number;
   height: number;
+  /** Pixels per point of the display it was taken on: sizes the blocks of pixelate and the strength of blur. */
+  scale?: number;
   /** The part of the original that image.png keeps; null for all of it. */
   crop: Rect | null;
   items: Annotation[];

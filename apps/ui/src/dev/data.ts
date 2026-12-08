@@ -127,6 +127,7 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
     diagnostics: real.diagnostics,
     videoUrl: () => "/__fixture/missing-video.mp4",
     posterUrl: (id) => posters[id] ?? "/__fixture/missing-poster.jpg",
+    imageUrl: (id) => posters[id] ?? "/__fixture/missing-image.png",
   };
   return { api, dataset };
 }
