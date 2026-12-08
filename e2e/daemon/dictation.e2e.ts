@@ -56,7 +56,7 @@ describe("Settings: dictation", () => {
     await dictation.getByRole("radio", "Custom shortcut").check();
     await expect(preset).not.toBeChecked();
     await browser.keyboard.press("Shift+KeyK");
-    await expect(dictation.getByTestId("dictation-hotkey-problem")).toHaveText("⇧K types text; add ⌃, ⌥ or ⌘");
+    await expect(dictation.getByTestId("dictation-hotkey-problem")).toHaveText("⇧K types text; add ⌃ or ⌘");
     await browser.keyboard.press("Escape");
 
     await expect(dictation.getByTestId("dictation-hotkey-recorder")).toHaveCount(0);

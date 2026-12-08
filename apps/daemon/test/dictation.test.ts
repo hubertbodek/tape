@@ -190,6 +190,9 @@ describe("dictation: text", () => {
     expect(cleanWhisperText("Use [skip ci] in the commit title.")).toBe("Use [skip ci] in the commit title.");
     expect(cleanWhisperText("Please open amara.org.")).toBe("Please open amara.org.");
     expect(cleanWhisperText("Compute 2*3*4 now.")).toBe("Compute 2*3*4 now.");
+    expect(cleanWhisperText("Run glob src/**/*.ts and a **bold** word.")).toBe("Run glob src/**/*.ts and a **bold** word.");
+    expect(cleanWhisperText("Run chmod +x ./scripts/*.* now.")).toBe("Run chmod +x ./scripts/*.* now.");
+    expect(cleanWhisperText("Return [sound, image] as a pair.")).toBe("Return [sound, image] as a pair.");
     expect(cleanWhisperText("Hello [ Silence ] there [Music playing]")).toBe("Hello there");
   });
 
@@ -257,6 +260,15 @@ describe("dictation: text", () => {
       sanitizePolish(
         "Deploy to production, but do run the migrations.",
         "Deploy to staging, no, to production, but do not run the migrations.",
+      ),
+    ).toBeNull();
+    expect(sanitizePolish("Meet at 6.", "Meet at 5, no... at 6.")).toBe("Meet at 6.");
+    expect(sanitizePolish("Meet at 6.", "Meet at five, no, at six.")).toBe("Meet at 6.");
+    expect(sanitizePolish("Restart the daemon.", "If the answer is no, restart the daemon.")).toBeNull();
+    expect(
+      sanitizePolish(
+        "No, do restart the daemon on the staging server today and then tell the team in the channel what you changed there.",
+        "No, do not restart the daemon on the staging server today and then tell the team in the channel what you changed there.",
       ),
     ).toBeNull();
     // A "no" that ends the sentence or follows "if" takes nothing back.

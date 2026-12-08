@@ -42,7 +42,7 @@ export function keyLabel(code: string): string | undefined {
   if (/^Digit[0-9]$/.test(code)) return code.slice(5);
   const f = /^F([1-9]|1[0-9]|20)$/.exec(code);
   if (f) return code;
-  return NAMED[code];
+  return Object.hasOwn(NAMED, code) ? NAMED[code] : undefined;
 }
 
 export interface Shortcut {
@@ -104,9 +104,10 @@ export function hotkeyProblem(hotkey: string): string | undefined {
   if (isPreset(hotkey)) return undefined;
   const label = hotkeyLabel(hotkey);
   const fKey = /^F\d+$/.test(s.code);
-  const strong = s.modifiers.filter((m) => m !== "shift");
-  if (strong.length === 0 && !fKey) return `${label} types text; add ⌃, ⌥ or ⌘`;
-  if (strong.length === 1 && strong[0] === "cmd" && !fKey) return `${label} is an app shortcut; add ⌃ or ⌥`;
+  const has = (m: string) => s.modifiers.some((x) => x === m);
+  // ⌥ types characters too (⌥S is "ś" on Polish Pro, ⌥Space a non-breaking space): only ⌃ or ⌘ frees the key.
+  if (!fKey && !has("ctrl") && !has("cmd")) return `${label} types text; add ⌃ or ⌘`;
+  if (!fKey && has("cmd") && !has("ctrl") && !has("opt")) return `${label} is an app shortcut; add ⌃ or ⌥`;
   if (formatHotkey(s) === "ctrl+opt+cmd+KeyR") return "⌃⌥⌘R starts and stops a recording";
   return undefined;
 }

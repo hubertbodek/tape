@@ -17,6 +17,7 @@ describe("dictation hotkeys", () => {
     expect(parseHotkey("ctrl+Escape")).toBeUndefined(); // Esc cancels a dictation
     expect(parseHotkey("ctrl+MetaLeft")).toBeUndefined();
     expect(parseHotkey("ctrl+F21")).toBeUndefined();
+    expect(parseHotkey("ctrl+__proto__")).toBeUndefined();
   });
 
   it("writes a shortcut as its preset when it is one", () => {
@@ -33,11 +34,13 @@ describe("dictation hotkeys", () => {
   it("refuses keys people type with, app shortcuts and the recording shortcut", () => {
     expect(hotkeyProblem("ctrl-opt-space")).toBeUndefined();
     expect(hotkeyProblem("ctrl+opt+KeyK")).toBeUndefined();
-    expect(hotkeyProblem("opt+Space")).toBeUndefined();
+    expect(hotkeyProblem("opt+cmd+KeyK")).toBeUndefined();
     expect(hotkeyProblem("shift+cmd+F5")).toBeUndefined();
     expect(hotkeyProblem("F19")).toBeUndefined();
-    expect(hotkeyProblem("KeyK")).toBe("K types text; add ⌃, ⌥ or ⌘");
-    expect(hotkeyProblem("shift+KeyK")).toBe("⇧K types text; add ⌃, ⌥ or ⌘");
+    expect(hotkeyProblem("KeyK")).toBe("K types text; add ⌃ or ⌘");
+    expect(hotkeyProblem("shift+KeyK")).toBe("⇧K types text; add ⌃ or ⌘");
+    expect(hotkeyProblem("opt+KeyS")).toBe("⌥S types text; add ⌃ or ⌘");
+    expect(hotkeyProblem("opt+Space")).toBe("⌥Space types text; add ⌃ or ⌘");
     expect(hotkeyProblem("cmd+KeyC")).toBe("⌘C is an app shortcut; add ⌃ or ⌥");
     expect(hotkeyProblem("shift+cmd+KeyC")).toBe("⇧⌘C is an app shortcut; add ⌃ or ⌥");
     expect(hotkeyProblem("ctrl+opt+cmd+KeyR")).toBe("⌃⌥⌘R starts and stops a recording");
