@@ -53,6 +53,8 @@ export interface DaemonOptions {
   process?: ProcessOptions;
   /** How long to wait after stop for the extension's last batch before processing. */
   flushMs?: number;
+  /** Replaces the `flushMs` timer: processing after a stop starts once this settles (tests hold the window open). */
+  flushWindow?: (id: string) => Promise<void>;
   log?: (msg: string) => void;
   /** Where agent configs live and how their CLIs run (tests point these at a temp home). */
   agents?: AgentOptions;
@@ -504,7 +506,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       log(`recording ${id} stopped, processing`);
       const job = track(
         id,
-        new Promise<void>((r) => setTimeout(r, flushMs))
+        (opts.flushWindow?.(id) ?? new Promise<void>((r) => setTimeout(r, flushMs)))
           .then(() => freezeEvents(id))
           .then(() => processRecording(store, id, processOpts())),
       );
@@ -766,6 +768,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         }
         if (sub === "events") return json(res, 200, await store.readEvents(id));
         if (sub === "transcript") return json(res, 200, (await store.readTranscript(id)) ?? []);
+        // The text on screen at each keyframe, for the viewer's search; [] without OCR.
+        if (sub === "ocr") return json(res, 200, (await store.readOcr(id)) ?? []);
         if (sub === "video") return sendFile(req, res, store.file(id, "video.mp4"), "video/mp4");
         if (sub === "transcript.vtt") return sendFile(req, res, store.file(id, "transcript.vtt"));
         if (sub === "poster.jpg") return sendFile(req, res, store.file(id, "poster.jpg"));
@@ -922,10 +926,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     active: () => activeId,
     extensions: () => [...clients].map((c) => c.source).filter((s): s is CaptureSource => !!s),
     processed: async (id) => {
-      for (let i = 0; i < 100 && !processing.has(id); i++) await new Promise((r) => setTimeout(r, 50));
-      const job = processing.get(id);
-      if (!job) throw new Error(`no processing job for ${id}`);
-      return job;
+      // No budget of its own: on a loaded machine a job can start long after the call (the startup pass lists
+      // the library first), and the caller's test timeout ends a wait for one that never starts.
+      while (!processing.has(id)) {
+        if (closing) throw new Error(`the daemon closed before processing ${id}`);
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return processing.get(id)!;
     },
     applyRetention,
     close: async () => {
