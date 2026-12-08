@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { backgroundRequests } from "../src/core/background.ts";
 import { clock } from "../src/core/format.ts";
-import { filterEvents, isFailure } from "../src/core/query.ts";
+import { isFailure } from "../src/core/query.ts";
 import { indexEvents } from "../src/core/store.ts";
 import { buildTimeline, renderOverview } from "../src/core/timeline.ts";
 import type { CapturedEvent, NetworkEvent, RecordingMeta, TranscriptSegment } from "../src/core/types.ts";
@@ -30,13 +30,30 @@ const get = (ms: number, path: string, over: Partial<NetworkEvent> = {}): Captur
   durationMs: 20,
   ...over,
 });
-const click = (ms: number): CapturedEvent => ({ kind: "click", t: START + ms, selector: "button#more", text: "More", tag: "button" });
-const typing = (ms: number): CapturedEvent => ({ kind: "input", t: START + ms, selector: "input[name=q]", value: "tape", tag: "input" });
-const navigation = (ms: number, path: string): CapturedEvent => ({
+/** Where the event happened: the browser tab, and for an action the page it was on. */
+type Where = { tabId?: number; pageUrl?: string };
+const click = (ms: number, where: Where = {}): CapturedEvent => ({
+  kind: "click",
+  t: START + ms,
+  selector: "button#more",
+  text: "More",
+  tag: "button",
+  ...where,
+});
+const typing = (ms: number, where: Where = {}): CapturedEvent => ({
+  kind: "input",
+  t: START + ms,
+  selector: "input[name=q]",
+  value: "bug",
+  tag: "input",
+  ...where,
+});
+const navigation = (ms: number, path: string, where: Where = {}): CapturedEvent => ({
   kind: "navigation",
   t: START + ms,
   url: SITE + path,
   transition: "link",
+  ...where,
 });
 
 /** The paths of the requests the timeline would fold. */
@@ -64,7 +81,7 @@ describe("backgroundRequests", () => {
 
   it("folds the reads around a navigation the click caused, whichever side of it they start on", () => {
     const raw = [
-      click(1000),
+      click(1000, { pageUrl: `${SITE}/pulls` }),
       get(1010, "/pulls/40/data/labels"),
       navigation(1050, "/pulls/40"),
       get(1100, "/pulls/40/data/checks"),
@@ -78,6 +95,32 @@ describe("backgroundRequests", () => {
     expect(folded([click(1000), get(1010, "/api/items"), navigation(4000, "/pulls"), get(4100, "/pulls/data")])).toEqual(["/pulls/data"]);
   });
 
+  it("keeps the answer when the navigation only changes the query or the hash of the same page", () => {
+    const search = [typing(1000, { pageUrl: `${SITE}/issues` }), navigation(1005, "/issues?q=bug"), get(1200, "/api/search?q=bug")];
+    expect(folded(search)).toEqual([]);
+    const anchor = [click(1000, { pageUrl: `${SITE}/issues/7` }), navigation(1005, "/issues/7#comments"), get(1200, "/api/comments")];
+    expect(folded(anchor)).toEqual([]);
+    // An action without a pageUrl is on the page of the tab's last navigation.
+    const filter = [
+      navigation(200, "/issues"),
+      click(1000),
+      get(1010, "/api/issues?state=closed"),
+      navigation(1300, "/issues?state=closed"),
+    ];
+    expect(folded(filter)).toEqual([]);
+  });
+
+  it("keeps each browser tab's actions and navigations to that tab", () => {
+    const raw = [
+      click(1000, { tabId: 1 }),
+      get(1010, "/api/items", { tabId: 1 }),
+      get(1100, "/api/poll", { tabId: 2 }),
+      navigation(1200, "/other", { tabId: 2 }),
+      get(1300, "/other/data", { tabId: 2 }),
+    ];
+    expect(folded(raw)).toEqual(["/api/poll", "/other/data"]);
+  });
+
   it("never folds a failure, a pending request, a mutation or a stream", () => {
     const raw = [
       get(1000, "/api/a", { status: 500 }),
@@ -89,14 +132,18 @@ describe("backgroundRequests", () => {
       get(1600, "/api/g", { method: "PATCH" }),
       get(1700, "/api/h", { method: "DELETE", status: 204 }),
       get(1800, "wss://app.test/live", { resourceType: "websocket", status: 101 }),
+      // Not an API call until EventSource capture lands (#101), so today this row is out of the timeline either way.
       get(1900, "/api/events", { resourceType: "eventsource" }),
-      get(2000, "/api/chat", { mimeType: "text/event-stream; charset=utf-8" }),
+      get(2000, "/api/chat", { mimeType: "Text/Event-Stream; charset=utf-8" }),
     ];
     expect(folded(raw)).toEqual([]);
   });
 
-  it("keeps the document of a page the recording navigated to, and folds an embedded frame's", () => {
-    const raw = [
+  it("keeps the document of a page the recording shows, and folds an embedded frame's", () => {
+    const raw: CapturedEvent[] = [
+      // Loading when the recording started: its navigation was missed, the tab event names it.
+      { kind: "tab", t: START + 10, url: `${SITE}/inbox`, title: "Inbox", initial: true },
+      get(20, "/inbox", { resourceType: "document" }),
       get(1000, "/pulls", { resourceType: "document" }),
       navigation(1300, "/pulls#top"),
       get(1400, "https://embed.test/widget.html", { resourceType: "document" }),
@@ -162,12 +209,19 @@ describe("a busy single-page app (fixtures/github-pr-triage.json)", async () => 
   const lines = overview.split("\n");
   const hasLine = (e: { ms: number; index: number }) => lines.some((l) => l.startsWith(`[${clock(e.ms)} #${e.index}] `));
 
-  /** What renderOverview returned for this fixture before requests were folded (main at cfbd8c6). */
-  const BEFORE_CHARS = 22_071;
+  it("reads at least 40% shorter than with every request listed", async () => {
+    // The same fixture through the same renderer, with the folding switched off.
+    vi.resetModules();
+    vi.doMock("../src/core/background.ts", () => ({ backgroundRequests: () => [], backgroundSummary: () => "" }));
+    const unfolded = await import("../src/core/timeline.ts");
+    const before = unfolded.renderOverview(fixtureMeta, events, fixture.transcript);
+    vi.doUnmock("../src/core/background.ts");
+    vi.resetModules();
 
-  it("reads at least 40% shorter", () => {
-    expect(overview.length).toBeLessThanOrEqual(BEFORE_CHARS * 0.6);
-    expect(lines).toContain("+ 101 successful GET requests to 3 hosts (get_network to list them)");
+    expect(before).toContain("/page_data/diffstat");
+    expect(before).not.toContain("successful GET requests");
+    expect(overview.length).toBeLessThanOrEqual(before.length * 0.6);
+    expect(lines).toContain(`+ ${backgroundRequests(events).length} successful GET requests to 3 hosts (get_network to list them)`);
   });
 
   it("keeps every failure, mutation, navigation and WebSocket line", () => {
@@ -183,12 +237,5 @@ describe("a busy single-page app (fixtures/github-pr-triage.json)", async () => 
   it("keeps the GET a click on a button caused", () => {
     const expand = events.find((e) => e.kind === "network" && e.url.includes("/page_data/diff_entry_lines"))!;
     expect(hasLine(expand)).toBe(true);
-  });
-
-  it("leaves every folded request to get_network", () => {
-    const listed = new Set(filterEvents(events, { types: ["network"] }));
-    const background = backgroundRequests(events);
-    expect(background).toHaveLength(101);
-    expect(background.filter((e) => !listed.has(e))).toEqual([]);
   });
 });

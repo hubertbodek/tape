@@ -859,14 +859,19 @@ try {
     overview.text.includes(`GET ${SITE}/api/me → 200`),
     overview.text,
   );
-  const allNet = await mcp.callTool({ name: "get_network", arguments: { recording: "tape://1", limit: 1000 } });
+  const allNet = await mcp.callTool({ name: "get_network", arguments: { recording: "tape://1", limit: 1000, format: "json" } });
   const allNetText = (allNet.content as Array<{ text?: string }>).map((c) => c.text ?? "").join("\n");
-  await writeFile(join(EVIDENCE, "mcp", "get_network-all.txt"), allNetText + "\n");
-  const netPolls = allNetText.split("\n").filter((l) => l.includes(`GET ${SITE}/api/notifications → 200`)).length;
+  await writeFile(join(EVIDENCE, "mcp", "get_network-all.json"), allNetText + "\n");
+  const indexesOf = (list: Array<Record<string, any>>) =>
+    list
+      .filter((e) => e.url === `${SITE}/api/notifications`)
+      .map((e) => e.index)
+      .join(",");
+  const netPolls = indexesOf((JSON.parse(allNetText) as { events: Array<Record<string, any>> }).events);
   check(
     "MCP get_network still lists every polling request",
-    polls.length > 0 && netPolls === polls.length,
-    JSON.stringify({ polls: polls.length, inGetNetwork: netPolls }),
+    polls.length > 0 && netPolls === indexesOf(polls),
+    JSON.stringify({ stored: indexesOf(polls), inGetNetwork: netPolls }),
   );
   const overviewLatest = await call("get_recording", { recording: "tape://latest" });
   check("MCP get_recording accepts tape://latest", overviewLatest.text === overview.text);

@@ -28,7 +28,7 @@ $S/mcp.sh "$RUN" get_frames '{"recording":"<id>","mode":"at","at":[1000],"size":
 
 - Both spawn `node apps/daemon/src/mcp/main.ts` over stdio, as agents do, with `TAPE_HOME`, `TAPE_PORT`, `TAPE_URL` of the run.
 - The MCP server reads the store directly; it does not need the daemon running (frames need ffmpeg).
-- `journey.ts` checks: `list_recordings` ids equal the dirs in `$TAPE_HOME/recordings` and every link is on the run port (isolation), `get_recording` has the 500 and the click, folds the test page's `/api/notifications` polling into the summary line while keeping the `GET /api/me` the Save click caused (`mcp/get_recording-timeline.txt`), `get_network` lists every poll (`mcp/get_network-all.txt`), `get_network` 5xx has `POST <site>/api/save → 500` and the body, `get_console` has the exception, `get_transcript` has the words, `get_frames` returns and saves 2 JPEGs. Outputs in `$RUN/evidence/mcp/<tool>.txt`.
+- `journey.ts` checks: `list_recordings` ids equal the dirs in `$TAPE_HOME/recordings` and every link is on the run port (isolation), `get_recording` has the 500 and the click, folds the test page's `/api/notifications` polling into the summary line while keeping the `GET /api/me` the Save click caused (`mcp/get_recording-timeline.txt`), `get_network` returns every poll by index (`mcp/get_network-all.json`), `get_network` 5xx has `POST <site>/api/save → 500` and the body, `get_console` has the exception, `get_transcript` has the words, `get_frames` returns and saves 2 JPEGs. Outputs in `$RUN/evidence/mcp/<tool>.txt`.
 
 ## Gotchas
 
@@ -37,4 +37,5 @@ $S/mcp.sh "$RUN" get_frames '{"recording":"<id>","mode":"at","at":[1000],"size":
 - Links use `TAPE_URL`, falling back to `http://localhost:${TAPE_PORT ?? 47823}`. A link on 47823 in a run's output means the env did not reach the server.
 - Indexes are stable per stored events, but the timeline hides some (`console.log`, folded background requests), so `#index` numbers skip; that is expected.
 - A poll that starts within 1.5 s after a click or typing keeps its line (it reads as that action's request), so the journey compares counts: folded + listed = every poll in the stored events.
+- Typing is captured on `change` (blur or Enter), not per keystroke, so the requests of a search-as-you-type field have no typing event before them and count as background.
 - `[M:SS]` floors to the second: a fast journey shows everything at `0:00`. Use `format: "json"` for `ms`.

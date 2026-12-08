@@ -10,10 +10,29 @@ const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /** A WebSocket or event stream: one line per connection, however many messages it carries. */
 function isStream(e: NetworkEvent): boolean {
-  return e.resourceType === "websocket" || e.resourceType === "eventsource" || (e.mimeType ?? "").includes("text/event-stream");
+  return (
+    e.resourceType === "websocket" || e.resourceType === "eventsource" || (e.mimeType ?? "").toLowerCase().includes("text/event-stream")
+  );
 }
 
 const withoutHash = (url: string) => url.split("#", 1)[0]!;
+
+/** A URL without its query and hash: a filter written to the URL or an anchor stays on the same page. */
+function pageOf(url: string): string {
+  try {
+    const u = new URL(url);
+    return u.origin + u.pathname;
+  } catch {
+    return url;
+  }
+}
+
+/** One browser tab's place in the rule: the page it shows, and the click or typing still waiting for its reads. */
+interface Tab {
+  page?: string;
+  action?: { ms: number; page?: string };
+  answers: Request[];
+}
 
 /**
  * The successful reads that no click or typing asked for: polling, prefetching, embedded frames and what
@@ -21,13 +40,14 @@ const withoutHash = (url: string) => url.split("#", 1)[0]!;
  * listing them; get_network and get_events still return every one.
  *
  * Never in this list: failures, pending requests, mutations, streams, and the document of a page the
- * recording navigated to. A read also stays out when it starts within ACTION_WINDOW_MS after a click or
- * typing, unless that action opened a page (a navigation follows it inside the window): the navigation
- * line then stands for the action, and the reads around it are the new page loading.
+ * recording shows. A read also stays out when it starts within ACTION_WINDOW_MS after a click or typing
+ * in its tab, unless that action opened another page (a navigation to a different path follows it inside
+ * the window): the navigation line then stands for the action, and the reads around it are the new page
+ * loading. Routers fetch a page's data before they change the URL, so those reads start on both sides.
  */
 export function backgroundRequests(events: IndexedEvent[]): Request[] {
-  // An embedded frame's document is stored like a page's; only a page has a navigation to its URL.
-  const pages = new Set(events.flatMap((e) => (e.kind === "navigation" ? [withoutHash(e.url)] : [])));
+  // An embedded frame's document is stored like a page's; only a page has a navigation or tab event with its URL.
+  const pages = new Set(events.flatMap((e) => (e.kind === "navigation" || e.kind === "tab" ? [withoutHash(e.url)] : [])));
   const alwaysShown = (e: NetworkEvent) =>
     isFailure(e) ||
     e.status === undefined ||
@@ -36,18 +56,26 @@ export function backgroundRequests(events: IndexedEvent[]): Request[] {
     (e.resourceType === "document" && pages.has(withoutHash(e.url)));
 
   const background: Request[] = [];
-  let actionMs: number | undefined;
-  let answers: Request[] = [];
+  const tabs = new Map<string, Tab>();
   for (const e of events) {
+    const key = `${e.sourceId ?? ""}/${e.tabId ?? ""}`;
+    const tab = tabs.get(key) ?? { answers: [] };
+    tabs.set(key, tab);
+    const inWindow = tab.action !== undefined && e.ms - tab.action.ms <= ACTION_WINDOW_MS;
     if (e.kind === "click" || e.kind === "input") {
-      actionMs = e.ms;
-      answers = [];
+      tab.action = { ms: e.ms, page: e.pageUrl ? pageOf(e.pageUrl) : tab.page };
+      tab.answers = [];
+    } else if (e.kind === "tab") {
+      tab.page = pageOf(e.url);
     } else if (e.kind === "navigation") {
-      if (actionMs !== undefined && e.ms - actionMs <= ACTION_WINDOW_MS) background.push(...answers);
-      actionMs = undefined;
-      answers = [];
+      tab.page = pageOf(e.url);
+      if (tab.action && tab.page !== tab.action.page) {
+        if (inWindow) background.push(...tab.answers);
+        tab.action = undefined;
+        tab.answers = [];
+      }
     } else if (e.kind === "network" && isApiCall(e) && !alwaysShown(e)) {
-      if (actionMs !== undefined && e.ms - actionMs <= ACTION_WINDOW_MS) answers.push(e);
+      if (inWindow) tab.answers.push(e);
       else background.push(e);
     }
   }
