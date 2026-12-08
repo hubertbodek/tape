@@ -285,7 +285,8 @@ describe("recording → MCP", () => {
       m.status = "processing";
       m.transcript = { status: "pending" };
     });
-    const server = createServer(pendingStore, { processingWaitMs: 2000, processingPollMs: 20 });
+    // A wait far longer than the 60 ms the "processing" takes, so a slow runner still sees it finish in the call.
+    const server = createServer(pendingStore, { processingWaitMs: 50_000, processingPollMs: 20 });
     const [a, b] = InMemoryTransport.createLinkedPair();
     const waitClient = new Client({ name: "wait-test", version: "1" });
     await Promise.all([server.connect(a), waitClient.connect(b)]);
@@ -351,12 +352,10 @@ describe("daemon", () => {
     });
   }
 
-  const until = async (cond: () => boolean, ms = 3000) => {
-    const end = Date.now() + ms;
-    while (!cond()) {
-      if (Date.now() > end) throw new Error("timed out");
-      await new Promise((r) => setTimeout(r, 20));
-    }
+  // No budget of its own: a loaded runner can take longer than any fixed one, and the test's timeout ends a
+  // wait for something that never happens.
+  const until = async (cond: () => boolean | Promise<boolean>) => {
+    while (!(await cond())) await new Promise((r) => setTimeout(r, 20));
   };
 
   it("names the browser by the app that owns the connection, not by what the extension reports", async () => {
@@ -421,8 +420,13 @@ describe("daemon", () => {
 
     ext.ws.send(JSON.stringify({ type: "events", recordingId: created.id, events: sampleEvents(created.startedAtMs) }));
     await copyFile(silentVideo(), created.videoPath);
-    await until(() => true, 10);
-    await new Promise((r) => setTimeout(r, 100));
+    // The socket and the stop request race; stop only once the batch is on disk and its source is named on the
+    // recording (a stop during that meta.json write would race it), not after a guess at how long that takes.
+    await until(
+      async () =>
+        (await daemon.store.readRawEvents(created.id)).length === sampleEvents(0).length &&
+        !!(await daemon.store.readMeta(created.id)).sources?.length,
+    );
 
     const stopRes = await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
       method: "POST",
@@ -586,7 +590,10 @@ describe("daemon", () => {
   });
 
   it("counts a stopped recording in /api/health processing until its processing ends", async () => {
-    const d = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, log: () => {}, flushMs: 200 });
+    // The wait for the extension's last batch stays open until the checks below are done, however slow the runner.
+    let endFlush!: () => void;
+    const flushWindow = new Promise<void>((r) => (endFlush = r));
+    const d = await startDaemon({ store: new RecordingStore(await tempHome()), port: 0, log: () => {}, flushWindow: () => flushWindow });
     const post = (path: string) =>
       fetch(`${d.url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
     const processing = async () => ((await (await fetch(`${d.url}/api/health`)).json()) as { processing: number }).processing;
@@ -606,9 +613,28 @@ describe("daemon", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ events: [{ kind: "console", t: rec.startedAtMs + 100, level: "error", message: "flush-batch" }] }),
       });
+      endFlush();
       await d.processed(rec.id);
       expect(await processing()).toBe(0);
       expect(((await (await fetch(`${d.url}/api/recordings/${rec.id}/events`)).json()) as unknown[]).length).toBe(1);
+    } finally {
+      endFlush(); // close() waits for the job
+      await d.close();
+    }
+  });
+
+  // A file can go between the daemon's stat and its read, as when a recording moves to the Trash while the library
+  // loads its poster. A poster the daemon can stat but not open stands for that here. (Root opens it anyway.)
+  it.skipIf(process.getuid?.() === 0)("answers a file it cannot open with 404 and keeps running", async () => {
+    const store = new RecordingStore(await tempHome());
+    const rec = await store.create({ startedAtMs: Date.now() - 10_000 });
+    const poster = store.file(rec.id, "poster.jpg");
+    await writeFile(poster, "jpeg");
+    await chmod(poster, 0);
+    const d = await startDaemon({ store, port: 0, process: { transcribe: false }, log: () => {} });
+    try {
+      expect((await fetch(`${d.url}/api/recordings/${rec.id}/poster.jpg`)).status).toBe(404);
+      expect((await fetch(`${d.url}/api/health`)).ok).toBe(true);
     } finally {
       await d.close();
     }

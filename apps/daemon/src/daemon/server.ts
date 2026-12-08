@@ -23,8 +23,8 @@ import {
   RECOMMENDED_OLLAMA_MODEL,
   type TitleOptions,
 } from "../core/title.ts";
+import { StreamBudget } from "../core/stream.ts";
 import type {
-  CapturedEvent,
   CaptureScope,
   CaptureSource,
   RecordingMeta,
@@ -53,6 +53,8 @@ export interface DaemonOptions {
   process?: ProcessOptions;
   /** How long to wait after stop for the extension's last batch before processing. */
   flushMs?: number;
+  /** Replaces the `flushMs` timer: processing after a stop starts once this settles (tests hold the window open). */
+  flushWindow?: (id: string) => Promise<void>;
   log?: (msg: string) => void;
   /** Where agent configs live and how their CLIs run (tests point these at a temp home). */
   agents?: AgentOptions;
@@ -245,6 +247,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const knownSources = new Map<string, Set<string>>(); // recording -> source ids written to meta
   const frozenEvents = new Set<string>(); // recordings whose events.jsonl is immutable
   const eventWriteChains = new Map<string, Promise<void>>(); // serialized per-recording addEvents writes
+  const streamBudgets = new Map<string, StreamBudget>(); // recording -> caps on each SSE stream and WebSocket
   const stopping = new Set<string>(); // recordings mid-stop before track() takes over
   const processing = new Map<string, Promise<RecordingMeta>>();
   /** Jobs still running (ffprobe, the poster, whisper-cli); /api/health reports how many. */
@@ -419,6 +422,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   async function freezeEvents(recordingId: string): Promise<void> {
     frozenEvents.add(recordingId);
     await (eventWriteChains.get(recordingId) ?? Promise.resolve());
+    streamBudgets.delete(recordingId);
   }
 
   async function addEvents(recordingId: string, raw: unknown[], source?: CaptureSource) {
@@ -430,9 +434,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       // even if a waiting transcript later triggers retranscription.
       if (!meta || meta.status === "ready" || meta.status === "failed" || meta.video) {
         frozenEvents.add(recordingId);
+        streamBudgets.delete(recordingId);
         return;
       }
-      const events: CapturedEvent[] = sanitizeEvents(raw, source?.id);
+      let budget = streamBudgets.get(recordingId);
+      if (!budget) streamBudgets.set(recordingId, (budget = new StreamBudget()));
+      const events = sanitizeEvents(raw, source?.id, budget);
       await store.appendEvents(recordingId, events);
       if (source) {
         const seen = knownSources.get(recordingId) ?? new Set();
@@ -504,7 +511,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       log(`recording ${id} stopped, processing`);
       const job = track(
         id,
-        new Promise<void>((r) => setTimeout(r, flushMs))
+        (opts.flushWindow?.(id) ?? new Promise<void>((r) => setTimeout(r, flushMs)))
           .then(() => freezeEvents(id))
           .then(() => processRecording(store, id, processOpts())),
       );
@@ -522,6 +529,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   async function trash(id: string) {
     frozenEvents.delete(id);
     knownSources.delete(id);
+    streamBudgets.delete(id);
     const dir = store.dir(id);
     if (!existsSync(dir)) return;
     const target = trashRoot && existsSync(trashRoot) ? join(trashRoot, `tape-${id}`) : `${dir}.deleted-${Date.now()}`;
@@ -766,6 +774,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         }
         if (sub === "events") return json(res, 200, await store.readEvents(id));
         if (sub === "transcript") return json(res, 200, (await store.readTranscript(id)) ?? []);
+        // The text on screen at each keyframe, for the viewer's search; [] without OCR.
+        if (sub === "ocr") return json(res, 200, (await store.readOcr(id)) ?? []);
         if (sub === "video") return sendFile(req, res, store.file(id, "video.mp4"), "video/mp4");
         if (sub === "transcript.vtt") return sendFile(req, res, store.file(id, "transcript.vtt"));
         if (sub === "poster.jpg") return sendFile(req, res, store.file(id, "poster.jpg"));
@@ -922,10 +932,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     active: () => activeId,
     extensions: () => [...clients].map((c) => c.source).filter((s): s is CaptureSource => !!s),
     processed: async (id) => {
-      for (let i = 0; i < 100 && !processing.has(id); i++) await new Promise((r) => setTimeout(r, 50));
-      const job = processing.get(id);
-      if (!job) throw new Error(`no processing job for ${id}`);
-      return job;
+      // No budget of its own: on a loaded machine a job can start long after the call (the startup pass lists
+      // the library first), and the caller's test timeout ends a wait for one that never starts.
+      while (!processing.has(id)) {
+        if (closing) throw new Error(`the daemon closed before processing ${id}`);
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return processing.get(id)!;
     },
     applyRetention,
     close: async () => {

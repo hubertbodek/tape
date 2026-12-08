@@ -36,6 +36,7 @@ export const keys = {
   events: (id: string, phase?: "live" | "final") =>
     phase ? (["recording", id, "events", phase] as const) : (["recording", id, "events"] as const),
   transcript: (id: string) => ["recording", id, "transcript"] as const,
+  ocr: (id: string) => ["recording", id, "ocr"] as const,
   agents: ["agents"] as const,
   setup: ["setup"] as const,
   titles: ["titles"] as const,
@@ -96,6 +97,15 @@ export function useTranscript(id: string) {
   return useQuery({
     queryKey: keys.transcript(id),
     queryFn: ({ signal }) => api.transcript(id, signal),
+    ...bulk,
+  });
+}
+
+/** The text on screen at each keyframe (empty without OCR). Refetched with the recording when processing ends. */
+export function useOcr(id: string) {
+  return useQuery({
+    queryKey: keys.ocr(id),
+    queryFn: ({ signal }) => api.ocr(id, signal),
     ...bulk,
   });
 }

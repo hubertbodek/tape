@@ -7,7 +7,9 @@ Each release's section becomes its notes on GitHub Releases. Write new entries u
 ### Added
 
 - **Connect Agent…** registers Tape with Antigravity too, in `~/.gemini/config/mcp_config.json`.
+- Tape reads the screen after each recording, on this Mac: it finds the moments the screen visibly changed and, with Apple Vision, the text on screen then, in terminals, native apps and canvases too. Agents get only those frames with `get_frames` mode `changes`, each with its text; `list_recordings` and the viewer's filter search that text. Nothing is downloaded and nothing leaves the Mac.
 - Agent chats get a real title instead of "Inspect Tape reference": once a stopped recording has its title, Tape swaps the copied ref for one that carries it (`tape://42/coupon-returns-422`) if the clipboard still holds the ref, and **Copy Last Tape** copies that one. Agents that can rename their conversation, like T3 Code's, are asked to name it after the recording.
+- The browser extension captures Server-Sent Events (`EventSource` and `fetch` event streams) and WebSocket messages while recording: each connection is one row in the Network tab that opens to its messages with time and direction, and `get_network` / `get_events` list them by index or time window. Each connection keeps its first 500 messages or 256 KB.
 
 ### Changed
 

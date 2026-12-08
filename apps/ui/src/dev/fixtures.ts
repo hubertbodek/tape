@@ -3,7 +3,7 @@
 // "worst" is the realistic worst case: the longest values the daemon accepts, every status at once, missing optional
 // fields, non-Latin text, a three-hour recording with 1,400 events. It is the regression test for the next layout change.
 import { recordingRef } from "@tape/daemon/refs";
-import type { AgentList, Health, IndexedEvent, Recording, TranscriptSegment } from "../api.ts";
+import type { AgentList, Health, IndexedEvent, OcrFrame, Recording, TranscriptSegment } from "../api.ts";
 
 export const DATASETS = ["demo", "worst", "empty", "one", "huge"] as const;
 export type Dataset = (typeof DATASETS)[number];
@@ -13,6 +13,8 @@ export interface Fixture {
   recordings: Recording[];
   events: Record<string, IndexedEvent[]>;
   transcript: Record<string, TranscriptSegment[]>;
+  /** The text on screen per recording (ocr.json); none when absent. */
+  ocr?: Record<string, OcrFrame[]>;
   agents: AgentList;
 }
 
@@ -107,7 +109,27 @@ const demoTranscript: TranscriptSegment[] = [
   { startMs: 9000, endMs: 13_500, text: "I click save and nothing happens." },
 ];
 
-const demoHealth: Health = { ok: true, recording: null, extensions: [{ id: "ext1", name: "Helium 141", kind: "chromium" }] };
+/** A terminal beside the browser: text only OCR finds. */
+const demoOcr: OcrFrame[] = [
+  { ms: 0, text: "Checkout\nSave", blocks: [] },
+  {
+    ms: 11_000,
+    text: "$ npm run dev\nError: connect ECONNREFUSED 127.0.0.1:5432",
+    blocks: [
+      { text: "$ npm run dev", box: { x: 0.52, y: 0.62, w: 0.12, h: 0.02 } },
+      {
+        text: "Error: connect ECONNREFUSED 127.0.0.1:5432",
+        box: { x: 0.52, y: 0.65, w: 0.36, h: 0.02 },
+      },
+    ],
+  },
+];
+
+const demoHealth: Health = {
+  ok: true,
+  recording: null,
+  extensions: [{ id: "ext1", name: "Helium 141", kind: "chromium" }],
+};
 
 function agents(over: Partial<Record<string, Partial<AgentList["agents"][number]>>> = {}): AgentList {
   const node = "/opt/homebrew/bin/node";
@@ -193,6 +215,7 @@ const demo: Fixture = {
   recordings: demoRecordings,
   events: Object.fromEntries(demoRecordings.map((r) => [r.id, demoEvents])),
   transcript: Object.fromEntries(demoRecordings.map((r) => [r.id, demoTranscript])),
+  ocr: Object.fromEntries(demoRecordings.map((r) => [r.id, demoOcr])),
   agents: agents(),
 };
 
@@ -329,13 +352,23 @@ function worstEvents(): IndexedEvent[] {
     responseBodyTruncated: true,
     responseHeaders: { "content-type": "application/json; charset=utf-8", "x-request-id": "9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f" },
   });
-  // Still open when the recording stopped: no status, no error, no duration.
+  // Still open when the recording stopped: no status, no error, no duration. Its messages are named events.
   add(1500, {
     kind: "network",
     requestId: "a2",
     method: "GET",
     url: "https://staging.northwind-industries-holdings.example.com/api/v2/notifications/stream",
     resourceType: "eventsource",
+    stream: {
+      total: 3,
+      bytes: 160,
+      messages: [
+        { t: NOW + 1520, dir: "info", event: "open", data: "" },
+        { t: NOW + 1600, dir: "in", event: "cart-updated", id: "evt_01JF8ZK2Q4", data: '{"items":2,"currency":"PLN"}' },
+        { t: NOW + 1900, dir: "in", event: "message", data: "heartbeat" },
+        { t: NOW + 4300, dir: "in", event: "coupon-rejected", id: "evt_01JF8ZK9X1", data: '{"code":"SUMMER-2026-VIP","reason":"expired"}' },
+      ],
+    },
   });
   add(2100, {
     kind: "network",
@@ -381,7 +414,32 @@ function worstEvents(): IndexedEvent[] {
     resourceType: "websocket",
     status: 101,
     statusText: "Switching Protocols",
-    durationMs: 140,
+    durationMs: 3900,
+    error: "WebSocket error",
+    // A noisy socket over its caps: an unbroken payload, a binary frame, then an abnormal close.
+    stream: {
+      total: 1840,
+      bytes: 9_400_000,
+      dropped: 1834,
+      closedAt: NOW + 7000,
+      closeCode: 1011,
+      closeReason: "internal error",
+      messages: [
+        { t: NOW + 3150, dir: "info", event: "open", data: "protocol graphql-transport-ws" },
+        { t: NOW + 3160, dir: "out", data: '{"type":"connection_init","payload":{"authorization":"[redacted]"}}' },
+        { t: NOW + 3300, dir: "in", data: '{"type":"connection_ack"}' },
+        {
+          t: NOW + 3400,
+          dir: "out",
+          data: `{"id":"1","type":"subscribe","payload":{"query":"subscription { cart(id: \\"${"9f8e7d6c".repeat(40)}\\") { total } }"}}`,
+        },
+        { t: NOW + 3500, dir: "in", data: "x".repeat(600), size: 48_213, truncated: true },
+        { t: NOW + 3600, dir: "in", data: "[binary, 65536 B]", size: 65_536, binary: true },
+        { t: NOW + 6900, dir: "in", data: '{"id":"1","type":"next","payload":{"data":{"cart":{"total":"1299.00"}}}}' },
+        { t: NOW + 6950, dir: "info", event: "error", data: "" },
+        { t: NOW + 7000, dir: "info", event: "close", data: "1011 internal error" },
+      ],
+    },
   });
   add(4200, {
     kind: "console",
@@ -402,6 +460,21 @@ function worstEvents(): IndexedEvent[] {
     selector:
       'div#root > main.checkout-layout > section.payment-step:nth-child(3) > form#payment-form > div.actions.actions--sticky > button.btn.btn-primary.btn-lg[data-testid="submit-payment"]',
     text: "Zapłać teraz i zaakceptuj regulamin sklepu oraz politykę prywatności",
+    component: {
+      name: "SubmitPaymentButtonWithTermsAcceptanceConfirmation",
+      stack: [
+        "CheckoutLayoutWithStickyOrderSummaryAndPromotions",
+        "PaymentStepContainerForLoggedInAndGuestCustomers",
+        "PaymentForm",
+        "PaymentActions",
+        "SubmitPaymentButtonWithTermsAcceptanceConfirmation",
+      ],
+      source: {
+        file: "/Users/jane.doe-with-a-long-name/Developer/northwind-industries/storefront/apps/checkout/src/features/payment/components/SubmitPaymentButtonWithTermsAcceptanceConfirmation.tsx",
+        line: 1428,
+        column: 17,
+      },
+    },
   });
   add(6500, { kind: "input", selector: "input#password", value: "••••••••" });
   add(7000, {

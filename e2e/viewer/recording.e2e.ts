@@ -23,6 +23,19 @@ describe("recording", () => {
     await expect(browser.locator("[data-event='network']")).toContainText("500");
   });
 
+  test("the filter finds text read from the screen, with no event behind it", async ({ app, browser, screen }) => {
+    await app.open("/r/k3x9demo?data=demo");
+    await browser.locator("[data-event]").first().waitFor();
+    // Unfiltered, keyframes are not rows.
+    await expect(browser.locator("[data-event='screen']")).toHaveCount(0);
+
+    await screen.getByRole("textbox", "Filter events").fill("econnrefused 127");
+
+    await expect(browser.locator("[data-event]")).toHaveCount(1);
+    await expect(browser.locator("[data-event='screen']")).toContainText("Error: connect ECONNREFUSED 127.0.0.1:5432");
+    await expect(browser.locator("[data-event='screen']")).toContainText("0:11");
+  });
+
   test("the Failed chip keeps failed requests and errors", async ({ app, browser, screen }) => {
     await app.open("/r/k3x9demo?data=demo");
     await browser.locator("[data-event]").first().waitFor();
@@ -39,6 +52,64 @@ describe("recording", () => {
     await browser.locator("[data-event]").first().waitFor();
 
     expect(await overflow(browser)).toBeLessThanOrEqual(0);
+  });
+
+  test("a click names its React component in the row, and its component stack and source file once opened", async ({ app, browser }) => {
+    await app.open("/r/w1long?data=worst");
+    const row = browser.locator("[data-event='click']").filter({ hasText: "Zapłać teraz" });
+
+    // Opening it scrolls it into view: WebKit reads no text from rows that content-visibility skips.
+    await row.getByRole("button").first().tap();
+
+    await expect(row).toContainText("<SubmitPaymentButtonWithTermsAcceptanceConfirmation>");
+
+    await expect(row).toContainText(
+      "CheckoutLayoutWithStickyOrderSummaryAndPromotions > PaymentStepContainerForLoggedInAndGuestCustomers > PaymentForm > PaymentActions > SubmitPaymentButtonWithTermsAcceptanceConfirmation",
+    );
+    await expect(row).toContainText("payment/components/SubmitPaymentButtonWithTermsAcceptanceConfirmation.tsx:1428:17");
+  });
+
+  test("an opened click's component and source fit 320px", async ({ app, browser }) => {
+    await app.open("/r/w1long?data=worst");
+    const row = browser.locator("[data-event='click']").filter({ hasText: "Zapłać teraz" });
+    // Opened first: at 320px the fixture switcher pinned to the bottom covers the row.
+    await row.getByRole("button").first().tap();
+    await browser.setViewport({ width: 320, height: 700 });
+    // An attribute, not the text: WebKit reads no text from a row that content-visibility skips off screen.
+    await expect(row.getByRole("button").first()).toHaveAttribute("aria-expanded", "true");
+
+    expect(await overflow(browser)).toBeLessThanOrEqual(0);
+  });
+
+  test("a WebSocket row opens its messages with time, direction and how it closed", async ({ app, browser, screen }) => {
+    await browser.setViewport({ width: 320, height: 700 });
+    await app.open("/r/w1long?data=worst");
+    await screen.getByRole("tab", /^Network/).tap();
+    const socket = browser.locator("[data-event='network']").filter({ hasText: "realtime" });
+
+    await socket.getByRole("button").first().tap();
+
+    const messages = socket.getByRole("list", "Messages").getByRole("listitem");
+    await expect(socket).toContainText("1,840 messages");
+    await expect(socket).toContainText(/Messages \(1,840, 1,834 past the capture limit not kept\)/i); // the label is upper case
+    await expect(messages).toHaveCount(9);
+    await expect(messages.nth(1)).toHaveAttribute("data-dir", "out"); // connection_init, sent by the page
+    await expect(messages.nth(1)).toContainText("0:03");
+    await expect(messages.nth(5)).toContainText("[binary, 65536 B]");
+    await expect(messages.nth(4)).toContainText("(cut, 48,213 B in all)");
+    await expect(socket).toContainText("Closed 1011 internal error");
+    expect(await overflow(browser)).toBeLessThanOrEqual(0);
+  });
+
+  test("an event stream still open at the end says so", async ({ app, browser, screen }) => {
+    await app.open("/r/w1long?data=worst");
+    await screen.getByRole("tab", /^Network/).tap();
+    const stream = browser.locator("[data-event='network']").filter({ hasText: "notifications/stream" });
+
+    await stream.getByRole("button").first().tap();
+
+    await expect(stream.getByRole("list", "Messages").getByRole("listitem").nth(1)).toContainText("cart-updated");
+    await expect(stream).toContainText("Still open when the recording stopped");
   });
 
   test("a long title stays on one line that never scrolls", async ({ app, browser, screen }) => {
