@@ -1,5 +1,7 @@
 // Service worker: keeps one WebSocket to the Tape daemon on this Mac. The daemon says when a
 // recording starts and stops; while it runs, page events and browser-level events go to it.
+// When the user takes a screenshot in Tape, the daemon asks once for a snapshot: the tab in front
+// and the recent console errors and failed requests of the pages in scope.
 const DAEMON = "ws://127.0.0.1:47823/ext";
 const MAX_BUFFER = 5000;
 
@@ -203,6 +205,9 @@ function connect() {
       await setRecording({ id: data.recordingId, startedAtMs: data.startedAtMs, scope: data.scope || "activeTab" });
     } else if (data.type === "stop") {
       if (recording && recording.id === data.recordingId) await setRecording(null);
+    } else if (data.type === "snapshot" && data.snapshotId) {
+      const answer = await snapshot(data.scope === "allTabs" ? "allTabs" : "activeTab");
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "snapshot", snapshotId: data.snapshotId, ...answer }));
     }
   };
   socket.onclose = () => {
@@ -264,16 +269,19 @@ chrome.webRequest.onBeforeRequest.addListener((d) => {
 // (for example a request fired before the page script loaded). The reader drops these duplicates
 // when the page hook reported the same request with its bodies.
 function fromWebRequest(d, extra) {
-  const start = requestStarts.get(d.requestId) ?? d.timeStamp;
+  const started = requestStarts.get(d.requestId);
+  const start = started ?? d.timeStamp;
   requestStarts.delete(d.requestId);
-  if (!recording || d.tabId < 0 || d.url.startsWith("ws://127.0.0.1:47823") || d.url.startsWith("http://127.0.0.1:47823")) return;
+  if (d.tabId < 0 || d.url.startsWith("ws://127.0.0.1:47823") || d.url.startsWith("http://127.0.0.1:47823")) return;
   const isApi = d.type === "xmlhttprequest";
   const failed = extra.error || (d.statusCode !== undefined && d.statusCode >= 400);
   const isDocument = d.type === "main_frame" || d.type === "sub_frame";
-  if (!isDocument && !isApi && !failed) return;
+  // Failed documents and assets are also kept for a screenshot (the page keeps its failed fetch/XHR itself).
+  const keep = failed && !isApi;
+  if (!keep && (!recording || (!isDocument && !isApi))) return;
   const headers = {};
   for (const h of d.responseHeaders || []) headers[h.name.toLowerCase()] = h.value || "";
-  push({
+  const event = {
     kind: "network",
     t: Math.round(start),
     requestId: `w${d.requestId}`,
@@ -282,13 +290,16 @@ function fromWebRequest(d, extra) {
     resourceType: isDocument ? "document" : isApi ? "xhr" : d.type,
     status: d.statusCode ?? 0,
     statusText: d.statusLine,
-    durationMs: Math.round(d.timeStamp - start),
+    // Request starts are tracked only while recording.
+    durationMs: started === undefined ? undefined : Math.round(d.timeStamp - start),
     error: extra.error,
     responseHeaders: headers,
     mimeType: headers["content-type"],
     tabId: d.tabId,
     pageUrl: d.initiator,
-  });
+  };
+  if (keep) rememberFailed(event);
+  push(event);
 }
 chrome.webRequest.onCompleted.addListener((d) => fromWebRequest(d, {}), FILTER, ["responseHeaders"]);
 chrome.webRequest.onErrorOccurred.addListener((d) => {
@@ -298,6 +309,68 @@ chrome.webRequest.onErrorOccurred.addListener((d) => {
   }
   fromWebRequest(d, { error: d.error });
 }, FILTER);
+
+// ---------- a screenshot's snapshot ----------
+// Nothing here leaves the browser until the daemon asks, which it does when the user takes a
+// screenshot in Tape with this browser in front.
+const RECENT_FAILED = 30;
+const SNAPSHOT_TABS = 50;
+const SNAPSHOT_FRAMES = 30;
+const SNAPSHOT_EVENTS = 200;
+const recentFailed = new Map(); // tabId -> the tab's last failed documents and assets
+
+function rememberFailed(event) {
+  const list = recentFailed.get(event.tabId) || [];
+  list.push(event);
+  if (list.length > RECENT_FAILED) list.shift();
+  recentFailed.set(event.tabId, list);
+}
+chrome.tabs.onRemoved.addListener((tabId) => recentFailed.delete(tabId));
+
+const within = (promise, ms) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), ms))]);
+
+/** The tab in front, and the recent errors of that tab (scope "activeTab") or of every open tab ("allTabs"). */
+async function snapshot(scope) {
+  let front;
+  try {
+    [front] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  } catch {}
+  let tabs = front ? [front] : [];
+  if (scope === "allTabs") {
+    try {
+      const open = await chrome.tabs.query({ url: ["http://*/*", "https://*/*", "file:///*"] });
+      tabs = [...tabs, ...open.filter((t) => !front || t.id !== front.id)].slice(0, SNAPSHOT_TABS);
+    } catch {}
+  }
+  const events = [];
+  await Promise.all(
+    tabs.map(async (tab) => {
+      if (tab.id === undefined || tab.discarded) return;
+      events.push(...(recentFailed.get(tab.id) || []));
+      let frames = [];
+      try {
+        frames = (await chrome.webNavigation.getAllFrames({ tabId: tab.id })) || [];
+      } catch {}
+      await Promise.all(
+        frames.slice(0, SNAPSHOT_FRAMES).map(async (frame) => {
+          try {
+            const answer = await within(chrome.tabs.sendMessage(tab.id, { type: "tape-snapshot" }, { frameId: frame.frameId }), 400);
+            for (const e of (answer && answer.events) || []) {
+              events.push({ ...e, tabId: tab.id, pageUrl: e.pageUrl || answer.url || frame.url });
+            }
+          } catch {
+            // chrome:// pages, the Web Store, PDFs, a frame still loading: no content script to answer.
+          }
+        }),
+      );
+    }),
+  );
+  events.sort((a, b) => a.t - b.t);
+  return {
+    tab: front && front.url ? { tabId: front.id, url: front.url, title: front.title || undefined } : undefined,
+    events: events.slice(-SNAPSHOT_EVENTS),
+  };
+}
 
 // ---------- staying connected ----------
 chrome.alarms.create("tape-reconnect", { periodInMinutes: 0.5 });

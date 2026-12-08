@@ -1,5 +1,7 @@
 // Runs in the page's own JavaScript world at document_start, so it sees the page's fetch,
-// XHR and console calls. It stays passive until relay.js says a recording is running.
+// XHR and console calls. Until relay.js says a recording is running it sends nothing: it only keeps
+// this page's last console errors and failed requests in the page's own memory, which a screenshot
+// taken in Tape asks for (see "recent" below).
 (() => {
   if (window.__tapeHooked) return;
   window.__tapeHooked = true;
@@ -15,7 +17,38 @@
     } catch {}
   });
 
+  // ---------- recent errors, for a screenshot ----------
+  // A screenshot carries what the page had just logged and which requests had just failed. Nobody is
+  // recording then, so the page keeps the last few itself. They leave it only when relay.js asks
+  // (__tape_snapshot_req), which happens when the user takes a screenshot with this tab in front.
+  const RECENT = 50;
+  const RECENT_BODY = 20_000;
+  const recentConsole = [];
+  const recentFailed = [];
+  const remember = (list, event) => {
+    list.push(event);
+    if (list.length > RECENT) list.shift();
+  };
+  const failedStatus = (status) => status === 0 || status >= 400;
+  const cut = (text) => (typeof text === "string" && text.length > RECENT_BODY ? text.slice(0, RECENT_BODY) : text);
+
+  window.addEventListener("__tape_snapshot_req", () => {
+    try {
+      window.dispatchEvent(new CustomEvent("__tape_snapshot", { detail: JSON.stringify([...recentConsole, ...recentFailed]) }));
+    } catch {}
+  });
+
   const emit = (event) => {
+    if (event.kind === "console" && (event.level === "error" || event.level === "warn")) remember(recentConsole, event);
+    else if (event.kind === "network" && event.error !== "aborted" && (event.error !== undefined || failedStatus(event.status))) {
+      const truncated = (event.responseBody || "").length > RECENT_BODY || event.responseBodyTruncated;
+      remember(recentFailed, {
+        ...event,
+        requestBody: cut(event.requestBody),
+        responseBody: cut(event.responseBody),
+        responseBodyTruncated: truncated || undefined,
+      });
+    }
     if (!enabled) return;
     try {
       window.dispatchEvent(new CustomEvent("__tape_event", { detail: JSON.stringify(event) }));
@@ -64,7 +97,6 @@
   const origFetch = window.fetch;
   if (origFetch) {
     window.fetch = function tapeFetch(input, init) {
-      if (!enabled) return origFetch.apply(this, arguments);
       const t = Date.now();
       const t0 = performance.now();
       const requestId = `f${t}-${++seq}`;
@@ -72,17 +104,25 @@
       let url = "";
       let requestHeaders = {};
       let requestBody;
-      try {
-        const req = typeof Request !== "undefined" && input instanceof Request ? input : null;
-        url = absolute(req ? req.url : input instanceof URL ? input.href : String(input));
-        method = String((init && init.method) || (req && req.method) || "GET").toUpperCase();
-        requestHeaders = headersToObject((init && init.headers) || (req && req.headers));
-        requestBody = bodyToString(init && init.body);
-      } catch {}
+      let described = false;
+      // While recording, read the request before it is sent. Otherwise only once it has failed.
+      const describeRequest = () => {
+        if (described) return;
+        described = true;
+        try {
+          const req = typeof Request !== "undefined" && input instanceof Request ? input : null;
+          url = absolute(req ? req.url : input instanceof URL ? input.href : String(input));
+          method = String((init && init.method) || (req && req.method) || "GET").toUpperCase();
+          requestHeaders = headersToObject((init && init.headers) || (req && req.headers));
+          requestBody = bodyToString(init && init.body);
+        } catch {}
+      };
+      if (enabled) describeRequest();
       const promise = origFetch.apply(this, arguments);
       promise.then(
         async (res) => {
-          if (!enabled) return;
+          if (!enabled && !failedStatus(res.status)) return;
+          describeRequest();
           const durationMs = performance.now() - t0;
           const mimeType = res.headers.get("content-type") || "";
           let responseBody;
@@ -116,6 +156,7 @@
           });
         },
         (err) => {
+          describeRequest();
           emit({
             kind: "network",
             t,
@@ -150,16 +191,19 @@
       return origSetHeader.apply(this, arguments);
     };
     XHR.send = function (body) {
-      const info = enabled ? this.__tape : null;
+      const info = this.__tape;
       if (info) {
         info.t = Date.now();
         info.t0 = performance.now();
-        info.body = bodyToString(body);
+        // While recording, read the body before it is sent. Otherwise only once the request has failed.
+        const recorded = enabled;
+        info.body = recorded ? bodyToString(body) : undefined;
         const xhr = this;
         this.addEventListener(
           "loadend",
           () => {
-            if (!enabled || xhr.__tape !== info) return;
+            if (xhr.__tape !== info || (!enabled && !failedStatus(xhr.status))) return;
+            if (!recorded) info.body = bodyToString(body);
             const responseHeaders = {};
             try {
               for (const line of xhr.getAllResponseHeaders().trim().split(/\r?\n/)) {
@@ -233,8 +277,9 @@
   for (const level of ["error", "warn", "info", "log", "debug"]) {
     const orig = console[level];
     if (typeof orig !== "function") continue;
+    const kept = level === "error" || level === "warn";
     console[level] = function (...args) {
-      if (enabled) {
+      if (enabled || kept) {
         try {
           const err = args.find((a) => a instanceof Error);
           emit({
