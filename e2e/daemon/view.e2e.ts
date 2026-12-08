@@ -209,34 +209,69 @@ describe("view modes", () => {
       await expect.poll(async () => Math.abs((await player(browser)).t - duration * 0.75)).toBeLessThan(0.5);
     });
 
-    test("while playing zoomed in, the expanded tape holds the playhead at the middle", async ({ browser }) => {
+    test("while playing zoomed in, the playhead runs to the middle of the expanded tape, then the tape moves", async ({ browser }) => {
       await zoomedDock(browser);
 
+      // At full zoom on the 30 s fixture the playhead reaches the middle about 1.25 s in.
       const follow = await browser.evaluate(async () => {
         const video = document.querySelector("video")!;
         const scroller = document.querySelector("[data-slot=dock-canvas]")!.parentElement!;
         const head = document.querySelector("[data-slot=dock-canvas] > .bg-record")!;
+        const offset = () => {
+          const view = scroller.getBoundingClientRect();
+          return head.getBoundingClientRect().left - (view.left + view.width / 2);
+        };
         video.muted = true;
-        video.currentTime = 10;
+        video.currentTime = 0;
         await video.play();
-        const scrolls = new Set<number>();
+        const frames: { off: number; left: number }[] = [];
         const start = performance.now();
         await new Promise<void>((done) => {
           const tick = () => {
-            scrolls.add(scroller.scrollLeft);
-            if (performance.now() - start < 1500) requestAnimationFrame(tick);
+            frames.push({ off: offset(), left: scroller.scrollLeft });
+            if (performance.now() - start < 2500) requestAnimationFrame(tick);
             else done();
           };
           requestAnimationFrame(tick);
         });
-        const view = scroller.getBoundingClientRect();
-        const off = head.getBoundingClientRect().left - (view.left + view.width / 2);
+        const off = offset();
         video.pause();
-        return { scrolls: scrolls.size, off: Math.abs(off) };
+        const before = frames.filter((f) => f.off < -4);
+        return {
+          approach: before.length,
+          scrolledEarly: before.filter((f) => f.left > 0).length,
+          scrolls: new Set(frames.map((f) => f.left)).size,
+          off: Math.abs(off),
+        };
       });
 
-      expect(follow.scrolls).toBeGreaterThanOrEqual(20);
+      expect(follow.approach).toBeGreaterThanOrEqual(10);
+      expect(follow.scrolledEarly).toBe(0);
+      expect(follow.scrolls).toBeGreaterThanOrEqual(10);
       expect(follow.off).toBeLessThanOrEqual(4);
+    });
+
+    test("dragging on the expanded tape while it follows seeks without running away", async ({ browser }) => {
+      await zoomedDock(browser);
+      const view = await browser.evaluate(async () => {
+        const video = document.querySelector("video")!;
+        video.muted = true;
+        video.currentTime = 10;
+        await video.play();
+        await new Promise((r) => setTimeout(r, 300));
+        const r = document.querySelector("[data-slot=dock-canvas]")!.parentElement!.getBoundingClientRect();
+        return { x: r.left, y: r.top, w: r.width };
+      });
+      const scrollLeft = () => browser.evaluate(() => document.querySelector("[data-slot=dock-canvas]")!.parentElement!.scrollLeft);
+
+      const before = await scrollLeft();
+      await browser.mouse.move(view.x + view.w * 0.75, view.y + 40);
+      await browser.mouse.down();
+      for (let i = 1; i <= 5; i++) await browser.mouse.move(view.x + view.w * 0.75 + i, view.y + 40);
+      const during = await scrollLeft();
+      await browser.mouse.up();
+
+      expect(Math.abs(during - before)).toBeLessThan(view.w * 0.1);
     });
 
     test("scrolling the expanded tape by hand while playing turns Follow off", async ({ browser, screen }) => {

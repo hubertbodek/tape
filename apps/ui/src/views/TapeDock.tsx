@@ -206,18 +206,22 @@ export function TapeDock({
   const X = (ms: number) => (ms / 1000) * pps;
   const following = useRef(false);
   following.current = follow && playing;
+  /** True while a press on the canvas seeks: scrolling under the pointer then would push each seek further on. */
+  const scrubbing = useRef(false);
   // The playheads move by transform: --x (px) on the canvas, --p (0–1) on the minimap. Following, the view scrolls
-  // in the same frame: the playhead runs to the middle, then the tape moves under it.
+  // in the same frame: the playhead runs to the middle, then the tape moves under it. scrollLeft is read before the
+  // writes, so the frame needs no extra style recalc.
   usePlayhead(
     (ms) => {
+      const el = scroller.current;
+      const left = el?.scrollLeft ?? 0;
       const p = Math.min(1, Math.max(0, ms / total));
       canvas.current?.style.setProperty("--x", `${Math.round(p * canvasW)}px`);
       mini.current?.style.setProperty("--p", String(p));
-      const el = scroller.current;
-      if (!following.current || !el || !viewW) return;
+      if (!following.current || scrubbing.current || !el || !viewW) return;
       const x = p * canvasW;
-      if (x > el.scrollLeft + viewW / 2) el.scrollLeft = Math.min(canvasW - viewW, x - viewW / 2);
-      else if (x < el.scrollLeft) el.scrollLeft = Math.max(0, x - viewW * 0.2);
+      if (x > left + viewW / 2) el.scrollLeft = Math.min(canvasW - viewW, x - viewW / 2);
+      else if (x < left) el.scrollLeft = Math.max(0, x - viewW * 0.2);
     },
     nowMs,
     playing,
@@ -255,7 +259,7 @@ export function TapeDock({
    * the following at once, before the frames that run until React renders the change.
    */
   const unfollow = () => {
-    if (!following.current) return;
+    if (!following.current || canvasW <= viewW) return; // at Fit there is nothing to scroll
     following.current = false;
     onFollow(false);
   };
@@ -335,6 +339,32 @@ export function TapeDock({
     return out;
   }, [events, total]);
 
+  // Built once per recording: following scrolls, and so renders the dock, every frame.
+  const miniContent = useMemo(
+    () => (
+      <>
+        {transcript.map((s, i) => (
+          <i
+            key={i}
+            className="absolute top-[9px] h-1 bg-foreground/35"
+            style={{ left: `${(s.startMs / total) * 100}%`, width: `${((s.endMs - s.startMs) / total) * 100}%` }}
+          />
+        ))}
+        {miniMarks.map((m, i) => (
+          <i
+            key={i}
+            className={cn(
+              "absolute top-[5px] z-1 h-3 w-px", // above the window's outline, so edge markers stay visible
+              m.tone === "click" ? "bg-foreground" : m.tone === "bad" ? "bg-destructive" : "bg-muted-foreground/60",
+            )}
+            style={{ left: `min(${m.at}%, 100% - 1px)` }}
+          />
+        ))}
+      </>
+    ),
+    [transcript, miniMarks, total],
+  );
+
   function seekAt(clientX: number) {
     const r = canvas.current?.getBoundingClientRect();
     if (!r || !pps) return;
@@ -343,6 +373,7 @@ export function TapeDock({
   function down(e: PointerEvent<HTMLDivElement>) {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
+    scrubbing.current = true;
     seekAt(e.clientX);
   }
   function move(e: PointerEvent<HTMLDivElement>) {
@@ -435,23 +466,7 @@ export function TapeDock({
             }}
             onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && miniTo(e.clientX)}
           >
-            {transcript.map((s, i) => (
-              <i
-                key={i}
-                className="absolute top-[9px] h-1 bg-foreground/35"
-                style={{ left: `${(s.startMs / total) * 100}%`, width: `${((s.endMs - s.startMs) / total) * 100}%` }}
-              />
-            ))}
-            {miniMarks.map((m, i) => (
-              <i
-                key={i}
-                className={cn(
-                  "absolute top-[5px] z-1 h-3 w-px", // above the window's outline, so edge markers stay visible
-                  m.tone === "click" ? "bg-foreground" : m.tone === "bad" ? "bg-destructive" : "bg-muted-foreground/60",
-                )}
-                style={{ left: `min(${m.at}%, 100% - 1px)` }}
-              />
-            ))}
+            {miniContent}
             {canvasW > 0 && (
               <div
                 className="pointer-events-none absolute inset-y-0 border border-foreground bg-foreground/10"
@@ -473,6 +488,7 @@ export function TapeDock({
               style={{ width: canvasW || "100%" }}
               onPointerDown={down}
               onPointerMove={move}
+              onLostPointerCapture={() => (scrubbing.current = false)}
               data-slot="dock-canvas"
             >
               <div className="relative h-6 type-tag">

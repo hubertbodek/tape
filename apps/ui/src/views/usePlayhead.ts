@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 /**
  * Keeps a playhead on the video's clock. `nowMs` comes from `timeupdate`, about 4 times a second, so a playhead
  * drawn from it steps. While the video plays, `write` runs every frame with the video's own time, straight to the
- * DOM, without a React render. `write` should set a transform, never a layout property. A render while playing
+ * DOM, without a React render. `write` should set a transform (or scroll), never a layout property. A render while playing
  * writes the video's own time too: `nowMs` can be up to 250 ms behind it, which would step the playhead back.
  */
 export function usePlayhead(write: (ms: number) => void, nowMs: number, playing: boolean, readNow: () => number) {
