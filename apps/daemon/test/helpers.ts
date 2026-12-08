@@ -92,6 +92,38 @@ export function silentVideo(): string {
   );
 }
 
+/**
+ * A 2 s video with 3 s of audio: the container's duration (3 s) runs a second past the last video frame,
+ * as in a screen recording whose voiceover outlasts the picture.
+ */
+export function longAudioVideo(): string {
+  mkdirSync(FIXTURES, { recursive: true });
+  return cached(join(FIXTURES, "long-audio-v1.mp4"), (out) =>
+    execFileSync(findTool("ffmpeg"), [
+      "-v",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=640x360:rate=30:duration=2",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=440:duration=3",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-pix_fmt",
+      "yuv420p",
+      "-c:a",
+      "aac",
+      out,
+    ]),
+  );
+}
+
 export async function tempHome(): Promise<string> {
   return mkdtemp(join(tmpdir(), "tape-home-"));
 }
