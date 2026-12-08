@@ -4,7 +4,7 @@
 import type { Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { refBase, stored } from "./page.ts";
-import { blur, clockOf, near, player, videoReady } from "./player.ts";
+import { blur, clockOf, layout, near, player, videoReady } from "./player.ts";
 import { describe, test } from "./test.ts";
 
 /** Waits until the video plays and its time has moved. */
@@ -413,28 +413,42 @@ describe("player", () => {
     await expect.poll(async () => (await player(browser)).focus).toMatch(/^Playback speed/);
   });
 
-  test("while playing, the side panel scrolls to keep the current event in view", async ({ browser, screen }) => {
-    // Short enough that the panel scrolls: the last tab switch (0:14) starts below its fold.
-    await browser.setViewport({ width: 1440, height: 420 });
-    const lastTabInView = () =>
-      browser.evaluate(() => {
-        const box = document.querySelector(".v-panel [role=tabpanel]")!.getBoundingClientRect();
-        const row = [...document.querySelectorAll(".v-panel [data-event=tab]")].at(-1)!.getBoundingClientRect();
-        return row.top >= box.top && row.bottom <= box.bottom;
+  for (const hidden of [false, true]) {
+    const name = hidden
+      ? "the side panel shows the current event when it opens again mid-play"
+      : "while playing, the side panel scrolls to keep the current event in view";
+    test(name, async ({ browser, screen }) => {
+      // Short enough that the panel scrolls: the last tab switch (0:14) starts below its fold.
+      await browser.setViewport({ width: 1440, height: 420 });
+      const lastTabInView = () =>
+        browser.evaluate(() => {
+          const box = document.querySelector(".v-panel [role=tabpanel]")!.getBoundingClientRect();
+          const row = [...document.querySelectorAll(".v-panel [data-event=tab]")].at(-1)!.getBoundingClientRect();
+          return row.top >= box.top && row.bottom <= box.bottom;
+        });
+      await browser.locator(".v-panel [data-event=tab]").last().waitFor();
+      expect(await lastTabInView()).toBe(false);
+
+      // From the start, so only following the playhead can bring that row in; at 2× it gets there in about 7 s.
+      await browser.evaluate(() => {
+        document.querySelector("video")!.playbackRate = 2;
+        return null;
       });
-    await browser.locator(".v-panel [data-event=tab]").last().waitFor();
-    expect(await lastTabInView()).toBe(false);
+      await screen.getByRole("button", "Play").tap();
+      if (hidden) {
+        await browser.keyboard.press("p");
+        await expect.poll(async () => (await layout(browser)).panel).toBe(false);
+      }
 
-    // From the start, so only following the playhead can bring that row in; at 2× it gets there in about 7 s.
-    await browser.evaluate(() => {
-      document.querySelector("video")!.playbackRate = 2;
-      return null;
+      await expect.poll(async () => (await player(browser)).t, { timeout: 12_000 }).toBeGreaterThan(14.3);
+      if (hidden) {
+        // No event after 0:14: only opening the panel can bring that row in now.
+        await browser.keyboard.press("p");
+        await expect.poll(async () => (await layout(browser)).panel).toBe(true);
+      }
+      await expect.poll(lastTabInView).toBe(true);
     });
-    await screen.getByRole("button", "Play").tap();
-
-    await expect.poll(async () => (await player(browser)).t, { timeout: 12_000 }).toBeGreaterThan(14.3);
-    await expect.poll(lastTabInView).toBe(true);
-  });
+  }
 
   for (const [field, name] of [
     ["filter", "Filter events"],

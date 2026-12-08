@@ -342,14 +342,15 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   }, [pendingScrollKey, playable, viewPanel, tab, rows]);
 
   // While playing, keep the current row in view in the side panel (its own scroll, never the page).
+  // A hidden panel has no layout to scroll: catch up when it opens again.
   useEffect(() => {
-    if (player.paused || !currentKey) return;
+    if (player.paused || !currentKey || (playable && !viewPanel)) return;
     const row = document.querySelector<HTMLElement>(`.v-panel [data-key="${currentKey}"]`);
     const box = row?.closest<HTMLElement>("[role=tabpanel]");
     if (!row || !box) return;
     const top = rowTop(row, box);
     if (top < box.scrollTop + 20 || top > box.scrollTop + box.clientHeight - 80) return scrollRowTo(row, 0.3);
-  }, [currentKey, player.paused]);
+  }, [currentKey, player.paused, playable, viewPanel]);
 
   const seek = useCallback((e: Row) => {
     if (video.current) video.current.currentTime = Math.max(0, e.ms / 1000 - 0.3);
