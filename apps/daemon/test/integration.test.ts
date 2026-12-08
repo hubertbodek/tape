@@ -75,6 +75,10 @@ describe("recording → MCP", () => {
     );
   });
 
+  it("asks agents that can rename the conversation to name it after the recording's task", () => {
+    expect(client.getInstructions()).toContain("renames the current conversation or thread");
+  });
+
   it("get_recording returns the merged timeline from tape:// refs, anchors, and legacy links", async () => {
     const res = await call("get_recording", { recording: `http://localhost:47823/r/${id}` });
     const text = res.content[0]!.text!;
