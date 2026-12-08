@@ -12,7 +12,8 @@ import {
   viewerPathFor,
   type ParsedRecordingRef,
 } from "./refs.ts";
-import type { CapturedEvent, IndexedEvent, RecordingMeta, TranscriptSegment } from "./types.ts";
+import { foldStreams } from "./stream.ts";
+import type { CapturedEvent, IndexedEvent, RecordingMeta, StoredEvent, TranscriptSegment } from "./types.ts";
 
 export { formatTimeAnchor, ID_RE, parseRecordingRef, recordingRef, RefError, slugifyTitle, viewerPathFor, type ParsedRecordingRef };
 
@@ -214,23 +215,23 @@ export class RecordingStore {
     return next;
   }
 
-  async appendEvents(id: string, events: CapturedEvent[]): Promise<void> {
+  async appendEvents(id: string, events: StoredEvent[]): Promise<void> {
     if (events.length === 0) return;
     await appendFile(this.file(id, "events.jsonl"), events.map((e) => JSON.stringify(e)).join("\n") + "\n");
   }
 
-  async readRawEvents(id: string): Promise<CapturedEvent[]> {
+  async readRawEvents(id: string): Promise<StoredEvent[]> {
     let text: string;
     try {
       text = await readFile(this.file(id, "events.jsonl"), "utf8");
     } catch {
       return [];
     }
-    const out: CapturedEvent[] = [];
+    const out: StoredEvent[] = [];
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
       try {
-        out.push(JSON.parse(line) as CapturedEvent);
+        out.push(JSON.parse(line) as StoredEvent);
       } catch {
         // A torn last line from a crash: skip it rather than lose the recording.
       }
@@ -265,11 +266,12 @@ export class RecordingStore {
 }
 
 /**
- * Sorts events by time, drops ones outside the recording window (with a small grace margin),
- * and assigns indexes. Indexes depend only on the stored events, so they stay stable across reads.
+ * Folds stream records into their connection, sorts events by time, drops ones outside the recording
+ * window (with a small grace margin), and assigns indexes. Indexes depend only on the stored events,
+ * so they stay stable across reads.
  */
-export function indexEvents(events: CapturedEvent[], meta: RecordingMeta): IndexedEvent[] {
-  events = dropFallbackDuplicates(events);
+export function indexEvents(stored: StoredEvent[], meta: RecordingMeta): IndexedEvent[] {
+  const events = dropFallbackDuplicates(foldStreams(stored));
   const start = meta.startedAtMs;
   const end = meta.endedAtMs ?? (meta.durationMs !== undefined ? start + meta.durationMs : Infinity);
   const graceMs = 1500;
@@ -280,16 +282,23 @@ export function indexEvents(events: CapturedEvent[], meta: RecordingMeta): Index
     .map(({ e }, index) => ({ ...e, index, ms: Math.max(0, e.t - start) }));
 }
 
+const HOOKED_TYPES = new Set(["fetch", "xhr", "websocket", "eventsource"]);
+// chrome.webRequest names a fetch "xmlhttprequest" and an EventSource "other".
+const FALLBACK_TYPES = new Set(["xhr", "websocket", "other"]);
+// webRequest may report a WebSocket handshake with its http(s) URL.
+const sameUrl = (url: string) => url.replace(/^ws(s?):/, "http$1:");
+
 /**
  * The extension reports each fetch/XHR twice: from the page hook (with bodies) and from
  * chrome.webRequest (requestId "w…", no bodies, a fallback for pages without the hook).
+ * A WebSocket or EventSource that fails shows up in both too.
  * Keep the hook's copy; keep a fallback only when no hook event matches it.
  */
 export function dropFallbackDuplicates(events: CapturedEvent[]): CapturedEvent[] {
   const hooked = new Map<string, number[]>();
   for (const e of events) {
-    if (e.kind === "network" && !e.requestId.startsWith("w") && (e.resourceType === "fetch" || e.resourceType === "xhr")) {
-      const key = `${e.method} ${e.url}`;
+    if (e.kind === "network" && !e.requestId.startsWith("w") && HOOKED_TYPES.has(e.resourceType)) {
+      const key = `${e.method} ${sameUrl(e.url)}`;
       const list = hooked.get(key) ?? [];
       list.push(e.t);
       hooked.set(key, list);
@@ -297,8 +306,8 @@ export function dropFallbackDuplicates(events: CapturedEvent[]): CapturedEvent[]
   }
   if (hooked.size === 0) return events;
   return events.filter((e) => {
-    if (e.kind !== "network" || !e.requestId.startsWith("w") || e.resourceType !== "xhr") return true;
-    const times = hooked.get(`${e.method} ${e.url}`);
+    if (e.kind !== "network" || !e.requestId.startsWith("w") || !FALLBACK_TYPES.has(e.resourceType)) return true;
+    const times = hooked.get(`${e.method} ${sameUrl(e.url)}`);
     if (!times) return true;
     const i = times.findIndex((t) => Math.abs(t - e.t) <= 2000);
     if (i === -1) return true;

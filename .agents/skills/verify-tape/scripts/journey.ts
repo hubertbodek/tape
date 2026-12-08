@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { chromium } from "playwright";
+import { WebSocketServer } from "ws";
 import { extensionHash } from "../../../../apps/daemon/src/core/checkout.ts";
 import { EXTENSION_IDS } from "../../../../apps/daemon/src/daemon/server.ts";
 import { DEFAULT_EXTENSION_SRC, packExtension } from "../../../../scripts/pack-extension.mts";
@@ -111,7 +112,8 @@ for (const d of ["recording", "mcp", "frames", "ui"]) await mkdir(join(EVIDENCE,
 await mkdir(join(runDir, "media"), { recursive: true });
 
 // 1. A page that fails the way a user would report: a POST that returns 500, a console error, an
-//    uncaught exception, a 404 image, and a password field that must be masked.
+//    uncaught exception, a 404 image, and a password field that must be masked. After the save it
+//    opens a Server-Sent Events stream and a WebSocket, as a live cart would.
 const PAGE = `<!doctype html><html><head><title>Settings</title></head><body>
 <h1>Settings</h1>
 <input name="email" placeholder="Email">
@@ -127,6 +129,11 @@ document.getElementById('save').addEventListener('click', async () => {
   xhr.open('GET', '/api/me');
   xhr.onload = () => { console.log('me loaded', xhr.status); setTimeout(() => { throw new Error('Boom after save'); }, 0); };
   xhr.send();
+  const es = new EventSource('/api/live');
+  es.addEventListener('price', (e) => { window.__price = e.data; es.close(); });
+  const ws = new WebSocket('ws://' + location.host + '/ws');
+  ws.onopen = () => ws.send(JSON.stringify({ subscribe: 'cart' }));
+  ws.onmessage = (e) => { window.__cart = e.data; ws.close(1000, 'done'); };
 });
 </script></body></html>`;
 const site = createServer((req, res) => {
@@ -134,8 +141,16 @@ const site = createServer((req, res) => {
     return res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ error: "db timeout" }));
   if (req.url === "/api/me") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: 7, name: "Ada" }));
   if (req.url === "/missing.png") return res.writeHead(404).end();
+  if (req.url === "/api/live") {
+    // Stays open: the page closes it after the first price.
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+    return void res.write('retry: 60000\nevent: price\nid: 1\ndata: {"total":"129.00"}\n\n');
+  }
   res.writeHead(200, { "content-type": "text/html" }).end(PAGE);
 });
+new WebSocketServer({ server: site, path: "/ws" }).on("connection", (socket) =>
+  socket.on("message", () => socket.send(JSON.stringify({ cart: { items: 2 } }))),
+);
 await new Promise<void>((r) => site.listen(0, "127.0.0.1", r));
 const siteAddr = site.address();
 const SITE = `http://127.0.0.1:${typeof siteAddr === "object" && siteAddr ? siteAddr.port : 0}`;
@@ -725,6 +740,35 @@ try {
     JSON.stringify(tabs),
   );
   check("no secret leaked into events.jsonl", !(await readFile(join(dir, "events.jsonl"), "utf8")).match(/secret-token|hunter22/));
+  const live = events.filter((e) => e.kind === "network" && e.url === `${SITE}/api/live`);
+  const liveIn = (live[0]?.stream?.messages ?? []).filter((m: { dir: string }) => m.dir === "in");
+  check(
+    "EventSource /api/live captured once, with its named event and the page's close",
+    live.length === 1 &&
+      live[0]!.resourceType === "eventsource" &&
+      live[0]!.status === 200 &&
+      liveIn.length === 1 &&
+      liveIn[0].event === "price" &&
+      liveIn[0].id === "1" &&
+      liveIn[0].data === '{"total":"129.00"}' &&
+      live[0]!.stream.closeReason === "closed by the page",
+    JSON.stringify(live),
+  );
+  const socket = events.filter((e) => e.kind === "network" && e.url === `${SITE.replace("http", "ws")}/ws`);
+  const socketFrames = (socket[0]?.stream?.messages ?? []).map((m: { dir: string; data: string }) => `${m.dir} ${m.data}`);
+  check(
+    "WebSocket /ws captured once: open, the frame sent, the frame received, closed 1000",
+    socket.length === 1 &&
+      socket[0]!.status === 101 &&
+      socket[0]!.stream.closeCode === 1000 &&
+      JSON.stringify(socketFrames) === JSON.stringify(["info ", 'out {"subscribe":"cart"}', 'in {"cart":{"items":2}}', "info 1000 done"]),
+    JSON.stringify(socket),
+  );
+  check(
+    "events.jsonl keeps stream records apart from events (backward-compatible lines)",
+    (await readFile(join(dir, "events.jsonl"), "utf8")).split("\n").some((l) => l.includes('"kind":"stream"')) &&
+      !events.some((e) => e.kind === "stream"),
+  );
 
   // 9. An agent reads it over stdio MCP, isolated to this run's library. Against a release app it
   //    runs the command the daemon registers with agents, with no checkout on PATH and Homebrew
@@ -854,6 +898,30 @@ try {
     net.text.includes(`POST ${SITE}/api/save → 500`) && net.text.includes('{"error":"db timeout"}'),
     net.text,
   );
+  const socketIndex = socket[0]?.index as number;
+  const wsNet = await call("get_network", { recording: "tape://1", index: [socketIndex] });
+  check(
+    "MCP get_network by index lists the WebSocket's frames with direction arrows",
+    wsNet.text.includes('↑ {"subscribe":"cart"}') &&
+      wsNet.text.includes('↓ {"cart":{"items":2}}') &&
+      wsNet.text.includes("closed 1000 done"),
+    wsNet.text,
+  );
+  const liveIndex = live[0]?.index as number;
+  const liveMs = live[0]?.stream?.messages.find((m: { dir: string }) => m.dir === "in")?.t - created.startedAtMs;
+  const windowed = await call("get_events", { recording: "tape://1", fromMs: Math.max(0, liveMs - 50), toMs: liveMs + 50 });
+  check(
+    "MCP get_events with fromMs/toMs includes the SSE message in that window",
+    windowed.text.includes(`#${liveIndex}]`) && windowed.text.includes('↓ price id=1: {"total":"129.00"}'),
+    windowed.text,
+  );
+  check(
+    "MCP get_recording timeline has one line per connection, not per message",
+    overview.text.split("\n").filter((l) => l.includes(`${SITE.replace("http", "ws")}/ws →`)).length === 1 &&
+      overview.text.split("\n").filter((l) => l.includes(`${SITE}/api/live →`)).length === 1 &&
+      !overview.text.includes('{"subscribe":"cart"}'),
+    overview.text,
+  );
   const con = await call("get_console", {
     recording: "tape://1",
     logLevel: ["error"],
@@ -941,6 +1009,24 @@ try {
   if (await failedRow.count()) await failedRow.locator("button").first().click();
   await viewer.waitForTimeout(500);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording.png") });
+  // The Network tab: the WebSocket's row opens to its frames, with time and direction.
+  await viewer.getByRole("tab", { name: /^Network/ }).click();
+  const wsRow = viewer.locator("[data-event='network']", { hasText: "/ws" }).first();
+  await wsRow.locator("button").first().click();
+  const frameItems = wsRow.getByRole("list", { name: "Messages" }).getByRole("listitem");
+  await frameItems
+    .first()
+    .waitFor({ timeout: 5000 })
+    .catch(() => {});
+  const frameText = await frameItems.allInnerTexts();
+  check(
+    "viewer Network tab: the WebSocket row expands to its frames with ↑ sent and ↓ received",
+    frameText.length === 4 &&
+      frameText.some((t) => t.includes("↑") && t.includes("subscribe")) &&
+      frameText.some((t) => t.includes("↓") && t.includes("cart")),
+    JSON.stringify(frameText),
+  );
+  await wsRow.screenshot({ path: join(EVIDENCE, "ui", "network-websocket.png") });
 
   streams = 0;
   await viewer.goto(`http://localhost:${PORT}/`);

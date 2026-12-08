@@ -1,5 +1,6 @@
 import { clock, oneLine, quote, truncate } from "./format.ts";
-import type { EventKind, IndexedEvent, NetworkEvent } from "./types.ts";
+import { describeStream } from "./stream.ts";
+import type { EventKind, IndexedEvent, NetworkEvent, StreamMessage } from "./types.ts";
 
 export interface EventFilter {
   types?: Array<"network" | "console" | "user">;
@@ -19,7 +20,13 @@ const USER_KINDS: EventKind[] = ["click", "input", "navigation", "tab"];
 
 /** API calls: what a page asked its backend for. Everything else the browser fetched is an asset. */
 export function isApiCall(e: NetworkEvent): boolean {
-  return e.resourceType === "fetch" || e.resourceType === "xhr" || e.resourceType === "document" || e.resourceType === "websocket";
+  return (
+    e.resourceType === "fetch" ||
+    e.resourceType === "xhr" ||
+    e.resourceType === "document" ||
+    e.resourceType === "websocket" ||
+    e.resourceType === "eventsource"
+  );
 }
 
 export function isFailure(e: NetworkEvent): boolean {
@@ -45,6 +52,19 @@ function hostOf(url: string): string {
   }
 }
 
+/** The ms of a stream message on the recording clock of its connection's event. */
+export const messageMs = (e: IndexedEvent, m: StreamMessage) => Math.max(0, e.ms + (m.t - e.t));
+
+/** An event is in a time window when it starts there; a connection also when one of its messages arrived there. */
+function inWindow(e: IndexedEvent, fromMs = -Infinity, toMs = Infinity): boolean {
+  if (e.ms >= fromMs && e.ms <= toMs) return true;
+  if (e.kind !== "network" || !e.stream) return false;
+  return e.stream.messages.some((m) => {
+    const ms = messageMs(e, m);
+    return ms >= fromMs && ms <= toMs;
+  });
+}
+
 export function filterEvents(events: IndexedEvent[], f: EventFilter): IndexedEvent[] {
   const wantIndex = f.index ? new Set(f.index) : null;
   const networkFilter = !!(f.statusCode?.length || f.method?.length || f.host?.length || f.contentType?.length);
@@ -58,8 +78,7 @@ export function filterEvents(events: IndexedEvent[], f: EventFilter): IndexedEve
 
   return events.filter((e) => {
     if (wantIndex && !wantIndex.has(e.index)) return false;
-    if (f.fromMs !== undefined && e.ms < f.fromMs) return false;
-    if (f.toMs !== undefined && e.ms > f.toMs) return false;
+    if ((f.fromMs !== undefined || f.toMs !== undefined) && !inWindow(e, f.fromMs, f.toMs)) return false;
     if (types) {
       const group = e.kind === "network" ? "network" : e.kind === "console" ? "console" : "user";
       if (!types.has(group)) return false;
@@ -85,7 +104,15 @@ export interface RenderOptions {
   bodies?: "errors" | "all" | "none";
   headers?: boolean;
   bodyLimit?: number;
+  /** List the stream messages in this window (ms on the recording clock), whatever `bodies` says short of "none". */
+  fromMs?: number;
+  toMs?: number;
 }
+
+/** Stream messages listed under one event in text output; `format: "json"` returns all of them. */
+const MESSAGE_LINES = 200;
+const MESSAGE_CHARS = 1000;
+const ARROW = { in: "↓", out: "↑", info: "·" } as const;
 
 /** The one-line summary used in timelines and listings. */
 export function summarize(e: IndexedEvent): string {
@@ -96,7 +123,13 @@ export function summarize(e: IndexedEvent): string {
         : e.status !== undefined
           ? `${e.status}${e.statusText ? " " + e.statusText : ""}`
           : "pending";
-      const extra = [e.resourceType, e.durationMs !== undefined ? `${Math.round(e.durationMs)} ms` : undefined].filter(Boolean).join(", ");
+      const extra = [
+        e.resourceType,
+        e.durationMs !== undefined ? `${Math.round(e.durationMs)} ms` : undefined,
+        e.stream ? describeStream(e.stream) : undefined,
+      ]
+        .filter(Boolean)
+        .join(", ");
       return `${e.method} ${e.url} → ${status} (${extra})`;
     }
     case "console":
@@ -137,6 +170,9 @@ export function renderEvent(e: IndexedEvent, opts: RenderOptions = {}): string {
         `    response body${e.mimeType ? ` (${e.mimeType})` : ""}: ${truncate(e.responseBody, limit)}${e.responseBodyTruncated ? " [truncated at capture]" : ""}`,
       );
     }
+    // A time window asks for what happened in it, so a connection's messages there come along.
+    const windowed = opts.fromMs !== undefined || opts.toMs !== undefined;
+    if (e.stream && (showBody || (bodies !== "none" && windowed))) lines.push(...renderMessages(e, opts));
   } else if (e.kind === "console") {
     if (e.stack) lines.push(`    ${e.stack.split("\n").slice(0, 12).join("\n    ")}`);
     if (e.pageUrl) lines.push(`    page: ${e.pageUrl}`);
@@ -144,6 +180,30 @@ export function renderEvent(e: IndexedEvent, opts: RenderOptions = {}): string {
     lines.push(`    page: ${e.pageUrl}`);
   }
   return lines.join("\n");
+}
+
+function renderMessages(e: IndexedEvent & NetworkEvent, opts: RenderOptions): string[] {
+  const log = e.stream!;
+  const from = opts.fromMs ?? -Infinity;
+  const to = opts.toMs ?? Infinity;
+  const inRange = log.messages.filter((m) => {
+    const ms = messageMs(e, m);
+    return ms >= from && ms <= to;
+  });
+  const windowed = inRange.length !== log.messages.length;
+  const head = `    messages (${windowed ? `${inRange.length} of ${log.messages.length} kept, in this window` : `${log.messages.length} kept`}${log.dropped ? `; ${log.dropped} more over the capture limit` : ""}):`;
+  const out = [head];
+  for (const m of inRange.slice(0, MESSAGE_LINES)) {
+    const label = [m.event && m.event !== "message" ? m.event : undefined, m.id ? `id=${m.id}` : undefined].filter(Boolean).join(" ");
+    const size = m.truncated || m.binary ? ` [${m.size ?? "?"} B${m.truncated ? ", truncated at capture" : ""}]` : "";
+    out.push(
+      `      [${clock(messageMs(e, m), true)}] ${ARROW[m.dir]} ${[label, oneLine(m.data, MESSAGE_CHARS)].filter(Boolean).join(": ")}${size}`,
+    );
+  }
+  if (inRange.length > MESSAGE_LINES) {
+    out.push(`      … ${inRange.length - MESSAGE_LINES} more; narrow with fromMs/toMs or use format "json"`);
+  }
+  return out;
 }
 
 export interface Page<T> {

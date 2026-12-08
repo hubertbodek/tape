@@ -7,6 +7,7 @@ Each release's section becomes its notes on GitHub Releases. Write new entries u
 ### Added
 
 - **Connect Agent…** registers Tape with Antigravity too, in `~/.gemini/config/mcp_config.json`.
+- The browser extension captures Server-Sent Events (`EventSource` and `fetch` event streams) and WebSocket messages while recording: each connection is one row in the Network tab that opens to its messages with time and direction, and `get_network` / `get_events` list them by index or time window. Each connection keeps its first 500 messages or 256 KB.
 
 ## [0.1.0] - 2026-12-07
 

@@ -198,7 +198,9 @@ export function renderOverview(
   out.push(
     "- get_frames: mode 'overview' for one grid across the video, then 'at' with the ms of the moments above. Use 'region' to crop and zoom into part of the screen.",
   );
-  out.push("- get_network: bodies and headers of requests (index: [n] for the lines above, statusCode ['4xx','5xx'] for failures).");
+  out.push(
+    "- get_network: bodies and headers of requests (index: [n] for the lines above, statusCode ['4xx','5xx'] for failures), and the messages of SSE streams and WebSockets.",
+  );
   out.push("- get_console: console output with stack traces; the timeline above only lists errors and warnings.");
   out.push("- get_transcript: the whole voiceover as text or WebVTT.");
   return out.join("\n");

@@ -1,5 +1,6 @@
 // Runs in the page's own JavaScript world at document_start, so it sees the page's fetch,
-// XHR and console calls. It stays passive until relay.js says a recording is running.
+// XHR, EventSource, WebSocket and console calls. It stays passive until relay.js says a recording
+// is running.
 (() => {
   if (window.__tapeHooked) return;
   window.__tapeHooked = true;
@@ -7,12 +8,18 @@
   const MAX_BODY = 200_000;
   const MAX_ARG = 4_000;
   let enabled = false;
+  // False until relay.js first says whether a recording runs. Connections a page opens at load,
+  // before that answer, are watched provisionally and dropped if no recording runs.
+  let known = false;
   let seq = 0;
 
   window.addEventListener("__tape_ctl", (e) => {
     try {
       enabled = !!JSON.parse(e.detail).enabled;
     } catch {}
+    known = true;
+    if (enabled) scheduleStreamFlush();
+    else stopStreams();
   });
 
   const emit = (event) => {
@@ -80,24 +87,14 @@
         requestBody = bodyToString(init && init.body);
       } catch {}
       const promise = origFetch.apply(this, arguments);
-      promise.then(
-        async (res) => {
-          if (!enabled) return;
+      // The page gets the same Response, except for an event stream: that one it gets through a
+      // pass-through stream Tape reads messages from as the page reads them.
+      return promise.then(
+        (res) => {
+          if (!enabled) return res;
           const durationMs = performance.now() - t0;
           const mimeType = res.headers.get("content-type") || "";
-          let responseBody;
-          let responseBodyTruncated;
-          const length = Number(res.headers.get("content-length") || 0);
-          if (/event-stream/i.test(mimeType)) responseBody = "[event stream, not captured]";
-          else if (length > 20 * MAX_BODY) responseBody = `[${length} B, too large to capture]`;
-          else if (textual(mimeType) && res.type !== "opaque") {
-            try {
-              const text = await res.clone().text();
-              responseBody = text.slice(0, MAX_BODY);
-              responseBodyTruncated = text.length > MAX_BODY || undefined;
-            } catch {}
-          }
-          emit({
+          const event = {
             kind: "network",
             t,
             requestId,
@@ -110,10 +107,33 @@
             requestHeaders,
             requestBody,
             responseHeaders: headersToObject(res.headers),
-            responseBody,
-            responseBodyTruncated,
             mimeType,
-          });
+          };
+          if (/event-stream/i.test(mimeType)) {
+            const observed = res.body && res.type !== "opaque" ? observeEventStream(res, event) : null;
+            if (!observed) emit({ ...event, responseBody: "[event stream, not captured]" });
+            return observed || res;
+          }
+          const length = Number(res.headers.get("content-length") || 0);
+          if (length > 20 * MAX_BODY) {
+            emit({ ...event, responseBody: `[${length} B, too large to capture]` });
+          } else if (textual(mimeType) && res.type !== "opaque") {
+            let copy;
+            try {
+              copy = res.clone(); // before the page reads the body
+            } catch {}
+            (async () => {
+              let responseBody;
+              let responseBodyTruncated;
+              try {
+                const text = await copy.text();
+                responseBody = text.slice(0, MAX_BODY);
+                responseBodyTruncated = text.length > MAX_BODY || undefined;
+              } catch {}
+              emit({ ...event, responseBody, responseBodyTruncated });
+            })();
+          } else emit(event);
+          return res;
         },
         (err) => {
           emit({
@@ -129,10 +149,373 @@
             requestHeaders,
             requestBody,
           });
+          throw err;
         },
       );
-      return promise;
     };
+  }
+
+  // ---------- Server-Sent Events and WebSockets ----------
+  // Each connection opened while recording gets a tracker. Its messages go out in "stream" records
+  // every STREAM_FLUSH_MS, tied to the connection's network event by requestId, so whatever arrived
+  // before the recording stopped is kept. The caps match apps/daemon/src/core/stream.ts.
+  const STREAM_MESSAGE_CHARS = 8 * 1024;
+  const STREAM_MAX_MESSAGES = 500;
+  const STREAM_MAX_BYTES = 256 * 1024;
+  const STREAM_MAX_INFO = 50;
+  const PAGE_MAX_BYTES = 2 * 1024 * 1024; // all connections in this page together
+  const STREAM_FLUSH_MS = 250;
+  const STREAM_FLUSH_COUNT = 50;
+  const COUNTERS_EVERY_MS = 1000; // over its caps, a connection still reports its totals, this often
+  const streams = new Set();
+  let pageBytes = 0;
+  let streamTimer = null;
+  let unknownTimer = null;
+
+  function newTracker(resourceType, url, requestId) {
+    const tr = {
+      requestId: requestId || `${resourceType === "websocket" ? "s" : "e"}${Date.now()}-${++seq}`,
+      t: Date.now(),
+      resourceType,
+      url,
+      announced: !!requestId, // fetch streams already have their network event
+      pending: [],
+      total: 0,
+      bytes: 0,
+      kept: 0,
+      keptBytes: 0,
+      info: 0,
+      status: undefined,
+      error: undefined,
+      closed: undefined,
+      changed: false,
+      lastFlush: 0,
+      done: false,
+      detach: () => {},
+    };
+    streams.add(tr);
+    if (!known && !unknownTimer) {
+      // relay.js normally answers within milliseconds; without it nobody receives the messages.
+      unknownTimer = setTimeout(() => {
+        unknownTimer = null;
+        if (!known) stopStreams();
+      }, 10_000);
+    }
+    return tr;
+  }
+
+  /** A payload as stored: text cut at the cap, binary as its size. */
+  function payload(data) {
+    try {
+      if (typeof data === "string") {
+        return data.length > STREAM_MESSAGE_CHARS
+          ? { data: data.slice(0, STREAM_MESSAGE_CHARS), size: data.length, truncated: true }
+          : { data };
+      }
+      const size =
+        typeof Blob !== "undefined" && data instanceof Blob
+          ? data.size
+          : data instanceof ArrayBuffer || ArrayBuffer.isView(data)
+            ? data.byteLength
+            : undefined;
+      if (size !== undefined) return { data: `[binary, ${size} B]`, size, binary: true };
+      return payload(String(data));
+    } catch {
+      return { data: "[unreadable]" };
+    }
+  }
+
+  function note(tr, dir, p, extra) {
+    if (tr.done) return;
+    const size = p.size !== undefined ? p.size : p.data.length;
+    tr.total++;
+    tr.bytes += size;
+    tr.changed = true;
+    if (tr.kept < STREAM_MAX_MESSAGES && tr.keptBytes + p.data.length <= STREAM_MAX_BYTES && pageBytes + p.data.length <= PAGE_MAX_BYTES) {
+      tr.kept++;
+      tr.keptBytes += p.data.length;
+      pageBytes += p.data.length;
+      tr.pending.push({ t: Date.now(), dir, ...extra, ...p });
+    } else tr.kept = STREAM_MAX_MESSAGES; // once over, only count: the kept messages stay a prefix without gaps
+    if (tr.pending.length >= STREAM_FLUSH_COUNT) flushStream(tr, Date.now());
+    else scheduleStreamFlush();
+  }
+
+  function lifecycle(tr, event, data) {
+    if (tr.done) return;
+    tr.changed = true;
+    if (tr.info < STREAM_MAX_INFO) {
+      tr.info++;
+      tr.pending.push({ t: Date.now(), dir: "info", event, data: data || "" });
+    }
+    scheduleStreamFlush();
+  }
+
+  function closeTracker(tr, closed, error) {
+    if (tr.done || tr.closed) return;
+    tr.closed = { t: Date.now(), ...closed };
+    if (error && !tr.error) tr.error = error;
+    lifecycle(tr, "close", [closed.code, closed.reason].filter((v) => v !== undefined && v !== "").join(" "));
+    flushStream(tr, Date.now());
+  }
+
+  function flushStream(tr, now) {
+    if (!enabled || tr.done) return; // before relay.js answers, messages wait in `pending`
+    if (!tr.announced) {
+      tr.announced = true;
+      emit({ kind: "network", t: tr.t, requestId: tr.requestId, method: "GET", url: tr.url, resourceType: tr.resourceType });
+    }
+    const due = tr.pending.length || tr.closed || (tr.changed && now - tr.lastFlush >= COUNTERS_EVERY_MS);
+    if (due) {
+      emit({
+        kind: "stream",
+        t: now,
+        requestId: tr.requestId,
+        messages: tr.pending.length ? tr.pending : undefined,
+        total: tr.total,
+        bytes: tr.bytes,
+        status: tr.status,
+        error: tr.error,
+        closed: tr.closed,
+      });
+      tr.pending = [];
+      tr.changed = false;
+      tr.lastFlush = now;
+    }
+    if (tr.closed) {
+      tr.done = true;
+      tr.detach();
+      streams.delete(tr);
+    }
+  }
+
+  function scheduleStreamFlush() {
+    if (streamTimer || !streams.size) return;
+    streamTimer = setTimeout(() => {
+      streamTimer = null;
+      if (!enabled) return;
+      const now = Date.now();
+      for (const tr of [...streams]) flushStream(tr, now);
+      // Totals held back by COUNTERS_EVERY_MS go out on a later tick.
+      for (const tr of streams) if (tr.changed) return scheduleStreamFlush();
+    }, STREAM_FLUSH_MS);
+  }
+
+  /** Recording stopped (or never ran): let go of every connection, leaving the page's objects as they were. */
+  function stopStreams() {
+    clearTimeout(streamTimer);
+    streamTimer = null;
+    for (const tr of streams) {
+      tr.done = true;
+      tr.pending = [];
+      try {
+        tr.detach();
+      } catch {}
+    }
+    streams.clear();
+    pageBytes = 0;
+  }
+
+  /** Our own method on one object, invisible to for-in and removable without trace. */
+  function override(obj, name, fn) {
+    Object.defineProperty(obj, name, { value: fn, configurable: true, writable: true, enumerable: false });
+    return () => {
+      try {
+        delete obj[name];
+      } catch {}
+    };
+  }
+
+  // A minimal text/event-stream parser (https://html.spec.whatwg.org/#event-stream-interpretation).
+  function sseParser(dispatch) {
+    let buf = "";
+    let skipping = false; // inside a line longer than any message Tape keeps
+    let data = [];
+    let dataChars = 0;
+    let event = "";
+    let id = "";
+    const line = (l) => {
+      if (l === "") {
+        if (data.length) {
+          const text = data.join("\n");
+          dispatch(payload(text), { event: event || "message", id: id || undefined }, dataChars - 1);
+        }
+        data = [];
+        dataChars = 0;
+        event = "";
+        return;
+      }
+      if (l[0] === ":") return;
+      const i = l.indexOf(":");
+      const field = i < 0 ? l : l.slice(0, i);
+      let value = i < 0 ? "" : l.slice(i + 1);
+      if (value[0] === " ") value = value.slice(1);
+      if (field === "data") {
+        dataChars += value.length + 1;
+        if (dataChars <= STREAM_MESSAGE_CHARS + 1) data.push(value);
+        else if (!data.length) data.push(value.slice(0, STREAM_MESSAGE_CHARS + 1));
+      } else if (field === "event") event = value.slice(0, 100);
+      else if (field === "id" && !value.includes("\0")) id = value.slice(0, 200);
+    };
+    return {
+      push(text) {
+        buf += text;
+        for (;;) {
+          const m = /\r\n|\r|\n/.exec(buf);
+          if (!m) break;
+          if (m[0] === "\r" && m.index === buf.length - 1) break; // maybe the first half of \r\n
+          const l = buf.slice(0, m.index);
+          buf = buf.slice(m.index + m[0].length);
+          if (skipping) skipping = false;
+          else line(l);
+        }
+        if (buf.length > 4 * STREAM_MESSAGE_CHARS) {
+          // One endless line: keep its start, skip the rest up to the next line break.
+          if (!skipping) line(buf.slice(0, STREAM_MESSAGE_CHARS + 1));
+          skipping = true;
+          buf = "";
+        }
+      },
+    };
+  }
+
+  /** A Response like `res` whose body passes through a TransformStream that reads SSE messages, or null. */
+  function observeEventStream(res, event) {
+    let wrapped;
+    const ts = new TransformStream({
+      transform(chunk, ctrl) {
+        ctrl.enqueue(chunk); // first: the page's read never waits on Tape
+        if (tr.done) return;
+        try {
+          parser.push(decoder.decode(chunk, { stream: true }));
+        } catch {}
+      },
+    });
+    try {
+      wrapped = new Response(ts.readable, { status: res.status, statusText: res.statusText, headers: res.headers });
+      for (const k of ["url", "redirected", "type"]) Object.defineProperty(wrapped, k, { value: res[k], configurable: true });
+    } catch {
+      return null;
+    }
+    emit(event);
+    const tr = newTracker("fetch", event.url, event.requestId);
+    tr.status = res.status;
+    const decoder = new TextDecoder();
+    const parser = sseParser((p, extra, chars) =>
+      note(tr, "in", chars > p.data.length ? { ...p, size: chars, truncated: true } : p, extra),
+    );
+    // pipeTo carries the page's cancel or abort back to the network, as if the page read `res` itself.
+    res.body.pipeTo(ts.writable).then(
+      () => closeTracker(tr, {}),
+      (err) => {
+        const aborted = err && err.name === "AbortError";
+        closeTracker(tr, { reason: aborted ? "aborted" : "cancelled" }, err instanceof TypeError ? String(err.message || err) : undefined);
+      },
+    );
+    return wrapped;
+  }
+
+  const NativeEventSource = window.EventSource;
+  if (NativeEventSource) {
+    const BUILTIN = new Set(["open", "error", "message"]);
+    window.EventSource = new Proxy(NativeEventSource, {
+      construct(target, args, newTarget) {
+        const es = Reflect.construct(target, args, newTarget);
+        if (enabled || !known) {
+          try {
+            watchEventSource(es);
+          } catch {}
+        }
+        return es;
+      },
+    });
+    function watchEventSource(es) {
+      const tr = newTracker("eventsource", es.url);
+      const listeners = [];
+      const listen = (type, fn) => {
+        EventTarget.prototype.addEventListener.call(es, type, fn);
+        listeners.push([type, fn]);
+      };
+      // Named events reach only listeners for their name, so Tape listens to each name the page does.
+      const tapped = new Set();
+      const tap = (type) => {
+        if (tapped.has(type)) return;
+        tapped.add(type);
+        listen(type, (e) => note(tr, "in", payload(e.data), { event: type, id: e.lastEventId || undefined }));
+      };
+      tap("message");
+      listen("open", () => {
+        tr.status = 200; // an EventSource opens only on a 200 text/event-stream response
+        tr.error = undefined;
+        lifecycle(tr, "open");
+      });
+      listen("error", () => {
+        if (es.readyState === 2) closeTracker(tr, {}, tr.status ? "stream closed by an error" : "connection failed");
+        else lifecycle(tr, "error", "reconnecting");
+      });
+      const ownAdd = es.addEventListener;
+      const ownClose = es.close;
+      const undo = [
+        override(es, "addEventListener", function (type) {
+          if (typeof type === "string" && !BUILTIN.has(type)) tap(type);
+          return ownAdd.apply(this, arguments);
+        }),
+        override(es, "close", function () {
+          closeTracker(tr, { reason: "closed by the page" });
+          return ownClose.apply(this, arguments);
+        }),
+      ];
+      tr.detach = () => {
+        for (const [type, fn] of listeners) EventTarget.prototype.removeEventListener.call(es, type, fn);
+        for (const u of undo) u();
+      };
+    }
+  }
+
+  const NativeWebSocket = window.WebSocket;
+  if (NativeWebSocket) {
+    window.WebSocket = new Proxy(NativeWebSocket, {
+      construct(target, args, newTarget) {
+        const ws = Reflect.construct(target, args, newTarget);
+        if (enabled || !known) {
+          try {
+            watchWebSocket(ws);
+          } catch {}
+        }
+        return ws;
+      },
+    });
+    function watchWebSocket(ws) {
+      const tr = newTracker("websocket", ws.url);
+      const listeners = [
+        [
+          "open",
+          () => {
+            tr.status = 101;
+            lifecycle(tr, "open", ws.protocol ? `protocol ${ws.protocol}` : "");
+          },
+        ],
+        ["message", (e) => note(tr, "in", payload(e.data))],
+        [
+          "error",
+          () => {
+            tr.error = tr.status ? "WebSocket error" : "connection failed";
+            lifecycle(tr, "error");
+          },
+        ],
+        ["close", (e) => closeTracker(tr, { code: e.code, reason: e.reason || undefined })],
+      ];
+      for (const [type, fn] of listeners) EventTarget.prototype.addEventListener.call(ws, type, fn);
+      const ownSend = ws.send;
+      const undo = override(ws, "send", function (data) {
+        if (ws.readyState === 1) note(tr, "out", payload(data));
+        return ownSend.apply(this, arguments);
+      });
+      tr.detach = () => {
+        for (const [type, fn] of listeners) EventTarget.prototype.removeEventListener.call(ws, type, fn);
+        undo();
+      };
+    }
   }
 
   // ---------- XMLHttpRequest ----------
