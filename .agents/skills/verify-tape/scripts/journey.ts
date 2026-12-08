@@ -591,6 +591,25 @@ try {
   execFileSync(FFMPEG, ff);
   await copyFile(join(media, "video.mp4"), created.videoPath);
 
+  // The page's last event before the stop: the extension's worker sends its buffer every 300 ms, so it
+  // still holds this one when the stop arrives. `lastMoment` resolves once sw.js's `push` took it.
+  type WorkerScope = { push(e: { message?: string }): void; lastMoment: Promise<void> };
+  const worker = context.serviceWorkers()[0]!;
+  await worker.evaluate(() => {
+    const g = globalThis as unknown as WorkerScope;
+    const push = g.push;
+    g.lastMoment = new Promise((resolve) => {
+      g.push = (e) => {
+        push(e);
+        if (e.message !== "last moment before stop") return;
+        g.push = push;
+        resolve();
+      };
+    });
+  });
+  await page.evaluate(() => console.warn("last moment before stop"));
+  await worker.evaluate(() => (globalThis as unknown as WorkerScope).lastMoment);
+
   // 6. Stop, like Daemon.swift stop(id:result:).
   await api(`/api/recordings/${created.id}/stop`, {
     method: "POST",
@@ -856,6 +875,10 @@ try {
   check(
     "uncaught exception captured",
     events.some((e) => e.kind === "console" && e.origin === "exception" && String(e.message).includes("Boom after save")),
+  );
+  check(
+    "the page's last event before the stop is stored (the extension sends its buffer when the recording stops)",
+    events.some((e) => e.kind === "console" && e.message === "last moment before stop"),
   );
   const click = events.find((e) => e.kind === "click" && e.text === "Save changes");
   check("click captured with selector", click?.selector === 'button[data-testid="save-button"]', JSON.stringify(click));

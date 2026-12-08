@@ -129,6 +129,8 @@ const ICONS_REC = { 16: "icons/rec-16.png", 32: "icons/rec-32.png", 48: "icons/r
 
 async function setRecording(r) {
   const starting = r && (!recording || recording.id !== r.id);
+  // A stop sends what is still buffered first: flush() needs the recording the events belong to.
+  if (!r) flush();
   recording = r;
   if (r) {
     if (starting) {
@@ -144,7 +146,6 @@ async function setRecording(r) {
     chrome.action.setBadgeBackgroundColor({ color: "#e5342b" });
     chrome.action.setBadgeTextColor?.({ color: "#ffffff" });
   } else {
-    flush();
     buffer = [];
     await chrome.storage.local.remove("recording");
     chrome.action.setIcon({ path: ICONS });
