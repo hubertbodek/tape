@@ -44,6 +44,11 @@ export interface Indexer {
 const EMBED_BATCH = 16;
 /** How long an answer about the installed embedding model holds before Ollama is asked again. */
 const EMBEDDER_TTL_MS = 60_000;
+/** A file that keeps breaking after this many rebuilds in one run is left alone: search then scans recordings. */
+const MAX_REBUILDS = 3;
+/** How often, and how many times, an emptied write-ahead log a reader held is tried again after a removal. */
+const CHECKPOINT_RETRY_MS = 2_000;
+const CHECKPOINT_TRIES = 30;
 
 export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
   const { store, log } = opts;
@@ -72,7 +77,7 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
         await job();
       } catch (err) {
         log(`search: ${(err as Error).message}`);
-        if (isCorrupt(err)) await rebuild();
+        if (isCorrupt(err)) await rebuild(generation);
       }
     });
   }
@@ -130,18 +135,58 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
   }
 
   /** Builds a damaged index again from the recordings. */
-  async function rebuild() {
+  /** Counts rebuilds, so an error seen on a file that was rebuilt since does not rebuild it again. */
+  let generation = 0;
+
+  async function rebuild(seen: number) {
+    if (seen !== generation) return;
+    if (generation >= MAX_REBUILDS) {
+      if (generation++ === MAX_REBUILDS) log("search: the index file keeps breaking; search scans recordings instead");
+      return;
+    }
+    generation++;
     log("search: the index file is damaged; building it again");
     queued.clear();
-    index?.close();
-    index = await SearchIndex.open(opts.home, { create: true, reset: true });
+    try {
+      index?.close();
+    } catch {
+      // already closed
+    }
+    try {
+      index = await SearchIndex.open(opts.home, { create: true, reset: true });
+    } catch (err) {
+      index = null;
+      log(`search: could not rebuild the index: ${(err as Error).message}`);
+    }
     if (index) reconcile();
   }
 
   function removeNow(id: string) {
     if (!index!.state().has(id)) return;
-    index!.remove(id);
+    if (!index!.remove(id)) retryCheckpoint(CHECKPOINT_TRIES);
     opts.onChange?.();
+  }
+
+  // A reader (the MCP server) held the log while a recording was removed: its deleted text stays there until a
+  // checkpoint gets through.
+  let checkpointTimer: NodeJS.Timeout | undefined;
+  function retryCheckpoint(tries: number) {
+    clearTimeout(checkpointTimer);
+    checkpointTimer = setTimeout(() => {
+      enqueue(async () => {
+        if (!index!.checkpoint() && tries > 1) retryCheckpoint(tries - 1);
+      });
+    }, CHECKPOINT_RETRY_MS);
+    checkpointTimer.unref();
+  }
+
+  /** The model queries embed with, or null; a damaged settings page surfaces in the search that follows. */
+  function indexModel(): string | null {
+    try {
+      return index?.model() ?? null;
+    } catch {
+      return null;
+    }
   }
 
   function schedule(id: string) {
@@ -160,7 +205,6 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
   }
 
   let reconcilingFor: string | undefined;
-  let rebuilding = false;
   return {
     schedule,
     reconcile,
@@ -171,7 +215,7 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
     async search(query, limit) {
       const engine = await embedder();
       // An embedding model installed (or switched) since the last pass: embed the library with it now.
-      if (index && engine && engine.model !== index.model() && reconcilingFor !== engine.model) {
+      if (index && engine && engine.model !== indexModel() && reconcilingFor !== engine.model) {
         reconcilingFor = engine.model;
         log(`search: indexing the library with ${engine.model}`);
         reconcile();
@@ -182,9 +226,9 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
         limit,
         onIndexError: (err) => {
           log(`search: ${(err as Error).message}`);
-          if (!isCorrupt(err) || rebuilding) return;
-          rebuilding = true;
-          enqueue(() => rebuild().finally(() => (rebuilding = false)));
+          if (!isCorrupt(err)) return;
+          const seen = generation;
+          enqueue(() => rebuild(seen));
         },
       });
     },
@@ -198,8 +242,10 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
     },
     async close() {
       closing = true;
+      clearTimeout(checkpointTimer);
       await chain;
       index?.close();
+      index = null;
     },
   };
 }

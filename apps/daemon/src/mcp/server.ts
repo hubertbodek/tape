@@ -269,7 +269,12 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
     async ({ query, limit }) => {
       const index = await SearchIndex.open(dirname(store.root));
       try {
-        const model = index?.model();
+        let model: string | null = null;
+        try {
+          model = index?.model() ?? null;
+        } catch {
+          // a damaged index: searchRecordings meets it too, and scans the recordings instead
+        }
         const embedder = model ? await ollamaEmbedder({ model }) : null;
         const found = await searchRecordings(store, query, {
           index,

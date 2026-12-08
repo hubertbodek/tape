@@ -341,7 +341,8 @@ export class SearchIndex {
     }
   }
 
-  remove(id: string): void {
+  /** Drops a recording; false while a reader kept its old pages in the write-ahead log (see `checkpoint`). */
+  remove(id: string): boolean {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.deleteRows(id);
@@ -350,11 +351,20 @@ export class SearchIndex {
       this.db.exec("ROLLBACK");
       throw err;
     }
-    // Moves the overwritten pages out of the write-ahead log too (best effort while a reader holds it).
-    // Without waiting: while the MCP server reads, it would stall the daemon. A busy log is truncated next time.
+    return this.checkpoint();
+  }
+
+  /**
+   * Moves pages out of the write-ahead log and empties it, so deleted text leaves the disk. Without waiting: while the
+   * MCP server reads, it would stall the daemon. False when a reader held the log; the caller tries again later.
+   */
+  checkpoint(): boolean {
     this.db.exec("PRAGMA busy_timeout = 0");
     try {
-      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      const row = this.db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy: number } | undefined;
+      return !row?.busy;
+    } catch {
+      return false;
     } finally {
       this.db.exec("PRAGMA busy_timeout = 3000");
     }
@@ -397,44 +407,41 @@ export class SearchIndex {
     // One read snapshot for both queries: the daemon may replace chunks (and reuse their row ids) in between.
     this.db.exec("BEGIN");
     try {
+      type Row = { cid: number; id: string; atMs: number; text: string; times: string };
+      let rows: Row[] = [];
       if (fts) {
-        const rows = this.db
+        rows = this.db
           .prepare(
             `SELECT c.id AS cid, c.recording_id AS id, c.at_ms AS atMs, c.text AS text, c.times AS times
            FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid
            WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts) LIMIT ${MAX_CANDIDATES}`,
           )
-          .all(fts) as Array<{
-          cid: number;
-          id: string;
-          atMs: number;
-          text: string;
-          times: string;
-        }>;
-        // Then text inside words ("space" in "workspace"), which FTS5's word prefixes miss, as #73's search found it.
-        const whole = fold(query).trim();
-        const inside =
-          whole.length >= 3
-            ? (this.db
-                .prepare(
-                  `SELECT c.id AS cid, c.recording_id AS id, c.at_ms AS atMs, c.text AS text, c.times AS times
-                   FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid
-                   WHERE chunks_fts.text LIKE ? ESCAPE '\\' LIMIT ${MAX_CANDIDATES}`,
-                )
-                .all(`%${whole.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`) as typeof rows)
-            : [];
-        [...rows, ...inside.filter((r) => !rows.some((f) => f.cid === r.cid))].forEach((r, rank) =>
-          scored.set(r.cid, {
-            id: r.id,
-            atMs: r.atMs,
-            text: r.text,
-            times: r.times,
-            score: 1 / (RRF_K + rank + 1),
-            keyword: true,
-            semantic: false,
-          }),
-        );
+          .all(fts) as Row[];
       }
+      // Then text inside words ("space" in "workspace") and text with no words ("=>"), which FTS5 misses, as #73's
+      // search found them.
+      const whole = fold(query).trim();
+      const inside =
+        whole.length >= 2
+          ? (this.db
+              .prepare(
+                `SELECT c.id AS cid, c.recording_id AS id, c.at_ms AS atMs, c.text AS text, c.times AS times
+                 FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid
+                 WHERE chunks_fts.text LIKE ? ESCAPE '\\' LIMIT ${MAX_CANDIDATES}`,
+              )
+              .all(`%${whole.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`) as Row[])
+          : [];
+      [...rows, ...inside.filter((r) => !rows.some((f) => f.cid === r.cid))].forEach((r, rank) =>
+        scored.set(r.cid, {
+          id: r.id,
+          atMs: r.atMs,
+          text: r.text,
+          times: r.times,
+          score: 1 / (RRF_K + rank + 1),
+          keyword: true,
+          semantic: false,
+        }),
+      );
       if (vector && model) {
         const rows = this.db
           .prepare(
@@ -626,8 +633,6 @@ export async function searchRecordings(
         if (meta) results.push(toResult(meta, hit.atMs, hit.snippet, hit.match));
         if (results.length >= limit) break;
       }
-      // The daemon may have indexed more while the query was embedded.
-      indexed = opts.index.state();
     }
   } catch (err) {
     opts.onIndexError?.(err);

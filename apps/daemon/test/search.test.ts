@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -312,6 +312,25 @@ describe("search: index and ranking", () => {
     expect(bytes).not.toContain("zebrasecretpassword");
   });
 
+  it("empties the log once a reader that held it lets go", async () => {
+    const { home, index } = await openIndex();
+    put(index, "gone", [{ atMs: 1_000, text: "zebrasecretpassword spoken here" }], null);
+    const { DatabaseSync } = await import("node:sqlite");
+    const reader = new DatabaseSync(indexFile(home));
+    reader.exec("BEGIN");
+    reader.prepare("SELECT count(*) FROM chunks").get();
+    expect(index.remove("gone")).toBe(false);
+    reader.exec("COMMIT");
+    reader.close();
+    expect(index.checkpoint()).toBe(true);
+    const bytes = ["", "-wal"]
+      .map((s) => indexFile(home) + s)
+      .filter((f) => existsSync(f))
+      .map((f) => readFileSync(f).toString("latin1"))
+      .join("");
+    expect(bytes).not.toContain("zebrasecretpassword");
+  });
+
   it("anchors a query of several words on the line holding most of them, and finds text inside words", async () => {
     const { index } = await openIndex();
     const text = 'Clicked "Save"\nConsole error: ECONNREFUSED after save\nPage: app.test/workspace';
@@ -323,6 +342,9 @@ describe("search: index and ranking", () => {
     );
     expect(index.search("save ECONNREFUSED")[0]).toMatchObject({ atMs: 17_000, snippet: "Console error: ECONNREFUSED after save" });
     expect(index.search("space")[0]).toMatchObject({ atMs: 18_000, snippet: "Page: app.test/workspace", match: "keyword" });
+    // Short text and text with no words, as the scan of an unindexed recording finds them.
+    expect(index.search("pa")[0]).toMatchObject({ atMs: 18_000 });
+    expect(index.search(".test/")[0]).toMatchObject({ atMs: 18_000 });
   });
 
   it("builds a torn index file again instead of turning search off", async () => {
@@ -522,6 +544,26 @@ describe("search: the indexer", () => {
     expect((await searchRecordings(store, "login", { index: null, embedder: null })).results).toMatchObject([
       { atMs: 2_000, snippet: "Failed request: POST x.test/login → 401" },
     ]);
+  });
+
+  it("builds a damaged index again and indexes the library into it", async () => {
+    const { home, store, indexer, econn } = await library(false);
+    indexer.reconcile();
+    await indexer.idle();
+    await indexer.close();
+    // Keep the header page, so the file opens, and wreck the tables behind it.
+    const bytes = await readFile(indexFile(home));
+    bytes.fill(0xa5, 4096);
+    await writeFile(indexFile(home), bytes);
+
+    const logs: string[] = [];
+    const again = await createIndexer({ home, store, log: (m) => logs.push(m), embed: { ollamaUrl: null } });
+    open.push(again);
+    again.reconcile();
+    await again.idle();
+    expect(logs.some((m) => m.includes("building it again"))).toBe(true);
+    const found = await again.search("econnrefused");
+    expect(found).toMatchObject({ mode: "keyword", results: [{ id: econn.id, atMs: 41_000 }] });
   });
 
   it("scans files when the index fails mid-search, and says so", async () => {
