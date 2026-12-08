@@ -422,15 +422,17 @@ describe("player", () => {
         const row = [...document.querySelectorAll(".v-panel [data-event=tab]")].at(-1)!.getBoundingClientRect();
         return row.top >= box.top && row.bottom <= box.bottom;
       });
+    await browser.locator(".v-panel [data-event=tab]").last().waitFor();
     expect(await lastTabInView()).toBe(false);
 
+    // From the start, so only following the playhead can bring that row in; at 2× it gets there in about 7 s.
     await browser.evaluate(() => {
-      document.querySelector("video")!.currentTime = 13.5;
+      document.querySelector("video")!.playbackRate = 2;
       return null;
     });
     await screen.getByRole("button", "Play").tap();
 
-    await expect.poll(async () => (await player(browser)).t).toBeGreaterThan(14.3);
+    await expect.poll(async () => (await player(browser)).t, { timeout: 12_000 }).toBeGreaterThan(14.3);
     await expect.poll(lastTabInView).toBe(true);
   });
 
@@ -446,10 +448,7 @@ describe("player", () => {
       await browser.keyboard.type("km ");
 
       const after = await player(browser);
-      expect({ paused: after.paused, muted: after.muted }).toEqual({
-        paused: before.paused,
-        muted: before.muted,
-      });
+      expect({ paused: after.paused, muted: after.muted }).toEqual({ paused: before.paused, muted: before.muted });
       await expect(box).toHaveValue(/km /);
     });
   }

@@ -131,20 +131,19 @@ describe("viewer", () => {
   test("#<index> scrolls the side panel to that event's row", async ({ app, browser, recording }) => {
     // Short enough that the panel scrolls: the last tab switch (0:14) starts below its fold.
     await browser.setViewport({ width: 1440, height: 420 });
+    const inView = (k: string) =>
+      browser.evaluate((k: string) => {
+        const box = document.querySelector(".v-panel [role=tabpanel]")!.getBoundingClientRect();
+        const row = document.querySelector(`.v-panel [data-key="${k}"]`)?.getBoundingClientRect();
+        return !!row && row.top >= box.top && row.bottom <= box.bottom;
+      }, k);
     await app.open(`/r/${recording}`);
-    const key = await browser.locator("[data-event='tab']").last().getAttribute("data-key");
+    const key = (await browser.locator("[data-event='tab']").last().getAttribute("data-key"))!;
+    expect(await inView(key)).toBe(false);
     await app.open("/");
 
-    await app.open(`/r/${recording}#${key?.slice(1)}`);
+    await app.open(`/r/${recording}#${key.slice(1)}`);
 
-    await expect
-      .poll(() =>
-        browser.evaluate((k: string) => {
-          const box = document.querySelector(".v-panel [role=tabpanel]")!.getBoundingClientRect();
-          const row = document.querySelector(`.v-panel [data-key="${k}"]`)?.getBoundingClientRect();
-          return !!row && row.top >= box.top && row.bottom <= box.bottom;
-        }, key!),
-      )
-      .toBe(true);
+    await expect.poll(() => inView(key)).toBe(true);
   });
 });
