@@ -136,8 +136,6 @@ async function setRecording(r) {
     flush();
   }
   const starting = r && (!recording || recording.id !== r.id);
-  // A stop sends what is still buffered first: flush() needs the recording the events belong to.
-  if (!r) flush();
   recording = r;
   if (r) {
     if (starting) {
