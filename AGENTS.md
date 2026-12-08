@@ -8,7 +8,7 @@ A change to `apps/daemon`, `apps/extension` or `apps/ui` is done once it is **pr
 
 1. `npm run typecheck`, `npm test` and `npm run format:check` pass. Add `npm run test:e2e` when `apps/extension` or `apps/ui` changed: it runs the extension's tests and the viewer suites in `e2e/` (`e2e/README.md`).
 2. Run the `verify-tape` skill (`.agents/skills/verify-tape/SKILL.md`): launch, doctor, then the journey for each feature you touched (`features/`), then cleanup. If nothing checks the behaviour you changed, add a check and confirm it fails without your change: viewer UI behaviour goes in a test under `e2e/`, the rest in `journey.ts`. Done means `N/N checks passed` (and the e2e suites green) with the new check included.
-3. Put the proof in the PR description: the run dir, `N/N checks passed`, the evidence paths, screenshots for UI changes, and every human step left unverified (SKILL.md → Human steps).
+3. Put the proof under `## Evidence` in the PR description (PR descriptions, below): the run dir, `N/N checks passed`, the evidence paths, screenshots for UI changes, and every human step left unverified (SKILL.md → Human steps).
 
 For `apps/macos`, step 1 covers the Swift build and tests. Recording through the app is a human step; say so in the PR.
 
@@ -23,6 +23,12 @@ Docs-only and test-only changes need step 1 only.
   - `one-way-door` — `Merge Danger` includes a decision that is hard or costly to reverse after release.
   - `needs-action` — shipping or closing the issue requires a manual step outside the repo (store upload, GitHub settings, release publish).
 
+## PR descriptions
+
+Write every PR body from `.github/pull_request_template.md`: `## Summary`, `## Evidence`, `## Merge Danger`, in that order, and no other `##` section. Above Summary goes only `Closes #N`. Proof and human steps belong under Evidence; risks and assumptions under Merge Danger, which ends on `**Door:** one-way|two-way` and `**Blast Radius:** <one word>`. In Claude Code, the `pr` skill writes it.
+
+`scripts/pr-body.mjs` checks the shape: the stop hook below sends you back with the fix, and the `PR description` workflow fails the PR. Check a body yourself with `node scripts/pr-body.mjs --pr N`.
+
 ## Issues and PRs
 
 GitHub issues here carry a status: Backlog, Todo, In progress, In review, Done. When your work comes from an issue `#N`, keep its status in step with the work:
@@ -31,7 +37,7 @@ GitHub issues here carry a status: Backlog, Todo, In progress, In review, Done. 
 2. When you open the PR: besides the `(#N)` title scope, write `Closes #N` in the PR description. Only that line links the PR to the issue; the number in the title does not. Then set the status to `"In review"`, or leave it at `"In progress"` while the PR is a draft.
 3. When the PR merges, GitHub closes the issue. You don't need to do anything.
 
-A PR with no issue skips all three steps. A stop hook (`scripts/issue-sync-hook.mjs`, set up in `.claude/settings.json` and `.codex/hooks.json`) checks the current branch's open PR at the end of each turn and sends you back with the exact fix.
+A PR with no issue skips all three steps. A stop hook (`scripts/issue-sync-hook.mjs`, set up in `.claude/settings.json` and `.codex/hooks.json`) checks the current branch's open PR at the end of each turn, its description and its issue, and sends you back with the exact fix.
 
 ## The user's Tape
 
