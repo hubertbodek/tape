@@ -184,7 +184,8 @@ it("with the active-tab setting, keeps only the tab in front", async () => {
   await judged("back-after-switch");
   await judged("front-after-switch");
   // A last request from the tab in front: the worker sends what it kept in order, so once this one is stored, so is
-  // anything it kept before it. What the worker still holds at the stop could miss the flush window, which would hide a request it wrongly kept.
+  // anything it kept before it. What the worker still holds at the stop could miss the flush window, which would
+  // hide a request it wrongly kept.
   await back.evaluate(() => fetch("/api/me?from=last"));
   await stored(
     daemon,

@@ -77,6 +77,9 @@ const OCR_EXPECTED = !OCR_OFF && !!(env.TAPE_OCR_HELPER || env.TAPE_VERIFY_APP);
 const OCR_CALLS = join(runDir, "ocr-calls.log");
 
 type Check = { name: string; ok: boolean; detail?: string };
+/** sw.js's buffer, for the code below that runs in the extension's service worker. */
+declare const buffer: Array<{ message?: string }>;
+
 const checks: Check[] = [];
 function check(name: string, ok: boolean, detail?: unknown) {
   checks.push({
@@ -600,8 +603,6 @@ try {
     setRecording(r: object | null): Promise<void>;
     lastMoment: Promise<void>;
   };
-  // sw.js's buffer, for the code below that runs in the service worker.
-  declare const buffer: Array<{ message?: string }>;
   const worker = context.serviceWorkers()[0]!;
   await worker.evaluate(() => {
     const g = globalThis as unknown as WorkerScope;
