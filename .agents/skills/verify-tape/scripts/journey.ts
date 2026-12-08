@@ -591,23 +591,34 @@ try {
   execFileSync(FFMPEG, ff);
   await copyFile(join(media, "video.mp4"), created.videoPath);
 
-  // The page's last event before the stop: the extension's worker sends its buffer every 300 ms, so it
-  // still holds this one when the stop arrives. `lastMoment` resolves once sw.js's `push` took it, or
-  // after 15 s if it never did; the check below then fails.
-  type WorkerScope = { push(e: { message?: string }): void; lastMoment: Promise<void> };
+  // The page's last event before the stop. The extension's worker sends its buffer every 300 ms, so its
+  // `push` keeps this event back and it goes into the buffer when the stop reaches `setRecording`: the
+  // worker holds it at the stop on every run. `lastMoment` resolves once the worker has the event, or
+  // after 15 s if it never came; the check below then fails.
+  type WorkerScope = {
+    push(e: { message?: string }): void;
+    setRecording(r: object | null): Promise<void>;
+    lastMoment: Promise<void>;
+  };
   const worker = context.serviceWorkers()[0]!;
   await worker.evaluate(() => {
     const g = globalThis as unknown as WorkerScope;
-    const push = g.push;
+    const { push, setRecording } = g;
+    let last: { message?: string } | undefined;
     g.lastMoment = new Promise((resolve) => {
       setTimeout(resolve, 15_000);
       g.push = (e) => {
-        push(e);
-        if (e.message !== "last moment before stop") return;
-        g.push = push;
+        if (e.message !== "last moment before stop") return push(e);
+        last = e;
         resolve();
       };
     });
+    g.setRecording = (r) => {
+      if (r) return setRecording(r);
+      Object.assign(g, { push, setRecording });
+      if (last) push(last);
+      return setRecording(null);
+    };
   });
   await page.evaluate(() => console.warn("last moment before stop"));
   await worker.evaluate(() => (globalThis as unknown as WorkerScope).lastMoment);
