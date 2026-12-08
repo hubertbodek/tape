@@ -136,7 +136,9 @@ For security vulnerabilities, follow [SECURITY.md](SECURITY.md) instead of openi
 
 ## Verification and pull requests
 
-CI (`.github/workflows/ci.yml`) runs `npm run format:check`, `npm run version:check`, `npm run notices:check`, `npm run typecheck`, `npm test`, and `npm run test:e2e` across parallel `ubuntu-latest` (JS/TS static checks and script tests) and `macos-15` (Swift build/tests, daemon tests, and extension e2e) jobs, plus an `ubuntu-latest` job for the viewer e2e suites in Chromium and WebKit, behind the `format, typecheck, test, e2e` gate check.
+CI (`.github/workflows/ci.yml`) runs `npm run format:check`, `npm run version:check`, `npm run notices:check`, `npm run typecheck`, `npm test`, and `npm run test:e2e` in parallel `ubuntu-24.04` jobs that each finish in under a minute, behind the `format, typecheck, test, e2e` gate check. The daemon tests run on Linux (a tone stands in for the macOS `say` voiceover, and the transcription test skips without it). WebKit and the viewer suite run in slim images of Playwright's browsers with their system packages and fonts (`.github/ci-image`, pinned by digest in `ci.yml`'s `CI_IMAGE` and, WebKit alone, `CI_IMAGE_WEBKIT`), whose fonts the screenshots were made with; the daemon suite's Chromium and the extension suite run on the runner. The Swift build and tests run on `macos-15` only when `apps/macos` changes, because GitHub's macOS runners can queue for minutes.
+
+Tests have no retries and no fixed sleeps: a test waits for the state it checks, never for a number of milliseconds, so a slow runner makes it slower, never red. A test that fails once is a bug to fix, not to rerun.
 
 ### Proof rules (including for coding agents)
 

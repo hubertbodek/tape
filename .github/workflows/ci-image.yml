@@ -1,0 +1,69 @@
+name: CI image
+
+# Builds .github/ci-image/Dockerfile, the images ci.yml and screenshots.yml run WebKit and the screenshots in, and pushes
+# them to ghcr.io/<owner>/tape-ci (both browsers) and ghcr.io/<owner>/tape-ci-webkit (WebKit alone). It runs on any
+# branch whose push changes the Dockerfile (or this file), and by hand. The workflows use the digests in ci.yml's
+# CI_IMAGE and CI_IMAGE_WEBKIT, so new images take effect only when a commit writes them there: copy the lines from this
+# run's summary. A Playwright update in package-lock.json needs new images too: run this workflow on the branch that
+# makes it.
+on:
+  push:
+    paths:
+      - .github/ci-image/Dockerfile
+      - .github/workflows/ci-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ci-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to ghcr.io
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+
+      # The browsers' revisions come from the playwright-core the e2e runner (@e2e-dev/web) resolves to in the lockfile.
+      # zstd layers: a runner unpacks them several times faster than gzip ones.
+      - name: Build and push
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          version="$(node -e '
+            const lock = require("./package-lock.json").packages;
+            const core = lock["node_modules/@e2e-dev/web/node_modules/playwright-core"] ?? lock["node_modules/playwright-core"];
+            if (!core) throw new Error("no playwright-core for @e2e-dev/web in package-lock.json");
+            console.log(core.version);
+          ')"
+          docker buildx create --use --driver docker-container > /dev/null
+          echo "Playwright $version. To use these images, set these lines in \`.github/workflows/ci.yml\`:" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          # Both browsers (the viewer's Chromium screenshots), and WebKit alone: ~20% less for the WebKit jobs to pull.
+          for variant in "CI_IMAGE tape-ci chromium webkit" "CI_IMAGE_WEBKIT tape-ci-webkit webkit"; do
+            read -r name repo browsers <<<"$variant"
+            image="ghcr.io/${OWNER,,}/$repo"
+            # zstd at level 19: smaller layers to pull, unpacked as fast as at a lower level.
+            docker buildx build .github/ci-image \
+              --build-arg "PLAYWRIGHT_VERSION=$version" \
+              --build-arg "BROWSERS=$browsers" \
+              --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+              --label "dev.tape.playwright=$version" \
+              --metadata-file "$RUNNER_TEMP/meta.json" \
+              --output "type=image,name=$image:$GITHUB_SHA,push=true,compression=zstd,compression-level=19,force-compression=true,oci-mediatypes=true"
+            echo "  $name: $image@$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/meta.json")" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

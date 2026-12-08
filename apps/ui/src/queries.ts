@@ -114,9 +114,16 @@ export function useAgents() {
  * rest (a browser connecting, a tool installed) should also show while the page is open.
  */
 export function useSetupReport({ poll = false } = {}) {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: keys.setup,
-    queryFn: ({ signal }) => api.setup(signal),
+    queryFn: async ({ signal }) => {
+      const asked = modelWrites;
+      const report = await api.setup(signal);
+      // Model states written since this poll went out (the stream, the download button) are newer than its own.
+      const newer = asked === modelWrites ? undefined : qc.getQueryData<SetupReport>(keys.setup)?.models;
+      return newer ? { ...report, models: newer } : report;
+    },
     refetchInterval: poll ? 2000 : false,
   });
 }
@@ -130,7 +137,14 @@ export function useModelDownload() {
   });
 }
 
+/**
+ * How many times newer model states were written, from the stream or the download button. A report poll sent before
+ * one answers with older states (a failed download showing again after Download was pressed), so it keeps these.
+ */
+let modelWrites = 0;
+
 function setModels(qc: QueryClient, models: ModelState[]) {
+  modelWrites++;
   qc.setQueryData<SetupReport>(keys.setup, (r) => r && { ...r, models });
 }
 

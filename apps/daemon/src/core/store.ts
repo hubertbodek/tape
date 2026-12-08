@@ -48,6 +48,8 @@ export function newRecordingId(): string {
 export class RecordingStore {
   readonly root: string;
   private seqLock: Promise<void> = Promise.resolve();
+  /** The last meta.json write queued for each recording: writes to one recording run one at a time, in call order. */
+  private metaQueue = new Map<string, Promise<unknown>>();
 
   constructor(home = tapeHome()) {
     this.root = join(home, "recordings");
@@ -201,17 +203,40 @@ export class RecordingStore {
   }
 
   async writeMeta(meta: RecordingMeta): Promise<void> {
-    const target = this.file(meta.id, "meta.json");
-    const tmp = `${target}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(meta, null, 2));
-    await rename(tmp, target);
+    return this.queueMeta(meta.id, () => this.replaceMeta(meta));
   }
 
+  /**
+   * Reads, patches and writes meta.json with no other write to it in between. Without the queue, two updates that
+   * overlap (an extension's first batch naming its source while the user stops) both read the old meta, and the
+   * later write drops the earlier one's change.
+   */
   async updateMeta(id: string, patch: (meta: RecordingMeta) => RecordingMeta | void): Promise<RecordingMeta> {
-    const meta = await this.readMeta(id);
-    const next = patch(meta) ?? meta;
-    await this.writeMeta(next);
-    return next;
+    return this.queueMeta(id, async () => {
+      const meta = await this.readMeta(id);
+      const next = patch(meta) ?? meta;
+      await this.replaceMeta(next);
+      return next;
+    });
+  }
+
+  private queueMeta<T>(id: string, write: () => Promise<T>): Promise<T> {
+    const prev = this.metaQueue.get(id) ?? Promise.resolve();
+    const run = prev.then(write, write);
+    const settled = run.catch(() => {});
+    this.metaQueue.set(id, settled);
+    void settled.then(() => {
+      if (this.metaQueue.get(id) === settled) this.metaQueue.delete(id);
+    });
+    return run;
+  }
+
+  /** A temp file of its own, renamed over meta.json: a reader never sees half a file. */
+  private async replaceMeta(meta: RecordingMeta): Promise<void> {
+    const target = this.file(meta.id, "meta.json");
+    const tmp = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+    await writeFile(tmp, JSON.stringify(meta, null, 2));
+    await rename(tmp, target);
   }
 
   async appendEvents(id: string, events: CapturedEvent[]): Promise<void> {
