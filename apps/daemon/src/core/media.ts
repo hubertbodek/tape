@@ -112,7 +112,7 @@ function scaleFilter(size: FrameSize, region?: Region): string | null {
 export async function extractFrame(
   video: string,
   ms: number,
-  opts: { size?: FrameSize; region?: Region; durationMs?: number; quality?: number; stepsBack?: number } = {},
+  opts: { size?: FrameSize; region?: Region; durationMs?: number; quality?: number } = {},
 ): Promise<Buffer> {
   const max = opts.durationMs !== undefined ? Math.max(0, opts.durationMs - 50) : undefined;
   const at = Math.max(0, max !== undefined ? Math.min(ms, max) : ms);
@@ -120,19 +120,13 @@ export async function extractFrame(
   const args = ["-v", "error", "-ss", (at / 1000).toFixed(3), "-i", video, "-frames:v", "1"];
   if (filters.length) args.push("-vf", filters.join(","));
   args.push("-q:v", String(opts.quality ?? 4), "-f", "image2pipe", "-vcodec", "mjpeg", "-");
-  // Seeking right at the end can land past the last frame: the container's duration (`durationMs`) may run past the
-  // video stream's when the audio is longer, and a variable-frame-rate screen recording leaves gaps. ffmpeg then
-  // writes nothing, and newer builds also exit with an error. Step back half a second at a time, at most 2 s.
-  const result = await run(ffmpeg(), args, { timeoutMs: 30_000 }).catch((err: Error) => err);
-  if (result instanceof Error || result.stdout.length === 0) {
-    const stepsLeft = opts.stepsBack ?? 4;
-    if (at > 0 && stepsLeft > 0) {
-      return extractFrame(video, Math.max(0, at - 500), { ...opts, durationMs: undefined, stepsBack: stepsLeft - 1 });
-    }
-    if (result instanceof Error) throw result;
-    throw new Error(`No frame at ${ms} ms`);
+  const { stdout } = await run(ffmpeg(), args, { timeoutMs: 30_000 });
+  if (stdout.length === 0 && at > 0) {
+    // Seeking right at the end of a variable-frame-rate screen recording can land past the last frame.
+    return extractFrame(video, Math.max(0, at - 500), { ...opts, durationMs: undefined });
   }
-  return result.stdout;
+  if (stdout.length === 0) throw new Error(`No frame at ${ms} ms`);
+  return stdout;
 }
 
 export function evenlySpaced(count: number, fromMs: number, toMs: number): number[] {

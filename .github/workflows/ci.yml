@@ -18,25 +18,62 @@ concurrency:
 env:
   TURBO_TELEMETRY_DISABLED: "1"
   E2E_TELEMETRY_DISABLED: "1"
-  # The images the e2e suites run in (.github/ci-image), pinned by digest: nothing a test sees changes without a commit.
-  # Both browsers, and WebKit alone (smaller, for the WebKit jobs); one ci-image.yml run builds both from the same
-  # packages and prints these lines. Here rather than in a file, so a job pulls before its checkout; screenshots.yml
-  # reads CI_IMAGE from here.
-  CI_IMAGE: ghcr.io/hubertbodek/tape-ci@sha256:a6a6b7a8204472b137b830364c1a88cf3e2c1613ba7b135e23ca0548dcf6528b
-  CI_IMAGE_WEBKIT: ghcr.io/hubertbodek/tape-ci-webkit@sha256:ca97d75b934eaca5a1383fa205d73ffa376e927a6c8beeb41985f1903baba1e0
-# Every job here but `macos` runs on Linux and finishes in under a minute; the whole run is as long as its slowest
-# job. Jobs pin ubuntu-24.04 rather than ubuntu-latest, which moves to a new release without a commit.
+
 jobs:
+  # Decides which of the slow jobs a pull request needs, from the files it changes. A workflow-level `paths:` filter
+  # can't do this: a run that never starts never reports the required `check` job, and the PR stays blocked.
+  changes:
+    name: changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      macos: ${{ steps.filter.outputs.macos }}
+      daemon: ${{ steps.filter.outputs.daemon }}
+      e2e: ${{ steps.filter.outputs.e2e }}
+    steps:
+      # A pull_request run checks out the merge commit, so its first parent is the base and depth 2 is enough.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          # Pushes to main run every job, so every main commit gets a full result.
+          if [[ "$EVENT" != "pull_request" ]]; then
+            printf 'macos=true\ndaemon=true\ne2e=true\n' | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --name-only HEAD^1 HEAD | tee changed.txt
+          hit() { if grep -qE "$1" changed.txt; then echo true; else echo false; fi; }
+          # Changes to the dependencies or to this workflow run everything.
+          shared='^(package\.json|package-lock\.json|\.github/workflows/ci\.yml)$'
+          {
+            echo "macos=$(hit "^apps/macos/|^\.github/workflows/ci\.yml$")"
+            # The daemon tests pack apps/extension with scripts/pack-extension.mts and the store icon in assets/.
+            echo "daemon=$(hit "^(apps/daemon|apps/extension|scripts|assets)/|$shared")"
+            # The viewer suites build apps/ui and start an isolated daemon (e2e/README.md).
+            echo "e2e=$(hit "^(apps/ui|apps/daemon|e2e)/|^turbo\.json$|$shared")"
+          } | tee -a "$GITHUB_OUTPUT"
+
   js:
-    name: format, typecheck
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    name: format, notices, typecheck (JS/TS), scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/node-deps
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --prefer-offline --no-audit --no-fund
 
       - run: npm run format:check
 
@@ -51,182 +88,6 @@ jobs:
 
       - name: Test scripts
         run: node --test "scripts/*.test.mjs"
-
-  daemon:
-    name: daemon tests
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # Only the daemon's dependencies: about a quarter of every workspace's to restore.
-      - uses: ./.github/actions/node-deps
-        with:
-          workspaces: apps/daemon
-
-      # The daemon tests build their fixture videos with ffmpeg. whisper-cli and the model are left out on purpose: the
-      # transcription test skips without them.
-      - uses: ./.github/actions/ffmpeg
-
-      - run: npm test -w @tape/daemon
-
-  extension:
-    name: extension e2e
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/node-deps
-        with:
-          workspaces: apps/daemon
-
-      # The real extension in Playwright's full Chromium (`channel: "chromium"`): the headless shell loads no
-      # extensions. The runner image has Chrome's system libraries.
-      - uses: ./.github/actions/playwright-browsers
-        with:
-          browsers: chromium --no-shell
-
-      # The suites put a fixture video, made with ffmpeg, in their recordings.
-      - uses: ./.github/actions/ffmpeg
-
-      - run: npm run test:e2e -w @tape/daemon
-
-  e2e:
-    name: e2e (${{ matrix.name }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        # The viewer suite builds the UI itself, on fixture data; the daemon suite runs the built UI on an isolated
-        # daemon. WebKit runs in a CI image (CI_IMAGE_WEBKIT above), as it needs ~130 system packages the runner lacks,
-        # and so do the viewer's Chromium screenshots (CI_IMAGE), which need the fonts they were made with. The daemon
-        # suite's Chromium runs on the runner, which has Chrome's libraries: restoring the browser takes ~4 s, pulling
-        # an image ~15 s. Shards keep each job's tests to ~15 s, as the pull already takes the rest of the minute.
-        include:
-          - { name: "viewer, chromium", suite: viewer, image: both, args: "--target chromium" }
-          - { name: "viewer, webkit 1/3", suite: viewer, image: webkit, args: "--target webkit --shard 1/3" }
-          - { name: "viewer, webkit 2/3", suite: viewer, image: webkit, args: "--target webkit --shard 2/3" }
-          - { name: "viewer, webkit 3/3", suite: viewer, image: webkit, args: "--target webkit --shard 3/3" }
-          - { name: "daemon, chromium 1/3", suite: daemon, args: "--target chromium --shard 1/3" }
-          - { name: "daemon, chromium 2/3", suite: daemon, args: "--target chromium --shard 2/3" }
-          - { name: "daemon, chromium 3/3", suite: daemon, args: "--target chromium --shard 3/3" }
-          - { name: "daemon, webkit 1/6", suite: daemon, image: webkit, args: "--target webkit --shard 1/6" }
-          - { name: "daemon, webkit 2/6", suite: daemon, image: webkit, args: "--target webkit --shard 2/6" }
-          - { name: "daemon, webkit 3/6", suite: daemon, image: webkit, args: "--target webkit --shard 3/6" }
-          - { name: "daemon, webkit 4/6", suite: daemon, image: webkit, args: "--target webkit --shard 4/6" }
-          - { name: "daemon, webkit 5/6", suite: daemon, image: webkit, args: "--target webkit --shard 5/6" }
-          - { name: "daemon, webkit 6/6", suite: daemon, image: webkit, args: "--target webkit --shard 6/6" }
-    steps:
-      # First, and in the background: the pull takes ~20 s, as long as the rest of the setup. setsid and no handle on
-      # the step's output, as the runner waits for a step's output to close before it moves on. Up to 3 attempts of
-      # 120 s: a registry that stalls fails the job with its output within minutes, instead of at the job's timeout.
-      - name: Pull the CI image in the background
-        if: matrix.image
-        env:
-          IMAGE: ${{ matrix.image == 'webkit' && env.CI_IMAGE_WEBKIT || env.CI_IMAGE }}
-        run: |
-          setsid bash -c '
-            for attempt in 1 2 3; do
-              echo "attempt $attempt"
-              if timeout --kill-after=10 120 docker pull -q "$IMAGE"; then touch "$RUNNER_TEMP/image.ok"; exit 0; fi
-              sleep 2
-            done
-            touch "$RUNNER_TEMP/image.failed"
-          ' > "$RUNNER_TEMP/image.log" 2>&1 < /dev/null &
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # The suites, the daemon they start and the UI they build: ~40% less to restore than every workspace's.
-      - uses: ./.github/actions/node-deps
-        with:
-          workspaces: e2e apps/ui apps/daemon
-
-      - uses: ./.github/actions/playwright-browsers
-        if: ${{ !matrix.image }}
-        with:
-          browsers: chromium --only-shell
-
-      # The daemon serves the built UI. The viewer suite builds its own, with the fixtures (viewer.serve.ts).
-      - name: Build the viewer
-        if: matrix.suite == 'daemon'
-        run: npm run build -w @tape/ui
-
-      - name: Wait for the CI image
-        if: matrix.image
-        run: |
-          until [[ -e "$RUNNER_TEMP/image.ok" || -e "$RUNNER_TEMP/image.failed" ]]; do sleep 0.2; done
-          if [[ -e "$RUNNER_TEMP/image.failed" ]]; then cat "$RUNNER_TEMP/image.log"; exit 1; fi
-
-      # In the image, as the runner's user (files it writes stay removable) with the runner's Node 22 mounted in.
-      - name: Run
-        working-directory: e2e
-        env:
-          SUITE: ${{ matrix.suite }}
-          ARGS: ${{ matrix.args }}
-          IMAGE: ${{ matrix.image && (matrix.image == 'webkit' && env.CI_IMAGE_WEBKIT || env.CI_IMAGE) || '' }}
-        run: |
-          cmd=(node_modules/.bin/e2e run --config "$SUITE.config.ts" --reporter list,markdown)
-          [[ -x "${cmd[0]}" ]] || cmd[0]=../node_modules/.bin/e2e
-          # shellcheck disable=SC2206 # ARGS holds the matrix's flags, split on purpose.
-          cmd+=($ARGS)
-          if [[ -z "$IMAGE" ]]; then exec "${cmd[@]}"; fi
-          node_dir="$(dirname "$(dirname "$(command -v node)")")"
-          exec docker run --rm --init --ipc=host \
-            --user "$(id -u):$(id -g)" -e HOME=/tmp -e CI -e E2E_TELEMETRY_DISABLED -e TURBO_TELEMETRY_DISABLED \
-            -v "$node_dir:$node_dir:ro" -e "PATH=$node_dir/bin:/usr/local/bin:/usr/bin:/bin" \
-            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" \
-            "$IMAGE" "${cmd[@]}"
-
-      - name: Job summary
-        if: ${{ !cancelled() }}
-        run: cat e2e/.e2e/*/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
-
-      # Traces, failure screenshots and the new image of any missing or changed screenshot (e2e/README.md).
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ failure() }}
-        with:
-          name: e2e-results-${{ strategy.job-index }}
-          path: e2e/.e2e
-          include-hidden-files: true
-          retention-days: 7
-
-  # Swift needs macOS, and GitHub's macOS runners can queue for many minutes (or never start: the run is cancelled
-  # after 15 minutes without a runner). So this job runs only when apps/macos changes, and the gate below counts it
-  # only then.
-  changes:
-    name: changed paths
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      macos: ${{ steps.filter.outputs.macos }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          filter: blob:none
-
-      # A pull request compares its merge commit with the base; a push to main compares with the commit before it
-      # (an unknown one, as on a new branch, counts as a change).
-      - id: filter
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          set -euo pipefail
-          if git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            git diff --name-only "$BASE" HEAD > changed.txt
-          else
-            echo apps/macos/ > changed.txt
-          fi
-          echo "macos=$(grep -qE '^apps/macos/' changed.txt && echo true || echo false)" | tee -a "$GITHUB_OUTPUT"
 
   macos:
     name: macOS Swift build and test
@@ -266,43 +127,234 @@ jobs:
           swift build --build-tests --disable-index-store
           swift test --skip-build
 
-  # Single required status check referenced by the main branch ruleset. It starts with the other jobs and follows them
-  # through the API, instead of needing them all: a job that needs others waits for a runner only once they are done,
-  # which added ~10 s to every run. It passes once every other job of the run passed (macos may be skipped: it then
-  # did not need to run), and fails as soon as one fails. A cancelled run cancels it too, which fails the check.
+  daemon:
+    name: daemon tests and extension e2e
+    needs: changes
+    if: needs.changes.outputs.daemon == 'true'
+    # macOS for `say` (speech fixture) and `.app` bundle socket ownership (peer.ts).
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Read tool versions and Homebrew state
+        id: versions
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const { execFileSync } = require("node:child_process");
+            const { createHash } = require("node:crypto");
+            const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+            const pw = lock.packages["node_modules/playwright"]?.version ?? lock.packages["apps/daemon/node_modules/playwright"]?.version;
+            if (!pw) throw new Error("playwright version not found in package-lock.json");
+            const pathDirs = [...(process.env.PATH ?? "").split(":"), "/opt/homebrew/bin", "/usr/local/bin"];
+            const hasFfmpeg = pathDirs.some((d) => d && fs.existsSync(`${d}/ffmpeg`) && fs.existsSync(`${d}/ffprobe`));
+            const lines = [`node=${process.versions.node.split(".")[0]}`, `playwright=${pw}`, `has_ffmpeg=${hasFfmpeg}`];
+            if (!hasFfmpeg) {
+              const osVer = execFileSync("sw_vers", ["-productVersion"], { encoding: "utf8" });
+              const cellar = fs.readdirSync("/opt/homebrew/Cellar").sort().join("\n");
+              const opt = fs.readdirSync("/opt/homebrew/opt").flatMap((name) => {
+                const p = `/opt/homebrew/opt/${name}`;
+                try { return fs.lstatSync(p).isSymbolicLink() ? [`${name}\t${fs.readlinkSync(p)}`] : []; } catch { return []; }
+              }).sort().join("\n");
+              const hash = createHash("sha256").update(`${osVer}${cellar}\n${opt}\n`).digest("hex").slice(0, 12);
+              lines.push(`brew=${hash}`);
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `${lines.join("\n")}\n`);
+          '
+
+      # Only @tape/daemon's dependencies are needed here (~35 MB compressed); @tape/ui and @tape/site are checked in `js`.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: deps-cache
+        with:
+          path: |
+            node_modules
+            apps/daemon/node_modules
+          key: daemon-deps-v1-${{ runner.os }}-${{ runner.arch }}-node${{ steps.versions.outputs.node }}-${{ hashFiles('package-lock.json') }}
+
+      - if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: npm ci --workspace @tape/daemon --no-audit --no-fund
+
+      # The daemon tests build their fixture videos with ffmpeg. whisper-cli and the model
+      # are left out on purpose: the transcription test skips without the model.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.versions.outputs.has_ffmpeg != 'true'
+        id: ffmpeg-cache
+        with:
+          path: ~/Library/Caches/tape-ci-ffmpeg
+          key: ffmpeg-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.brew }}
+
+      - name: Install ffmpeg
+        if: steps.versions.outputs.has_ffmpeg != 'true'
+        run: |
+          set -euo pipefail
+          CACHE_DIR="$HOME/Library/Caches/tape-ci-ffmpeg"
+          CELLAR="/opt/homebrew/Cellar"
+          OPT="/opt/homebrew/opt"
+          BIN="/opt/homebrew/bin"
+
+          restore_cached() {
+            [[ -f "$CACHE_DIR/cellar.tar" && -f "$CACHE_DIR/cellar.added" && -f "$CACHE_DIR/opt-links.tsv" && -f "$CACHE_DIR/bin-links.tsv" ]] || return 1
+            tar -xf "$CACHE_DIR/cellar.tar" -C "$CELLAR"
+            while IFS=$'\t' read -r name target; do
+              [[ -n "$name" ]] && ln -sfn "$target" "$OPT/$name"
+            done < "$CACHE_DIR/opt-links.tsv"
+            while IFS=$'\t' read -r name target; do
+              [[ -n "$name" ]] && ln -sfn "$target" "$BIN/$name"
+            done < "$CACHE_DIR/bin-links.tsv"
+            "$BIN/ffmpeg" -version >/dev/null && "$BIN/ffprobe" -version >/dev/null
+          }
+
+          cleanup_restored() {
+            if [[ -f "$CACHE_DIR/bin-links.tsv" ]]; then
+              while IFS=$'\t' read -r name _; do
+                [[ -n "$name" ]] && rm -f "$BIN/$name"
+              done < "$CACHE_DIR/bin-links.tsv"
+            fi
+            if [[ -f "$CACHE_DIR/cellar.added" ]]; then
+              while IFS= read -r rel; do
+                [[ -n "$rel" ]] && rm -rf "$CELLAR/$rel"
+              done < "$CACHE_DIR/cellar.added"
+            fi
+          }
+
+          if restore_cached; then
+            echo "Restored cached Homebrew ffmpeg"
+            exit 0
+          fi
+
+          echo "Cache miss or invalid; installing ffmpeg with Homebrew"
+          cleanup_restored
+          rm -rf "$CACHE_DIR"
+          WORK="$(mktemp -d)"
+          trap 'rm -rf "$WORK"' EXIT
+
+          (cd "$CELLAR" && find . -mindepth 2 -maxdepth 2 -type d | sed 's|^\./||' | sort) > "$WORK/cellar.before"
+          for p in "$OPT"/*; do
+            [[ -L "$p" ]] && printf '%s\t%s\n' "$(basename "$p")" "$(readlink "$p")"
+          done | sort > "$WORK/opt.before"
+
+          brew install ffmpeg
+
+          (cd "$CELLAR" && find . -mindepth 2 -maxdepth 2 -type d | sed 's|^\./||' | sort) > "$WORK/cellar.after"
+          for p in "$OPT"/*; do
+            [[ -L "$p" ]] && printf '%s\t%s\n' "$(basename "$p")" "$(readlink "$p")"
+          done | sort > "$WORK/opt.after"
+
+          mkdir -p "$CACHE_DIR"
+          comm -13 "$WORK/cellar.before" "$WORK/cellar.after" > "$CACHE_DIR/cellar.added"
+          comm -13 "$WORK/opt.before" "$WORK/opt.after" > "$CACHE_DIR/opt-links.tsv"
+          {
+            printf 'ffmpeg\t%s\n' "$(readlink "$BIN/ffmpeg")"
+            printf 'ffprobe\t%s\n' "$(readlink "$BIN/ffprobe")"
+          } > "$CACHE_DIR/bin-links.tsv"
+          tar -cf "$CACHE_DIR/cellar.tar" -C "$CELLAR" -T "$CACHE_DIR/cellar.added"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: playwright-cache
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.versions.outputs.playwright }}
+
+      # A no-op when the cache already holds this version's Chromium. The tests use
+      # `channel: "chromium"` (the full browser), so the headless shell is skipped.
+      - if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install chromium --no-shell
+
+      # Overlap macOS first-launch verification of the cached Chromium binary with daemon unit tests.
+      - name: Run daemon tests
+        run: |
+          CHROME="$(node -p 'require(require.resolve("playwright", { paths: ["apps/daemon"] })).chromium.executablePath()')"
+          "$CHROME" --version >/dev/null 2>&1 &
+          WARM_PID=$!
+          npm test -w @tape/daemon
+          wait "$WARM_PID" || true
+
+      - name: Run extension e2e tests
+        run: npm run test:e2e -w @tape/daemon
+
+  e2e:
+    name: viewer e2e (Chromium, WebKit)
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
+    # Linux: the viewer suites need no macOS (fixtures, or an isolated daemon with a seeded library; e2e/README.md).
+    runs-on: ubuntu-latest
+    # The image the Linux screenshots are made in (screenshots.yml, e2e/README.md): its fonts render the text the
+    # screenshots compare, and its browsers are the ones @e2e-dev/web's playwright-core (1.65.1) drives. Move the tag
+    # with that version.
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-noble
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Build the viewer
+        run: npx turbo run build --filter=@tape/ui
+
+      - name: Viewer on fixture data
+        run: npm run viewer -w @tape/e2e -- --reporter list,markdown
+
+      - name: Viewer against an isolated daemon
+        if: ${{ !cancelled() }}
+        run: npm run daemon -w @tape/e2e -- --reporter list,markdown
+
+      - name: Job summary
+        if: ${{ !cancelled() }}
+        run: cat e2e/.e2e/*/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
+      # Traces, failure screenshots and the new image of any missing or changed screenshot (e2e/README.md).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() }}
+        with:
+          name: e2e-results
+          path: e2e/.e2e
+          include-hidden-files: true
+          retention-days: 7
+
+  # Single required status check referenced by the main branch ruleset.
   check:
     name: format, typecheck, test, e2e
-    # After `changes`, so the run already lists macos (to run, or skipped) when this looks.
-    needs: changes
-    # always(): a failed `changes` must fail the check, not skip it (GitHub counts a skipped job as a passing check).
+    needs: [changes, js, macos, daemon, e2e]
+    # always(), not !cancelled(): GitHub counts a skipped job as a passing required check, so a gate
+    # skipped on a cancelled run would let the PR merge. Running it makes a cancelled job fail the gate.
     if: ${{ always() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Wait for every other job to pass
+      # A job may be skipped only when `changes` ran and said its paths are untouched. A skip for any other reason
+      # (`changes` failed or the run was cancelled) leaves its output empty, not "false", and fails the gate.
+      - name: Verify all jobs passed
         env:
-          GH_TOKEN: ${{ github.token }}
-          SELF: format, typecheck, test, e2e
-          MACOS: macOS Swift build and test
+          CHANGES: ${{ needs.changes.result }}
+          JS: ${{ needs.js.result }}
+          MACOS: ${{ needs.macos.result }}
+          DAEMON: ${{ needs.daemon.result }}
+          E2E: ${{ needs.e2e.result }}
+          NEED_MACOS: ${{ needs.changes.outputs.macos }}
+          NEED_DAEMON: ${{ needs.changes.outputs.daemon }}
+          NEED_E2E: ${{ needs.changes.outputs.e2e }}
         run: |
-          set -uo pipefail
-          # filter=latest: after "Re-run failed jobs", each job's newest attempt.
-          url="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100"
-          while true; do
-            # A failed API call is retried: only the jobs' own results decide the check.
-            if jobs="$(gh api "$url" --jq '.jobs[] | select(.name != env.SELF) | [.name, .status, .conclusion // ""] | @tsv')"; then
-              failed="$(awk -F'\t' -v macos="$MACOS" '$2 == "completed" && $3 != "success" && !($1 == macos && $3 == "skipped")' <<<"$jobs")"
-              pending="$(awk -F'\t' '$2 != "completed"' <<<"$jobs")"
-              if [[ -n "$failed" ]]; then
-                printf 'failed:\n%s\n' "$failed"
-                exit 1
-              fi
-              if [[ -z "$pending" ]] && cut -f1 <<<"$jobs" | grep -qxF "$MACOS"; then
-                printf '%s\n' "$jobs"
-                exit 0
-              fi
-            fi
-            sleep 1
-          done
+          echo "changes=$CHANGES js=$JS macos=$MACOS($NEED_MACOS) daemon=$DAEMON($NEED_DAEMON) e2e=$E2E($NEED_E2E)"
+          ok() { [[ "$1" == "success" || ( "$1" == "skipped" && "$2" == "false" ) ]]; }
+          [[ "$CHANGES" == "success" && "$JS" == "success" ]]
+          ok "$MACOS" "$NEED_MACOS"
+          ok "$DAEMON" "$NEED_DAEMON"
+          ok "$E2E" "$NEED_E2E"

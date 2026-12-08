@@ -68,16 +68,13 @@ export function usePlayer(video: RefObject<HTMLVideoElement | null>) {
   const [volume, setVolume] = useState(1);
   const [rate, setRate] = useState(1);
 
-  // Also called right where the player sets the volume: volumechange comes as a task of its own, and a second key or
-  // click on the slider before it arrives would step from the old volume.
-  const mirrorVolume = useCallback((v: HTMLVideoElement) => {
-    setMuted(v.muted);
-    setVolume(v.volume);
-  }, []);
   const videoProps = {
     onPlay: () => setPaused(false),
     onPause: () => setPaused(true),
-    onVolumeChange: (e: { currentTarget: HTMLVideoElement }) => mirrorVolume(e.currentTarget),
+    onVolumeChange: (e: { currentTarget: HTMLVideoElement }) => {
+      setMuted(e.currentTarget.muted);
+      setVolume(e.currentTarget.volume);
+    },
     onRateChange: (e: { currentTarget: HTMLVideoElement }) => setRate(e.currentTarget.playbackRate),
   };
 
@@ -93,17 +90,15 @@ export function usePlayer(video: RefObject<HTMLVideoElement | null>) {
     if (!v) return;
     v.muted = !v.muted;
     if (!v.muted && v.volume === 0) v.volume = 1;
-    mirrorVolume(v);
-  }, [video, mirrorVolume]);
+  }, [video]);
   const changeVolume = useCallback(
     (to: number) => {
       const v = video.current;
       if (!v) return;
       v.volume = Math.min(1, Math.max(0, Math.round(to * 100) / 100));
       v.muted = v.volume === 0;
-      mirrorVolume(v);
     },
-    [video, mirrorVolume],
+    [video],
   );
   const changeRate = useCallback(
     (to: number) => {
