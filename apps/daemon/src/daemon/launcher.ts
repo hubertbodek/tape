@@ -36,7 +36,9 @@ export const launcherPath = (home = tapeHome()) => resolve(home, "bin", "tape-mc
 export function defaultLauncher(): LauncherTarget {
   const root = process.env.TAPE_ROOT;
   const env: Record<string, string> = {};
-  for (const k of ["TAPE_HOME", "TAPE_PORT", "TAPE_URL"]) if (process.env[k]) env[k] = process.env[k]!;
+  // The OCR helper too, so an agent's get_frames reads unread frames for secrets the way this daemon would (redact.ts).
+  for (const k of ["TAPE_HOME", "TAPE_PORT", "TAPE_URL", "TAPE_APP_BINARY", "TAPE_OCR_HELPER", "TAPE_OCR"])
+    if (process.env[k]) env[k] = process.env[k]!;
   if (env.TAPE_HOME) env.TAPE_HOME = resolve(env.TAPE_HOME);
   return {
     path: launcherPath(),

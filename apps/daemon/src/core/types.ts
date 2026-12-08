@@ -6,6 +6,7 @@
 //   transcript.vtt   the same as WebVTT
 //   keyframes.json   number[]: ms of each sampled frame where the screen visibly changed (screen.ts)
 //   ocr.json         OcrFrame[]: the text on screen at each keyframe, read by Apple Vision (Tape --ocr); only inside Tape.app
+//   redactions.json  Redactions: areas masked in frames sent to agents (redact.ts); boxes and kinds only, never the text
 
 export type RecordingStatus = "recording" | "processing" | "ready" | "failed";
 
@@ -271,4 +272,36 @@ export interface OcrFrame {
   ms: number;
   text: string;
   blocks: OcrBlock[];
+}
+
+/** What a detector found (secrets.ts), or "manual" for a box the user drew in the viewer. */
+export type RedactionKind = "api-key" | "jwt" | "private-key" | "env-secret" | "password" | "card" | "token" | "manual";
+
+/**
+ * An area masked with a solid box in every frame sent to an agent between fromMs and toMs (inclusive). video.mp4 stays
+ * as recorded; the viewer lists these and can turn each one off.
+ */
+export interface RedactionRegion {
+  id: string;
+  kind: RedactionKind;
+  box: OcrBox;
+  fromMs: number;
+  toMs: number;
+  enabled: boolean;
+  /** "auto": a detector found it in the screen text; "manual": the user drew it. */
+  source: "auto" | "manual";
+}
+
+/** redactions.json. `scanned` lists the frames (ms) already read for secrets, so each is read once. */
+export interface Redactions {
+  regions: RedactionRegion[];
+  scanned: number[];
+}
+
+/** PATCH /api/recordings/:id/redactions: turn regions on or off, add boxes the user drew, remove those. */
+export interface RedactionsPatch {
+  enabled?: Record<string, boolean>;
+  add?: Array<{ box: OcrBox; fromMs?: number; toMs?: number }>;
+  /** Only boxes the user drew can be removed; a detected one is turned off instead. */
+  remove?: string[];
 }

@@ -11,6 +11,8 @@ import {
   type ModelState,
   type Recording,
   type RecordingMeta,
+  type RedactionRegion,
+  type RedactionsPatch,
   type SettingsPatch,
   type SetupReport,
   type TapeSettings,
@@ -37,6 +39,7 @@ export const keys = {
     phase ? (["recording", id, "events", phase] as const) : (["recording", id, "events"] as const),
   transcript: (id: string) => ["recording", id, "transcript"] as const,
   ocr: (id: string) => ["recording", id, "ocr"] as const,
+  redactions: (id: string) => ["recording", id, "redactions"] as const,
   agents: ["agents"] as const,
   setup: ["setup"] as const,
   titles: ["titles"] as const,
@@ -107,6 +110,26 @@ export function useOcr(id: string) {
     queryKey: keys.ocr(id),
     queryFn: ({ signal }) => api.ocr(id, signal),
     ...bulk,
+  });
+}
+
+/**
+ * The areas masked in frames sent to agents. An agent's MCP server adds some as it reads frames, outside this
+ * daemon's stream, so the list refetches when the window regains focus (TanStack Query's default) and with the recording.
+ */
+export function useRedactions(id: string) {
+  return useQuery({
+    queryKey: keys.redactions(id),
+    queryFn: ({ signal }) => api.redactions(id, signal),
+  });
+}
+
+/** Turns regions on or off, adds drawn boxes or removes them. The daemon answers with the new list. */
+export function useUpdateRedactions(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: RedactionsPatch) => api.updateRedactions(id, patch),
+    onSuccess: (regions) => qc.setQueryData<RedactionRegion[]>(keys.redactions(id), regions),
   });
 }
 

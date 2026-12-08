@@ -12,7 +12,7 @@ import {
   viewerPathFor,
   type ParsedRecordingRef,
 } from "./refs.ts";
-import type { CapturedEvent, IndexedEvent, OcrFrame, RecordingMeta, TranscriptSegment } from "./types.ts";
+import type { CapturedEvent, IndexedEvent, OcrFrame, RecordingMeta, Redactions, TranscriptSegment } from "./types.ts";
 
 export { formatTimeAnchor, ID_RE, parseRecordingRef, recordingRef, RefError, slugifyTitle, viewerPathFor, type ParsedRecordingRef };
 
@@ -48,6 +48,8 @@ export function newRecordingId(): string {
 export class RecordingStore {
   readonly root: string;
   private seqLock: Promise<void> = Promise.resolve();
+  /** One redactions.json write at a time per recording, within this process. */
+  private redactionLocks = new Map<string, Promise<void>>();
 
   constructor(home = tapeHome()) {
     this.root = join(home, "recordings");
@@ -281,6 +283,40 @@ export class RecordingStore {
     };
     if (ocr) await put("ocr.json", ocr);
     await put("keyframes.json", keyframes);
+  }
+
+  /** redactions.json: the areas masked in frames sent to agents (redact.ts); empty before anything was found. */
+  async readRedactions(id: string): Promise<Redactions> {
+    try {
+      const r = JSON.parse(await readFile(this.file(id, "redactions.json"), "utf8")) as Partial<Redactions>;
+      return { regions: Array.isArray(r.regions) ? r.regions : [], scanned: Array.isArray(r.scanned) ? r.scanned : [] };
+    } catch {
+      return { regions: [], scanned: [] };
+    }
+  }
+
+  /**
+   * Reads redactions.json, applies `patch` and writes it whole. The daemon (the viewer's toggles) and each agent's MCP
+   * server (frames read on demand) both write it, so callers do their slow work first and patch with what they found.
+   */
+  async updateRedactions(id: string, patch: (r: Redactions) => void): Promise<Redactions> {
+    const run = (this.redactionLocks.get(id) ?? Promise.resolve()).then(async () => {
+      const r = await this.readRedactions(id);
+      patch(r);
+      const target = this.file(id, "redactions.json");
+      const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+      await writeFile(tmp, JSON.stringify(r));
+      await rename(tmp, target);
+      return r;
+    });
+    this.redactionLocks.set(
+      id,
+      run.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    return run;
   }
 
   async list(): Promise<RecordingMeta[]> {

@@ -15,12 +15,12 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { api, type IndexedEvent, type OcrFrame, type Recording as Meta, type TranscriptSegment } from "../api.ts";
+import { api, type IndexedEvent, type OcrFrame, type Recording as Meta, type RedactionRegion, type TranscriptSegment } from "../api.ts";
 import { CopyButton } from "../CopyButton.tsx";
 import { clock, count, durationClock } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { native } from "../native.ts";
-import { useEvents, useOcr, useRecording, useTranscript, useRename } from "../queries.ts";
+import { useEvents, useOcr, useRecording, useRedactions, useTranscript, useRename, useUpdateRedactions } from "../queries.ts";
 import {
   noFocusOnPress,
   RATES,
@@ -34,6 +34,7 @@ import {
   useViewerKeys,
   type KeyMap,
 } from "./Player.tsx";
+import { RedactionLayer, Redactions } from "./Redactions.tsx";
 import { TapeDock } from "./TapeDock.tsx";
 import { isApi, TapeStrip } from "./TapeStrip.tsx";
 import "./viewer.css";
@@ -71,6 +72,7 @@ const canOpen = (e: Row) => e.kind === "network" || e.kind === "console" || e.ki
 const NO_EVENTS: IndexedEvent[] = [];
 const NO_SEGMENTS: TranscriptSegment[] = [];
 const NO_SCREEN: OcrFrame[] = [];
+const NO_REDACTIONS: RedactionRegion[] = [];
 
 function rowsFor(tab: Tab, events: IndexedEvent[], transcript: TranscriptSegment[]): Row[] {
   const say: SayRow[] = transcript.map((s) => ({
@@ -100,6 +102,10 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   const events = eventsQuery.data ?? NO_EVENTS;
   const transcript = transcriptQuery.data ?? NO_SEGMENTS;
   const screen = useOcr(id).data ?? NO_SCREEN;
+  const redactions = useRedactions(id).data ?? NO_REDACTIONS;
+  const updateRedactions = useUpdateRedactions(id);
+  const [drawing, setDrawing] = useState(false);
+  const stopDrawing = useCallback(() => setDrawing(false), []);
   // "Nothing here." only once both lists have arrived, so it never flashes before the rows.
   const loaded = eventsQuery.isSuccess && transcriptQuery.isSuccess;
   const [tab, setTab] = useState<Tab>("timeline");
@@ -450,6 +456,9 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
               {meta.status}
             </Badge>
           )}
+          {playable && meta.status === "ready" && (
+            <Redactions id={id} regions={redactions} durationMs={durationMs} onDraw={() => setDrawing(true)} onSeek={seekTo} />
+          )}
           <CopyButton text={meta?.ref ?? ""} title={meta?.ref} disabled={!meta} onMouseDown={noFocusOnPress}>
             Copy ref<span className="max-sm:hidden"> for agent</span>
           </CopyButton>
@@ -495,6 +504,22 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
               onTimeUpdate={(e) => setNowMs(e.currentTarget.currentTime * 1000)}
               onDurationChange={(e) => Number.isFinite(e.currentTarget.duration) && setVideoMs(e.currentTarget.duration * 1000)}
               {...player.videoProps}
+            />
+            <RedactionLayer
+              regions={redactions}
+              nowMs={nowMs}
+              drawing={drawing}
+              onCancel={stopDrawing}
+              onDrawn={(box) => {
+                setDrawing(false);
+                updateRedactions.mutate(
+                  { add: [{ box }] },
+                  {
+                    onSuccess: () => toast.success("Box added: agents see it black in every frame"),
+                    onError: (err) => toast.error(`Box not saved: ${err.message}`),
+                  },
+                );
+              }}
             />
             {view.captions && spoken && (
               <div className="v-caption dark type-body" data-slot="caption">

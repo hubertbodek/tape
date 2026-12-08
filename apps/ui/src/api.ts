@@ -6,6 +6,8 @@ import type {
   ModelState,
   OcrFrame,
   RecordingMeta,
+  RedactionRegion,
+  RedactionsPatch,
   RetentionDays,
   SettingsPatch,
   SetupReport,
@@ -20,6 +22,8 @@ export type {
   ModelState,
   OcrFrame,
   RecordingMeta,
+  RedactionRegion,
+  RedactionsPatch,
   RetentionDays,
   SettingsPatch,
   SetupReport,
@@ -58,6 +62,15 @@ const daemonApi = {
   events: (id: string, signal?: AbortSignal) => get<IndexedEvent[]>(`/api/recordings/${id}/events`, { signal }),
   transcript: (id: string, signal?: AbortSignal) => get<TranscriptSegment[]>(`/api/recordings/${id}/transcript`, { signal }),
   ocr: (id: string, signal?: AbortSignal) => get<OcrFrame[]>(`/api/recordings/${id}/ocr`, { signal }),
+  /** The areas masked in frames sent to agents. */
+  redactions: (id: string, signal?: AbortSignal) =>
+    get<{ regions: RedactionRegion[] }>(`/api/recordings/${id}/redactions`, { signal }).then((r) => r.regions),
+  updateRedactions: (id: string, patch: RedactionsPatch) =>
+    get<{ regions: RedactionRegion[] }>(`/api/recordings/${id}/redactions`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    }).then((r) => r.regions),
   rename: (id: string, title: string) =>
     get<RecordingMeta>(`/api/recordings/${id}`, {
       method: "PATCH",

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { extractFrame, probe } from "./media.ts";
+import { addFromOcr } from "./redact.ts";
 import { indexScreen, type ScreenIndex, type ScreenOptions } from "./screen.ts";
 import type { RecordingStore } from "./store.ts";
 import { generateTitle, type TitleOptions } from "./title.ts";
@@ -94,6 +95,9 @@ export async function processRecording(store: RecordingStore, id: string, opts: 
         });
       } else {
         await store.writeScreen(id, screen.keyframes, screen.ocr);
+        // Secrets the keyframes show are masked in every frame sent to an agent (redact.ts).
+        const ocr = screen.ocr;
+        if (ocr) await store.updateRedactions(id, (r) => addFromOcr(r, ocr, info.durationMs));
         meta = await store.updateMeta(id, (m) => {
           m.screen = {
             status: "done",

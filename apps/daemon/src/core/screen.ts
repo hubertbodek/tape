@@ -6,7 +6,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RELEASE, ROOT } from "./layout.ts";
-import { extractFrame, run, sampleFile, visualChanges } from "./media.ts";
+import { extractFrame, mapLimit, run, sampleFile, visualChanges } from "./media.ts";
 import type { OcrBlock, OcrFrame } from "./types.ts";
 
 /** Enough for four minutes of constant change; a longer stretch is thinned evenly. */
@@ -57,6 +57,11 @@ function ocrDisabled(opts: ScreenOptions): boolean {
   return env === "0" || env === "false" || env === "off" || env === "no";
 }
 
+/** The OCR helper to use now, or null when there is none or TAPE_OCR turned OCR off. */
+export function activeOcrHelper(opts: ScreenOptions = {}): string | null {
+  return ocrDisabled(opts) ? null : ocrHelper(opts.helper);
+}
+
 /** At most `max` items, evenly spread, always keeping the first. */
 export function thin<T>(items: T[], max: number): T[] {
   if (items.length <= max) return items;
@@ -102,19 +107,11 @@ export async function ocrAt(
 ): Promise<OcrFrame[]> {
   const dir = await mkdtemp(join(tmpdir(), "tape-ocr-"));
   try {
-    const files: string[] = [];
-    for (const ms of times) {
+    const files = await mapLimit(times, 4, async (ms) => {
       const file = join(dir, `${ms}.jpg`);
-      await writeFile(
-        file,
-        await extractFrame(video, ms, {
-          size: "full",
-          durationMs: opts.durationMs,
-          quality: 3,
-        }),
-      );
-      files.push(file);
-    }
+      await writeFile(file, await extractFrame(video, ms, { size: "full", durationMs: opts.durationMs, quality: 3 }));
+      return file;
+    });
     const pages = await recognizeImages(files, opts);
     return times.map((ms, i) => ({
       ms,
@@ -145,7 +142,7 @@ export function dedupeByText<T extends { changed: number; text: string }>(frames
 /** Keyframes of the whole video, and their text when an OCR helper is there. Decodes the video once. */
 export async function indexScreen(video: string, durationMs: number, opts: ScreenOptions = {}): Promise<ScreenIndex> {
   const started = Date.now();
-  const helper = ocrDisabled(opts) ? null : ocrHelper(opts.helper);
+  const helper = activeOcrHelper(opts);
   const dir = helper ? await mkdtemp(join(tmpdir(), "tape-screen-")) : undefined;
   try {
     const sampled = thin(await visualChanges(video, durationMs, { framesDir: dir }), MAX_KEYFRAMES);
