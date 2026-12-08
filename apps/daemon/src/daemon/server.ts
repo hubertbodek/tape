@@ -23,8 +23,8 @@ import {
   RECOMMENDED_OLLAMA_MODEL,
   type TitleOptions,
 } from "../core/title.ts";
+import { StreamBudget } from "../core/stream.ts";
 import type {
-  CapturedEvent,
   CaptureScope,
   CaptureSource,
   RecordingMeta,
@@ -247,6 +247,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const knownSources = new Map<string, Set<string>>(); // recording -> source ids written to meta
   const frozenEvents = new Set<string>(); // recordings whose events.jsonl is immutable
   const eventWriteChains = new Map<string, Promise<void>>(); // serialized per-recording addEvents writes
+  const streamBudgets = new Map<string, StreamBudget>(); // recording -> caps on each SSE stream and WebSocket
   const stopping = new Set<string>(); // recordings mid-stop before track() takes over
   const processing = new Map<string, Promise<RecordingMeta>>();
   /** Jobs still running (ffprobe, the poster, whisper-cli); /api/health reports how many. */
@@ -421,6 +422,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   async function freezeEvents(recordingId: string): Promise<void> {
     frozenEvents.add(recordingId);
     await (eventWriteChains.get(recordingId) ?? Promise.resolve());
+    streamBudgets.delete(recordingId);
   }
 
   async function addEvents(recordingId: string, raw: unknown[], source?: CaptureSource) {
@@ -432,9 +434,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       // even if a waiting transcript later triggers retranscription.
       if (!meta || meta.status === "ready" || meta.status === "failed" || meta.video) {
         frozenEvents.add(recordingId);
+        streamBudgets.delete(recordingId);
         return;
       }
-      const events: CapturedEvent[] = sanitizeEvents(raw, source?.id);
+      let budget = streamBudgets.get(recordingId);
+      if (!budget) streamBudgets.set(recordingId, (budget = new StreamBudget()));
+      const events = sanitizeEvents(raw, source?.id, budget);
       await store.appendEvents(recordingId, events);
       if (source) {
         const seen = knownSources.get(recordingId) ?? new Set();
@@ -524,6 +529,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   async function trash(id: string) {
     frozenEvents.delete(id);
     knownSources.delete(id);
+    streamBudgets.delete(id);
     const dir = store.dir(id);
     if (!existsSync(dir)) return;
     const target = trashRoot && existsSync(trashRoot) ? join(trashRoot, `tape-${id}`) : `${dir}.deleted-${Date.now()}`;

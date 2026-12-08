@@ -103,7 +103,8 @@ export async function stored(daemon: Daemon, id: string, ...wanted: Array<(e: Ca
   let missing = "";
   await until(
     async () => {
-      const events = await daemon.store.readRawEvents(id);
+      // Stream records carry an SSE stream's or WebSocket's messages; `wanted` matches the events themselves.
+      const events = (await daemon.store.readRawEvents(id)).filter((e): e is CapturedEvent => e.kind !== "stream");
       const found = wanted.map((w) => events.find(w));
       missing = `events ${found.flatMap((e, i) => (e ? [] : [String(i)])).join(", ")} of ${events.length}`;
       if (found.some((e) => !e)) return false;

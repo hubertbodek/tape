@@ -93,7 +93,11 @@ export function buildTimeline(
         continue;
       }
     }
-    const line: Line = { ms: e.ms, order: order++, text: `[${clock(e.ms)} #${e.index}] ${summarize(e)}` };
+    const line: Line = {
+      ms: e.ms,
+      order: order++,
+      text: `[${clock(e.ms)} #${e.index}] ${summarize(e)}`,
+    };
     lines.push(line);
     if (key) firstByKey.set(key, { line, count: 1, last: e });
   }
@@ -104,13 +108,22 @@ export function buildTimeline(
   for (const seg of transcript ?? []) {
     const text = seg.text.trim();
     if (!text) continue;
-    lines.push({ ms: seg.startMs, order: order++, text: `[${clock(seg.startMs)}] Voiceover: ${quote(oneLine(text, 600))}` });
+    lines.push({
+      ms: seg.startMs,
+      order: order++,
+      text: `[${clock(seg.startMs)}] Voiceover: ${quote(oneLine(text, 600))}`,
+    });
   }
 
   for (const line of screen ? screenLines(screen) : []) lines.push({ ...line, order: order++ });
 
   const end = meta.durationMs ?? (meta.endedAtMs ? meta.endedAtMs - meta.startedAtMs : undefined);
-  if (end !== undefined) lines.push({ ms: end, order: order++, text: `[${clock(end)}] Recording stopped` });
+  if (end !== undefined)
+    lines.push({
+      ms: end,
+      order: order++,
+      text: `[${clock(end)}] Recording stopped`,
+    });
 
   // Voiceover sorts before events at the same second: what was said frames what happened.
   return lines.sort((a, b) => a.ms - b.ms || a.order - b.order).map((l) => l.text);
@@ -181,7 +194,11 @@ function renderFocus(
     for (const seg of transcript ?? []) {
       const text = seg.text.trim();
       if (text && seg.endMs >= from && seg.startMs <= to) {
-        items.push({ ms: seg.startMs, order: order++, text: `[${clock(seg.startMs)}] Voiceover: ${quote(oneLine(text, 600))}` });
+        items.push({
+          ms: seg.startMs,
+          order: order++,
+          text: `[${clock(seg.startMs)}] Voiceover: ${quote(oneLine(text, 600))}`,
+        });
       }
     }
     for (const e of events) {
@@ -278,7 +295,9 @@ export function renderOverview(
   if (keyframes) {
     out.push("- get_frames mode 'changes': only the frames where the screen changed, each with its on-screen text when there is OCR.");
   }
-  out.push("- get_network: bodies and headers of requests (index: [n] for the lines above, statusCode ['4xx','5xx'] for failures).");
+  out.push(
+    "- get_network: bodies and headers of requests (index: [n] for the lines above, statusCode ['4xx','5xx'] for failures), and the messages of SSE streams and WebSockets.",
+  );
   out.push("- get_console: console output with stack traces; the timeline above only lists errors and warnings.");
   out.push("- get_transcript: the whole voiceover as text or WebVTT.");
   return out.join("\n");
