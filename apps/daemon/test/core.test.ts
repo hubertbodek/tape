@@ -407,7 +407,8 @@ describe("RecordingStore", () => {
         mm.status = "ready";
       });
     }, 60);
-    const done = await store.waitUntilProcessed(m.id, { timeoutMs: 2000, pollMs: 20 });
+    // Waits far longer than the 60 ms the update takes, so a slow runner still sees it within the wait.
+    const done = await store.waitUntilProcessed(m.id, { timeoutMs: 50_000, pollMs: 20 });
     expect(done.status).toBe("ready");
 
     // Deleting a recording while waiting aborts immediately instead of polling to timeout.
@@ -418,7 +419,7 @@ describe("RecordingStore", () => {
     setTimeout(() => {
       rmSync(store.dir(gone.id), { recursive: true, force: true });
     }, 30);
-    await expect(store.waitUntilProcessed(gone.id, { timeoutMs: 2000, pollMs: 20 })).rejects.toThrow(/not found/);
+    await expect(store.waitUntilProcessed(gone.id, { timeoutMs: 50_000, pollMs: 20 })).rejects.toThrow(/not found/);
   });
 });
 

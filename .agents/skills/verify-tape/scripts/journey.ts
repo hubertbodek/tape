@@ -1287,13 +1287,21 @@ try {
   // Progress, then the connection drops: the partial file stays for a resume.
   modelMode = "cut";
   await setup.getByRole("button", { name: /^Download/ }).click();
-  await setup.locator("[data-model='whisper'][data-status='downloading'] [data-slot='progress']").waitFor({ timeout: 10_000 });
+  // The total shows once the server has answered: wait for it, not just for the row to say downloading.
+  const progressShown = await setup
+    .locator("[data-model='whisper'][data-status='downloading']", { hasText: /of 2\.1 MB/ })
+    .locator("[data-slot='progress']")
+    .waitFor({ timeout: 10_000 })
+    .then(
+      () => true,
+      () => false,
+    );
   const progressText = (await whisperRow.textContent()) ?? "";
   await setup.screenshot({
     path: join(EVIDENCE, "ui", "setup-downloading.png"),
     fullPage: true,
   });
-  check("setup: the download shows live progress (bytes of total, progress bar)", /of 2\.1 MB/.test(progressText), progressText);
+  check("setup: the download shows live progress (bytes of total, progress bar)", progressShown, progressText);
   await setup.locator("[data-model='whisper'][data-status='failed']").waitFor({ timeout: 20_000 });
   const partial = existsSync(`${freshModelFile}.part`) ? (await stat(`${freshModelFile}.part`)).size : 0;
   await setup.screenshot({
