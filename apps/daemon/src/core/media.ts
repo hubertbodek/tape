@@ -108,6 +108,9 @@ function scaleFilter(size: FrameSize, region?: Region): string | null {
   return region ? `scale=-2:'min(${h},ih)'` : `scale=-2:${h}`;
 }
 
+/** What ffmpeg's last stderr lines say when the seek found no frame to encode. */
+const PAST_LAST_FRAME = /Nothing was written into output file|Could not open encoder before EOF/;
+
 /** One JPEG at `ms` into the video. Seeks past the end clamp to the last frame. */
 export async function extractFrame(
   video: string,
@@ -120,9 +123,17 @@ export async function extractFrame(
   const args = ["-v", "error", "-ss", (at / 1000).toFixed(3), "-i", video, "-frames:v", "1"];
   if (filters.length) args.push("-vf", filters.join(","));
   args.push("-q:v", String(opts.quality ?? 4), "-f", "image2pipe", "-vcodec", "mjpeg", "-");
-  const { stdout } = await run(ffmpeg(), args, { timeoutMs: 30_000 });
+  let stdout: Buffer;
+  try {
+    ({ stdout } = await run(ffmpeg(), args, { timeoutMs: 30_000 }));
+  } catch (err) {
+    // ffmpeg 7+ exits with an error, not an empty output, when the seek lands past the last frame.
+    if (at === 0 || !PAST_LAST_FRAME.test((err as Error).message)) throw err;
+    stdout = Buffer.alloc(0);
+  }
   if (stdout.length === 0 && at > 0) {
-    // Seeking right at the end of a variable-frame-rate screen recording can land past the last frame.
+    // Seeking right at the end can land past the last frame: in a variable-frame-rate screen recording, or when the
+    // audio runs longer than the video, since durationMs is the container's duration and covers both streams.
     return extractFrame(video, Math.max(0, at - 500), { ...opts, durationMs: undefined });
   }
   if (stdout.length === 0) throw new Error(`No frame at ${ms} ms`);

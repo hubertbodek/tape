@@ -6,6 +6,8 @@ import type {
   ModelState,
   RecordingMeta,
   RetentionDays,
+  SearchResponse,
+  SearchResult,
   SettingsPatch,
   SetupReport,
   TapeSettings,
@@ -19,6 +21,8 @@ export type {
   ModelState,
   RecordingMeta,
   RetentionDays,
+  SearchResponse,
+  SearchResult,
   SettingsPatch,
   SetupReport,
   TapeSettings,
@@ -55,6 +59,11 @@ const daemonApi = {
   recording: (id: string, signal?: AbortSignal) => get<Recording>(`/api/recordings/${id}`, { signal }),
   events: (id: string, signal?: AbortSignal) => get<IndexedEvent[]>(`/api/recordings/${id}/events`, { signal }),
   transcript: (id: string, signal?: AbortSignal) => get<TranscriptSegment[]>(`/api/recordings/${id}/transcript`, { signal }),
+  /** Searches the library: hybrid with a local embedding model, keywords without one (#92). */
+  search: (query: string, signal?: AbortSignal) =>
+    get<SearchResponse>(`/api/search?q=${encodeURIComponent(query)}`, {
+      signal,
+    }),
   rename: (id: string, title: string) =>
     get<RecordingMeta>(`/api/recordings/${id}`, {
       method: "PATCH",

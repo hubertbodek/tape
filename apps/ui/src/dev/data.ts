@@ -1,5 +1,6 @@
 // Swaps the daemon for a fixture when the dev server is opened with `?data=<name>`. Never part of a production build:
 // api.ts imports this module only behind `import.meta.env.DEV`.
+import { recordingRef, viewerPathFor } from "@tape/daemon/refs";
 import type { api as realApi, AgentStatus, Recording } from "../api.ts";
 import { DATASETS, fixtures, posters, type Dataset } from "./fixtures.ts";
 
@@ -27,6 +28,29 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
     },
     events: (id) => later(f.events[id] ?? []),
     transcript: (id) => later(f.transcript[id] ?? []),
+    // Fixtures have no index: a substring match on titles and voiceover, the daemon's fallback without one.
+    search: (query) => {
+      const needle = query.trim().toLowerCase();
+      const results = f.recordings.flatMap((r) => {
+        const seg = (f.transcript[r.id] ?? []).find((s) => s.text.toLowerCase().includes(needle));
+        if (!r.title?.toLowerCase().includes(needle) && !seg) return [];
+        const atMs = r.title?.toLowerCase().includes(needle) ? undefined : seg?.startMs;
+        return [
+          {
+            id: r.id,
+            ...(r.number !== undefined && { number: r.number }),
+            ...(r.title && { title: r.title }),
+            createdAt: r.createdAt,
+            ...(atMs !== undefined && { atMs }),
+            ref: recordingRef(r, atMs !== undefined ? { atMs } : { slug: true }),
+            viewerPath: viewerPathFor(r.id, { atMs }),
+            snippet: atMs !== undefined ? seg!.text : r.title!,
+            match: "substring" as const,
+          },
+        ];
+      });
+      return later({ mode: "substring" as const, results });
+    },
     rename: (id, title) => {
       const r = find(id);
       if (!r) return fail(`recording ${id} not found`);

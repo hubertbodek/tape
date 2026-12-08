@@ -810,6 +810,51 @@ try {
     queried.text.includes("tape://1") && queried.text.includes("match:") && !queried.res.isError,
     queried.text,
   );
+  // Search (#92): the daemon indexes a ready recording in the background, into $TAPE_HOME/index.db.
+  type Found = {
+    mode: string;
+    model?: string;
+    results: Array<{
+      id: string;
+      ref: string;
+      atMs?: number;
+      match: string;
+      snippet: string;
+    }>;
+  };
+  let found: Found = { mode: "", results: [] };
+  for (const end = Date.now() + 15_000; Date.now() < end; await new Promise((r) => setTimeout(r, 250))) {
+    found = await api<Found>(`/api/search?q=${encodeURIComponent("boom")}`);
+    if (found.results.some((r) => r.id === created.id && r.match !== "substring")) break;
+  }
+  await writeFile(join(EVIDENCE, "search.json"), JSON.stringify(found, null, 2) + "\n");
+  const hit = found.results.find((r) => r.id === created.id);
+  check(
+    "GET /api/search finds the recording in the index, at the matching moment (#92)",
+    !!hit &&
+      hit.match !== "substring" &&
+      hit.atMs !== undefined &&
+      hit.ref.startsWith("tape://1/@") &&
+      /Boom after save/.test(hit.snippet) &&
+      (found.mode === "hybrid" || found.mode === "keyword"),
+    JSON.stringify(found),
+  );
+  const indexDb = join(env.TAPE_HOME!, "index.db");
+  const indexBytes = [indexDb, `${indexDb}-wal`]
+    .filter((f) => existsSync(f))
+    .map((f) => readFileSync(f).toString("latin1"))
+    .join("");
+  check(
+    "search index holds no typed values, request bodies or auth headers",
+    indexBytes.length > 0 && !["hunter22", "ada@example.com", "secret-token", '{"theme":"dark"}'].some((v) => indexBytes.includes(v)),
+    `${indexBytes.length} bytes in index.db (+wal)`,
+  );
+  const searched = await call("search_recordings", { query: "boom" });
+  check(
+    "MCP search_recordings returns tape://1/@M:SS and why it matched",
+    !searched.res.isError && /tape:\/\/1\/@\d+:\d\d/.test(searched.text) && / match at \d+:\d\d: /.test(searched.text),
+    searched.text,
+  );
   const overview = await call("get_recording", { recording: "tape://1" });
   check(
     "MCP get_recording accepts tape://1 and header includes #1 and the generated title",

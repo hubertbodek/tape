@@ -15,6 +15,47 @@ describe("library", () => {
     ]);
   });
 
+  test("search narrows the library to the matches", async ({ app, screen }) => {
+    await app.open("/?data=demo");
+
+    await screen.getByRole("searchbox", "Search recordings").fill("redirect");
+
+    await expect(screen.getByRole("main").getByRole("link")).toHaveText(["Login redirect loop"]);
+  });
+
+  test("a search result shows and opens the moment that matched", async ({ app, browser, screen }) => {
+    await app.open("/?data=demo");
+    await screen.getByRole("searchbox", "Search recordings").fill("nothing happens");
+    await screen
+      .getByText(/I click save and nothing happens/)
+      .first()
+      .waitFor();
+
+    await screen.getByRole("link", "Checkout fails on save").tap();
+
+    await expect(browser).toHaveURL("/r/k3x9demo?at=9000&data=demo");
+  });
+
+  test("a search with no match says so", async ({ app, screen }) => {
+    await app.open("/?data=demo");
+
+    await screen.getByRole("searchbox", "Search recordings").fill("zzzqqq");
+
+    await expect(screen.getByText("No recordings match “zzzqqq”.")).toBeVisible();
+    await expect(screen.getByRole("main").getByRole("link")).toHaveCount(0);
+  });
+
+  test("Escape in the search brings the whole library back", async ({ app, screen }) => {
+    await app.open("/?data=demo");
+    const search = screen.getByRole("searchbox", "Search recordings");
+    await search.fill("redirect");
+    await screen.getByText("Matched by text.").waitFor();
+
+    await search.press("Escape");
+
+    await expect(screen.getByRole("main").getByRole("link")).toHaveCount(3);
+  });
+
   test("an empty library says how to record", async ({ app, screen }) => {
     await app.open("/?data=empty");
 

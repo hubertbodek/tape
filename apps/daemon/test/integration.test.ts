@@ -13,7 +13,7 @@ import { RecordingStore } from "../src/core/store.ts";
 import { modelPath } from "../src/core/transcribe.ts";
 import { EXTENSION_IDS, startDaemon, type Daemon } from "../src/daemon/server.ts";
 import { createServer } from "../src/mcp/server.ts";
-import { fixtureVideo, jpegSize, sampleEvents, silentVideo, tempHome } from "./helpers.ts";
+import { fixtureVideo, jpegSize, longAudioVideo, sampleEvents, silentVideo, tempHome } from "./helpers.ts";
 
 type ToolResult = { content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>; isError?: boolean };
 
@@ -39,6 +39,17 @@ describe("media", () => {
     const size = jpegSize(grid.image);
     expect(size.height).toBe((270 + 8) * 3);
     expect(size.width).toBe((480 + 8) * 4);
+  });
+
+  it("steps back to the last frame when the audio runs past the video", async () => {
+    const video = longAudioVideo();
+    const info = await probe(video);
+    // durationMs is the container's: the audio's 3 s, a second past the video's last frame.
+    expect(info.durationMs).toBeGreaterThanOrEqual(2900);
+    expect(jpegSize(await extractFrame(video, info.durationMs, { size: "small", durationMs: info.durationMs }))).toEqual({
+      width: 640,
+      height: 360,
+    });
   });
 });
 
@@ -71,7 +82,16 @@ describe("recording → MCP", () => {
   it("lists the tools", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ["get_console", "get_events", "get_frames", "get_network", "get_recording", "get_transcript", "list_recordings"].sort(),
+      [
+        "get_console",
+        "get_events",
+        "get_frames",
+        "get_network",
+        "get_recording",
+        "get_transcript",
+        "list_recordings",
+        "search_recordings",
+      ].sort(),
     );
   });
 
@@ -157,7 +177,7 @@ describe("recording → MCP", () => {
 
     // Point anchor + count samples a ±5 s window around the anchored time, while explicit mode:"at" stays in at mode.
     const pointWindow = await call("get_frames", { recording: "tape://1/@0:02", count: 2, size: "small" });
-    expect(pointWindow.isError).toBeFalsy();
+    expect(pointWindow.isError, pointWindow.content[0]?.text).toBeFalsy();
     expect(pointWindow.content.filter((c) => c.type === "image")).toHaveLength(2);
     expect(pointWindow.content[0]!.text).toBe("Frame at 0:00.000 (0 ms)");
     const pointExplicitAt = await call("get_frames", { recording: "tape://1/@0:02", mode: "at", count: 2, size: "small" });
