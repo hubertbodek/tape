@@ -2305,12 +2305,18 @@ try {
         ms: { ...body.ms, total: Date.now() - t0 } as Dictated["ms"],
       });
       if (i === 0) {
-        servers = execFileSync("ps", ["-axo", "pid=,command="], {
-          encoding: "utf8",
-        })
+        // Only this run's: the daemon → its /bin/sh watchdog → whisper-server. The user's own Tape may run one too.
+        const procs = execFileSync("ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8" })
           .split("\n")
-          .filter((l) => l.includes("whisper-server") && l.includes("--request-path") && !l.includes("/bin/sh"))
-          .map((l) => l.trim().split(/\s+/)[0]!);
+          .map((l) => l.trim().split(/\s+/))
+          .map(([pid, ppid, ...cmd]) => ({ pid: pid!, ppid: ppid!, cmd: cmd.join(" ") }));
+        const watchdogs = new Set(procs.filter((p) => p.ppid === env.TAPE_DAEMON_PID).map((p) => p.pid));
+        servers = procs
+          .filter(
+            (p) =>
+              watchdogs.has(p.ppid) && p.cmd.includes("whisper-server") && p.cmd.includes("--request-path") && !p.cmd.startsWith("/bin/sh"),
+          )
+          .map((p) => p.pid);
       }
     }
     await writeFile(join(EVIDENCE, "dictation", "takes.json"), JSON.stringify({ control, takes }, null, 2) + "\n");

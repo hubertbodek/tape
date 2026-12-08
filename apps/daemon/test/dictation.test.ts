@@ -193,6 +193,9 @@ describe("dictation: text", () => {
     expect(cleanWhisperText("Run glob src/**/*.ts and a **bold** word.")).toBe("Run glob src/**/*.ts and a **bold** word.");
     expect(cleanWhisperText("Run chmod +x ./scripts/*.* now.")).toBe("Run chmod +x ./scripts/*.* now.");
     expect(cleanWhisperText("Return [sound, image] as a pair.")).toBe("Return [sound, image] as a pair.");
+    expect(cleanWhisperText("[soft music] Hello there [Silence.]")).toBe("Hello there");
+    expect(cleanWhisperText("Run glob *test*.ts now.")).toBe("Run glob *test*.ts now.");
+    expect(cleanWhisperText("Hello *laughs*. There.")).toBe("Hello . There.");
     expect(cleanWhisperText("Hello [ Silence ] there [Music playing]")).toBe("Hello there");
   });
 
@@ -265,12 +268,32 @@ describe("dictation: text", () => {
     expect(sanitizePolish("Meet at 6.", "Meet at 5, no... at 6.")).toBe("Meet at 6.");
     expect(sanitizePolish("Meet at 6.", "Meet at five, no, at six.")).toBe("Meet at 6.");
     expect(sanitizePolish("Restart the daemon.", "If the answer is no, restart the daemon.")).toBeNull();
+    // A digit stands in only for the number said.
+    expect(
+      sanitizePolish(
+        "Step 1: Deploy to production, but do run the migrations.",
+        "Deploy to staging, no, to production, but do not run the migrations.",
+      ),
+    ).toBeNull();
+    expect(sanitizePolish("Set the timeout to 50 seconds.", "Set the timeout to fifteen seconds.")).toBeNull();
+    expect(sanitizePolish("Set the timeout to 15 seconds.", "Set the timeout to fifteen seconds.")).toBe("Set the timeout to 15 seconds.");
+    expect(sanitizePolish("I don’t think we should ship it today.", "I don't think we should, um, ship it today.")).toBe(
+      "I don’t think we should ship it today.",
+    );
     expect(
       sanitizePolish(
         "No, do restart the daemon on the staging server today and then tell the team in the channel what you changed there.",
         "No, do not restart the daemon on the staging server today and then tell the team in the channel what you changed there.",
       ),
     ).toBeNull();
+    // A correction takes back only its own sentence.
+    expect(
+      sanitizePolish(
+        "Check with the release manager before you continue and post the results in Slack.",
+        "Do not push the change. Wait... Check with the release manager before you continue and post the results in Slack.",
+      ),
+    ).toBeNull();
+    expect(sanitizePolish("Push it. Meet at 6.", "Push it. Meet at 5... no... at 6.")).toBe("Push it. Meet at 6.");
     // A "no" that ends the sentence or follows "if" takes nothing back.
     expect(sanitizePolish("Tell him the answer.", "Tell him the answer is no.")).toBeNull();
     expect(sanitizePolish("Sprawdź testy, a jeśli tak, napraw je.", "Sprawdź testy, a jeśli nie, napraw je.")).toBeNull();

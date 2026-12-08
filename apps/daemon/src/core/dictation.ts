@@ -108,7 +108,7 @@ export function vocabularyPrompt(terms: readonly string[]): string | undefined {
  * "items[0]" or "[skip ci]" is speech.
  */
 const NON_SPEECH =
-  /(?<![\p{L}\p{N}_)\]])\[\s*(?:blank_audio|(?:music|muzyka|silence|cisza|applause|laughter|noise|inaudible|sound|typing)(?:\s+\p{L}+){0,2})\s*\]|\((?:music|muzyka|silence|cisza|applause|laughter|noise)[^)]*\)|(?<![\p{L}\p{N}_)\]*/])\*\p{L}[\p{L}\s]*\*/giu;
+  /(?<![\p{L}\p{N}_)\]])\[\s*(?:blank_audio|(?:\p{L}+\s+){0,2}(?:music|muzyka|silence|cisza|applause|laughter|noise|inaudible|sound|typing)(?:\s+\p{L}+){0,2})[\s.]*\]|\((?:music|muzyka|silence|cisza|applause|laughter|noise)[^)]*\)|(?<![\p{L}\p{N}_)\]*/])\*\p{L}[\p{L}\s]*\*(?![\p{L}\p{N}_/*]|\.[\p{L}\p{N}])/giu;
 const CREDITS = /^(?:napisy (?:stworzone|wykonane)|subtitles by|transcribed by)\b.*$/iu;
 
 /** Whisper's text as one clean line: non-speech markers and subtitle credits dropped, spaces collapsed. */
@@ -188,7 +188,19 @@ const CORRECTION =
 const CORRECTIONS = new RegExp(CORRECTION.source, "giu");
 const IS_HESITATION = new RegExp(`^${HESITATION}$`, "iu");
 
-const words = (text: string): string[] => text.toLocaleLowerCase().match(/[\p{L}\p{N}]+(?:['’]\p{L}+)*/gu) ?? [];
+const words = (text: string): string[] =>
+  text
+    .toLocaleLowerCase()
+    .replace(/’/g, "'")
+    .match(/[\p{L}\p{N}]+(?:'\p{L}+)*/gu) ?? [];
+
+/** Spoken numbers a cleanup may write in digits ("six" → "6"), English and Polish. */
+const NUMBER_WORDS = new Map<string, number>(
+  [
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty",
+    "zero jeden dwa trzy cztery pięć sześć siedem osiem dziewięć dziesięć jedenaście dwanaście trzynaście czternaście piętnaście szesnaście siedemnaście osiemnaście dziewiętnaście dwadzieścia",
+  ].flatMap((list) => list.split(" ").map((w, n) => [w, n] as const)),
+);
 
 /**
  * How many of the speaker's words the cleanup lost: words of the input, past hesitations and filler, that the reply no
@@ -197,19 +209,26 @@ const words = (text: string): string[] => text.toLocaleLowerCase().match(/[\p{L}
 function droppedWords(reply: string, input: string, vocabulary: readonly string[], spoken = input): number {
   const kept = new Map<string, number>();
   for (const w of words(reply)) kept.set(w, (kept.get(w) ?? 0) + 1);
-  let dropped = 0;
+  const missing: string[] = [];
   for (const w of words(input.replace(FILLER_PHRASES, " "))) {
     if (IS_HESITATION.test(w) || FILLER_WORDS.has(w)) continue;
     const left = kept.get(w) ?? 0;
     if (left > 0) kept.set(w, left - 1);
-    else dropped++;
+    else missing.push(w);
+  }
+  // A number in digits stands in only for the same number spoken ("six" → "6", never "fifteen" → "50").
+  for (const [w, c] of kept) {
+    if (!/^\d+$/.test(w)) continue;
+    for (let i = 0; i < c; i++) {
+      const at = missing.findIndex((m) => NUMBER_WORDS.get(m) === Number(w));
+      if (at >= 0) missing.splice(at, 1);
+    }
   }
   // Only a term the speaker's text did not already have can stand in for a misspelled word.
-  // A number in digits stands in for the spoken one ("six" → "6").
   const heard = new Set(words(spoken));
   const terms = new Set(vocabulary.flatMap(words).filter((w) => !heard.has(w)));
-  const respelled = [...kept].reduce((n, [w, c]) => n + (terms.has(w) || (/^\d+$/.test(w) && !heard.has(w)) ? c : 0), 0);
-  return Math.max(0, dropped - respelled);
+  const respelled = [...kept].reduce((n, [w, c]) => n + (terms.has(w) ? c : 0), 0);
+  return Math.max(0, missing.length - respelled);
 }
 
 /**
@@ -233,12 +252,19 @@ export function sanitizePolish(reply: string, input: string, vocabulary: readonl
   if (!s) return null;
   if (s.length > input.length * 1.3 + 20) return null;
   if (input.length > 20 && s.length < input.length * 0.4) return null;
-  // Only a self-correction takes words back, and only those before it: every word after the last one stays (a number
-  // may turn into digits). So "…, no, do not restart it" cannot lose its "not".
-  // A reply refused here is not lost: the filler rules clean the text instead.
+  // Only a self-correction takes words back, and only those before it in its own sentence: every other word stays (a
+  // number may turn into digits). So "…, no, do not restart it" cannot lose its "not", nor "Do not push. Wait, …" its
+  // first sentence. A reply refused here is not lost: the filler rules clean the text instead.
   const last = [...input.matchAll(CORRECTIONS)].at(-1);
-  const after = last ? input.slice(last.index + last[0].length) : input;
-  if (droppedWords(s, after, vocabulary, input) > 0) return null;
+  let keep = input;
+  if (last) {
+    const before = input.slice(0, last.index);
+    // A marker after a full stop opens a new sentence and takes nothing back; "..." is a pause, not a full stop.
+    const opens = /^[.!?]/.test(last[0]) && !before.endsWith(".");
+    const sentence = opens ? before.length : ([...before.matchAll(/(?<!\.)[.!?]\s+/g)].map((m) => m.index + m[0].length).at(-1) ?? 0);
+    keep = `${before.slice(0, sentence)} ${input.slice(last.index + last[0].length)}`;
+  }
+  if (droppedWords(s, keep, vocabulary, input) > 0) return null;
   return s;
 }
 
