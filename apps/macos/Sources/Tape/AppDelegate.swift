@@ -59,6 +59,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private var recent: [RecordingSummary] = []
     /// Something recording, transcription or processing needs is missing (permissions, the model, a tool).
     private var setupNeeded = false
+    /// The post-stop panel and its targets, as of the last refresh (Settings → Quick dispatch).
+    private var appSettings: AppSettings?
+    @MainActor private lazy var hud = PostStopHUD(actions: .init(
+        copy: { [weak self] rec in
+            self?.copy(rec.ref)
+            self?.flash(rec.number.map { "Copied #\($0)" } ?? "Copied")
+        },
+        open: { [weak self] rec in self?.openWindow(path: "/r/\(rec.id)") },
+        discard: { [weak self] rec in try await self?.discardStopped(rec) },
+        dispatch: { [weak self] rec, target, note in
+            guard let self else { return target.name }
+            return try await self.daemon.dispatch(id: rec.id, target: target.id, note: note).target
+        }
+    ))
 
     private var microphone: Bool {
         get { UserDefaults.standard.object(forKey: "microphone") as? Bool ?? true }
@@ -253,11 +267,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             copy(ref)
             NSSound(named: "Pop")?.play()
             flash(rec.number.map { "Copied #\($0)" } ?? "Copied")
+            await showHUD(for: rec)
         } catch {
             try? await daemon.stop(id: rec.id, result: nil, discard: true)
             fail(error.localizedDescription)
         }
         await refresh()
+    }
+
+    /// The quick-dispatch panel, when Settings turned it on. The ref is already on the clipboard; the panel only adds keys.
+    @MainActor private func showHUD(for rec: CreatedRecording) async {
+        appSettings = await daemon.settings() ?? appSettings
+        guard let settings = appSettings, settings.hudEnabled else { return }
+        hud.show(
+            recording: HUDRecording(id: rec.id, number: rec.number, ref: rec.agentRef),
+            targets: settings.dispatch?.targets ?? [],
+            focus: settings.postStopHud?.focusOnStop ?? false
+        )
+    }
+
+    /// Discard from the panel: the take is stopped (maybe still processing), so it goes to the Trash like Delete in the library.
+    @MainActor private func discardStopped(_ rec: HUDRecording) async throws {
+        try await daemon.delete(id: rec.id)
+        NSSound(named: "Funk")?.play()
+        if lastNumber == rec.number, lastRef == rec.ref {
+            lastRef = nil
+            lastNumber = nil
+        }
+        flash("Discarded")
+        await refresh()
+    }
+
+    @objc private func toggleHUD() {
+        let enabled = !(appSettings?.hudEnabled ?? false)
+        Task { @MainActor in
+            do {
+                try await daemon.setPostStopHud(enabled: enabled)
+                appSettings = await daemon.settings() ?? appSettings
+                if !enabled { hud.close() }
+            } catch {
+                fail("Could not change the quick-dispatch panel: \(error.localizedDescription)")
+            }
+            render()
+        }
     }
 
     // MARK: Menu
@@ -268,6 +320,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         health = await daemon.health()
         recent = await daemon.recent()
         let setup = await daemon.setup()
+        appSettings = await daemon.settings() ?? appSettings
         setupNeeded = Permissions.missing(microphone: microphone) || setup?.missing == true
         render()
     }
@@ -314,6 +367,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         tabs.isEnabled = current == nil
         tabs.toolTip = "On: network and console from the browser tab in front. Off: from every open tab."
         menu.addItem(tabs)
+        let hudItem = NSMenuItem(title: "Quick Dispatch After Stop", action: #selector(toggleHUD), keyEquivalent: "")
+        hudItem.state = appSettings?.hudEnabled == true ? .on : .off
+        hudItem.target = self
+        hudItem.toolTip = "After a recording stops, show a small panel to copy, open, discard or send it to an agent. Agents are set in Settings."
+        menu.addItem(hudItem)
         menu.addItem(.separator())
 
         if let lastRef {
@@ -348,7 +406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         menu.addItem(doctor)
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
-        settings.toolTip = "Data retention: how long Tape keeps recordings before moving them to the Trash"
+        settings.toolTip = "Data retention, and quick dispatch to local agents after a recording stops"
         menu.addItem(settings)
         let diagnostics = NSMenuItem(title: "Copy Diagnostics", action: #selector(copyDiagnostics), keyEquivalent: "")
         diagnostics.target = self

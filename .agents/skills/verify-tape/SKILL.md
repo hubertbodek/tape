@@ -58,6 +58,7 @@ node $S/journey.ts "$RUN"                 # add --no-speech to skip whisper, --h
 4. Reloads, types, clicks **Save changes**.
 5. Writes a video to the returned `videoPath` (ffmpeg test pattern + `say -v Samantha` voiceover), then `POST /api/recordings/<id>/stop` with the app's body. This stands in for ScreenCaptureKit + mic.
 6. Waits for `status: "ready"`, checks the stored events and meta, calls the MCP tools over stdio, opens `/r/<id>` and `/` in the browser.
+   Then quick dispatch: adds an agent in Settings → Quick dispatch and sends the recording to it with a hostile note, the call the post-stop panel makes (see [`features/dispatch.md`](features/dispatch.md)).
 7. First run: starts a second daemon with an empty home and its model URLs on a local fixture server, records before the model exists, then drives `/setup` through a checksum failure, an interrupted download and a resume; checks `/doctor` with a stand-in for the window's bridge and **Connect agent…** (see [`features/setup.md`](features/setup.md)).
 8. Data retention: a third daemon on a seeded older library (no `settings.json`) proves the upgrade's grace period and notice, Settings → Save moving a recording to the Trash, the start pass, and Never (see [`features/retention.md`](features/retention.md)).
 

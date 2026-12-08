@@ -2,8 +2,11 @@
 // Components read through the hooks in queries.ts, not through `api` directly.
 import type {
   AgentStatus,
+  DispatchResult,
+  DispatchTarget,
   IndexedEvent,
   ModelState,
+  PostStopHud,
   RecordingMeta,
   RetentionDays,
   SettingsPatch,
@@ -15,8 +18,11 @@ import type {
 
 export type {
   AgentStatus,
+  DispatchResult,
+  DispatchTarget,
   IndexedEvent,
   ModelState,
+  PostStopHud,
   RecordingMeta,
   RetentionDays,
   SettingsPatch,

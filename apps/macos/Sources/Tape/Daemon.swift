@@ -66,6 +66,28 @@ struct SetupSummary: Decodable {
     var missing: Bool { models.contains { $0.required && $0.status != "present" } || tools.contains { $0.path == nil } }
 }
 
+/// The part of GET /api/settings the app acts on: the post-stop panel and its targets (TapeSettings in types.ts).
+struct AppSettings: Decodable {
+    struct PostStopHud: Decodable {
+        let enabled: Bool
+        let focusOnStop: Bool
+    }
+    struct Dispatch: Decodable {
+        let targets: [HUDTarget]
+    }
+    /// Absent until Settings saves it, which means off.
+    let postStopHud: PostStopHud?
+    let dispatch: Dispatch?
+
+    var hudEnabled: Bool { postStopHud?.enabled ?? false }
+}
+
+/// POST /api/recordings/<id>/dispatch's answer (DispatchResult in types.ts).
+struct DispatchReply: Decodable {
+    let target: String
+    let log: String
+}
+
 /// Talks to the Node daemon that stores recordings, serves the viewer and the browser extension.
 /// Starts it as a child process when nothing answers on the port.
 final class Daemon {
@@ -277,9 +299,30 @@ final class Daemon {
         return try? JSONDecoder().decode(ResolvedRecording.self, from: data)
     }
 
-    private func post<T: Decodable>(_ path: String, body: [String: Any]) async throws -> T {
+    func settings() async -> AppSettings? {
+        guard let (data, response) = try? await session.data(from: base.appendingPathComponent("api/settings")),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? JSONDecoder().decode(AppSettings.self, from: data)
+    }
+
+    /// Turns the post-stop panel on or off (Settings → Quick dispatch, or the menu).
+    func setPostStopHud(enabled: Bool) async throws {
+        let _: [String: AnyDecodable] = try await post("api/settings", body: ["postStopHud": ["enabled": enabled]], method: "PUT")
+    }
+
+    /// Runs a quick-dispatch target for a stopped recording; throws with the daemon's reason when it could not start.
+    func dispatch(id: String, target: String, note: String) async throws -> DispatchReply {
+        try await post("api/recordings/\(id)/dispatch", body: ["target": target, "note": note])
+    }
+
+    /// Moves a stopped recording to the Trash, like Delete in the library.
+    func delete(id: String) async throws {
+        let _: [String: AnyDecodable] = try await post("api/recordings/\(id)", body: [:], method: "DELETE")
+    }
+
+    private func post<T: Decodable>(_ path: String, body: [String: Any], method: String = "POST") async throws -> T {
         var req = URLRequest(url: base.appendingPathComponent(path))
-        req.httpMethod = "POST"
+        req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "content-type")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await session.data(for: req)

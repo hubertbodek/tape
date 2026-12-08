@@ -8,6 +8,7 @@ import { count, day } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { useRecordings, useSaveSettings, useSettings } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
+import { DispatchSettings } from "./DispatchSettings.tsx";
 
 const DAY_MS = 86_400_000;
 
@@ -156,6 +157,9 @@ export function Settings() {
             )
           )}
         </section>
+
+        {/* After retention has its content, so this section never appears above where it ends up. */}
+        {settings && list && <DispatchSettings settings={settings} />}
       </main>
     </>
   );

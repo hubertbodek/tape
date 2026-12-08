@@ -43,8 +43,8 @@ function defaultExec(file: string, args: string[], opts: { cwd: string }): Promi
   });
 }
 
-/** The app starts the daemon with a short PATH, so also look where these CLIs usually install. */
-function defaultWhich(home: string) {
+/** Where agent CLIs usually install, after PATH: the app starts the daemon with a short PATH. */
+export function cliSearchPath(home: string, path = process.env.PATH): string {
   const extra = [
     join(home, ".local", "bin"),
     join(home, ".claude", "local"),
@@ -53,8 +53,14 @@ function defaultWhich(home: string) {
     join(home, ".npm-global", "bin"),
     join(home, ".bun", "bin"),
   ];
+  const dirs = [...(path ?? "").split(delimiter), ...extra].filter(Boolean);
+  return [...new Set(dirs)].join(delimiter);
+}
+
+/** The app starts the daemon with a short PATH, so also look where these CLIs usually install. */
+function defaultWhich(home: string) {
   return (name: string): string | null => {
-    for (const dir of [...(process.env.PATH ?? "").split(delimiter), ...extra]) {
+    for (const dir of cliSearchPath(home).split(delimiter)) {
       if (!dir) continue;
       const p = join(dir, name);
       if (existsSync(p)) return p;
