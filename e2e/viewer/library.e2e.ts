@@ -23,13 +23,9 @@ describe("library", () => {
   });
 
   test("lists a thousand recordings", async ({ app, screen }) => {
-    const cards = screen.getByRole("main").getByRole("link");
     await app.open("/?data=huge");
-    // React renders the whole list in one commit, which keeps a loaded machine busy past toHaveCount's 5 s: wait for
-    // the list, under the action timeout, then count it.
-    await cards.first().waitFor();
 
-    await expect(cards).toHaveCount(1000);
+    await expect(screen.getByRole("main").getByRole("link")).toHaveCount(1000);
   });
 
   test("a card opens its recording", async ({ app, browser, screen }) => {

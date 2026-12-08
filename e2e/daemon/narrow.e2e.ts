@@ -37,22 +37,15 @@ describe("at 320px", () => {
     await app.open(`/r/${recording}`);
     await browser.locator("[data-event]").first().waitFor();
 
-    const tabs = () =>
-      browser.evaluate(() => {
-        const t = document.querySelector("[data-slot=tabs-list]")!;
-        return {
-          overflows: t.scrollWidth > t.clientWidth,
-          faded: t.hasAttribute("data-more-end") && getComputedStyle(t).maskImage !== "none",
-        };
-      });
+    const tabs = await browser.evaluate(() => {
+      const t = document.querySelector("[data-slot=tabs-list]")!;
+      return {
+        overflows: t.scrollWidth > t.clientWidth,
+        faded: t.hasAttribute("data-more-end") && getComputedStyle(t).maskImage !== "none",
+      };
+    });
 
-    // The fade follows the tabs' size a moment after they lay out (an observer sets data-more-end), so it is waited for.
-    await expect
-      .poll(async () => {
-        const t = await tabs();
-        return !t.overflows || t.faded;
-      })
-      .toBe(true);
+    expect(!tabs.overflows || tabs.faded, JSON.stringify(tabs)).toBe(true);
   });
 
   test("a browser tab's header has no Back or Forward (the browser has its own)", async ({ app, browser, screen, recording }) => {

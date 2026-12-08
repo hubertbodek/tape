@@ -27,19 +27,15 @@ function cached(out: string, make: (tmp: string) => void): string {
 
 export const SPOKEN = "Kliknąłem przycisk zapisz i nic się nie stało. Serwer zwrócił błąd.";
 
-/** True where macOS `say` can speak SPOKEN into the fixture: only then can a test check the transcript. */
-export const HAS_SPEECH = existsSync("/usr/bin/say");
-
 /**
- * A 6 s 1280×720 video with a moving test pattern and real Polish speech (macOS `say`), built once
- * per machine and cached in the temp dir. Without `say` (Linux CI) the audio is a tone of the same length.
+ * A 6 s 1280×720 video with a moving test pattern and real Polish speech (macOS `say`),
+ * built once per machine and cached in the temp dir.
  */
 export function fixtureVideo(): string {
   mkdirSync(FIXTURES, { recursive: true });
-  return cached(join(FIXTURES, HAS_SPEECH ? "speech-v1.mp4" : "tone-v1.mp4"), (out) => {
+  return cached(join(FIXTURES, "speech-v1.mp4"), (out) => {
     const speech = join(FIXTURES, `speech.${process.pid}.aiff`);
-    if (HAS_SPEECH) execFileSync("/usr/bin/say", ["-v", "Zosia", "-o", speech, SPOKEN]);
-    const audio = HAS_SPEECH ? ["-i", speech] : ["-f", "lavfi", "-i", "sine=frequency=440:duration=5"];
+    execFileSync("say", ["-v", "Zosia", "-o", speech, SPOKEN]);
     try {
       execFileSync(findTool("ffmpeg"), [
         "-v",
@@ -49,7 +45,8 @@ export function fixtureVideo(): string {
         "lavfi",
         "-i",
         "testsrc2=size=1280x720:rate=30:duration=6",
-        ...audio,
+        "-i",
+        speech,
         "-filter_complex",
         "[1:a]adelay=500|500,apad[a]",
         "-map",

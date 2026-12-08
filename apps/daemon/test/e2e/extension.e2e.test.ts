@@ -10,7 +10,7 @@ import { appNameFromPath } from "../../src/daemon/peer.ts";
 import { startDaemon } from "../../src/daemon/server.ts";
 import { createServer as createMcp } from "../../src/mcp/server.ts";
 import { silentVideo } from "../helpers.ts";
-import { armed, inWorker, seen, startSession, startSite, stored, until, type Session, type TestSite } from "./setup.ts";
+import { startSession, startSite, type Session, type TestSite } from "./setup.ts";
 
 let site: TestSite;
 let session: Session;
@@ -33,35 +33,16 @@ it("captures network, console, clicks and typing from a real page", async () => 
     videoPath: string;
     startedAtMs: number;
   };
-  // The worker must run the recording before the page loads, or it misses the document and the navigation.
-  await until(async () => (await inWorker(session.worker, "recording && recording.id")) === created.id, "the worker to run the recording");
+  await new Promise((r) => setTimeout(r, 500));
 
   const page = await context.newPage();
   await page.goto(site.url);
-  await armed(session.worker, page, created.id);
   await page.fill("input[name=email]", "ada@example.com");
   await page.fill("input[name=pw]", "hunter22");
   // Clicking a filled password field must not leak its value via click.text.
   await page.click("input[name=pw]");
   await page.click("#save");
-  // Stop only once everything checked below reached the daemon: what is still in flight then lands in the
-  // daemon's flush window, which a slow runner can outlast.
-  const url = (e: CapturedEvent, end: string) => e.kind === "network" && e.url.endsWith(end);
-  await stored(
-    daemon,
-    created.id,
-    (e) => url(e, "/api/save") && e.kind === "network" && e.resourceType === "fetch",
-    (e) => url(e, "/api/me") && e.kind === "network" && e.responseBody !== undefined,
-    (e) => url(e, "/missing.png"),
-    (e) => e.kind === "network" && e.resourceType === "document",
-    (e) => e.kind === "navigation",
-    (e) => e.kind === "console" && e.level === "error" && e.message.startsWith("Save failed"),
-    (e) => e.kind === "console" && e.origin === "exception",
-    (e) => e.kind === "console" && e.level === "log",
-    (e) => e.kind === "click" && e.text === "Save changes",
-    (e) => e.kind === "input" && e.selector.includes("email"),
-    (e) => e.kind === "input" && e.selector.includes("pw"),
-  );
+  await page.waitForTimeout(1500);
 
   await copyFile(silentVideo(), created.videoPath);
   await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
@@ -121,44 +102,13 @@ it("captures network, console, clicks and typing from a real page", async () => 
 }, 60_000);
 
 it("with the active-tab setting, keeps only the tab in front", async () => {
-  const { daemon, context, worker } = session;
-  // Which tab the worker thinks is in front decides what it keeps, so each step below waits for the worker to
-  // have seen it; a tab switch it hears of late would otherwise move requests across the line.
-  const tabId = async (search: string) => {
-    let id: number | undefined;
-    await until(async () => {
-      id = await worker.evaluate(
-        async (s) =>
-          (
-            await (
-              globalThis as unknown as { chrome: { tabs: { query(q: object): Promise<{ id: number; url?: string }[]> } } }
-            ).chrome.tabs.query({})
-          ).find((t) => t.url?.endsWith(s))?.id,
-        search,
-      );
-      return id !== undefined;
-    }, `the tab at ${search}`);
-    return id!;
-  };
-  const inFront = (id: number) => until(async () => (await inWorker(worker, "activeTabId")) === id, `tab ${id} in front`);
-  /** Until the worker judged both copies of the request (the page hook's and webRequest's), kept or dropped. */
-  const judged = (from: string) =>
-    until(async () => {
-      const calls = (await seen(worker)).filter((c) => c.via === "push" && c.url?.endsWith(`?from=${from}`));
-      return calls.length >= 2;
-    }, `the worker to judge ?from=${from}`);
-
+  const { daemon, context } = session;
   const front = await context.newPage();
   await front.goto(`${site.url}/?tab=front`);
-  const frontId = await tabId("?tab=front");
-  await inFront(frontId);
   const back = await context.newPage();
   await back.goto(`${site.url}/?tab=back`);
-  const backId = await tabId("?tab=back");
-  // Seeing back, then front again, means no earlier switch is still on its way to the worker.
-  await inFront(backId);
   await front.bringToFront();
-  await inFront(frontId);
+  await front.waitForTimeout(300);
 
   const created = (await (
     await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "activeTab" }) })
@@ -167,26 +117,16 @@ it("with the active-tab setting, keeps only the tab in front", async () => {
     videoPath: string;
     startedAtMs: number;
   };
-  await armed(worker, front, created.id);
-  await armed(worker, back, created.id);
+  await front.waitForTimeout(600);
   await back.evaluate(() => fetch("/api/me?from=back"));
   await front.evaluate(() => fetch("/api/me?from=front"));
-  await judged("back");
-  await judged("front");
+  await front.waitForTimeout(400);
   // Switching tabs moves the capture with the user.
   await back.bringToFront();
-  await inFront(backId);
+  await back.waitForTimeout(400);
   await back.evaluate(() => fetch("/api/me?from=back-after-switch"));
   await front.evaluate(() => fetch("/api/me?from=front-after-switch"));
-  await judged("back-after-switch");
-  await judged("front-after-switch");
-  await stored(
-    daemon,
-    created.id,
-    (e) => e.kind === "tab" && e.tabId === backId,
-    (e) => e.kind === "network" && e.url.endsWith("?from=front"),
-    (e) => e.kind === "network" && e.url.endsWith("?from=back-after-switch"),
-  );
+  await back.waitForTimeout(1200);
 
   await copyFile(silentVideo(), created.videoPath);
   await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
@@ -211,8 +151,7 @@ it("with the active-tab setting, keeps only the tab in front", async () => {
   await back.close();
 }, 60_000);
 
-// Naming the browser by its app bundle is macOS-only (peer.ts asks lsof for the socket's owner).
-it.runIf(process.platform === "darwin")("names the browser by the app it runs as, not only by what the extension reports", async () => {
+it("names the browser by the app it runs as, not only by what the extension reports", async () => {
   // Playwright's Chromium reports the "Chromium" brand; its app bundle is named otherwise.
   const app = appNameFromPath(chromium.executablePath());
   expect(app).toBeTruthy();
@@ -221,19 +160,14 @@ it.runIf(process.platform === "darwin")("names the browser by the app it runs as
 
 it("reconnects within seconds when the daemon restarts", async () => {
   const { port, store } = session.daemon;
-  const { worker } = session;
-  type Alarms = { chrome: { alarms: { clear(n: string): Promise<boolean>; create(n: string, o: object): Promise<void> } } };
-  // The extension's alarm alone would take up to 30 s. Without it only the quick retry can bring the socket
-  // back, which proves the retry without timing it against a clock a loaded runner slows down.
-  await worker.evaluate(() => (globalThis as unknown as Alarms).chrome.alarms.clear("tape-reconnect"));
-  try {
-    await session.daemon.close();
-    await until(() => inWorker<boolean>(worker, "ws === null"), "the worker to see the socket close");
-    session.daemon = await startDaemon({ store, port, process: { transcribe: false }, flushMs: 800, log: () => {} });
-    const restarted = session.daemon;
-    await until(() => restarted.extensions().length > 0, "the extension to reconnect");
-  } finally {
-    await worker.evaluate(() => (globalThis as unknown as Alarms).chrome.alarms.create("tape-reconnect", { periodInMinutes: 0.5 }));
+  await session.daemon.close();
+  await new Promise((r) => setTimeout(r, 300));
+  session.daemon = await startDaemon({ store, port, process: { transcribe: false }, flushMs: 800, log: () => {} });
+  const started = Date.now();
+  while (session.daemon.extensions().length === 0) {
+    // The extension's alarm alone would take up to 30 s.
+    if (Date.now() - started > 5000) throw new Error("extension did not reconnect within 5 s");
+    await new Promise((r) => setTimeout(r, 100));
   }
 
   // Connected is not enough: a recording on the restarted daemon must still receive the page's events.
@@ -243,13 +177,9 @@ it("reconnects within seconds when the daemon restarts", async () => {
   const created = (await (
     await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
   ).json()) as { id: string; videoPath: string; startedAtMs: number };
-  await armed(worker, page, created.id);
+  await page.waitForTimeout(500);
   await page.evaluate(() => fetch("/api/me?from=after-restart"));
-  await stored(
-    daemon,
-    created.id,
-    (e) => e.kind === "network" && e.url.endsWith("/api/me?from=after-restart") && e.resourceType === "fetch",
-  );
+  await page.waitForTimeout(1200);
   await copyFile(silentVideo(), created.videoPath);
   await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
     method: "POST",
@@ -259,4 +189,4 @@ it("reconnects within seconds when the daemon restarts", async () => {
   const events = await daemon.store.readEvents(created.id);
   expect(events.filter((e) => e.kind === "network" && e.url.endsWith("/api/me?from=after-restart"))).toHaveLength(1);
   await page.close();
-}, 60_000);
+}, 30_000);

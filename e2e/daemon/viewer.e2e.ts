@@ -2,7 +2,7 @@
 import { expect } from "e2e";
 import { EVENTS, TRANSCRIPT } from "../fixtures/recording.ts";
 import { countStreams, dropped, dropZone, live, refBase, stored, streams } from "./page.ts";
-import { recordSeeks, seekedTo, seeks, videoReady } from "./player.ts";
+import { near, player, videoReady } from "./player.ts";
 import { describe, test } from "./test.ts";
 
 describe("viewer", () => {
@@ -107,13 +107,11 @@ describe("viewer", () => {
   test("/open?ref=…/@0:05 opens the recording at 0:05", async ({ app, browser, request, recording }) => {
     const { ref } = await stored(request, recording);
     const moment = `${refBase(ref)}/@0:05`;
-    // Where the viewer seeks, not where the video then reports it is (player.ts recordSeeks).
-    await browser.addInitScript(recordSeeks);
 
     await app.open(`/open?ref=${encodeURIComponent(moment)}`);
 
     expect(await videoReady(browser)).toBe(true);
-    await seekedTo(browser, 5);
+    await expect.poll(async () => near((await player(browser)).t, 5)).toBe(true);
   });
 
   test("/open?ref=…#<index> seeks to that event and expands its row", async ({ app, browser, request, recording }) => {
@@ -121,13 +119,12 @@ describe("viewer", () => {
     await app.open(`/r/${recording}`);
     const index = (await browser.locator("[data-event='network']").filter({ hasText: "500" }).getAttribute("data-key"))?.slice(1);
     await app.open("/");
-    await browser.addInitScript(recordSeeks);
 
     await app.open(`/open?ref=${encodeURIComponent(`${refBase(ref)}#${index}`)}`);
 
     await expect(browser.locator(`[data-key="e${index}"] > button`)).toHaveAttribute("aria-expanded", "true");
     expect(await videoReady(browser)).toBe(true);
     // The save request is at 7.05 s; the viewer lands 0.3 s before it, so the click that sent it shows too.
-    await expect.poll(async () => (await seeks(browser)).some((t) => Math.abs(t - 6.75) < 0.6)).toBe(true);
+    await expect.poll(async () => Math.abs((await player(browser)).t - 6.75) < 0.6).toBe(true);
   });
 });

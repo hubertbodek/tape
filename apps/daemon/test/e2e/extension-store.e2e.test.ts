@@ -11,7 +11,6 @@ import { DEFAULT_EXTENSION_SRC, packExtension } from "../../../../scripts/pack-e
 import { UNPACKED_EXTENSION_ID } from "../../src/core/extension.ts";
 import { RecordingStore } from "../../src/core/store.ts";
 import { startDaemon, type Daemon } from "../../src/daemon/server.ts";
-import { extensionWorker, noPlaywrightTimeouts, until } from "./setup.ts";
 
 it("a store-installed copy (with update_url) never self-reloads on a daemon hash mismatch, and the store zip connects to an isolated daemon", async () => {
   const work = await mkdtemp(join(tmpdir(), "tape-ext-store-"));
@@ -45,7 +44,6 @@ it("a store-installed copy (with update_url) never self-reloads on a daemon hash
     const profile = join(work, "profile-store");
     {
       const setup = await chromium.launchPersistentContext(profile, { channel: "chromium", headless: true });
-      noPlaywrightTimeouts(setup);
       const devPage = await setup.newPage();
       await devPage.goto("chrome://extensions");
       await devPage.evaluate(() =>
@@ -61,11 +59,12 @@ it("a store-installed copy (with update_url) never self-reloads on a daemon hash
       headless: true,
       args: [`--disable-extensions-except=${storeExt}`, `--load-extension=${storeExt}`],
     });
-    noPlaywrightTimeouts(storeCtx);
-    const sw = await extensionWorker(storeCtx);
-    await until(() => logs.some((l) => l.includes("extension connected:")), "the store copy to connect");
-    // Time for a regression to reload: it would do so on the daemon's hello, within milliseconds. Nothing here
-    // waits on this window to pass, so a slow runner can only shorten what it watches, never fail a good build.
+    const sw = storeCtx.serviceWorkers()[0] ?? (await storeCtx.waitForEvent("serviceworker"));
+    const end = Date.now() + 15_000;
+    while (storeDaemon.extensions().length === 0) {
+      if (Date.now() > end) throw new Error("store-mode extension never connected");
+      await new Promise((r) => setTimeout(r, 100));
+    }
     await new Promise((r) => setTimeout(r, 2000));
     const connects = logs.filter((l) => l.includes("extension connected:")).length;
     const reloadedFor = await sw.evaluate(async () => {
@@ -111,12 +110,14 @@ it("a store-installed copy (with update_url) never self-reloads on a daemon hash
       headless: true,
       args: [`--disable-extensions-except=${extracted}`, `--load-extension=${extracted}`],
     });
-    noPlaywrightTimeouts(zipCtx);
-    const zipSw = await extensionWorker(zipCtx);
+    const zipSw = zipCtx.serviceWorkers()[0] ?? (await zipCtx.waitForEvent("serviceworker"));
     const zipId = new URL(zipSw.url()).host;
     expect(zipId).toBe(expectedZipId);
-    const connected = zipDaemon;
-    await until(() => connected.extensions().length > 0, "the store zip to connect");
+    const zipEnd = Date.now() + 15_000;
+    while (zipDaemon.extensions().length === 0) {
+      if (Date.now() > zipEnd) throw new Error("extracted store-zip extension never connected to isolated daemon");
+      await new Promise((r) => setTimeout(r, 100));
+    }
     expect(zipDaemon.extensions()).toHaveLength(1);
   } finally {
     await zipCtx?.close();

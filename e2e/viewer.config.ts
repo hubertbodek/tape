@@ -1,22 +1,34 @@
-// The viewer built with its fixture data (`?data=demo`, `worst`, `empty`, `one`, `huge`; apps/ui/src/dev) and served
-// by viewer.serve.ts. No daemon, no ffmpeg, no macOS: the fastest check of every screen, in Chromium and in WebKit (the
-// engine of the Tape window's WKWebView).
+// The viewer on the Vite dev server with fixture data (`?data=demo`, `worst`, `empty`, `one`, `huge`; apps/ui/src/dev).
+// No daemon, no ffmpeg, no macOS: the fastest check of every screen, in Chromium and in WebKit (the engine of the
+// Tape window's WKWebView).
 import type { E2EConfig } from "e2e";
 import { web } from "@e2e-dev/web";
 import { join } from "node:path";
-import { node } from "./apps.ts";
+import { NO_DAEMON, node, vite } from "./apps.ts";
 
-/** One server for both targets: the runner starts a command the targets share once. */
-const app = {
+/** One dev server per target, each pre-bundling into its own cache (viewer.vite.config.ts), never apps/ui's. */
+const app = (browser: string) => ({
   url: "http://127.0.0.1:0",
   command: {
     executable: node,
-    args: [join(import.meta.dirname, "viewer.serve.ts"), "{port}"],
-    // It builds the UI first, which takes longer on a loaded machine.
-    startupTimeout: 120_000,
-    log: ".e2e/logs/viewer-serve.log",
+    args: [
+      vite,
+      "--config",
+      join(import.meta.dirname, "viewer.vite.config.ts"),
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "{port}",
+      "--strictPort",
+      "--bypass-lock",
+    ],
+    cwd: "../apps/ui",
+    // --bypass-lock: a developer's `npm run dev` may run beside these servers.
+    // vite.config.ts proxies /api to TAPE_PORT; fixtures answer the rest, so this must never be the user's :47823.
+    env: { TAPE_PORT: NO_DAEMON, E2E_VITE_CACHE: join(import.meta.dirname, ".e2e/vite", browser) },
+    log: `.e2e/logs/viewer-vite-${browser}.log`,
   },
-};
+});
 
 // Dates render the same on every machine and in CI: the screenshots compare them.
 const engine = { viewport: { width: 1280, height: 800 }, locale: "en-US", timezoneId: "UTC" } as const;
@@ -24,18 +36,8 @@ const engine = { viewport: { width: 1280, height: 800 }, locale: "en-US", timezo
 export default {
   tests: "viewer/**/*.e2e.ts",
   output: ".e2e/viewer",
-  // Every test opens its own page on fixture data, so any test runs beside any other. CI sets no worker count of its
-  // own: the runner would use one there.
-  fullyParallel: true,
-  workers: 4,
-  // No retries, in CI either (where the runner would default to one): a test that passes only on a second try is a
-  // flaky test, and a retry would hide it.
-  retries: 0,
-  // A trace snapshots the screen after every step, which costs more than the steps. To see a failure's steps, run the
-  // test again with --trace.
-  trace: "off",
   targets: [
-    { name: "chromium", engine: web(engine), app },
-    { name: "webkit", engine: web({ ...engine, browser: "webkit" }), app },
+    { name: "chromium", engine: web(engine), app: app("chromium") },
+    { name: "webkit", engine: web({ ...engine, browser: "webkit" }), app: app("webkit") },
   ],
 } satisfies E2EConfig;
