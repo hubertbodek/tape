@@ -3,7 +3,7 @@
 ## Sub-features
 
 - `list_recordings`: newest first, with `tape://` refs (`tape://<n>/<slug>`); optional `query` searches titles, transcripts, URLs, console errors, clicks and typed text.
-- `get_recording`: accepts `tape://<n>`, `tape://<n>/<slug>`, `tape://<n>/@M:SS`, `tape://<n>/@M:SS-M:SS`, `tape://<n>#<index>`, `tape://latest`, an id, or a legacy link; waits briefly while `status: "processing"`; auto-expands focused events (`#index`) or moments (`@time`) above one timeline of voiceover, navigations, tab switches, clicks, typing, API calls and console errors as `[M:SS #index]`.
+- `get_recording`: accepts `tape://<n>`, `tape://<n>/<slug>`, `tape://<n>/@M:SS`, `tape://<n>/@M:SS-M:SS`, `tape://<n>#<index>`, `tape://latest`, an id, or a legacy link; waits briefly while `status: "processing"`; auto-expands focused events (`#index`) or moments (`@time`) above one timeline of voiceover, navigations, tab switches, clicks, typing, API calls and console errors as `[M:SS #index]`. Successful reads that no click or typing asked for are folded into one last line, `+ N successful GET requests to M hosts (get_network to list them)`; the rule is `backgroundRequests()` in `apps/daemon/src/core/background.ts`.
 - `get_frames`: `overview` grid (12 cells), `at` timestamps, `window` with `count` (inherits `@time`, `@from-to` or `#index` anchors from the ref); `size` small/medium/large/full; `region` crop; `saveTo` writes JPEGs; max 30 frames; refuses while `status: "recording"`.
 - `get_transcript`: `vtt` / `text` / `json`; waits briefly while processing; "still being made" if still pending.
 - `get_network`: filters `statusCode` (`5xx`, `failed`), `method`, `host`, `contentType`, `index`, `fromMs`/`toMs` (inherits `#index` / `@time` anchors); failed requests carry bodies by default; `headers: true`.
@@ -28,12 +28,13 @@ $S/mcp.sh "$RUN" get_frames '{"recording":"<id>","mode":"at","at":[1000],"size":
 
 - Both spawn `node apps/daemon/src/mcp/main.ts` over stdio, as agents do, with `TAPE_HOME`, `TAPE_PORT`, `TAPE_URL` of the run.
 - The MCP server reads the store directly; it does not need the daemon running (frames need ffmpeg).
-- `journey.ts` checks: `list_recordings` ids equal the dirs in `$TAPE_HOME/recordings` and every link is on the run port (isolation), `get_recording` has the 500 and the click, `get_network` 5xx has `POST <site>/api/save → 500` and the body, `get_console` has the exception, `get_transcript` has the words, `get_frames` returns and saves 2 JPEGs. Outputs in `$RUN/evidence/mcp/<tool>.txt`.
+- `journey.ts` checks: `list_recordings` ids equal the dirs in `$TAPE_HOME/recordings` and every link is on the run port (isolation), `get_recording` has the 500 and the click, folds the test page's `/api/notifications` polling into the summary line while keeping the `GET /api/me` the Save click caused (`mcp/get_recording-timeline.txt`), `get_network` lists every poll (`mcp/get_network-all.txt`), `get_network` 5xx has `POST <site>/api/save → 500` and the body, `get_console` has the exception, `get_transcript` has the words, `get_frames` returns and saves 2 JPEGs. Outputs in `$RUN/evidence/mcp/<tool>.txt`.
 
 ## Gotchas
 
 - The MCP SDK's `StdioClientTransport` passes only `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `USER` to the child. Without an explicit `env`, `TAPE_HOME` is dropped and the server reads the user's real library. `mcp-call.ts` and `journey.ts` forward it; any new client must too.
 - The `.mcp.json` / Claude Code registration points at the user's default library, so the `tape` MCP tools in an agent session read real recordings. Use `mcp.sh` for verification.
 - Links use `TAPE_URL`, falling back to `http://localhost:${TAPE_PORT ?? 47823}`. A link on 47823 in a run's output means the env did not reach the server.
-- Indexes are stable per stored events, but the timeline hides some (`console.log`), so `#index` numbers skip; that is expected.
+- Indexes are stable per stored events, but the timeline hides some (`console.log`, folded background requests), so `#index` numbers skip; that is expected.
+- A poll that starts within 1.5 s after a click or typing keeps its line (it reads as that action's request), so the journey compares counts: folded + listed = every poll in the stored events.
 - `[M:SS]` floors to the second: a fast journey shows everything at `0:00`. Use `format: "json"` for `ms`.

@@ -4,6 +4,10 @@ Each release's section becomes its notes on GitHub Releases. Write new entries u
 
 ## [Unreleased]
 
+### Changed
+
+- `get_recording` reads shorter on busy pages: successful requests that no click or typing asked for (polling, prefetching, what a page fetches while it loads) are counted in one line, `+ 96 successful GET requests to 7 hosts`, instead of one line each. Failures, `POST`/`PUT`/`PATCH`/`DELETE`, page loads and WebSockets keep their lines, and `get_network` and `get_events` still return every request.
+
 ### Added
 
 - **Connect Agent…** registers Tape with Antigravity too, in `~/.gemini/config/mcp_config.json`.

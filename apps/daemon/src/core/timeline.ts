@@ -1,3 +1,4 @@
+import { backgroundRequests, backgroundSummary } from "./background.ts";
 import { clock, oneLine, quote } from "./format.ts";
 import { isApiCall, isFailure, renderEvent, summarize } from "./query.ts";
 import { formatTimeAnchor, recordingRef, type ParsedRecordingRef } from "./refs.ts";
@@ -31,10 +32,14 @@ export function buildTimeline(meta: RecordingMeta, events: IndexedEvent[], trans
   let order = 0;
   lines.push({ ms: 0, order: order++, text: `[0:00] Recording started` });
 
+  // Successful reads no click or typing asked for share one line at the end.
+  const background = backgroundRequests(events);
+  const folded = new Set<IndexedEvent>(background);
+
   // Collapse identical requests into their first line: "(×14, last [0:21 #344])".
   const firstByKey = new Map<string, { line: Line; count: number; last: IndexedEvent }>();
   for (const e of events) {
-    if (!inTimeline(e)) continue;
+    if (!inTimeline(e) || folded.has(e)) continue;
     const key = repeatKey(e);
     if (key) {
       const seen = firstByKey.get(key);
@@ -62,7 +67,9 @@ export function buildTimeline(meta: RecordingMeta, events: IndexedEvent[], trans
   if (end !== undefined) lines.push({ ms: end, order: order++, text: `[${clock(end)}] Recording stopped` });
 
   // Voiceover sorts before events at the same second: what was said frames what happened.
-  return lines.sort((a, b) => a.ms - b.ms || a.order - b.order).map((l) => l.text);
+  const out = lines.sort((a, b) => a.ms - b.ms || a.order - b.order).map((l) => l.text);
+  if (background.length) out.push(backgroundSummary(background));
+  return out;
 }
 
 export function countByKind(events: IndexedEvent[]): Record<string, number> {

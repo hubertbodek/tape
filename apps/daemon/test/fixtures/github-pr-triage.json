@@ -1,0 +1,1614 @@
+{
+  "about": "Modelled on a real 1:27 recording of someone triaging pull requests on GitHub (issue #106): the same event kinds, order, timing, selectors and URL shapes, with every name, title, id, hash and spoken word replaced. `t` is ms into the recording. Four requests the session lacked were added (requestId x1-x4): a WebSocket, a failed read, a background POST and a network error.",
+  "durationMs": 87934,
+  "events": [
+    {
+      "kind": "click",
+      "t": 14965,
+      "selector": "li#_r_10t_-list-view-node-_r_12l_ > div.container__mDVuhO:nth-of-type(1)",
+      "text": "The reviewer opens each pull request in turn and reads the summary",
+      "tag": "div",
+      "x": 594,
+      "y": 690
+    },
+    {
+      "kind": "network",
+      "t": 20000,
+      "requestId": "x1",
+      "method": "GET",
+      "url": "wss://alive.github.com/_sockets/u/1000000000/ws?session=3edc011e797dbf62",
+      "resourceType": "websocket",
+      "status": 101,
+      "statusText": "Switching Protocols",
+      "durationMs": 96
+    },
+    {
+      "kind": "click",
+      "t": 26031,
+      "selector": "section.Root__AFCz6h > div.prc-PageLayout-PageLayoutRoot--KH-d.PageLayoutRoot__DQmNnv > div.prc-PageLayout-PageLayoutWrapper-2BhU2 > div.prc-PageLayout-PageLayoutContent-BneH9 > div.prc-PageLayout-ContentWrapper-gR9eG",
+      "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
+      "tag": "div",
+      "x": 1133,
+      "y": 702
+    },
+    {
+      "kind": "click",
+      "t": 26518,
+      "selector": "div.prc-PageLayout-PageLayoutRoot--KH-d.PageLayoutRoot__DQmNnv > div.prc-PageLayout-PageLayoutWrapper-2BhU2 > div.prc-PageLayout-PageLayoutContent-BneH9 > div.prc-PageLayout-ContentWrapper-gR9eG > div.prc-PageLayout-Content-xWL-A",
+      "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
+      "tag": "div",
+      "x": 1064,
+      "y": 791
+    },
+    {
+      "kind": "click",
+      "t": 31604,
+      "selector": "div.prc-PageLayout-PageLayoutRoot--KH-d.PageLayoutRoot__DQmNnv > div.prc-PageLayout-PageLayoutWrapper-2BhU2 > div.prc-PageLayout-PageLayoutContent-BneH9 > div.prc-PageLayout-ContentWrapper-gR9eG > div.prc-PageLayout-Content-xWL-A",
+      "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
+      "tag": "div",
+      "x": 589,
+      "y": 684
+    },
+    {
+      "kind": "click",
+      "t": 39949,
+      "selector": "section.Root__AFCz6h > div.prc-PageLayout-PageLayoutRoot--KH-d.PageLayoutRoot__DQmNnv > div.prc-PageLayout-PageLayoutWrapper-2BhU2 > div.prc-PageLayout-PageLayoutContent-BneH9 > div.prc-PageLayout-ContentWrapper-gR9eG",
+      "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
+      "tag": "div",
+      "x": 1092,
+      "y": 606
+    },
+    {
+      "kind": "click",
+      "t": 41855,
+      "selector": "a[data-testid=\"listitem-title-link\"]",
+      "text": "Author when something needs another look because",
+      "tag": "a",
+      "x": 720,
+      "y": 561
+    },
+    {
+      "kind": "network",
+      "t": 41868,
+      "requestId": "r0",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/diffstat",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 515
+    },
+    {
+      "kind": "network",
+      "t": 41868,
+      "requestId": "r1",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/tab_counts",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 533
+    },
+    {
+      "kind": "network",
+      "t": 41868,
+      "requestId": "r2",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/_layout",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 633
+    },
+    {
+      "kind": "network",
+      "t": 41869,
+      "requestId": "r3",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/projects",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 396
+    },
+    {
+      "kind": "network",
+      "t": 41869,
+      "requestId": "r4",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/assignees",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 412
+    },
+    {
+      "kind": "network",
+      "t": 41869,
+      "requestId": "r5",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/milestone",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 432
+    },
+    {
+      "kind": "network",
+      "t": 41869,
+      "requestId": "r6",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/development",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 447
+    },
+    {
+      "kind": "network",
+      "t": 41869,
+      "requestId": "r7",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/review_requests",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 474
+    },
+    {
+      "kind": "network",
+      "t": 41869,
+      "requestId": "r8",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/labels",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 483
+    },
+    {
+      "kind": "network",
+      "t": 41869,
+      "requestId": "r9",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40?overview=true",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 514
+    },
+    {
+      "kind": "network",
+      "t": 41869,
+      "requestId": "r10",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/participants",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 513
+    },
+    {
+      "kind": "network",
+      "t": 41870,
+      "requestId": "r11",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/deployments",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 431
+    },
+    {
+      "kind": "navigation",
+      "t": 41875,
+      "url": "https://github.com/example-org/tape/pull/40",
+      "transition": "history"
+    },
+    {
+      "kind": "network",
+      "t": 41885,
+      "requestId": "r12",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/merge_box?merge_method=SQUASH&bypass_requirements=false",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 659
+    },
+    {
+      "kind": "network",
+      "t": 41939,
+      "requestId": "r13",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/changes?_json=1",
+      "resourceType": "xhr",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 850
+    },
+    {
+      "kind": "network",
+      "t": 41940,
+      "requestId": "r14",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/catch_up?since=2026-12-06T02%3A09%3A02%2B01%3A00",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 544
+    },
+    {
+      "kind": "network",
+      "t": 41950,
+      "requestId": "x2",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/codeowners",
+      "resourceType": "fetch",
+      "status": 500,
+      "statusText": "Internal Server Error",
+      "durationMs": 212
+    },
+    {
+      "kind": "network",
+      "t": 41979,
+      "requestId": "r15",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/threads",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 403
+    },
+    {
+      "kind": "network",
+      "t": 41979,
+      "requestId": "r16",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/threads",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 639
+    },
+    {
+      "kind": "network",
+      "t": 41980,
+      "requestId": "r17",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/review_menu",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 363
+    },
+    {
+      "kind": "network",
+      "t": 41980,
+      "requestId": "r18",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/conversation_comments?direction=desc",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 372
+    },
+    {
+      "kind": "network",
+      "t": 41980,
+      "requestId": "r19",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/partials/processing_indicator",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 374
+    },
+    {
+      "kind": "network",
+      "t": 41980,
+      "requestId": "r20",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/status_checks",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 398
+    },
+    {
+      "kind": "network",
+      "t": 41980,
+      "requestId": "r21",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/commits",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 470
+    },
+    {
+      "kind": "network",
+      "t": 41986,
+      "requestId": "r22",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/thread_previews",
+      "resourceType": "xhr",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 362
+    },
+    {
+      "kind": "network",
+      "t": 41986,
+      "requestId": "r23",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/issues/40/show_partial?partial=pull_requests%2Fsidebar%2Fshow%2Freviewers",
+      "resourceType": "xhr",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 639
+    },
+    {
+      "kind": "network",
+      "t": 41986,
+      "requestId": "r24",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/merge_box?merge_method=SQUASH&bypass_requirements=false",
+      "resourceType": "xhr",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 1053
+    },
+    {
+      "kind": "network",
+      "t": 41988,
+      "requestId": "r25",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/40/page_data/description",
+      "resourceType": "xhr",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 425
+    },
+    {
+      "kind": "navigation",
+      "t": 43715,
+      "url": "https://github.com/example-org/tape/pulls",
+      "transition": "history"
+    },
+    {
+      "kind": "network",
+      "t": 43743,
+      "requestId": "r26",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pulls/_layout",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 287
+    },
+    {
+      "kind": "network",
+      "t": 43743,
+      "requestId": "r27",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/recently-touched-branches",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 291
+    },
+    {
+      "kind": "network",
+      "t": 43743,
+      "requestId": "r28",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pulls?q=is%3Apr+state%3Aopen&page=1",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 388
+    },
+    {
+      "kind": "network",
+      "t": 43818,
+      "requestId": "r29",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pulls/_deferred?q=is%3Apr+state%3Aopen&page=1&pr_ids%5B%5D=1000000000&pr_ids%5B%5D=1000007919&pr_ids%5B%5D=1000015838&pr_ids%5B%5D=1000023757&pr_ids%5B%5D=1000031676&pr_ids%5B%5D=1000039595&pr_ids%5B%5D=1000047514",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 320
+    },
+    {
+      "kind": "network",
+      "t": 43948,
+      "requestId": "r30",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/tab_counts",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 355
+    },
+    {
+      "kind": "network",
+      "t": 43948,
+      "requestId": "r31",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/_layout",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 487
+    },
+    {
+      "kind": "network",
+      "t": 43948,
+      "requestId": "r32",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47?overview=true",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 504
+    },
+    {
+      "kind": "click",
+      "t": 46095,
+      "selector": "section.Root__AFCz6h > div.prc-PageLayout-PageLayoutRoot--KH-d.PageLayoutRoot__DQmNnv > div.prc-PageLayout-PageLayoutWrapper-2BhU2 > div.prc-PageLayout-PageLayoutContent-BneH9 > div.prc-PageLayout-ContentWrapper-gR9eG",
+      "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
+      "tag": "div",
+      "x": 620,
+      "y": 547
+    },
+    {
+      "kind": "click",
+      "t": 46603,
+      "selector": "section.Root__AFCz6h > div.prc-PageLayout-PageLayoutRoot--KH-d.PageLayoutRoot__DQmNnv > div.prc-PageLayout-PageLayoutWrapper-2BhU2 > div.prc-PageLayout-PageLayoutContent-BneH9 > div.prc-PageLayout-ContentWrapper-gR9eG",
+      "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
+      "tag": "div",
+      "x": 430,
+      "y": 516
+    },
+    {
+      "kind": "network",
+      "t": 47636,
+      "requestId": "r33",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/46/_layout",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 524
+    },
+    {
+      "kind": "network",
+      "t": 47637,
+      "requestId": "r34",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/46/page_data/tab_counts",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 420
+    },
+    {
+      "kind": "network",
+      "t": 47637,
+      "requestId": "r35",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/46?overview=true",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 420
+    },
+    {
+      "kind": "network",
+      "t": 48035,
+      "requestId": "r36",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/46/hovercard?subject=repository%3A1000055433&current_path=%2Fexample-org%2Ftape%2Fpulls",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 439
+    },
+    {
+      "kind": "click",
+      "t": 48754,
+      "selector": "section.Root__AFCz6h > div.prc-PageLayout-PageLayoutRoot--KH-d.PageLayoutRoot__DQmNnv > div.prc-PageLayout-PageLayoutWrapper-2BhU2 > div.prc-PageLayout-PageLayoutContent-BneH9 > div.prc-PageLayout-ContentWrapper-gR9eG",
+      "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
+      "tag": "div",
+      "x": 594,
+      "y": 490
+    },
+    {
+      "kind": "click",
+      "t": 49316,
+      "selector": "section.Root__AFCz6h > div.prc-PageLayout-PageLayoutRoot--KH-d.PageLayoutRoot__DQmNnv > div.prc-PageLayout-PageLayoutWrapper-2BhU2 > div.prc-PageLayout-PageLayoutContent-BneH9 > div.prc-PageLayout-ContentWrapper-gR9eG",
+      "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
+      "tag": "div",
+      "x": 465,
+      "y": 492
+    },
+    {
+      "kind": "network",
+      "t": 52098,
+      "requestId": "r37",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/hovercard?subject=repository%3A1000055433&current_path=%2Fexample-org%2Ftape%2Fpulls",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 391
+    },
+    {
+      "kind": "network",
+      "t": 52500,
+      "requestId": "x3",
+      "method": "POST",
+      "url": "https://collector.github.com/github/collect",
+      "resourceType": "fetch",
+      "status": 204,
+      "durationMs": 88
+    },
+    {
+      "kind": "click",
+      "t": 55021,
+      "selector": "div.prc-PageLayout-PageLayoutRoot--KH-d.PageLayoutRoot__DQmNnv > div.prc-PageLayout-PageLayoutWrapper-2BhU2 > div.prc-PageLayout-PageLayoutContent-BneH9 > div.prc-PageLayout-ContentWrapper-gR9eG > div.prc-PageLayout-Content-xWL-A",
+      "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
+      "tag": "div",
+      "x": 593,
+      "y": 428
+    },
+    {
+      "kind": "click",
+      "t": 55550,
+      "selector": "a[data-testid=\"listitem-title-link\"]",
+      "text": "A stale branch can hide a conflict that only shows up after the merge and nobody wants",
+      "tag": "a",
+      "x": 618,
+      "y": 424
+    },
+    {
+      "kind": "network",
+      "t": 55562,
+      "requestId": "r38",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/review_requests",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 312
+    },
+    {
+      "kind": "network",
+      "t": 55562,
+      "requestId": "r39",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/diffstat",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 322
+    },
+    {
+      "kind": "network",
+      "t": 55563,
+      "requestId": "r40",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/development",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 251
+    },
+    {
+      "kind": "network",
+      "t": 55563,
+      "requestId": "r41",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/assignees",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 263
+    },
+    {
+      "kind": "network",
+      "t": 55563,
+      "requestId": "r42",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/projects",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 277
+    },
+    {
+      "kind": "network",
+      "t": 55563,
+      "requestId": "r43",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/labels",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 287
+    },
+    {
+      "kind": "network",
+      "t": 55563,
+      "requestId": "r44",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/deployments",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 294
+    },
+    {
+      "kind": "network",
+      "t": 55563,
+      "requestId": "r45",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/milestone",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 346
+    },
+    {
+      "kind": "network",
+      "t": 55563,
+      "requestId": "r46",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/participants",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 384
+    },
+    {
+      "kind": "navigation",
+      "t": 55568,
+      "url": "https://github.com/example-org/tape/pull/47",
+      "transition": "history"
+    },
+    {
+      "kind": "network",
+      "t": 55578,
+      "requestId": "r47",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/merge_box?merge_method=SQUASH&bypass_requirements=false",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 555
+    },
+    {
+      "kind": "network",
+      "t": 55591,
+      "requestId": "r48",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/hovercard?subject=repository%3A1000055433&current_path=%2Fexample-org%2Ftape%2Fpulls",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 441
+    },
+    {
+      "kind": "network",
+      "t": 55631,
+      "requestId": "r49",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/changes?_json=1",
+      "resourceType": "xhr",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 841
+    },
+    {
+      "kind": "network",
+      "t": 55664,
+      "requestId": "r50",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/threads",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 295
+    },
+    {
+      "kind": "network",
+      "t": 55664,
+      "requestId": "r51",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/review_menu",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 294
+    },
+    {
+      "kind": "network",
+      "t": 55664,
+      "requestId": "r52",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/status_checks",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 367
+    },
+    {
+      "kind": "network",
+      "t": 55664,
+      "requestId": "r53",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/threads",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 528
+    },
+    {
+      "kind": "network",
+      "t": 55665,
+      "requestId": "r54",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/partials/processing_indicator",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 285
+    },
+    {
+      "kind": "network",
+      "t": 55665,
+      "requestId": "r55",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/conversation_comments?direction=desc",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 309
+    },
+    {
+      "kind": "network",
+      "t": 55665,
+      "requestId": "r56",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/commits",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 413
+    },
+    {
+      "kind": "network",
+      "t": 55669,
+      "requestId": "r57",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/thread_previews",
+      "resourceType": "xhr",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 280
+    },
+    {
+      "kind": "network",
+      "t": 55669,
+      "requestId": "r58",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/issues/47/show_partial?partial=pull_requests%2Fsidebar%2Fshow%2Freviewers",
+      "resourceType": "xhr",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 495
+    },
+    {
+      "kind": "network",
+      "t": 55669,
+      "requestId": "r59",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/merge_box?merge_method=SQUASH&bypass_requirements=false",
+      "resourceType": "xhr",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 969
+    },
+    {
+      "kind": "network",
+      "t": 55671,
+      "requestId": "r60",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/description",
+      "resourceType": "xhr",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 343
+    },
+    {
+      "kind": "network",
+      "t": 55672,
+      "requestId": "r61",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/catch_up?since=2026-12-06T03%3A28%3A40%2B01%3A00",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 480
+    },
+    {
+      "kind": "network",
+      "t": 56047,
+      "requestId": "r62",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/19/hovercard",
+      "resourceType": "xhr",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 287
+    },
+    {
+      "kind": "network",
+      "t": 56047,
+      "requestId": "r63",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/39/hovercard",
+      "resourceType": "xhr",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 320
+    },
+    {
+      "kind": "click",
+      "t": 56556,
+      "selector": "a#prs-files-anchor-tab",
+      "text": "To find that out on",
+      "tag": "a",
+      "x": 804,
+      "y": 332
+    },
+    {
+      "kind": "click",
+      "t": 56559,
+      "selector": "html > body.logged-in.env-production > a",
+      "tag": "a",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "kind": "network",
+      "t": 56573,
+      "requestId": "r64",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/changes",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 811
+    },
+    {
+      "kind": "navigation",
+      "t": 57516,
+      "url": "https://github.com/example-org/tape/pull/47/changes",
+      "transition": "history"
+    },
+    {
+      "kind": "network",
+      "t": 57527,
+      "requestId": "r65",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/commits",
+      "resourceType": "xhr",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 359
+    },
+    {
+      "kind": "navigation",
+      "t": 57587,
+      "url": "https://github.com/example-org/tape/pull/47/changes",
+      "transition": "history"
+    },
+    {
+      "kind": "navigation",
+      "t": 57630,
+      "url": "https://github.com/example-org/tape/pull/47/changes",
+      "transition": "history"
+    },
+    {
+      "kind": "network",
+      "t": 57635,
+      "requestId": "r66",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/tab_counts",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 469
+    },
+    {
+      "kind": "network",
+      "t": 57735,
+      "requestId": "r67",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/diffstat",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 395
+    },
+    {
+      "kind": "network",
+      "t": 57777,
+      "requestId": "r68",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/thread_previews",
+      "resourceType": "xhr",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 256
+    },
+    {
+      "kind": "network",
+      "t": 57952,
+      "requestId": "r69",
+      "method": "GET",
+      "url": "https://viewscreen.githubusercontent.com/added/svg?color_mode=dark&commit=3edc011e797dbf623edc011e797dbf623edc011e&enc_url=3edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf62&path=apps%2Fsite%2Fpublic%2Ffavicon.svg&repository_id=1000055433#bad42d38-6080-4c90-be94-84f0fff73f2e",
+      "resourceType": "document",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 173
+    },
+    {
+      "kind": "network",
+      "t": 57954,
+      "requestId": "r70",
+      "method": "GET",
+      "url": "https://viewscreen.githubusercontent.com/added/img?color_mode=dark&commit=3edc011e797dbf623edc011e797dbf623edc011e&enc_url=3edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf623edc01&path=apps%2Fsite%2Fpublic%2Fog.png&repository_id=1000055433#e33a000c-13d1-41e3-9337-68b0055b8635",
+      "resourceType": "document",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 173
+    },
+    {
+      "kind": "network",
+      "t": 57976,
+      "requestId": "r71",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/changes?_json=1",
+      "resourceType": "xhr",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 907
+    },
+    {
+      "kind": "network",
+      "t": 58086,
+      "requestId": "r72",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/threads",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 363
+    },
+    {
+      "kind": "network",
+      "t": 58087,
+      "requestId": "r73",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/partials/processing_indicator",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 362
+    },
+    {
+      "kind": "network",
+      "t": 58087,
+      "requestId": "r74",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/merge_box?merge_method=SQUASH&bypass_requirements=false",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 796
+    },
+    {
+      "kind": "network",
+      "t": 58143,
+      "requestId": "r75",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/diff_entries?paths=apps%252Fsite%252Fsrc%252Fcomponents%252FLoop.astro%2Capps%252Fsite%252Fsrc%252Fpages%252Findex.astro%2Capps%252Fsite%252Fsrc%252Fstyles%252Fglobal.css%2Capps%252Fsite%252Fsrc%252Flinks.ts&ctx=%3A%3A%3A&w=0&range=3edc011e797dbf623edc011e797dbf623edc011e",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 741
+    },
+    {
+      "kind": "network",
+      "t": 58319,
+      "requestId": "r76",
+      "method": "GET",
+      "url": "https://raw.githubusercontent.com/example-org/tape/3edc011e797dbf623edc011e797dbf623edc011e/apps/site/public/favicon.svg",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 637
+    },
+    {
+      "kind": "network",
+      "t": 58320,
+      "requestId": "r77",
+      "method": "GET",
+      "url": "https://raw.githubusercontent.com/example-org/tape/3edc011e797dbf623edc011e797dbf623edc011e/apps/site/public/og.png",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 635
+    },
+    {
+      "kind": "network",
+      "t": 58950,
+      "requestId": "r78",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/diff_entries?paths=apps%252Fsite%252Ftsconfig.json%2Cpackage-lock.json%2Cpackage.json&ctx=%3A%3A&w=0&range=3edc011e797dbf623edc011e797dbf623edc011e",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 454
+    },
+    {
+      "kind": "click",
+      "t": 58968,
+      "selector": "div.border.position-relative:nth-of-type(2) > div.tmp-px-3.tmp-py-4 > div.gridColumnTemplate__kXqy-c > div.d-flex.flex-justify-center > button.prc-Button-ButtonBase-9n-Xk.h4",
+      "tag": "button",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "kind": "network",
+      "t": 58974,
+      "requestId": "r79",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/diff_entry_lines?path=apps%2Fsite%2Fsrc%2Fcomponents%2FLoop.astro&w=0&range=3edc011e797dbf623edc011e797dbf623edc011e",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 471
+    },
+    {
+      "kind": "click",
+      "t": 60072,
+      "selector": "li#apps\\/site\\/public > div.PRIVATE_TreeView-item-container.prc-TreeView-TreeViewItemContainer-z6qqQ > div.PRIVATE_TreeView-item-content.prc-TreeView-TreeViewItemContent-RKsCI:nth-of-type(3) > span.PRIVATE_TreeView-item-content-text.prc-TreeView-TreeViewItemContentText-FFaKp > span",
+      "text": "A friday",
+      "tag": "span",
+      "x": 122,
+      "y": 658
+    },
+    {
+      "kind": "click",
+      "t": 60723,
+      "selector": "div#_r_23i_ > span.PRIVATE_TreeView-item-content-text.prc-TreeView-TreeViewItemContentText-FFaKp",
+      "text": "Afternoon",
+      "tag": "span",
+      "x": 137,
+      "y": 709
+    },
+    {
+      "kind": "click",
+      "t": 61287,
+      "selector": "div#_r_23e_ > span.PRIVATE_TreeView-item-content-text.prc-TreeView-TreeViewItemContentText-FFaKp",
+      "text": "So",
+      "tag": "span",
+      "x": 132,
+      "y": 689
+    },
+    {
+      "kind": "click",
+      "t": 61778,
+      "selector": "div#_r_22u_ > span.PRIVATE_TreeView-item-content-text.prc-TreeView-TreeViewItemContentText-FFaKp > span",
+      "text": "The list",
+      "tag": "span",
+      "x": 136,
+      "y": 628
+    },
+    {
+      "kind": "click",
+      "t": 64749,
+      "selector": "div#_r_22e_ > span.PRIVATE_TreeView-item-content-text.prc-TreeView-TreeViewItemContentText-FFaKp > a.fgColor-default.prc-Link-Link-9ZwDx",
+      "text": "Gets one",
+      "tag": "a",
+      "x": 143,
+      "y": 499
+    },
+    {
+      "kind": "navigation",
+      "t": 64761,
+      "url": "https://github.com/example-org/tape/pull/47/changes#diff-3edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf62",
+      "transition": "history"
+    },
+    {
+      "kind": "navigation",
+      "t": 65407,
+      "url": "https://github.com/example-org/tape/pull/47/changes#diff-3edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf62",
+      "transition": "history"
+    },
+    {
+      "kind": "click",
+      "t": 66603,
+      "selector": "div[data-testid=\"diff-comparison-viewer-sticky-header-bar\"] > div.miniHeaderInner__PNUGO_ > div.metadata__jEOHXh:nth-of-type(1) > div.titleWithCopy__3wRSAr > a.title__rbH5Fa.f5",
+      "text": "A stale branch can hide a conflict that only shows up after the merge and nobody wants",
+      "tag": "a",
+      "x": 420,
+      "y": 22
+    },
+    {
+      "kind": "navigation",
+      "t": 66614,
+      "url": "https://github.com/example-org/tape/pull/47/changes#top",
+      "transition": "history"
+    },
+    {
+      "kind": "network",
+      "t": 67520,
+      "requestId": "r80",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47?overview=true",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 381
+    },
+    {
+      "kind": "click",
+      "t": 67639,
+      "selector": "div.flex-auto:nth-of-type(2) > nav.prc-components-UnderlineWrapper-eT-Yj.prc-UnderlineNav-UnderlineWrapper-GWONT > ul.prc-UnderlineNav-ItemsList-oj8gN.prc-components-UnderlineItemList-xKlKC > li.prc-UnderlineNav-UnderlineNavItem-syRjR:nth-of-type(2) > a.prc-components-UnderlineItem-7fP-n.position-relative",
+      "text": "More pass",
+      "tag": "a",
+      "x": 366,
+      "y": 335
+    },
+    {
+      "kind": "network",
+      "t": 67653,
+      "requestId": "r81",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/review_requests",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 407
+    },
+    {
+      "kind": "network",
+      "t": 67654,
+      "requestId": "r82",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/labels",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 243
+    },
+    {
+      "kind": "network",
+      "t": 67654,
+      "requestId": "r83",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/projects",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 248
+    },
+    {
+      "kind": "network",
+      "t": 67654,
+      "requestId": "r84",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/assignees",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 252
+    },
+    {
+      "kind": "network",
+      "t": 67654,
+      "requestId": "r85",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/milestone",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 266
+    },
+    {
+      "kind": "network",
+      "t": 67654,
+      "requestId": "r86",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/development",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 273
+    },
+    {
+      "kind": "network",
+      "t": 67654,
+      "requestId": "r87",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/deployments",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 280
+    },
+    {
+      "kind": "network",
+      "t": 67654,
+      "requestId": "r88",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/participants",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 415
+    },
+    {
+      "kind": "navigation",
+      "t": 67906,
+      "url": "https://github.com/example-org/tape/pull/47",
+      "transition": "history"
+    },
+    {
+      "kind": "network",
+      "t": 68051,
+      "requestId": "r89",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/threads",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 238
+    },
+    {
+      "kind": "network",
+      "t": 68052,
+      "requestId": "r90",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/status_checks",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 312
+    },
+    {
+      "kind": "network",
+      "t": 68052,
+      "requestId": "r91",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/commits",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 363
+    },
+    {
+      "kind": "network",
+      "t": 68072,
+      "requestId": "r92",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/thread_previews",
+      "resourceType": "xhr",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 267
+    },
+    {
+      "kind": "network",
+      "t": 68506,
+      "requestId": "r93",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/changes?_json=1",
+      "resourceType": "xhr",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 837
+    },
+    {
+      "kind": "click",
+      "t": 68637,
+      "selector": "header.GlobalNav.appHeader__6OmbvL > nav.prc-components-UnderlineWrapper-eT-Yj.prc-UnderlineNav-UnderlineWrapper-GWONT > ul.prc-UnderlineNav-ItemsList-oj8gN.prc-components-UnderlineItemList-xKlKC > li.prc-UnderlineNav-UnderlineNavItem-syRjR:nth-of-type(4) > a.prc-components-UnderlineItem-7fP-n",
+      "text": "From top to bottom",
+      "tag": "a",
+      "x": 298,
+      "y": 69
+    },
+    {
+      "kind": "network",
+      "t": 68644,
+      "requestId": "r94",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pulls",
+      "resourceType": "document",
+      "status": 200,
+      "statusText": "HTTP/1.1 200",
+      "durationMs": 765
+    },
+    {
+      "kind": "navigation",
+      "t": 69362,
+      "url": "https://github.com/example-org/tape/pulls",
+      "transition": "link"
+    },
+    {
+      "kind": "navigation",
+      "t": 69448,
+      "url": "https://github.com/example-org/tape/pulls",
+      "transition": "history"
+    },
+    {
+      "kind": "navigation",
+      "t": 69501,
+      "url": "https://github.com/example-org/tape/pulls",
+      "transition": "history"
+    },
+    {
+      "kind": "navigation",
+      "t": 69504,
+      "url": "https://github.com/example-org/tape/pulls",
+      "transition": "history"
+    },
+    {
+      "kind": "network",
+      "t": 69513,
+      "requestId": "r95",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/recently-touched-branches",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 847
+    },
+    {
+      "kind": "network",
+      "t": 69539,
+      "requestId": "r96",
+      "method": "GET",
+      "url": "https://github.com/in-product-messaging/copilot-budget-request-banner?page_path=%2Fexample-org%2Ftape%2Fpulls",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 821
+    },
+    {
+      "kind": "network",
+      "t": 70538,
+      "requestId": "r97",
+      "method": "GET",
+      "url": "https://github.com/notifications/indicator",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 214
+    },
+    {
+      "kind": "network",
+      "t": 70538,
+      "requestId": "r98",
+      "method": "GET",
+      "url": "https://github.com/github-copilot/chat",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 388
+    },
+    {
+      "kind": "network",
+      "t": 70667,
+      "requestId": "r99",
+      "method": "GET",
+      "url": "https://github.com/issues/viewer?queryId=3edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf62",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 265
+    },
+    {
+      "kind": "network",
+      "t": 70707,
+      "requestId": "r100",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pulls/_deferred?q=is%3Apr+state%3Aopen&page=1&pr_ids%5B%5D=1000000000&pr_ids%5B%5D=1000007919&pr_ids%5B%5D=1000015838&pr_ids%5B%5D=1000023757&pr_ids%5B%5D=1000031676&pr_ids%5B%5D=1000039595&pr_ids%5B%5D=1000047514",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 354
+    },
+    {
+      "kind": "network",
+      "t": 70929,
+      "requestId": "r101",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/54?overview=true",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 351
+    },
+    {
+      "kind": "network",
+      "t": 70929,
+      "requestId": "r102",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/54/page_data/tab_counts",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 355
+    },
+    {
+      "kind": "network",
+      "t": 70929,
+      "requestId": "r103",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/54/_layout",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 468
+    },
+    {
+      "kind": "network",
+      "t": 72051,
+      "requestId": "r104",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/page_data/tab_counts",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 363
+    },
+    {
+      "kind": "network",
+      "t": 72051,
+      "requestId": "r105",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47?overview=true",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 374
+    },
+    {
+      "kind": "network",
+      "t": 72051,
+      "requestId": "r106",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/47/_layout",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 490
+    },
+    {
+      "kind": "click",
+      "t": 72582,
+      "selector": "li#_r_5_-list-view-node-_r_1f_",
+      "text": "The reviewer opens each pull request in turn and reads the summary before the diff then checks whether the branch is behind",
+      "tag": "li",
+      "x": 587,
+      "y": 402
+    },
+    {
+      "kind": "click",
+      "t": 73032,
+      "selector": "section.Root__AFCz6h > div.prc-PageLayout-PageLayoutRoot--KH-d.PageLayoutRoot__DQmNnv > div.prc-PageLayout-PageLayoutWrapper-2BhU2 > div.prc-PageLayout-PageLayoutContent-BneH9 > div.prc-PageLayout-ContentWrapper-gR9eG",
+      "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
+      "tag": "div",
+      "x": 378,
+      "y": 369
+    },
+    {
+      "kind": "network",
+      "t": 74033,
+      "requestId": "r107",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/54/hovercard?subject=repository%3A1000055433&current_path=%2Fexample-org%2Ftape%2Fpulls",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 453
+    },
+    {
+      "kind": "click",
+      "t": 76764,
+      "selector": "li#_r_5_-list-view-node-_r_1c_",
+      "text": "Main and whether the checks are green and leaves a note for the author when something needs another look because",
+      "tag": "li",
+      "x": 582,
+      "y": 347
+    },
+    {
+      "kind": "click",
+      "t": 77152,
+      "selector": "section.Root__AFCz6h > div.prc-PageLayout-PageLayoutRoot--KH-d.PageLayoutRoot__DQmNnv > div.prc-PageLayout-PageLayoutWrapper-2BhU2 > div.prc-PageLayout-PageLayoutContent-BneH9 > div.prc-PageLayout-ContentWrapper-gR9eG",
+      "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
+      "tag": "div",
+      "x": 399,
+      "y": 319
+    },
+    {
+      "kind": "network",
+      "t": 77601,
+      "requestId": "r108",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/55?overview=true",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 432
+    },
+    {
+      "kind": "network",
+      "t": 77601,
+      "requestId": "r109",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/55/page_data/tab_counts",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 451
+    },
+    {
+      "kind": "network",
+      "t": 77601,
+      "requestId": "r110",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/55/_layout",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 529
+    },
+    {
+      "kind": "network",
+      "t": 77999,
+      "requestId": "r111",
+      "method": "GET",
+      "url": "https://github.com/example-org/tape/pull/55/hovercard?subject=repository%3A1000055433&current_path=%2Fexample-org%2Ftape%2Fpulls",
+      "resourceType": "fetch",
+      "status": 200,
+      "durationMs": 405
+    },
+    {
+      "kind": "click",
+      "t": 80467,
+      "selector": "li#_r_5_-list-view-node-_r_19_",
+      "text": "A stale branch can hide a conflict that only shows up after the merge and nobody wants to find that out on a",
+      "tag": "li",
+      "x": 577,
+      "y": 286
+    },
+    {
+      "kind": "network",
+      "t": 83000,
+      "requestId": "x4",
+      "method": "GET",
+      "url": "https://api.github.com/_private/browser/stats",
+      "resourceType": "fetch",
+      "error": "Failed to fetch",
+      "durationMs": 31
+    }
+  ],
+  "transcript": [
+    {
+      "startMs": 2150,
+      "endMs": 6590,
+      "text": "Friday afternoon so the list gets one more pass from top to bottom the reviewer opens"
+    },
+    {
+      "startMs": 6590,
+      "endMs": 7590,
+      "text": "Each pull request in"
+    },
+    {
+      "startMs": 7710,
+      "endMs": 8510,
+      "text": "Turn and reads the"
+    },
+    {
+      "startMs": 9770,
+      "endMs": 12890,
+      "text": "Summary before the diff then checks whether"
+    },
+    {
+      "startMs": 13530,
+      "endMs": 21730,
+      "text": "The branch is behind main and whether the checks are green and leaves a note for the"
+    },
+    {
+      "startMs": 21890,
+      "endMs": 29480,
+      "text": "Author when something needs another look because a stale"
+    },
+    {
+      "startMs": 29600,
+      "endMs": 37780,
+      "text": "Branch can hide a conflict that only shows up after the merge and nobody wants"
+    },
+    {
+      "startMs": 37780,
+      "endMs": 45180,
+      "text": "To find that out on a friday afternoon so the list gets one more pass from top to bottom"
+    },
+    {
+      "startMs": 45180,
+      "endMs": 46030,
+      "text": "The reviewer"
+    },
+    {
+      "startMs": 46670,
+      "endMs": 48760,
+      "text": "Opens each pull request in turn"
+    },
+    {
+      "startMs": 50910,
+      "endMs": 58620,
+      "text": "And reads the summary before the diff then checks whether the branch is behind main and"
+    },
+    {
+      "startMs": 61740,
+      "endMs": 67890,
+      "text": "Whether the checks are green and leaves a note for the author when something needs another"
+    },
+    {
+      "startMs": 67890,
+      "endMs": 68840,
+      "text": "Look because"
+    },
+    {
+      "startMs": 70550,
+      "endMs": 72260,
+      "text": "A stale branch can"
+    },
+    {
+      "startMs": 73640,
+      "endMs": 80430,
+      "text": "Hide a conflict that only shows up after the merge and nobody wants to find that out"
+    },
+    {
+      "startMs": 80430,
+      "endMs": 81370,
+      "text": "On a friday"
+    },
+    {
+      "startMs": 81370,
+      "endMs": 84460,
+      "text": "Afternoon so the list gets one more pass from"
+    },
+    {
+      "startMs": 84460,
+      "endMs": 85790,
+      "text": "Top"
+    }
+  ]
+}
