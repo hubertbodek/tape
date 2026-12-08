@@ -1,6 +1,7 @@
 // Reads of the viewer's player and layout that no role or label shows: the <video> element's state and the
 // viewer's data attributes. Tests wait on them with expect.poll.
 import type { Browser } from "@e2e-dev/web";
+import { expect } from "e2e";
 
 export interface PlayerState {
   controls: boolean;
@@ -80,6 +81,61 @@ export const videoReady = async (browser: Browser): Promise<boolean> => {
   );
 };
 
+/**
+ * Records where the page seeks the video: every value it sets `currentTime` to, as it sets it. Add it with
+ * `browser.addInitScript(recordSeeks)` before `app.open`, or run it with `browser.evaluate(recordSeeks)` on an open
+ * page; read it with `seeks` and `seekedTo`.
+ *
+ * Tests of where a key or click seeks read the target the viewer sets, not `currentTime` afterwards, which the media
+ * engine reports: WebKit on Linux (GStreamer) moves a video seeked to its very end back to 0:00, sometimes before the
+ * `seeking` event runs, and, rarely, one seeked again while an earlier seek was still running.
+ */
+export const recordSeeks = () => {
+  const w = window as unknown as { __seeks?: number[]; __seekMark?: number };
+  const installed = !!w.__seeks;
+  w.__seeks = [];
+  delete w.__seekMark;
+  if (installed) return null;
+  const time = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime")!;
+  Object.defineProperty(HTMLMediaElement.prototype, "currentTime", {
+    ...time,
+    set(this: HTMLMediaElement, t: number) {
+      w.__seeks!.push(t);
+      time.set!.call(this, t);
+    },
+  });
+  return null;
+};
+
+/** The seek targets since `recordSeeks`, in seconds, oldest first. */
+export const seeks = (browser: Browser): Promise<number[]> =>
+  browser.evaluate(() => (window as unknown as { __seeks?: number[] }).__seeks ?? []);
+
+/**
+ * Waits until the page's last seek since the previous `seekedTo` went to `target` (within 0.3 s) and the video has
+ * finished it, so the next step never seeks while this one still runs. A seek the page makes after it fails the check;
+ * a rewind the engine makes afterwards (`recordSeeks`) changes nothing. Returns every seek target so far.
+ */
+export async function seekedTo(browser: Browser, target: number): Promise<number[]> {
+  // One page call checks and moves the mark, so no seek can land between the check and the mark.
+  const settled = () =>
+    browser.evaluate(
+      ({ target, within }) => {
+        const w = window as unknown as { __seeks?: number[]; __seekMark?: number };
+        const seeks = w.__seeks ?? [];
+        const last = seeks.slice(w.__seekMark ?? 0).at(-1);
+        if (last === undefined || !(Math.abs(last - target) < within) || document.querySelector("video")!.seeking) return null;
+        w.__seekMark = seeks.length;
+        return seeks;
+      },
+      { target, within: NEAR },
+    );
+  let all: number[] | null = null;
+  // No deadline of its own: a loaded machine's media engine can take seconds to finish a seek.
+  await expect.poll(async () => (all = await settled()) !== null, { timeout: 0 }).toBe(true);
+  return all!;
+}
+
 /** Drops focus from whatever has it, so a key reaches the page's own shortcuts. */
 export const blur = (browser: Browser) =>
   browser.evaluate(() => {
@@ -88,7 +144,7 @@ export const blur = (browser: Browser) =>
   });
 
 /** Within 0.3 s, the step the seek checks allow. */
-export const near = (a: number, b: number) => Math.abs(a - b) < 0.3;
+const NEAR = 0.3;
 
 /** The time readout's form: m:ss. */
 export const clockOf = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
