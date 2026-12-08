@@ -1,0 +1,167 @@
+// The React component behind a click: a real React 19 app in a development and a production build, and React 18's
+// fiber shape, clicked through the real extension. Checks what reaches the daemon and what an agent reads over MCP.
+import { copyFile, readFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { build } from "esbuild";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import type { ClickEvent, IndexedEvent } from "../../src/core/types.ts";
+import { createServer as createMcp } from "../../src/mcp/server.ts";
+import { silentVideo } from "../helpers.ts";
+import { startSession, type Session } from "./setup.ts";
+
+const APP_DIR = join(import.meta.dirname, "react-app");
+const APP_SRC = join(APP_DIR, "app.jsx");
+
+async function bundle(mode: "development" | "production"): Promise<string> {
+  const out = await build({
+    entryPoints: [APP_SRC],
+    // Written next to the source so the map names it "../app.jsx", as a dev server's map names a project file.
+    outfile: join(APP_DIR, mode === "development" ? "dev" : "prod", "app.js"),
+    write: false,
+    bundle: true,
+    format: "iife",
+    jsx: "automatic",
+    jsxDev: mode === "development",
+    minify: mode === "production",
+    sourcemap: mode === "development" ? "inline" : false,
+    define: { "process.env.NODE_ENV": JSON.stringify(mode) },
+    logLevel: "silent",
+  });
+  return out.outputFiles[0]!.text;
+}
+
+const html = (body: string) => `<!doctype html><html><body>${body}</body></html>`;
+
+// React 18 keeps where each element's JSX was written on its fiber (_debugSource). A fiber here is what React 18 puts
+// on a DOM node: a library's forwardRef rendered the <button> (no source), inside the app's own components. Props and
+// state sit on the fibers too; the extension must never read them.
+const LEGACY = html(`<div id="root"><button id="legacy">Pay now</button></div>
+<script>
+  const src = (lineNumber) => ({ fileName: "/Users/dev/shop/src/Checkout.jsx", lineNumber, columnNumber: 7 });
+  const app = { tag: 0, type: function CheckoutPage() {}, _debugSource: src(4), return: null, memoizedProps: { token: "legacy-s3cret" } };
+  const named = Object.assign(function () {}, { displayName: "PaymentForm" });
+  const form = { tag: 0, type: named, _debugSource: src(12), return: app, memoizedState: { card: "4242424242424242" } };
+  const button = { tag: 14, type: { type: function PayButton() {} }, _debugSource: src(30), return: form };
+  const slot = { tag: 11, type: { render: function Slot() {} }, _debugSource: null, return: button };
+  const host = { tag: 5, type: "button", _debugSource: null, return: slot, memoizedProps: { "data-secret": "legacy-s3cret" } };
+  document.getElementById("legacy").__reactFiber$x1y2z3 = host;
+</script>`);
+
+let session: Session;
+let site: { server: Server; url: string };
+
+beforeAll(async () => {
+  const [dev, prod] = await Promise.all([bundle("development"), bundle("production")]);
+  const server = createServer((req, res) => {
+    const js = req.url === "/dev/app.js" ? dev : req.url === "/prod/app.js" ? prod : null;
+    if (js) {
+      res.writeHead(200, { "content-type": "text/javascript" });
+      return res.end(js);
+    }
+    const page =
+      req.url === "/dev/" || req.url === "/prod/"
+        ? html(`<div id="root"></div><script src="${req.url}app.js"></script>`)
+        : req.url === "/legacy/"
+          ? LEGACY
+          : html(`<button id="plain">Plain</button>`);
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(page);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const addr = server.address();
+  site = { server, url: `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}` };
+  session = await startSession();
+}, 60_000);
+
+afterAll(async () => {
+  await session?.close();
+  site?.server.close();
+});
+
+it("records the React component stack and source file of a click, once, and never props or state", async () => {
+  const { daemon, context } = session;
+  const created = (await (
+    await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+  ).json()) as { id: string; videoPath: string; startedAtMs: number };
+  await new Promise((r) => setTimeout(r, 500));
+
+  const page = await context.newPage();
+  await page.goto(`${site.url}/dev/`);
+  await page.getByRole("button", { name: "Save card" }).click();
+  await page.getByRole("button", { name: "Saved" }).waitFor();
+  await page.goto(`${site.url}/prod/`);
+  await page.getByRole("button", { name: "Save card" }).click();
+  await page.getByRole("button", { name: "Saved" }).waitFor();
+  await page.goto(`${site.url}/legacy/`);
+  await page.click("#legacy");
+  await page.goto(`${site.url}/plain/`);
+  await page.click("#plain");
+  await page.waitForTimeout(1500);
+
+  await copyFile(silentVideo(), created.videoPath);
+  await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
+    method: "POST",
+    body: JSON.stringify({ startedAtMs: created.startedAtMs }),
+  });
+  await daemon.processed(created.id);
+  const events = await daemon.store.readEvents(created.id);
+  const clicks = events.filter((e): e is IndexedEvent & ClickEvent => e.kind === "click");
+  // One event per click: the component rides on the relay's click, it is not a second event.
+  expect(clicks.map((c) => new URL(c.pageUrl!).pathname)).toEqual(["/dev/", "/prod/", "/legacy/", "/plain/"]);
+  const [dev, prod, legacy, plain] = clicks;
+
+  // React 19 development build: _debugStack positions are in the bundle; the source map gives the line in app.jsx.
+  const lines = (await readFile(APP_SRC, "utf8")).split("\n");
+  const buttonLine = lines.findIndex((l) => l.includes('<button data-testid="save"')) + 1;
+  expect(dev).toMatchObject({
+    selector: 'button[data-testid="save"]',
+    text: "Save card",
+    component: {
+      name: "SaveButton",
+      stack: ["App", "BillingCard", "SaveButton"],
+      source: { file: "app.jsx", line: buttonLine, column: lines[buttonLine - 1]!.indexOf("<button") + 1 },
+    },
+  });
+
+  // Production build: names are mangled to a letter or two and there is no source; the click keeps its selector only.
+  expect(prod).toMatchObject({ selector: 'button[data-testid="save"]', text: "Save card" });
+  expect(prod!.component).toBeUndefined();
+
+  // React 18: the library's Slot and the host <button> carry no source; the nearest JSX in the app is <PayButton>.
+  expect(legacy).toMatchObject({
+    selector: "button#legacy",
+    component: {
+      name: "PayButton",
+      stack: ["CheckoutPage", "PaymentForm", "PayButton"],
+      source: { file: "/Users/dev/shop/src/Checkout.jsx", line: 30, column: 7 },
+    },
+  });
+
+  // No React on the page: a plain click, as before.
+  expect(plain).toMatchObject({ selector: "button#plain", text: "Plain" });
+  expect(plain!.component).toBeUndefined();
+
+  const raw = await readFile(join(daemon.store.root, created.id, "events.jsonl"), "utf8");
+  expect(raw).not.toMatch(/s3cret|4242424242424242|memoizedProps|memoizedState/);
+
+  // What an agent reads: the timeline and the event details name the components and the file.
+  const mcp = createMcp(daemon.store);
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "e2e", version: "1" });
+  await Promise.all([mcp.connect(a), client.connect(b)]);
+  const text = async (name: string, args: Record<string, unknown>) =>
+    ((await client.callTool({ name, arguments: { recording: created.id, ...args } })) as { content: Array<{ text: string }> }).content
+      .map((c) => c.text)
+      .join("\n");
+  const overview = await text("get_recording", {});
+  expect(overview).toContain(`<App > BillingCard > SaveButton> app.jsx:${buttonLine}:`);
+  expect(overview).toContain("<CheckoutPage > PaymentForm > PayButton> /Users/dev/shop/src/Checkout.jsx:30:7");
+  const user = await text("get_events", { types: ["user"] });
+  expect(user).toContain("component: App > BillingCard > SaveButton");
+  expect(user).toContain(`source: app.jsx:${buttonLine}:`);
+  await client.close();
+  await page.close();
+}, 60_000);

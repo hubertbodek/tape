@@ -276,4 +276,115 @@
       stack: r && r.stack,
     });
   });
+
+  // ---------- the React component behind a click ----------
+  // relay.js records clicks. Just before it does, it dispatches __tape_inspect on the clicked element, and this
+  // answers synchronously with __tape_component: the components above that element and where its JSX was written.
+  // Names and source locations only, never props or state. Expandos like __reactFiber$ live in this world only.
+  const COMPONENT_TAGS = new Set([0, 1, 11, 14, 15]); // function, class, forwardRef, memo, simple memo
+  const MAX_COMPONENTS = 5;
+  const MAX_FRAMES = 6;
+
+  function componentName(type, depth = 0) {
+    try {
+      if (!type || depth > 3) return "";
+      if (typeof type === "function") return String(type.displayName || type.name || "");
+      if (typeof type === "object")
+        return String(type.displayName || componentName(type.render, depth + 1) || componentName(type.type, depth + 1) || "");
+    } catch {}
+    return "";
+  }
+
+  // Production bundles mangle names to one or two letters, and lowercase names are not components in JSX.
+  const meaningful = (name) => /^[A-Z][\w$.]{2,}/.test(name) && name.length <= 120;
+
+  const fromLibrary = (file) => /\/node_modules\//.test(file);
+
+  // React 19 keeps the stack of the JSX call that created each element (_debugStack); positions are in the code the
+  // browser ran. After the message and the JSX call itself (jsxDEV, createElement), the first frame outside
+  // node_modules, before React's render frame, is the code that wrote the JSX.
+  function frameFromStack(stack) {
+    const lines = String(stack || "")
+      .split("\n")
+      .slice(2, 30);
+    for (const line of lines) {
+      if (/react[-_]stack[-_]bottom[-_]frame/.test(line)) break;
+      const m = /^\s*at (?:.*? \()?(.+?):(\d+):(\d+)\)?\s*$/.exec(line);
+      if (!m || fromLibrary(m[1])) continue;
+      return { url: m[1], line: Number(m[2]), column: Number(m[3]) };
+    }
+    return null;
+  }
+
+  // Where a fiber's element was created: { file, line, column } from React 18's _debugSource (already the original
+  // file), or { url, line, column } from React 19's _debugStack (mapped to the original file by the service worker).
+  function locate(fiber) {
+    try {
+      const s = fiber._debugSource;
+      if (s && typeof s.fileName === "string") {
+        if (fromLibrary(s.fileName)) return null;
+        return { file: s.fileName, line: Number(s.lineNumber) || undefined, column: Number(s.columnNumber) || undefined };
+      }
+      const stack = fiber._debugStack;
+      if (stack) return frameFromStack(typeof stack === "string" ? stack : stack.stack);
+    } catch {}
+    return null;
+  }
+
+  function fiberOf(el) {
+    for (let node = el, i = 0; node && i < 5; node = node.parentNode, i++) {
+      let keys;
+      try {
+        keys = Object.keys(node);
+      } catch {
+        return null;
+      }
+      const key = keys.find((k) => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$"));
+      if (key) return node[key];
+    }
+    return null;
+  }
+
+  function inspectComponent(el) {
+    const first = fiberOf(el);
+    if (!first) return null;
+    // A development build gives every fiber these fields (null when unknown); a production build has neither.
+    const dev = "_debugSource" in first || "_debugStack" in first;
+    const names = [];
+    let source = null;
+    const frames = []; // nearest first: the service worker keeps the first that maps outside node_modules
+    for (let fiber = first, i = 0; fiber && i < 300 && names.length < MAX_COMPONENTS; fiber = fiber.return, i++) {
+      const loc = dev ? locate(fiber) : null;
+      if (loc && loc.file && !source) source = loc;
+      else if (loc && !loc.file && frames.length < MAX_FRAMES) frames.push(loc);
+      if (!COMPONENT_TAGS.has(fiber.tag)) continue;
+      // In a development build, a component a library rendered for itself (its JSX lives in node_modules) is noise.
+      if (dev && !loc) continue;
+      const name = componentName(fiber.type);
+      if (meaningful(name) && names[names.length - 1] !== name) names.push(name);
+    }
+    if (!names.length && !source && !frames.length) return null;
+    const info = {};
+    if (names.length) {
+      info.name = names[0];
+      info.stack = names.reverse();
+    }
+    if (source) info.source = source;
+    else if (frames.length) info.frames = frames;
+    return info;
+  }
+
+  window.addEventListener(
+    "__tape_inspect",
+    (e) => {
+      e.stopImmediatePropagation(); // the page's own listeners never see it
+      if (!enabled) return;
+      let info = null;
+      try {
+        info = inspectComponent(e.target);
+      } catch {}
+      if (info) window.dispatchEvent(new CustomEvent("__tape_component", { detail: JSON.stringify(info) }));
+    },
+    true,
+  );
 })();

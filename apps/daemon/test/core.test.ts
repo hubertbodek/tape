@@ -327,6 +327,68 @@ describe("sanitizeEvents", () => {
   });
 });
 
+describe("click components", () => {
+  it("keeps component names and a source location, and drops anything else the page sent", () => {
+    const [click, bare] = sanitizeEvents([
+      {
+        kind: "click",
+        t: 7,
+        selector: "button.save",
+        component: {
+          name: "SaveButton",
+          stack: ["App", "Layout", "Settings", "BillingCard", "Form", "SaveButton", 42, ""],
+          source: { file: "src/views/Billing.tsx", line: 142, column: 9, props: { token: "s3cret" } },
+          props: { token: "s3cret" },
+          state: [1, 2],
+        },
+      },
+      { kind: "click", t: 8, selector: "a", component: { stack: [], source: { file: 12, line: -1 } } },
+    ]);
+    expect(click).toMatchObject({
+      component: {
+        name: "SaveButton",
+        stack: ["Layout", "Settings", "BillingCard", "Form", "SaveButton"],
+        source: { file: "src/views/Billing.tsx", line: 142, column: 9 },
+      },
+    });
+    expect(JSON.stringify(click)).not.toContain("s3cret");
+    expect(bare).toMatchObject({ kind: "click", selector: "a" });
+    expect(bare!.kind === "click" && bare!.component).toBeUndefined();
+  });
+
+  it("shows the components and the source file in the timeline and in event details", () => {
+    const [click] = indexEvents(
+      [
+        {
+          kind: "click",
+          t: START + 1000,
+          selector: 'button[data-testid="save"]',
+          text: "Save",
+          tag: "button",
+          x: 10,
+          y: 20,
+          pageUrl: "http://localhost:5173/billing",
+          component: {
+            name: "SaveButton",
+            stack: ["BillingCard", "SaveButton"],
+            source: { file: "src/views/Billing.tsx", line: 142, column: 9 },
+          },
+        },
+      ],
+      meta,
+    );
+    expect(renderEvent(click!)).toBe(
+      [
+        '[0:01 #0] Clicked <button> "Save" (button[data-testid="save"]) at 10,20 · <BillingCard > SaveButton> src/views/Billing.tsx:142:9',
+        "    component: BillingCard > SaveButton",
+        "    source: src/views/Billing.tsx:142:9",
+        "    page: http://localhost:5173/billing",
+      ].join("\n"),
+    );
+    expect(buildTimeline(meta, [click!], null).join("\n")).toContain("<BillingCard > SaveButton> src/views/Billing.tsx:142:9");
+  });
+});
+
 describe("tab events", () => {
   const tabs = indexEvents(
     [

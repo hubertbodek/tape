@@ -97,6 +97,25 @@ export interface TabEvent extends EventBase {
   initial?: boolean;
 }
 
+/** Where a clicked element's JSX was written, in a development build: the file as the project names it, 1-based. */
+export interface SourceLocation {
+  file: string;
+  line?: number;
+  column?: number;
+}
+
+/**
+ * The React components above a clicked element. Names and source locations only: props and state are never read.
+ * Absent on pages without React, and on older recordings.
+ */
+export interface ClickComponent {
+  /** The nearest component, e.g. "SaveButton". */
+  name?: string;
+  /** Up to 5 components, outermost first, e.g. ["BillingCard", "SaveButton"]. */
+  stack?: string[];
+  source?: SourceLocation;
+}
+
 export interface ClickEvent extends EventBase {
   kind: "click";
   selector: string;
@@ -104,6 +123,7 @@ export interface ClickEvent extends EventBase {
   tag?: string;
   x?: number;
   y?: number;
+  component?: ClickComponent;
 }
 
 export interface InputEvent extends EventBase {

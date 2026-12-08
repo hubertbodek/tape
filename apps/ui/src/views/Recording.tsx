@@ -926,6 +926,7 @@ function Summary({ e }: { e: Row }) {
       return (
         <>
           {e.text ? `“${e.text}” ` : ""}
+          {e.component?.name ? <span className="type-code">{`<${e.component.name}>`} </span> : null}
           <span className="type-code text-muted-foreground">{e.selector}</span>
         </>
       );
@@ -971,6 +972,17 @@ function status(e: Extract<IndexedEvent, { kind: "network" }>): string {
   return [head, e.durationMs != null && `${Math.round(e.durationMs)} ms`, e.resourceType].filter(Boolean).join(" · ");
 }
 
+type ClickComponent = NonNullable<Extract<IndexedEvent, { kind: "click" }>["component"]>;
+
+/** "BillingCard > SaveButton", outermost first. */
+const componentStack = (c?: ClickComponent) => (c?.stack?.length ? c.stack : c?.name ? [c.name] : []).join(" > ") || undefined;
+
+/** "src/views/Billing.tsx:142:9" */
+const sourceLabel = (c?: ClickComponent) => {
+  const s = c?.source;
+  return s ? `${s.file}${s.line ? `:${s.line}${s.column ? `:${s.column}` : ""}` : ""}` : undefined;
+};
+
 function Detail({ e }: { e: IndexedEvent }) {
   if (e.kind === "network") {
     return (
@@ -995,6 +1007,8 @@ function Detail({ e }: { e: IndexedEvent }) {
   }
   return (
     <>
+      {e.kind === "click" && <Block title="Component">{componentStack(e.component)}</Block>}
+      {e.kind === "click" && <Block title="Source">{sourceLabel(e.component)}</Block>}
       <Block title="Page">{e.pageUrl}</Block>
       {"selector" in e && <Block title="Selector">{e.selector}</Block>}
     </>

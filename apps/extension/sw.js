@@ -1,6 +1,7 @@
 // Service worker: keeps one WebSocket to the Tape daemon on this Mac. The daemon says when a
 // recording starts and stops; while it runs, page events and browser-level events go to it.
 const DAEMON = "ws://127.0.0.1:47823/ext";
+importScripts("sourcemap.js");
 const MAX_BUFFER = 5000;
 
 let ws = null;
@@ -240,9 +241,39 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   for (const e of msg.events) {
     e.tabId = tabId;
     e.pageUrl = e.pageUrl || sender.url || (sender.tab && sender.tab.url);
-    push(e);
+    if (e.kind === "click" && e.component && Array.isArray(e.component.frames)) pushWithSource(e, sender.origin);
+    else push(e);
   }
 });
+
+// A React 19 click names its JSX by positions in the code the browser ran, nearest element first. Map them to the
+// files they were written in and keep the first outside node_modules; a page without source maps keeps the browser's
+// position. Fetched from here, not the page, so these requests never show up as the page's own network traffic.
+async function pushWithSource(e, origin) {
+  const { frames, ...component } = e.component;
+  e.component = component;
+  const list = frames.filter((f) => f && typeof f.url === "string").slice(0, 6);
+  if (list.length) {
+    const first = { file: tapeSourceMap.displayPath(list[0].url), line: list[0].line, column: list[0].column };
+    let timer;
+    const resolve = async () => {
+      let fallback = null;
+      for (const frame of list) {
+        const at = await tapeSourceMap.resolveFrame(frame, origin);
+        if (!/(^|\/)node_modules\//.test(at.file)) return at;
+        fallback = fallback || at;
+      }
+      return fallback;
+    };
+    try {
+      component.source = await Promise.race([resolve(), new Promise((done) => (timer = setTimeout(done, 1500, first)))]);
+    } catch {
+      component.source = first;
+    }
+    clearTimeout(timer);
+  }
+  push(e);
+}
 
 // ---------- browser-level events the page cannot see ----------
 chrome.webNavigation.onCommitted.addListener((d) => {

@@ -7,6 +7,7 @@
 - Documents and failed assets (404 image, blocked script) from `chrome.webRequest` (`requestId` starting with `w`); the webRequest copy of a hooked fetch/XHR is dropped, so each API call appears once.
 - Console: every level, uncaught errors (`origin: "exception"`) and unhandled rejections, with stacks.
 - Clicks with a CSS selector (prefers `data-testid`) and label; typed values on change; password and card fields masked (`••••••••`).
+- On React pages, a click's `component`: up to 5 component names (outermost first) and, in development builds, the source of the clicked element's JSX. React 18 gives it directly (`_debugSource`); React 19 gives a stack position in the served code (`_debugStack`), which the service worker maps through the script's source map (`sourcemap.js`, same-origin scripts only). relay.js asks page-hook.js synchronously (`__tape_inspect` → `__tape_component`), so the click is still one event. Minified production names (one or two letters) and props/state are never recorded.
 - Navigations (including reloads).
 - Tab switches: a `tab` event (URL, title) each time another tab comes to the front, and one with `initial: true` for the tab in front at start.
 - Capture scope: `activeTab` (default, follows the tab in front) or `allTabs`; stored as `meta.captureScope`; the browser named in `meta.sources` by the app that owns the extension's socket (Helium, Arc…), not only by the brand the extension reports.
@@ -31,7 +32,8 @@ node .agents/skills/verify-tape/scripts/journey.ts "$RUN" --no-speech   # captur
 - Page actions: `page.reload()`, `page.fill("input[name=email]", …)`, `page.fill("input[name=pw]", …)`, `page.click("#save")`, then `other.bringToFront()` and back (a second tab opened before start).
 - Read back: `GET /api/recordings/<id>/events` (indexed, windowed) or `$TAPE_HOME/recordings/<id>/events.jsonl` (raw).
 - Checks in `summary.json`: one POST `/api/save` with 500 and both bodies, `authorization: [redacted]`, XHR body, document 200, navigation, 404 image, console.error, exception, click selector `button[data-testid="save-button"]`, email typed, password masked, tab events (start tab, switch to the other tab and back), browser named by its app, no `secret-token` / `hunter22` anywhere in `events.jsonl`.
-- More cases (all-tabs vs active-tab switching, tabs opened before the extension): `apps/daemon/test/e2e/`, run with `npm run test:e2e`.
+- React components: step 9b of the journey starts Tape's own viewer on the Vite dev server (React 19, `e2e/viewer.vite.config.ts`, proxying to the run's daemon), records a second recording in which it clicks the Tape logo, and checks the click names `… > Header > Link` with the `<a` line in `src/router.tsx`, that no `/src/*.tsx` request shows up as network traffic, and the MCP timeline. Evidence: `recording/react-events.json`, `mcp/get_recording-react.txt`, `ui/react-dev-viewer-during-recording.png`.
+- More cases (all-tabs vs active-tab switching, tabs opened before the extension, React 19 dev and production builds and React 18 fibers in `extension-react.e2e.test.ts`): `apps/daemon/test/e2e/`, run with `npm run test:e2e`.
 
 ## Gotchas
 
