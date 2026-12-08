@@ -180,6 +180,9 @@ describe("dictation: text", () => {
     // Code and links are speech: a subscript and a site name stay.
     expect(cleanWhisperText("Return items[0] from the list.")).toBe("Return items[0] from the list.");
     expect(cleanWhisperText("Open amara.org and check the subtitles.")).toBe("Open amara.org and check the subtitles.");
+    expect(cleanWhisperText("Open amara.org.")).toBe("Open amara.org.");
+    expect(cleanWhisperText("Use [skip ci] in the commit title.")).toBe("Use [skip ci] in the commit title.");
+    expect(cleanWhisperText("Hello [ Silence ] there [Music playing]")).toBe("Hello there");
   });
 
   it("strips English and Polish hesitations without touching real words", () => {
@@ -239,6 +242,7 @@ describe("dictation: text", () => {
     ).toBe("The meeting is at 6 on Tuesday, and bring the laptop.");
     // A correction takes back only the words before it.
     expect(sanitizePolish("Do restart the daemon.", "No, do not restart the daemon.")).toBeNull();
+    expect(sanitizePolish("Tell me what to do. Do restart the daemon.", "Tell me what to do, no, do not restart the daemon.")).toBeNull();
     // "nie" and "no" are words, not a correction, unless a pause sets them apart.
     expect(sanitizePolish("Sprawdź proszę logi w CI, to ważne.", "Yyy, to nie działa, sprawdź proszę logi w CI.")).toBeNull();
     expect(

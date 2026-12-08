@@ -101,9 +101,13 @@ export function vocabularyPrompt(terms: readonly string[]): string | undefined {
   return prompt ? `${prompt}.` : undefined;
 }
 
-/** Whisper writes these for silence, music and noise, and subtitle credits it learned from films. */
-const NON_SPEECH = /(?<![\p{L}\p{N}_)\]])\[[^\]]*\]|\((?:music|muzyka|silence|cisza|applause|laughter|noise)[^)]*\)|\*[^*]*\*/giu;
-const CREDITS = /^(?:napisy (?:stworzone|wykonane)|subtitles by|transcribed by)\b.*$|^[^.!?]*\bamara\.org[.!]?$/iu;
+/**
+ * Whisper writes these for silence, music and noise, and subtitle credits it learned from films. Only known markers go:
+ * "items[0]" or "[skip ci]" is speech.
+ */
+const NON_SPEECH =
+  /(?<![\p{L}\p{N}_)\]])\[\s*(?:blank_audio|[^\]]*\b(?:music|muzyka|silence|cisza|applause|laughter|noise|inaudible|sound|typing)\b[^\]]*)\s*\]|\((?:music|muzyka|silence|cisza|applause|laughter|noise)[^)]*\)|\*[^*]*\*/giu;
+const CREDITS = /^(?:napisy (?:stworzone|wykonane)|subtitles by|transcribed by)\b.*$/iu;
 
 /** Whisper's text as one clean line: non-speech markers and subtitle credits dropped, spaces collapsed. */
 export function cleanWhisperText(raw: string): string {
@@ -187,7 +191,7 @@ const words = (text: string): string[] => text.toLocaleLowerCase().match(/[\p{L}
  * How many of the speaker's words the cleanup lost: words of the input, past hesitations and filler, that the reply no
  * longer has. A term from the vocabulary in the reply stands in for the word Whisper misspelled.
  */
-function droppedWords(reply: string, input: string, vocabulary: readonly string[]): number {
+function droppedWords(reply: string, input: string, vocabulary: readonly string[], spoken = input): number {
   const kept = new Map<string, number>();
   for (const w of words(reply)) kept.set(w, (kept.get(w) ?? 0) + 1);
   let dropped = 0;
@@ -197,8 +201,9 @@ function droppedWords(reply: string, input: string, vocabulary: readonly string[
     if (left > 0) kept.set(w, left - 1);
     else dropped++;
   }
-  // Only a term the input did not already have can stand in for a misspelled word.
-  const terms = new Set(vocabulary.flatMap(words));
+  // Only a term the speaker's text did not already have can stand in for a misspelled word.
+  const heard = new Set(words(spoken));
+  const terms = new Set(vocabulary.flatMap(words).filter((w) => !heard.has(w)));
   const respelled = [...kept].reduce((n, [w, c]) => n + (terms.has(w) ? c : 0), 0);
   return Math.max(0, dropped - respelled);
 }
@@ -224,11 +229,11 @@ export function sanitizePolish(reply: string, input: string, vocabulary: readonl
   if (!s) return null;
   if (s.length > input.length * 1.3 + 20) return null;
   if (input.length > 20 && s.length < input.length * 0.4) return null;
-  // Only a self-correction takes words back, and only those up to it; every word after stays (one in 20 may change
-  // form, as "five" → "5"). So "No, do not restart it" cannot lose its "not".
+  // Only a self-correction takes words back, and only those before it: every word after the last one stays (one in 20
+  // may change form, as "five" → "5"). So "…, no, do not restart it" cannot lose its "not".
   const last = [...input.matchAll(CORRECTIONS)].at(-1);
-  const takeBack = last ? words(input.slice(0, last.index + last[0].length)).length : 0;
-  if (droppedWords(s, input, vocabulary) > takeBack + Math.floor(words(input).length / 20)) return null;
+  const after = last ? input.slice(last.index + last[0].length) : input;
+  if (droppedWords(s, after, vocabulary, input) > Math.floor(words(after).length / 20)) return null;
   return s;
 }
 

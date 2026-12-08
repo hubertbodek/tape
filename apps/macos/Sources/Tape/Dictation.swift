@@ -110,8 +110,12 @@ final class Dictation {
             hud.flash("Could not listen: \(error.localizedDescription)", error: true, seconds: 3)
             return
         }
-        // Carbon matches modifiers exactly: Esc alone, and Esc while the shortcut's modifiers are still held.
-        escape = Set([0, shortcut?.modifiers ?? 0]).compactMap {
+        // Carbon matches modifiers exactly: Esc alone, and Esc with any of the shortcut's modifiers still held.
+        var held: Set<Int> = [0]
+        for mask in [controlKey, optionKey, shiftKey, cmdKey] where (shortcut?.modifiers ?? 0) & mask != 0 {
+            held.formUnion(held.map { $0 | mask })
+        }
+        escape = held.compactMap {
             Hotkey(keyCode: kVK_Escape, modifiers: $0, onPress: { [weak self] in self?.cancel(flash: true) })
         }
         if machine.mode == .toggle, let shortcut { hud.show(.latched(shortcut.label)) } else { hud.show(.listening) }
@@ -173,6 +177,14 @@ final class Dictation {
     }
 
     // MARK: Insert
+
+    /// Quitting within a second of a paste: the earlier clipboard comes back now, not never.
+    func flushPendingRestore() {
+        guard let pending = pendingRestore else { return }
+        pending.work.cancel()
+        pendingRestore = nil
+        _ = restoreAfterPaste(pending.snapshot, on: NSPasteboard.general, ours: pending.ours)
+    }
 
     private func deliver(_ result: DictationResult) {
         let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)

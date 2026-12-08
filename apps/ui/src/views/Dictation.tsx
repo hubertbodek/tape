@@ -231,18 +231,20 @@ export function DictationSection() {
               </p>
               <Button
                 disabled={!vocabularyDirty || save.isPending}
-                onClick={() =>
+                onClick={() => {
+                  const submitted = draft;
                   save.mutate(
                     { vocabulary: asTerms(vocabulary) },
                     {
                       onSuccess: () => {
-                        setDraft(undefined);
+                        // Words typed while it saved stay in the box.
+                        setDraft((d) => (d === submitted ? undefined : d));
                         toast.success("Saved");
                       },
                       onError: (err) => toast.error(`Could not save: ${err.message}`),
                     },
-                  )
-                }
+                  );
+                }}
               >
                 Save vocabulary
               </Button>

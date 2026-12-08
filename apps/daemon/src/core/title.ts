@@ -539,6 +539,7 @@ export async function ollamaChat(
   if (!isLoopbackUrl(baseUrl)) return null;
 
   let model = opts.ollamaModel ?? process.env.TAPE_OLLAMA_MODEL;
+  if (model && isCloudModel({ name: model })) return null;
   if (!model) {
     try {
       const res = await fetch(`${baseUrl}/api/tags`, { signal: AbortSignal.timeout(opts.ollamaProbeTimeoutMs ?? 800) });

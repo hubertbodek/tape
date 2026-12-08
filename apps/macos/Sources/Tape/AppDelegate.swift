@@ -113,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     func applicationWillTerminate(_ notification: Notification) {
         dictation.cancel(flash: false) // a take in progress leaves no audio on disk
+        dictation.flushPendingRestore()
         daemon.stopChild()
     }
 
