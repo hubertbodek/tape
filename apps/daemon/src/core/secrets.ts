@@ -57,7 +57,7 @@ const ENV_KEY = String.raw`(?:^|[\s;$#>-])(?:export\s+|set\s+)?([A-Z][A-Z0-9_]*|
  * (the rest of the line before a comment), so "run: DB_PASSWORD=…" is read as the assignment it holds.
  */
 const ENV_LINES = [
-  new RegExp(`${ENV_KEY}\\s*(=)\\s*("[^"]*"|'[^']*'|.*?)(?=\\s+[A-Za-z_][A-Za-z0-9_]*=|\\s+#|\\s*$)`, "d"),
+  new RegExp(`${ENV_KEY}\\s*(=)\\s*("[^"]*"|'[^']*'|.*?(?=\\s+[A-Za-z_][A-Za-z0-9_]*=|\\s+#|\\s*$))`, "d"),
   new RegExp(`${ENV_KEY}\\s*(:)\\s+(.*?)(?:\\s+#.*)?\\s*$`, "d"),
 ];
 /** How many keys in one line the env rules read: PGHOST=db PGPASSWORD=… */
@@ -205,13 +205,16 @@ export function findSecrets(lines: readonly string[]): SecretSpan[] {
       for (let from = 0, n = 0; n < ENV_KEYS_PER_LINE; n++) {
         const env = rule.exec(text.slice(from));
         if (!env) break;
-        const value = env[3]!;
-        // A lowercase key set to a bare name without digits is code (token = data), not a value.
-        const code = /[a-z]/.test(env[1]!) && /^[A-Za-z_$][\w$]*;?$/.test(value) && !/\d/.test(value);
-        // After a colon, prose is as likely as YAML ("TOKEN: Expired!"): one word with a digit only.
-        const prose = env[2] === ":" && (/\s/.test(value) || !/\d/.test(value));
         const key = env[1]!.toUpperCase();
-        if (!code && !prose && ENV_SECRET_KEY.test(key) && !placeholder(value, { numeric: NUMERIC_PASSWORD_KEY.test(key) })) {
+        // An unquoted value may run into a command (APP_PASSWORD=pw42 node -e '…'): its first word is tried too.
+        const value = [env[3]!, env[2] === "=" ? env[3]!.split(/\s/)[0]! : ""].find((v) => {
+          // A lowercase key set to a bare name without digits is code (token = data), not a value.
+          const code = /[a-z]/.test(env[1]!) && /^[A-Za-z_$][\w$]*;?$/.test(v) && !/\d/.test(v);
+          // After a colon, prose is as likely as YAML ("TOKEN: Expired!"): one word with a digit only.
+          const prose = env[2] === ":" && (/\s/.test(v) || !/\d/.test(v));
+          return v && !code && !prose && ENV_SECRET_KEY.test(key) && !placeholder(v, { numeric: NUMERIC_PASSWORD_KEY.test(key) });
+        });
+        if (value) {
           const at = from + env.indices![3]![0];
           add(line, at, at + value.length, "env-secret");
           // The same value anywhere else on the line ("# was …"), quoted or not, is the same secret.

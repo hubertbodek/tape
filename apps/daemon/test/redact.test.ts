@@ -121,6 +121,8 @@ describe("secret detection", () => {
     scrubbed("password: hunter22 password: hunter22", "hunter22");
     scrubbed("APP_PASSWORD=red maple river", "red maple river");
     scrubbed("APP_PASSWORD=localPass42 DB_PASSWORD=oldPass42", "localPass42", "oldPass42");
+    scrubbed("APP_PASSWORD=localPass42 node -e 'console.log(123)'", "localPass42");
+    scrubbed("APP_PASSWORD='red (maple) river' npm run dev", "red (maple) river");
     expect(kinds('{"secretKey": "hunter22x"}')).toEqual([["env-secret", "hunter22x"]]);
     expect(kinds('  dbPassword: "hunter22x",')).toEqual([["env-secret", "hunter22x"]]);
   });
