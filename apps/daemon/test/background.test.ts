@@ -163,8 +163,9 @@ describe("backgroundRequests", () => {
       get(1600, "/api/g", { method: "PATCH" }),
       get(1700, "/api/h", { method: "DELETE", status: 204 }),
       get(1800, "wss://app.test/live", { resourceType: "websocket", status: 101 }),
-      // Not an API call until EventSource capture lands (#101), so today this row is out of the timeline either way.
       get(1900, "/api/events", { resourceType: "eventsource" }),
+      // A fetch that read an event stream: its messages mark it, whatever its content type says.
+      get(1950, "/api/completions", { stream: { messages: [], total: 3, bytes: 120 } }),
       get(2000, "/api/chat", { mimeType: "Text/Event-Stream; charset=utf-8" }),
     ];
     expect(folded(raw)).toEqual([]);

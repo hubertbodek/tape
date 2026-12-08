@@ -11,7 +11,10 @@ const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 /** A WebSocket or event stream: one line per connection, however many messages it carries. */
 function isStream(e: NetworkEvent): boolean {
   return (
-    e.resourceType === "websocket" || e.resourceType === "eventsource" || (e.mimeType ?? "").toLowerCase().includes("text/event-stream")
+    e.stream !== undefined ||
+    e.resourceType === "websocket" ||
+    e.resourceType === "eventsource" ||
+    (e.mimeType ?? "").toLowerCase().includes("text/event-stream")
   );
 }
 
