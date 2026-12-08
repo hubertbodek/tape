@@ -230,10 +230,48 @@ export interface TapeSettings {
   retentionStartsAt?: string;
   /** The upgrade notice: `count` recordings go to the Trash at `at`. Absent once dismissed or past. */
   notice?: { at: string; count: number };
+  /** The app's panel after a recording stops (#90). Absent until Settings saves it, which means off. */
+  postStopHud?: PostStopHud;
+  /** Local agents the panel can send a recording to (#90). Absent until Settings saves some. */
+  dispatch?: DispatchSettings;
+}
+
+/** The post-stop panel: shown after each stop when enabled; focusOnStop takes the keyboard at once. */
+export interface PostStopHud {
+  enabled: boolean;
+  focusOnStop: boolean;
+}
+
+/** A local agent the post-stop panel sends recordings to; the panel's key is its place in the list (1 to 9). */
+export interface DispatchTarget {
+  /** Stable across edits, so the app keeps asking for the same one. */
+  id: string;
+  name: string;
+  /** Split like shell words and run without a shell; {{ref}}, {{note}}, {{url}}, {{id}}, {{number}} fill arguments. */
+  command: string;
+  /** Where the command runs (/… or ~/…); the home folder when absent. */
+  cwd?: string;
+}
+
+export interface DispatchSettings {
+  targets: DispatchTarget[];
+}
+
+/** POST /api/recordings/<id>/dispatch's answer once the command started. */
+export interface DispatchResult {
+  ok: true;
+  target: string;
+  /** The command's output, for when it did not do what the person expected. */
+  log: string;
+  /** Set when the command already finished (successfully) before Tape answered, like `open`. */
+  exitCode?: number;
 }
 
 /** PUT /api/settings: every field is optional and only the given ones change. */
 export interface SettingsPatch {
   retentionDays?: RetentionDays;
   dismissNotice?: true;
+  postStopHud?: Partial<PostStopHud>;
+  /** Replaces the whole list; a target without an id gets one. */
+  dispatch?: { targets: (Omit<DispatchTarget, "id"> & { id?: string })[] };
 }

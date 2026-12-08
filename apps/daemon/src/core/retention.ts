@@ -2,8 +2,9 @@
 // <TAPE_HOME>/settings.json because the daemon owns the library and also runs without the app.
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { patchPostStopHud, readDispatch, readPostStopHud, validateTargets } from "./dispatch.ts";
 import { isValidOllamaModelName } from "./title.ts";
-import type { RecordingMeta, RetentionDays, SettingsPatch, TapeSettings } from "./types.ts";
+import type { DispatchSettings, PostStopHud, RecordingMeta, RetentionDays, SettingsPatch, TapeSettings } from "./types.ts";
 
 export const DAY_MS = 86_400_000;
 export const RETENTION_CHOICES: readonly RetentionDays[] = [7, 14, 30, 90, null];
@@ -22,6 +23,10 @@ export interface StoredSettings {
   noticeDismissed?: boolean;
   /** Preferred local Ollama model for auto-titling; absent means Auto. */
   titleModel?: string;
+  /** The app's post-stop panel (#90; core/dispatch.ts). */
+  postStopHud?: PostStopHud;
+  /** Local agents the panel sends recordings to (#90; core/dispatch.ts). */
+  dispatch?: DispatchSettings;
 }
 
 export function isRetentionDays(value: unknown): value is RetentionDays {
@@ -55,8 +60,12 @@ async function readStored(home: string): Promise<StoredSettings | null> {
       !Number.isNaN(Date.parse(r.retentionStartsAt)) && { retentionStartsAt: r.retentionStartsAt }),
     ...(r.noticeDismissed === true && { noticeDismissed: true }),
     ...(typeof r.titleModel === "string" && isValidOllamaModelName(r.titleModel) && { titleModel: r.titleModel.trim() }),
+    ...optional("postStopHud", readPostStopHud(r.postStopHud)),
+    ...optional("dispatch", readDispatch(r.dispatch)),
   };
 }
+
+const optional = <K extends string, V>(key: K, value: V | undefined) => (value === undefined ? {} : ({ [key]: value } as Record<K, V>));
 
 export async function saveSettings(home: string, settings: StoredSettings): Promise<void> {
   const target = settingsFile(home);
@@ -93,12 +102,15 @@ export function settingsView(settings: StoredSettings, metas: RecordingMeta[], n
       !settings.noticeDismissed && {
         notice: { at: startsAt, count: expired(metas, settings.retentionDays, Date.parse(startsAt)).length },
       }),
+    ...optional("postStopHud", settings.postStopHud),
+    ...optional("dispatch", settings.dispatch),
   };
 }
 
 /**
  * Applies PUT /api/settings. Choosing a retention is the person's own decision, so it also ends the
  * upgrade's grace period and its notice. Throws (status 400) on a value Settings does not offer.
+ * The post-stop panel and dispatch targets are checked here too; who may change them is server.ts's call.
  */
 export function applyPatch(settings: StoredSettings, body: unknown): StoredSettings {
   const patch = (body && typeof body === "object" ? body : {}) as SettingsPatch & Record<string, unknown>;
@@ -111,5 +123,11 @@ export function applyPatch(settings: StoredSettings, body: unknown): StoredSetti
     delete next.noticeDismissed;
   }
   if (patch.dismissNotice === true) next.noticeDismissed = true;
+  if ("postStopHud" in patch) next.postStopHud = patchPostStopHud(settings.postStopHud, patch.postStopHud);
+  if ("dispatch" in patch) {
+    const raw = patch.dispatch as unknown;
+    if (!raw || typeof raw !== "object") throw Object.assign(new Error("dispatch must be an object"), { status: 400 });
+    next.dispatch = { targets: validateTargets((raw as { targets?: unknown }).targets) };
+  }
   return next;
 }

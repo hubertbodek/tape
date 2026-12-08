@@ -901,6 +901,98 @@ try {
   );
   await mcp.close();
 
+  // 9b. Quick dispatch (#90). The person adds an agent in Settings → Quick dispatch (here a script that writes the
+  //     argv it got, NUL-separated), then the post-stop panel sends this recording to it with a note, through the
+  //     call Daemon.swift dispatch(id:target:note:) makes. The note is hostile: it must arrive as one argument, and
+  //     nothing in it may run. The panel itself is native (PostStopHUD.swift): a human step.
+  {
+    const dispatchDir = join(runDir, "dispatch");
+    await mkdir(dispatchDir, { recursive: true });
+    const argvFile = join(dispatchDir, "argv.bin");
+    const agent = join(dispatchDir, "agent.sh");
+    await writeFile(
+      agent,
+      `#!/bin/sh\ncd '${dispatchDir}' || exit 9\nfor a in "$@"; do printf '%s\\0' "$a"; done > '${argvFile}'\necho "agent got $# arguments"\n`,
+      {
+        mode: 0o755,
+      },
+    );
+    const settingsPage = await context.newPage();
+    await settingsPage.goto(`http://localhost:${PORT}/settings`);
+    await settingsPage.getByRole("checkbox", { name: "Show the quick-dispatch panel when a recording stops" }).check();
+    await settingsPage.getByRole("button", { name: "Add Script" }).click();
+    await settingsPage.getByRole("textbox", { name: "Name of agent 1" }).fill("Journey agent");
+    await settingsPage.getByRole("textbox", { name: "Command of agent 1" }).fill(`${agent} --ref {{ref}} {{note}}`);
+    await settingsPage.getByRole("textbox", { name: "Working directory of agent 1" }).fill(dispatchDir);
+    await settingsPage.getByRole("button", { name: "Save agents" }).click();
+    await settingsPage.getByRole("button", { name: "Save agents" }).isDisabled();
+    for (let end = Date.now() + 5000; Date.now() < end; await sleep(100)) {
+      const s = await api<{ dispatch?: { targets: unknown[] } }>("/api/settings");
+      if (s.dispatch?.targets.length) break;
+    }
+    await settingsPage.screenshot({ path: join(EVIDENCE, "ui", "settings-dispatch.png"), fullPage: true });
+    await settingsPage.close();
+    const stored = JSON.parse(await readFile(join(env.TAPE_HOME!, "settings.json"), "utf8")) as {
+      postStopHud?: unknown;
+      dispatch?: { targets: { id: string; name: string; command: string; cwd?: string }[] };
+    };
+    const target = stored.dispatch?.targets[0];
+    check(
+      "quick dispatch: Settings saves the panel and the agent to settings.json",
+      JSON.stringify(stored.postStopHud) === JSON.stringify({ enabled: true, focusOnStop: false }) &&
+        target?.name === "Journey agent" &&
+        target.cwd === dispatchDir,
+      JSON.stringify(stored),
+    );
+
+    const hostile = `"; touch PWNED; $(touch PWNED2) \`touch PWNED3\` --dangerously-skip-permissions`;
+    const extensionOrigin = `chrome-extension://${EXTENSION_IDS[0]}`;
+    const refused = await fetch(`${BASE}/api/recordings/${created.id}/dispatch`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: extensionOrigin },
+      body: JSON.stringify({ target: target?.id, note: hostile }),
+    });
+    const refusedSettings = await fetch(`${BASE}/api/settings`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", origin: extensionOrigin },
+      body: JSON.stringify({ dispatch: { targets: [] } }),
+    });
+    check(
+      "quick dispatch: the extension's origin can neither run a target nor change them (403)",
+      refused.status === 403 && refusedSettings.status === 403 && !existsSync(argvFile),
+      `${refused.status} ${refusedSettings.status}`,
+    );
+
+    const reply = await fetch(`${BASE}/api/recordings/${created.id}/dispatch`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ target: target?.id, note: hostile }),
+    });
+    const replied = (await reply.json()) as { ok?: boolean; target?: string; log?: string; error?: string };
+    for (let end = Date.now() + 5000; !existsSync(argvFile) && Date.now() < end; await sleep(50));
+    const argv = existsSync(argvFile) ? (await readFile(argvFile, "utf8")).split("\0").slice(0, -1) : [];
+    const { ref } = await api<{ ref: string }>(`/api/recordings/${created.id}`);
+    check(
+      "quick dispatch: POST /api/recordings/<id>/dispatch starts the agent",
+      reply.status === 200 && replied.ok === true,
+      JSON.stringify(replied),
+    );
+    check(
+      "quick dispatch: the agent gets the ref and the note as separate arguments, verbatim",
+      JSON.stringify(argv) === JSON.stringify(["--ref", ref, hostile]),
+      JSON.stringify(argv),
+    );
+    const pwned = (await readdir(dispatchDir)).filter((f) => f.startsWith("PWNED"));
+    check("quick dispatch: nothing in the note ran (no shell)", pwned.length === 0, pwned.join(", "));
+    const log = replied.log && existsSync(replied.log) ? await readFile(replied.log, "utf8") : "";
+    check(
+      "quick dispatch: the agent's output is in its log under TAPE_HOME/dispatch",
+      log.includes("agent got 3 arguments") && !!replied.log?.startsWith(join(env.TAPE_HOME!, "dispatch")),
+      replied.log,
+    );
+    if (replied.log) await copyFile(replied.log, join(EVIDENCE, "recording", "dispatch.log"));
+  }
+
   // 10. The viewer, as a person opens the pasted link.
   const viewer = await context.newPage();
   // Every EventSource holds one of the six connections a browser allows per host, across all its tabs, so a page
@@ -1904,6 +1996,7 @@ try {
       .catch(() => "")) ?? "";
   await retPage.screenshot({ path: join(EVIDENCE, "ui", "settings-retention.png"), fullPage: true });
   await retPage
+    .getByTestId("settings-retention")
     .getByRole("button", { name: "Save" })
     .click({ timeout: 5_000 })
     .catch(() => {});
@@ -2027,6 +2120,7 @@ try {
     .click({ timeout: 10_000 })
     .catch(() => {});
   await neverPage
+    .getByTestId("settings-retention")
     .getByRole("button", { name: "Save" })
     .click({ timeout: 5_000 })
     .catch(() => {});

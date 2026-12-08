@@ -32,7 +32,9 @@ import type {
   TitlePullProgress,
   TitleStatus,
 } from "../core/types.ts";
+import { cleanNote } from "../core/dispatch.ts";
 import { createAgents, type AgentOptions } from "./agents.ts";
+import { runDispatch, type DispatchOptions } from "./dispatch.ts";
 import { appOwningPort, browserLabel } from "./peer.ts";
 import { sanitizeEvents } from "./sanitize.ts";
 
@@ -76,6 +78,8 @@ export interface DaemonOptions {
   now?: () => number;
   /** How often to check whether a day passed since the last retention pass. Default: hourly. */
   retentionCheckMs?: number;
+  /** How quick-dispatch commands run (tests set the home, the environment and the grace period). */
+  dispatch?: Partial<DispatchOptions>;
 }
 
 interface ExtensionClient {
@@ -176,6 +180,17 @@ function trustedOrigin(req: IncomingMessage, selfPort: number, extensions: Set<s
   const origin = req.headers.origin;
   if (!origin) return true; // curl, the macOS app, tests
   if (extensions.has(origin)) return true;
+  return origin === `http://localhost:${selfPort}` || origin === `http://127.0.0.1:${selfPort}`;
+}
+
+/**
+ * Who may change or run quick dispatch (#90): the viewer this daemon serves, or a client without an Origin (the
+ * macOS app, curl). Not the browser extension, which other requests trust: these run commands on this Mac, so
+ * nothing a captured page reaches may set or start one.
+ */
+function localOrigin(req: IncomingMessage, selfPort: number): boolean {
+  const origin = req.headers.origin;
+  if (!origin) return true;
   return origin === `http://localhost:${selfPort}` || origin === `http://127.0.0.1:${selfPort}`;
 }
 
@@ -546,7 +561,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       if (path === "/api/setup" && method === "GET") return json(res, 200, await setupReport());
       if (path === "/api/settings" && method === "GET") return json(res, 200, await currentSettings());
       if (path === "/api/settings" && method === "PUT") {
-        const next = applyPatch(settings, await readBody(req, 64 * 1024));
+        const body = await readBody(req, 64 * 1024);
+        if (body && typeof body === "object" && ("dispatch" in body || "postStopHud" in body) && !localOrigin(req, port))
+          return json(res, 403, { error: "quick dispatch is set in Tape's own Settings" });
+        const next = applyPatch(settings, body);
         const changed = next.retentionDays !== settings.retentionDays || next.retentionStartsAt !== settings.retentionStartsAt;
         await saveSettings(home, next);
         settings = next;
@@ -721,6 +739,31 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           return json(res, 200, { ok: true });
         }
         if (sub === "stop" && method === "POST") return json(res, 200, await stopRecording(id, (await readBody(req)) as never));
+        if (sub === "dispatch" && method === "POST") {
+          if (!localOrigin(req, port)) return json(res, 403, { error: "forbidden origin" });
+          if (activeId === id) return json(res, 409, { error: "stop the recording first" });
+          const body = (await readBody(req, 16 * 1024)) as { target?: unknown; note?: unknown };
+          const target = settings.dispatch?.targets.find((t) => t.id === body.target);
+          if (!target) return json(res, 404, { error: `No quick-dispatch target ${JSON.stringify(body.target)}; add one in Settings` });
+          const meta = await store.readMeta(id);
+          const note = cleanNote(body.note);
+          const result = await runDispatch(
+            target,
+            {
+              ref: recordingRef(meta, { slug: true }),
+              note,
+              url: recordingLink(meta.id, `http://localhost:${port}`),
+              id: meta.id,
+              number: meta.number === undefined ? "" : String(meta.number),
+            },
+            { logDir: join(home, "dispatch"), ...opts.dispatch },
+          ).catch((err: Error & { status?: number }) => {
+            log(`dispatch of ${id} to ${target.name} failed: ${err.message}`);
+            throw err;
+          });
+          log(`dispatched ${id} to ${target.name} (log ${result.log})`);
+          return json(res, 200, result);
+        }
         if (sub === "events" && method === "POST") {
           const body = (await readBody(req)) as { events?: unknown[]; source?: CaptureSource };
           await addEvents(id, body.events ?? [], body.source);
