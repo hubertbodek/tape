@@ -134,10 +134,10 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
     if (complete) index!.setModel(engine!.model);
   }
 
-  /** Builds a damaged index again from the recordings. */
   /** Counts rebuilds, so an error seen on a file that was rebuilt since does not rebuild it again. */
   let generation = 0;
 
+  /** Builds a damaged index again from the recordings. */
   async function rebuild(seen: number) {
     if (seen !== generation) return;
     if (generation >= MAX_REBUILDS) {
@@ -159,6 +159,7 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
       log(`search: could not rebuild the index: ${(err as Error).message}`);
     }
     if (index) reconcile();
+    else log("search: could not rebuild the index; search scans recordings instead");
   }
 
   function removeNow(id: string) {
