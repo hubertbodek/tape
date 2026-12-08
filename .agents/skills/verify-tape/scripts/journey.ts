@@ -946,6 +946,18 @@ try {
     await logo.click();
     await ui.waitForTimeout(1500);
     await ui.screenshot({ path: join(EVIDENCE, "ui", "react-dev-viewer-during-recording.png") });
+    // The last click before stop: the worker's fetch of the clicked button's module (its source map) is held open, and
+    // the recording stops while it waits. The click must still be stored, with its components.
+    let heldLookup: (() => void) | undefined;
+    const lookupHeld = new Promise<void>((resolve) => {
+      void context.route(`${devUrl}/src/**`, (route) => {
+        if (!route.request().serviceWorker()) return route.continue();
+        resolve();
+        heldLookup = () => void route.continue().catch(() => {});
+      });
+    });
+    await ui.getByRole("button", { name: "Connect agent" }).click();
+    const held = await Promise.race([lookupHeld.then(() => true), sleep(5000).then(() => false)]);
     execFileSync(FFMPEG, [
       ...["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10:duration=10"],
       ...["-c:v", "libx264", "-pix_fmt", "yuv420p", join(media, "react-video.mp4")],
@@ -967,15 +979,17 @@ try {
       reactMeta = await api(`/api/recordings/${reactRec.id}`);
       if (reactMeta.status === "ready" || reactMeta.status === "failed") break;
     }
+    heldLookup?.();
+    await context.unroute(`${devUrl}/src/**`);
     const reactEvents = await api<Array<Record<string, any>>>(`/api/recordings/${reactRec.id}/events`);
     await writeFile(join(EVIDENCE, "recording", "react-events.json"), JSON.stringify(reactEvents, null, 2) + "\n");
     const reactClicks = reactEvents.filter((e) => e.kind === "click");
     const logoClick = reactClicks[0];
     const comp = logoClick?.component ?? {};
     check(
-      "React click in Tape's viewer is recorded once, with its component stack (… > Header > Link)",
+      "React clicks in Tape's viewer are recorded once each; the logo's has its component stack (… > Header > Link)",
       reactMeta.status === "ready" &&
-        reactClicks.length === 1 &&
+        reactClicks.length === 2 &&
         comp.name === "Link" &&
         Array.isArray(comp.stack) &&
         comp.stack.slice(-2).join(" > ") === "Header > Link",
@@ -995,6 +1009,15 @@ try {
       "the source-map lookups never appear as the page's network traffic",
       !reactEvents.some((e) => e.kind === "network" && /\/src\/.*\.tsx/.test(String(e.url))),
       JSON.stringify(reactEvents.filter((e) => e.kind === "network").map((e) => e.url)),
+    );
+    const lastClick = reactClicks[1];
+    check(
+      "a click whose source lookup is still running at stop is stored, with its components",
+      held &&
+        lastClick?.text === "Connect agent" &&
+        lastClick.component?.stack?.includes("Library") &&
+        typeof lastClick.component?.source?.file === "string",
+      JSON.stringify({ lookupHeldAtStop: held, click: lastClick ?? null }),
     );
     const reactOverview = (await mcp.callTool({ name: "get_recording", arguments: { recording: reactRec.ref } })) as {
       content: Array<{ type: string; text?: string }>;
