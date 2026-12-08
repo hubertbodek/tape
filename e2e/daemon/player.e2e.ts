@@ -53,7 +53,7 @@ describe("player", () => {
     await screen.getByRole("button", "Play").tap();
 
     await expect(screen.getByRole("button", "Pause")).toBeVisible();
-    await expect.poll(async () => (await player(browser)).t).toBeGreaterThan(0.2);
+    await expect.poll(async () => (await player(browser)).t, { timeout: 0 }).toBeGreaterThan(0.2); // as in playing()
     expect((await player(browser)).paused).toBe(false);
   });
 
