@@ -163,18 +163,26 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
 
   function removeNow(id: string) {
     if (!index!.state().has(id)) return;
-    if (!index!.remove(id)) retryCheckpoint(CHECKPOINT_TRIES);
+    if (!index!.remove(id)) retryCheckpoint();
     opts.onChange?.();
   }
 
   // A reader (the MCP server) held the log while a recording was removed: its deleted text stays there until a
   // checkpoint gets through.
+  // Each removal starts the count again; one timer serves them all.
   let checkpointTimer: NodeJS.Timeout | undefined;
-  function retryCheckpoint(tries: number) {
-    clearTimeout(checkpointTimer);
+  let checkpointTries = 0;
+  function retryCheckpoint() {
+    checkpointTries = CHECKPOINT_TRIES;
+    if (!checkpointTimer) armCheckpoint();
+  }
+  function armCheckpoint() {
     checkpointTimer = setTimeout(() => {
       enqueue(async () => {
-        if (!index!.checkpoint() && tries > 1) retryCheckpoint(tries - 1);
+        if (index!.checkpoint()) checkpointTries = 0;
+        else checkpointTries--;
+        checkpointTimer = undefined;
+        if (checkpointTries > 0 && !closing) armCheckpoint();
       });
     }, CHECKPOINT_RETRY_MS);
     checkpointTimer.unref();

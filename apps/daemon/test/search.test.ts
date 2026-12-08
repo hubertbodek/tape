@@ -344,7 +344,8 @@ describe("search: index and ranking", () => {
     expect(index.search("space")[0]).toMatchObject({ atMs: 18_000, snippet: "Page: app.test/workspace", match: "keyword" });
     // Short text and text with no words, as the scan of an unindexed recording finds them.
     expect(index.search("pa")[0]).toMatchObject({ atMs: 18_000 });
-    expect(index.search(".test/")[0]).toMatchObject({ atMs: 18_000 });
+    expect(index.search("/w")[0]).toMatchObject({ atMs: 18_000 });
+    expect(index.search("\0=")).toEqual([]);
   });
 
   it("builds a torn index file again instead of turning search off", async () => {

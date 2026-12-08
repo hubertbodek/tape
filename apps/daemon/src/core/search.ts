@@ -420,7 +420,8 @@ export class SearchIndex {
       }
       // Then text inside words ("space" in "workspace") and text with no words ("=>"), which FTS5 misses, as #73's
       // search found them.
-      const whole = fold(query).trim();
+      // SQLite reads a pattern up to its first NUL: without them, "\0=" cannot turn into "%".
+      const whole = fold(query).replace(/\0/g, "").trim();
       const inside =
         whole.length >= 2
           ? (this.db
