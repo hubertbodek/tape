@@ -77,6 +77,11 @@ async function startStreamSite(): Promise<StreamSite> {
       const timer = setInterval(() => res.write("x".repeat(4096)), 10);
       return res.on("close", () => clearInterval(timer));
     }
+    if (req.url === "/fail/stalled") {
+      // An error that sends a little and then nothing.
+      res.writeHead(500, { "content-type": "text/plain" });
+      return res.write("upstream said: ");
+    }
     if (req.url === "/gone.png") {
       res.writeHead(404);
       return res.end();
@@ -508,8 +513,14 @@ it("keeps real failures for a screenshot, without running the page's code or rea
       xhr.onloadend = resolve;
       xhr.send();
     });
-    // A failure the page does not read, and whose body never ends.
+    // An abort with the page's own reason rejects with that reason, and has not failed either.
+    const leaving = new AbortController();
+    const cancelled = fetch("/sse/endless?left", { signal: leaving.signal }).catch((reason) => reason);
+    leaving.abort("left the page");
+    const reason = await cancelled;
+    // Failures the page does not read: a body that never ends, and one that stalls.
     const failed = await fetch("/fail/endless");
+    await fetch("/fail/stalled");
     // Logging an object must not run its getters or its toJSON.
     let ran = 0;
     const state = {
@@ -527,15 +538,16 @@ it("keeps real failures for a screenshot, without running the page's code or rea
       text: "y".repeat(500),
     };
     console.warn("Save failed", state);
+    console.warn("bad buffer", new Float32Array(4_000_000), new Map([["a", 1]]));
     await new Promise((resolve) => {
       const img = new Image();
       img.onerror = resolve;
       img.src = "/gone.png";
       document.body.append(img);
     });
-    return { opaque: opaque.type, status: failed.status, ran };
+    return { opaque: opaque.type, reason, status: failed.status, ran };
   }, site.url);
-  expect(seenByPage).toEqual({ opaque: "opaque", status: 500, ran: 0 });
+  expect(seenByPage).toEqual({ opaque: "opaque", reason: "left the page", status: 500, ran: 0 });
 
   // The page hook answers the snapshot request with what it keeps; the page itself can ask.
   await page.waitForFunction(() => {
@@ -544,7 +556,7 @@ it("keeps real failures for a screenshot, without running the page's code or rea
     window.addEventListener("__tape_snapshot", take);
     window.dispatchEvent(new CustomEvent("__tape_snapshot_req"));
     window.removeEventListener("__tape_snapshot", take);
-    return kept.some((e) => e.url?.endsWith("/fail/endless"));
+    return ["/fail/endless", "/fail/stalled"].every((path) => kept.some((e) => e.url?.endsWith(path)));
   });
   // recentFailed is a top-level const of the service worker's script, which evaluate reads by name.
   const loads = () => worker.evaluate<number>("[...recentFailed.values()].flat().filter((e) => e.url.endsWith('/gone.png')).length");
@@ -562,13 +574,24 @@ it("keeps real failures for a screenshot, without running the page's code or rea
   };
   const events = await take();
   const failed = events.flatMap((e) => (e.kind === "network" ? [e] : []));
-  expect(failed.map((e) => new URL(e.url).pathname + new URL(e.url).search).sort()).toEqual(["/fail/endless", "/gone.png"]);
+  expect(failed.map((e) => new URL(e.url).pathname + new URL(e.url).search).sort()).toEqual([
+    "/fail/endless",
+    "/fail/stalled",
+    "/gone.png",
+  ]);
+  // A body that stalls is kept with what had arrived.
+  expect(failed.find((e) => e.url.endsWith("/fail/stalled"))).toMatchObject({
+    status: 500,
+    responseBody: "upstream said: ",
+    responseBodyTruncated: true,
+  });
   // Only the start of the endless body was read: what a screenshot keeps of it.
   const endless = failed.find((e) => e.url.endsWith("/fail/endless"));
   expect(endless).toMatchObject({ status: 500, resourceType: "fetch", responseBodyTruncated: true });
   expect(endless?.responseBody).toBe("x".repeat(20_000));
   expect(events.flatMap((e) => (e.kind === "console" ? [`${e.level}: ${e.message}`] : []))).toEqual([
     `warn: Save failed {"code":500,"live":[getter],"toJSON":[function toJSON],"nested":[Object],"list":[Array(3)],"text":"${"y".repeat(200)}…"}`,
+    "warn: bad buffer [Float32Array(4000000)] [Map(1)]",
   ]);
 
   // The tab moves on to another page: what failed to load on the last one is not this page's context.

@@ -251,6 +251,9 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 
 // ---------- browser-level events the page cannot see ----------
 chrome.webNavigation.onCommitted.addListener((d) => {
+  // The tab shows another document now, also when Back brought it from the cache with no request at all.
+  // What failed after the navigation began belonged to the page being left; the document's own load stays.
+  if (d.frameId === 0) forget(d.tabId, d.url);
   if (d.frameId !== 0 || !recording || !/^https?:|^file:/.test(d.url)) return;
   push({ kind: "navigation", t: Math.round(d.timeStamp), url: d.url, transition: d.transitionType, tabId: d.tabId });
 });
@@ -264,7 +267,7 @@ const FILTER = { urls: ["<all_urls>"] };
 chrome.webRequest.onBeforeRequest.addListener((d) => {
   if (recording && d.tabId >= 0) requestStarts.set(d.requestId, d.timeStamp);
   // The tab is leaving its page: what failed to load there says nothing about the next one.
-  if (d.type === "main_frame") recentFailed.delete(d.tabId);
+  if (d.type === "main_frame") forget(d.tabId);
 }, FILTER);
 
 // fetch/XHR are recorded here too, without bodies, as a fallback for pages whose hook did not run
@@ -329,13 +332,26 @@ function rememberFailed(event) {
 }
 chrome.tabs.onRemoved.addListener((tabId) => recentFailed.delete(tabId));
 
+/** Drops a tab's failed loads, except those of `keepUrl`. */
+function forget(tabId, keepUrl) {
+  const kept = keepUrl === undefined ? [] : (recentFailed.get(tabId) || []).filter((e) => e.url === keepUrl);
+  if (kept.length) recentFailed.set(tabId, kept);
+  else recentFailed.delete(tabId);
+}
+
 const within = (promise, ms) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), ms))]);
 
-/** The tab in front, and the recent errors of that tab (scope "activeTab") or of every open tab ("allTabs"). */
+/**
+ * The tab in front, and the recent errors of that tab (scope "activeTab") or of every open tab ("allTabs").
+ * `focused` says whether that tab's window has the keyboard: two profiles of one browser both answer, and
+ * the daemon then knows which of them is the one in front.
+ */
 async function snapshot(scope) {
   let front;
+  let focused = false;
   try {
     [front] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    focused = !!front && (await chrome.windows.get(front.windowId)).focused === true;
   } catch {}
   let tabs = front ? [front] : [];
   if (scope === "allTabs") {
@@ -344,11 +360,16 @@ async function snapshot(scope) {
       tabs = [...tabs, ...open.filter((t) => !front || t.id !== front.id)].slice(0, SNAPSHOT_TABS);
     } catch {}
   }
-  const events = [];
+  let events = [];
+  // Only the newest SNAPSHOT_EVENTS leave, so no more than twice that is held while the answers come in.
+  const add = (more) => {
+    events.push(...more);
+    if (events.length > 2 * SNAPSHOT_EVENTS) events = events.sort((a, b) => a.t - b.t).slice(-SNAPSHOT_EVENTS);
+  };
   await Promise.all(
     tabs.map(async (tab) => {
       if (tab.id === undefined || tab.discarded) return;
-      events.push(...(recentFailed.get(tab.id) || []));
+      add(recentFailed.get(tab.id) || []);
       let frames = [];
       try {
         frames = (await chrome.webNavigation.getAllFrames({ tabId: tab.id })) || [];
@@ -357,9 +378,7 @@ async function snapshot(scope) {
         frames.slice(0, SNAPSHOT_FRAMES).map(async (frame) => {
           try {
             const answer = await within(chrome.tabs.sendMessage(tab.id, { type: "tape-snapshot" }, { frameId: frame.frameId }), 400);
-            for (const e of (answer && answer.events) || []) {
-              events.push({ ...e, tabId: tab.id, pageUrl: e.pageUrl || answer.url || frame.url });
-            }
+            add(((answer && answer.events) || []).map((e) => ({ ...e, tabId: tab.id, pageUrl: e.pageUrl || answer.url || frame.url })));
           } catch {
             // chrome:// pages, the Web Store, PDFs, a frame still loading: no content script to answer.
           }
@@ -370,6 +389,7 @@ async function snapshot(scope) {
   events.sort((a, b) => a.t - b.t);
   return {
     tab: front && front.url ? { tabId: front.id, url: front.url, title: front.title || undefined } : undefined,
+    focused,
     events: events.slice(-SNAPSHOT_EVENTS),
   };
 }

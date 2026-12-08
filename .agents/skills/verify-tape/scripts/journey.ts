@@ -2767,7 +2767,7 @@ try {
     const body = await ask("get_network", { recording: shot.ref, index: [failedSave?.index ?? 0] }, "screenshot-get_network");
     check("screenshot: MCP get_network reads the failed request's body", body.text.includes("db timeout"), body.text.slice(0, 300));
 
-    // The editor saves: the flattened picture, then the annotations it was drawn from.
+    // The editor saves: the annotations it drew, kept aside, then the flattened picture, which publishes both.
     const flat = join(runDir, "media", "screenshot-annotated.png");
     execFileSync(FFMPEG, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x400:rate=1", "-frames:v", "1", flat]);
     const annotations = {
@@ -2781,15 +2781,25 @@ try {
         { type: "pixelate", rect: { x: 340, y: 220, width: 200, height: 40 } },
       ],
     };
-    await api(`/api/recordings/${shot.id}/image`, {
-      method: "PUT",
-      headers: { "content-type": "image/png" },
-      body: new Uint8Array(await readFile(flat)),
-    });
-    await api(`/api/recordings/${shot.id}/annotations`, {
+    await api(`/api/recordings/${shot.id}/annotations?staged=1`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(annotations),
+    });
+    const waiting = await api<ShotMeta>(`/api/recordings/${shot.id}`);
+    const waitingAnnotations = await api<{ items: unknown[] }>(`/api/recordings/${shot.id}/annotations`);
+    check(
+      "screenshot: annotations sent ahead of their picture publish nothing",
+      waiting.screenshot?.revision === 1 &&
+        waiting.screenshot.annotated === undefined &&
+        waitingAnnotations.items.length === 0 &&
+        (await readFile(join(shotDir, "image.png"))).equals(png),
+      JSON.stringify({ waiting: waiting.screenshot, items: waitingAnnotations.items.length }),
+    );
+    await api(`/api/recordings/${shot.id}/image?annotations=staged`, {
+      method: "PUT",
+      headers: { "content-type": "image/png" },
+      body: new Uint8Array(await readFile(flat)),
     });
     const edited = await api<ShotMeta>(`/api/recordings/${shot.id}`);
     const storedAnnotations = await api<typeof annotations>(`/api/recordings/${shot.id}/annotations`);
@@ -2881,7 +2891,11 @@ try {
         (await shotViewer.locator("video").count()) === 0,
       JSON.stringify({ shown, rowsShown, pageLine }),
     );
-    await shotViewer.locator("[data-event='network']", { hasText: /(^|\D)500(\D|$)/ }).locator("button").first().click();
+    await shotViewer
+      .locator("[data-event='network']", { hasText: /(^|\D)500(\D|$)/ })
+      .locator("button")
+      .first()
+      .click();
     await shotViewer.screenshot({ path: join(EVIDENCE, "ui", "screenshot.png") });
 
     await shotViewer.goto(`http://localhost:${PORT}/`);

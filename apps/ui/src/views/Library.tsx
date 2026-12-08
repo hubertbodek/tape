@@ -154,7 +154,9 @@ function RecordingCard({ r }: { r: Recording }) {
         {/* Lazy, so a library of a thousand recordings does not fetch a thousand posters at once. A missing poster leaves the muted box. */}
         {ready && (
           <img
-            src={api.posterUrl(r.id)}
+            // A new element per poster: the one that failed to load hid itself.
+            key={r.screenshot?.revision}
+            src={api.posterUrl(r.id, r.screenshot?.revision)}
             alt=""
             loading="lazy"
             decoding="async"

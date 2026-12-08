@@ -5,6 +5,10 @@
 //   GET  /api/recordings/<id>/image.png | original.png | annotations
 //   PUT  /api/recordings/<id>/image          body: the flattened PNG (annotations and crop applied)
 //   PUT  /api/recordings/<id>/annotations    body: AnnotationsFile
+//
+// The editor saves both as one: PUT annotations?staged=1 keeps them aside, and PUT image?annotations=staged
+// publishes the picture and those annotations together. A save that fails halfway changes nothing, so the
+// stored annotations always describe the stored picture.
 import { randomBytes } from "node:crypto";
 import { copyFile, readFile, rename, rm, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -19,7 +23,7 @@ import {
   selectContext,
 } from "../core/screenshot.ts";
 import type { RecordingStore } from "../core/store.ts";
-import type { CaptureScope, CaptureSource, RecordingMeta, StoredEvent } from "../core/types.ts";
+import type { AnnotationsFile, CaptureScope, CaptureSource, RecordingMeta, StoredEvent } from "../core/types.ts";
 import { sanitizeEvents } from "./sanitize.ts";
 
 /** How long a browser gets to answer with its snapshot; an extension from before screenshots never does. */
@@ -52,6 +56,8 @@ export interface ScreenshotDeps {
 
 interface Snapshot {
   source: CaptureSource;
+  /** The browser said its front tab's window has the keyboard. */
+  focused: boolean;
   tab?: { url: string; title?: string };
   events: StoredEvent[];
 }
@@ -144,7 +150,7 @@ export function createScreenshots(deps: ScreenshotDeps) {
   }
 
   /** A browser's answer to a snapshot request (the extension socket's "snapshot" message). */
-  function onSnapshot(client: SnapshotClient, msg: { snapshotId?: unknown; tab?: unknown; events?: unknown }) {
+  function onSnapshot(client: SnapshotClient, msg: { snapshotId?: unknown; tab?: unknown; focused?: unknown; events?: unknown }) {
     const entry = typeof msg.snapshotId === "string" ? pending.get(msg.snapshotId) : undefined;
     if (!entry || !client.source || !entry.waiting.delete(client)) return;
     const tab = msg.tab && typeof msg.tab === "object" ? (msg.tab as Record<string, unknown>) : null;
@@ -153,6 +159,7 @@ export function createScreenshots(deps: ScreenshotDeps) {
     const events = sanitizeEvents(Array.isArray(msg.events) ? msg.events : [], client.source.id);
     entry.got.push({
       source: client.source,
+      focused: msg.focused === true,
       ...(tabEvent?.kind === "tab" && tabEvent.url && { tab: { url: tabEvent.url, ...(tabEvent.title && { title: tabEvent.title }) } }),
       events: tabEvent ? [tabEvent, ...events] : events,
     });
@@ -160,7 +167,12 @@ export function createScreenshots(deps: ScreenshotDeps) {
   }
 
   async function finish(id: string, scope: CaptureScope, app: string | undefined, capturedAtMs: number): Promise<RecordingMeta> {
-    const [snapshots] = await Promise.all([collectContext(scope, app, capturedAtMs), writePoster(id)]);
+    const [answers] = await Promise.all([collectContext(scope, app, capturedAtMs), writePoster(id)]);
+    // A browser with two profiles answers twice, each with its own tab in front. With Capture Active Tab Only,
+    // the one whose window has the keyboard is the tab in front. When none says so (the focus was elsewhere
+    // when they were asked), all are kept, as a recording keeps each profile's active tab.
+    const focused = scope === "activeTab" ? answers.filter((s) => s.focused) : [];
+    const snapshots = focused.length ? focused : answers;
     const events = selectContext(
       snapshots.flatMap((s) => s.events),
       capturedAtMs,
@@ -235,29 +247,48 @@ export function createScreenshots(deps: ScreenshotDeps) {
     return meta;
   }
 
-  /** The editor's save: the flattened picture. The original stays as it was taken. */
-  async function saveImage(id: string, req: IncomingMessage): Promise<RecordingMeta> {
+  const STAGED = "annotations.staged.json";
+
+  /**
+   * The editor's save: the flattened picture, and with `staged` the annotations it was drawn from, sent just
+   * before. The original stays as it was taken.
+   */
+  async function saveImage(id: string, req: IncomingMessage, staged: boolean): Promise<RecordingMeta> {
     const { png, width, height } = await readPng(req);
+    let file: AnnotationsFile | undefined;
+    if (staged) {
+      try {
+        file = parseAnnotations(JSON.parse(await readFile(store.file(id, STAGED), "utf8")));
+      } catch {
+        throw httpError(409, "send the annotations first: PUT annotations?staged=1");
+      }
+    }
     await writeAtomic(id, "image.png", png);
+    if (file) await rename(store.file(id, STAGED), store.file(id, "annotations.json"));
     const meta = await store.updateMeta(id, (m) => {
       if (!m.screenshot) return;
       m.screenshot.width = width;
       m.screenshot.height = height;
       m.screenshot.revision = (m.screenshot.revision ?? 1) + 1;
+      if (file) markAnnotated(m, file);
     });
     await writePoster(id);
     deps.changed(meta);
     return meta;
   }
 
-  async function saveAnnotations(id: string, body: unknown): Promise<RecordingMeta> {
+  function markAnnotated(m: RecordingMeta, file: AnnotationsFile) {
+    if (!m.screenshot) return;
+    if (file.items.length || file.crop) m.screenshot.annotated = true;
+    else delete m.screenshot.annotated;
+  }
+
+  /** With `staged` the annotations wait, unpublished, for the picture drawn from them (saveImage). */
+  async function saveAnnotations(id: string, body: unknown, staged: boolean): Promise<RecordingMeta> {
     const file = parseAnnotations(body);
-    await writeAtomic(id, "annotations.json", JSON.stringify(file, null, 2));
-    const meta = await store.updateMeta(id, (m) => {
-      if (!m.screenshot) return;
-      if (file.items.length || file.crop) m.screenshot.annotated = true;
-      else delete m.screenshot.annotated;
-    });
+    await writeAtomic(id, staged ? STAGED : "annotations.json", JSON.stringify(file, null, 2));
+    if (staged) return store.readMeta(id);
+    const meta = await store.updateMeta(id, (m) => markAnnotated(m, file));
     deps.changed(meta);
     return meta;
   }
@@ -301,8 +332,10 @@ export function createScreenshots(deps: ScreenshotDeps) {
     }
     if (reads && (sub === "image.png" || sub === "original.png")) await deps.sendFile(req, res, store.file(id, sub));
     else if (method === "GET" && sub === "annotations") deps.json(res, 200, await readAnnotations(id, meta));
-    else if (method === "PUT" && sub === "image") deps.json(res, 200, deps.withRefs(await saveImage(id, req)));
-    else if (method === "PUT" && sub === "annotations") deps.json(res, 200, deps.withRefs(await saveAnnotations(id, await readJson())));
+    else if (method === "PUT" && sub === "image")
+      deps.json(res, 200, deps.withRefs(await saveImage(id, req, url.searchParams.get("annotations") === "staged")));
+    else if (method === "PUT" && sub === "annotations")
+      deps.json(res, 200, deps.withRefs(await saveAnnotations(id, await readJson(), url.searchParams.get("staged") === "1")));
     else deps.json(res, 404, { error: "unknown endpoint" });
     return true;
   }

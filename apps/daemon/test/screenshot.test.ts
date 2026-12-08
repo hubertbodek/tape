@@ -146,7 +146,7 @@ describe("screenshot: daemon and MCP", () => {
   }
 
   /** A stand-in for the extension: answers each snapshot request with `reply`. */
-  async function browser(reply: (scope: string) => { tab?: unknown; events?: unknown[] } | null) {
+  async function browser(reply: (scope: string) => { tab?: unknown; focused?: boolean; events?: unknown[] } | null) {
     const ws = new WebSocket(`ws://127.0.0.1:${daemon.port}/ext`, { origin: `chrome-extension://${EXTENSION_IDS[0]}` });
     const asked: Array<Record<string, unknown>> = [];
     ws.on("message", (d) => {
@@ -413,6 +413,79 @@ describe("screenshot: daemon and MCP", () => {
     const recording = await daemon.store.create({ startedAtMs: Date.now(), status: "ready" });
     expect((await fetch(`${daemon.url}/api/recordings/${recording.id}/image.png`)).status).toBe(404);
     expect((await fetch(`${daemon.url}/api/recordings/${recording.id}/original.png`)).status).toBe(404);
+  });
+
+  it("with two profiles of one browser answering, keeps the tab whose window has the keyboard", async () => {
+    const at = Date.now();
+    let inFront: string | null = "work";
+    const profile = (name: string) =>
+      browser(() => ({
+        tab: { url: `http://${name}.test/`, title: name },
+        focused: inFront === name,
+        events: [{ kind: "console", level: "error", t: at - 1000, message: `${name} failed` }],
+      }));
+    const work = await profile("work");
+    const personal = await profile("personal");
+    try {
+      const shoot = async (scope: string) => {
+        const meta = await daemon.processed((await take(`?scope=${scope}&capturedAtMs=${at}`)).id);
+        const said = (await daemon.store.readEvents(meta.id)).flatMap((e) => (e.kind === "console" ? [e.message] : []));
+        return { meta, said: said.sort() };
+      };
+      const active = await shoot("activeTab");
+      expect(active.meta.screenshot?.page?.title).toBe("work");
+      expect(active.meta.sources).toHaveLength(1);
+      expect(active.said).toEqual(["work failed"]);
+      // With Capture Active Tab Only off, every tab is asked for, in both.
+      expect((await shoot("allTabs")).said).toEqual(["personal failed", "work failed"]);
+      // Neither window had the keyboard when they were asked: both are kept, as in a recording.
+      inFront = null;
+      expect((await shoot("activeTab")).said).toEqual(["personal failed", "work failed"]);
+    } finally {
+      // Last in, first out: each waits for the daemon to count as many browsers as before it joined.
+      await personal.close();
+      await work.close();
+    }
+  });
+
+  it("publishes the editor's picture and its annotations together, and nothing of a save that fails halfway", async () => {
+    const shot = await take("?mode=screen");
+    await daemon.processed(shot.id);
+    const base = `${daemon.url}/api/recordings/${shot.id}`;
+    const annotations: AnnotationsFile = {
+      version: 1,
+      width: 1200,
+      height: 800,
+      crop: null,
+      items: [{ type: "blur", rect: { x: 10, y: 10, width: 200, height: 40 } }],
+    };
+    const stored = async () => ({
+      annotations: (await (await fetch(`${base}/annotations`)).json()) as AnnotationsFile,
+      image: await readFile(daemon.store.file(shot.id, "image.png")),
+      screenshot: (await daemon.store.readMeta(shot.id)).screenshot,
+    });
+    const untouched = await stored();
+    expect(untouched.annotations.items).toEqual([]);
+
+    // The annotations arrive first and wait. Then the picture does not arrive: nothing was published.
+    const staged = await fetch(`${base}/annotations?staged=1`, { method: "PUT", body: JSON.stringify(annotations) });
+    expect(staged.status).toBe(200);
+    expect(await stored()).toEqual(untouched);
+    expect((await fetch(`${base}/image?annotations=staged`, { method: "PUT", body: Buffer.from("nope") })).status).toBe(400);
+    expect(await stored()).toEqual(untouched);
+
+    // The picture arrives: both are published as one.
+    const saved = await fetch(`${base}/image?annotations=staged`, { method: "PUT", body: new Uint8Array(flattened) });
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as Shot).screenshot).toMatchObject({ width: 600, height: 400, revision: 2, annotated: true });
+    const published = await stored();
+    expect(published.annotations).toEqual(annotations);
+    expect(published.image).toEqual(flattened);
+
+    // A picture that names annotations when none wait is refused and replaces nothing.
+    const alone = await fetch(`${base}/image?annotations=staged`, { method: "PUT", body: new Uint8Array(original) });
+    expect(alone.status).toBe(409);
+    expect(await stored()).toEqual(published);
   });
 
   it("gives the original to Tape's own readers only, never to a page on another site", async () => {

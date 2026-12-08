@@ -333,10 +333,16 @@ final class Daemon {
         try JSONDecoder().decode(AnnotationDocument.self, from: try await send("GET", "api/recordings/\(id)/annotations"))
     }
 
-    /// Saves what the editor made: the flattened picture first, then the annotations it was drawn from.
+    /// Saves what the editor made. The annotations go first and wait at the daemon; the flattened picture
+    /// then publishes both. A save that fails halfway changes nothing, so the annotations the editor opens
+    /// next time are always the ones the stored picture was drawn from.
     func saveScreenshot(id: String, image: Data, annotations: AnnotationDocument) async throws {
-        _ = try await send("PUT", "api/recordings/\(id)/image", body: image, contentType: "image/png")
-        _ = try await send("PUT", "api/recordings/\(id)/annotations", body: try JSONEncoder().encode(annotations), contentType: "application/json")
+        _ = try await send(
+            "PUT", "api/recordings/\(id)/annotations", query: [URLQueryItem(name: "staged", value: "1")],
+            body: try JSONEncoder().encode(annotations), contentType: "application/json")
+        _ = try await send(
+            "PUT", "api/recordings/\(id)/image", query: [URLQueryItem(name: "annotations", value: "staged")],
+            body: image, contentType: "image/png")
     }
 
     private func post<T: Decodable>(_ path: String, body: [String: Any]) async throws -> T {

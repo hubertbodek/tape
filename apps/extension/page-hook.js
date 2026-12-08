@@ -29,6 +29,8 @@
   // (__tape_snapshot_req), which happens when the user takes a screenshot with this tab in front.
   const RECENT = 50;
   const RECENT_BODY = 20_000;
+  const RECENT_TEXT = 16_000;
+  const RECENT_WAIT_MS = 2000;
   const recentConsole = [];
   const recentFailed = [];
   const remember = (list, event) => {
@@ -38,7 +40,7 @@
   // A fetch that resolves with status 0 has not failed: it is an opaque response (no-cors, a manual
   // redirect). A request that did fail with status 0 carries an error.
   const failedStatus = (status) => status >= 400;
-  const cut = (text) => (typeof text === "string" && text.length > RECENT_BODY ? text.slice(0, RECENT_BODY) : text);
+  const cut = (text, max = RECENT_BODY) => (typeof text === "string" && text.length > max ? text.slice(0, max) : text);
 
   window.addEventListener("__tape_snapshot_req", () => {
     try {
@@ -48,8 +50,8 @@
 
   const emit = (event) => {
     if (event.kind === "console" && (event.level === "error" || event.level === "warn")) {
-      // A message is at most 16,000 characters; a stack has no limit of its own (Error.stackTraceLimit is the page's).
-      remember(recentConsole, typeof event.stack === "string" ? { ...event, stack: event.stack.slice(0, 16_000) } : event);
+      // An uncaught error's message and a stack have no limit of their own (Error.stackTraceLimit is the page's).
+      remember(recentConsole, { ...event, message: cut(event.message, RECENT_TEXT), stack: cut(event.stack, RECENT_TEXT) });
     }
     if (event.kind === "network" && event.error !== "aborted" && (event.error !== undefined || failedStatus(event.status))) {
       const truncated = (event.responseBody || "").length > RECENT_BODY || event.responseBodyTruncated;
@@ -89,20 +91,30 @@
   }
 
   // Outside a recording only the start of a failed response is kept, so only that much is read. The
-  // rest stays where it was: a body the page does not read is not downloaded on Tape's account.
+  // rest stays where it was: a body the page does not read is not downloaded on Tape's account. A body
+  // that stalls is given up on after RECENT_WAIT_MS, so the failure is kept with what had arrived.
   async function readStart(res, max) {
     if (!res.body) return { text: "" };
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let text = "";
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return { text };
-      text += decoder.decode(value, { stream: true });
-      if (text.length > max) {
-        reader.cancel().catch(() => {});
-        return { text: text.slice(0, max), truncated: true };
+    let stalled = false;
+    const timer = setTimeout(() => {
+      stalled = true;
+      reader.cancel().catch(() => {});
+    }, RECENT_WAIT_MS);
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return { text, truncated: stalled };
+        text += decoder.decode(value, { stream: true });
+        if (text.length > max) {
+          reader.cancel().catch(() => {});
+          return { text: text.slice(0, max), truncated: true };
+        }
       }
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -206,20 +218,27 @@
           return res;
         },
         (err) => {
-          describeRequest();
-          emit({
-            kind: "network",
-            t,
-            requestId,
-            method,
-            url,
-            resourceType: "fetch",
-            status: 0,
-            durationMs: performance.now() - t0,
-            error: String((err && (err.name === "AbortError" ? "aborted" : err.message)) || err),
-            requestHeaders,
-            requestBody,
-          });
+          // Whatever goes wrong while describing the failure, the page gets its own rejection.
+          try {
+            describeRequest();
+            // An abort with a reason of the page's own rejects with that reason, not with an AbortError.
+            const signal = (init && init.signal) || (typeof Request !== "undefined" && input instanceof Request ? input.signal : null);
+            const byPage = signal && signal.aborted && err === signal.reason && !(err && err.name === "TimeoutError");
+            const aborted = byPage || (err && err.name === "AbortError");
+            emit({
+              kind: "network",
+              t,
+              requestId,
+              method,
+              url,
+              resourceType: "fetch",
+              status: 0,
+              durationMs: performance.now() - t0,
+              error: aborted ? "aborted" : String((err && err.message) || err),
+              requestHeaders,
+              requestBody,
+            });
+          } catch {}
           throw err;
         },
       );
@@ -648,10 +667,12 @@
         const xhr = this;
         // A request the page itself aborted has not failed.
         let aborted = false;
-        this.addEventListener("abort", () => (aborted = true), { once: true });
+        const onAbort = () => (aborted = true);
+        this.addEventListener("abort", onAbort);
         this.addEventListener(
           "loadend",
           () => {
+            xhr.removeEventListener("abort", onAbort);
             const failed = xhr.status === 0 ? !aborted : failedStatus(xhr.status);
             if (xhr.__tape !== info || (!enabled && !failed)) return;
             if (!recorded) info.body = bodyToString(body);
@@ -740,6 +761,10 @@
     if (typeof v !== "object" || v === null) return describe(v, 1);
     try {
       if (v instanceof Error || (typeof Element !== "undefined" && v instanceof Element)) return describe(v, 1);
+      // Their size, not their contents: Object.keys on a typed array makes a string of every index.
+      if (ArrayBuffer.isView(v)) return `[${Object.prototype.toString.call(v).slice(8, -1)}(${v.length ?? v.byteLength})]`;
+      if (v instanceof ArrayBuffer) return `[ArrayBuffer(${v.byteLength})]`;
+      if (v instanceof Map || v instanceof Set) return `[${v instanceof Map ? "Map" : "Set"}(${v.size})]`;
       const isArray = Array.isArray(v);
       const keys = isArray ? null : Object.keys(v);
       const count = isArray ? v.length : keys.length;
@@ -802,7 +827,8 @@
       level: "error",
       origin: "exception",
       message: `Unhandled promise rejection: ${show(r)}`,
-      stack: r && r.stack,
+      // Outside a recording only an Error's stack is read: on another object it may be a getter of the page's.
+      stack: enabled || r instanceof Error ? r && r.stack : undefined,
     });
   });
 })();

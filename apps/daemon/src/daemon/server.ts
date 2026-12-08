@@ -873,7 +873,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     );
     ws.on("pong", () => (client.alive = true));
     ws.on("message", async (data) => {
-      let msg: { type?: string; source?: CaptureSource; recordingId?: string; events?: unknown[]; snapshotId?: unknown; tab?: unknown };
+      let msg: {
+        type?: string;
+        source?: CaptureSource;
+        recordingId?: string;
+        events?: unknown[];
+        snapshotId?: unknown;
+        tab?: unknown;
+        focused?: unknown;
+      };
       try {
         msg = JSON.parse(data.toString());
       } catch {

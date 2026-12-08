@@ -69,6 +69,23 @@ describe("screenshots in the library", () => {
     await expect(browser.locator(`${cards}[data-kind=screenshot] a[href="/r/${id}"]`)).toHaveCount(1);
     await expect(browser.locator(filter)).toHaveCount(1);
   });
+
+  test("a card fetches its poster again after the editor's save", async ({ browser, own }) => {
+    const id = await own.library.addScreenshot();
+    await browser.addInitScript(countStreams);
+    await browser.goto(`${own.url}/`);
+    await browser.locator(`${cards}[data-kind=screenshot]`).waitFor();
+    await live(browser);
+
+    // The editor's save (Daemon.swift saveScreenshot): the picture may now hide what the poster on the card shows.
+    await fetch(`${own.url}/api/recordings/${id}/image`, {
+      method: "PUT",
+      headers: { "content-type": "image/png" },
+      body: new Uint8Array(png(320, 200, [200, 40, 40])),
+    });
+
+    await expect(browser.locator(`${cards}[data-kind=screenshot] img`)).toHaveAttribute("src", `/api/recordings/${id}/poster.jpg?v=2`);
+  });
 });
 
 describe("screenshot page", () => {
