@@ -7,6 +7,7 @@ Each release's section becomes its notes on GitHub Releases. Write new entries u
 ### Added
 
 - **Connect Agent…** registers Tape with Antigravity too, in `~/.gemini/config/mcp_config.json`.
+- Tape reads the screen after each recording, on this Mac: it finds the moments the screen visibly changed and, with Apple Vision, the text on screen then, in terminals, native apps and canvases too. Agents get only those frames with `get_frames` mode `changes`, each with its text; `list_recordings` and the viewer's filter search that text. Nothing is downloaded and nothing leaves the Mac.
 
 ## [0.1.0] - 2026-12-07
 

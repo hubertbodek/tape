@@ -12,7 +12,7 @@ import {
   viewerPathFor,
   type ParsedRecordingRef,
 } from "./refs.ts";
-import type { CapturedEvent, IndexedEvent, RecordingMeta, TranscriptSegment } from "./types.ts";
+import type { CapturedEvent, IndexedEvent, OcrFrame, RecordingMeta, TranscriptSegment } from "./types.ts";
 
 export { formatTimeAnchor, ID_RE, parseRecordingRef, recordingRef, RefError, slugifyTitle, viewerPathFor, type ParsedRecordingRef };
 
@@ -250,6 +250,37 @@ export class RecordingStore {
     } catch {
       return null;
     }
+  }
+
+  /** Ms where the screen visibly changed (keyframes.json); null before processing wrote it. */
+  async readKeyframes(id: string): Promise<number[] | null> {
+    try {
+      const list = JSON.parse(await readFile(this.file(id, "keyframes.json"), "utf8")) as unknown;
+      return Array.isArray(list) ? list.filter((ms): ms is number => typeof ms === "number") : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The text on screen at each keyframe (ocr.json); null without OCR (no helper, or before processing). */
+  async readOcr(id: string): Promise<OcrFrame[] | null> {
+    try {
+      return JSON.parse(await readFile(this.file(id, "ocr.json"), "utf8")) as OcrFrame[];
+    } catch {
+      return null;
+    }
+  }
+
+  /** Writes keyframes.json and, with OCR, ocr.json; each lands whole (a temp file renamed into place). */
+  async writeScreen(id: string, keyframes: number[], ocr: OcrFrame[] | null): Promise<void> {
+    const put = async (name: string, value: unknown) => {
+      const target = this.file(id, name);
+      const tmp = `${target}.${process.pid}.tmp`;
+      await writeFile(tmp, JSON.stringify(value));
+      await rename(tmp, target);
+    };
+    if (ocr) await put("ocr.json", ocr);
+    await put("keyframes.json", keyframes);
   }
 
   async list(): Promise<RecordingMeta[]> {

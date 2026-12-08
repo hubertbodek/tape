@@ -167,6 +167,8 @@ final class Daemon {
         env["PATH"] = launch.path + ":" + (env["PATH"] ?? "")
         // The stable link to the live checkout; the daemon registers MCP servers with paths under it.
         env["TAPE_ROOT"] = launch.root
+        // This binary reads screen text for the daemon (`Tape --ocr`, TextRecognizer.swift); it is the same build, so it knows the flag.
+        if let binary = Bundle.main.executablePath { env["TAPE_APP_BINARY"] = binary }
         p.environment = env
         p.standardOutput = log
         p.standardError = log

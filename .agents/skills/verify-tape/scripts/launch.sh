@@ -15,6 +15,9 @@
 # processing has only the app's own ffmpeg and whisper-cli. The run's library gets a stale extension
 # copy first, as left by an older app version, which the bundled daemon must replace.
 #
+# A checkout run reads screen text with this checkout's `Tape --ocr` (apps/macos, swift build, log in
+# <run>/swift-build.log) through TAPE_OCR_HELPER; TAPE_VERIFY_OCR=0 skips it. A release run uses its app's own binary.
+#
 # Writes <run>/run.env (sourceable) and <run>/daemon.log. Ready signal: GET /api/health → {"ok":true}.
 set -euo pipefail
 
@@ -65,6 +68,17 @@ elif [[ ! -f "$REPO/apps/ui/dist/index.html" ]]; then
   (cd "$REPO" && npm run build >"$RUN/ui-build.log" 2>&1)
 fi
 
+# The OCR helper: a debug build of this checkout's app, used only as a command (`Tape --ocr`), never started as an app.
+OCR_HELPER=""
+if [[ -z "$APP" && "${TAPE_VERIFY_OCR:-1}" != "0" ]]; then
+  echo "building apps/macos for Tape --ocr…" >&2
+  if (cd "$REPO/apps/macos" && swift build --product Tape >"$RUN/swift-build.log" 2>&1); then
+    OCR_HELPER="$REPO/apps/macos/.build/debug/Tape"
+  else
+    echo "swift build failed (see $RUN/swift-build.log); the run has no OCR" >&2
+  fi
+fi
+
 cat >"$RUN/run.env" <<ENV
 TAPE_VERIFY_RUN='$RUN'
 TAPE_VERIFY_REPO='$REPO'
@@ -75,6 +89,7 @@ TAPE_WHISPER_MODEL='$MODEL'
 TAPE_VAD_MODEL='$VAD'
 TAPE_VERIFY_APP='$APP'
 TAPE_VERIFY_SANDBOX='${APP:+$RUN/no-homebrew.sb}'
+TAPE_OCR_HELPER='$OCR_HELPER'
 ENV
 
 # The daemon gets a fake HOME so nothing it does can reach the user's real home directory.
@@ -84,7 +99,7 @@ else
   (
     cd "$REPO"
     env HOME="$RUN/fake-home" TAPE_HOME="$RUN/home" TAPE_PORT="$PORT" TAPE_URL="http://localhost:$PORT" \
-      TAPE_WHISPER_MODEL="$MODEL" TAPE_VAD_MODEL="$VAD" \
+      TAPE_WHISPER_MODEL="$MODEL" TAPE_VAD_MODEL="$VAD" TAPE_OCR_HELPER="$OCR_HELPER" \
       PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" \
       nohup node apps/daemon/src/daemon/main.ts >"$RUN/daemon.log" 2>&1 &
     echo $! >"$RUN/daemon.pid"

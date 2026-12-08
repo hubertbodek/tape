@@ -25,15 +25,16 @@ MACOS_MIN=15.0
 
 # LGPL v2.1+: no --enable-gpl, --enable-version3 or --enable-nonfree. Autodetection is off, so
 # nothing from Homebrew (or anything else installed on the build machine) gets linked in. The
-# daemon only reads videos (probe, JPEG frames, 16 kHz WAV for whisper); the app encodes them.
+# daemon only reads videos (probe, JPEG frames, 16 kHz WAV for whisper, small raw grayscale frames for the
+# visual-change keyframes); the app encodes them.
 FFMPEG_FLAGS=(
   --cc=clang --arch=arm64 --target-os=darwin
   --extra-cflags=-mmacosx-version-min=$MACOS_MIN --extra-ldflags=-mmacosx-version-min=$MACOS_MIN
   --disable-autodetect --pkg-config=false --enable-zlib
   --disable-doc --disable-debug --disable-ffplay
   --disable-network --disable-devices --disable-protocols --enable-protocol=file,pipe
-  --disable-encoders --enable-encoder=mjpeg,pcm_s16le
-  --disable-muxers --enable-muxer=image2,image2pipe,wav
+  --disable-encoders --enable-encoder=mjpeg,pcm_s16le,rawvideo
+  --disable-muxers --enable-muxer=image2,image2pipe,wav,rawvideo
 )
 
 # Static libraries and the Metal shaders embedded, so whisper-cli is one file. OpenMP off: Apple's
@@ -86,6 +87,9 @@ verify() {
   done
   text="$("$1/bin/ffmpeg" -hide_banner -L)" || { echo "ffmpeg -L failed"; return 1; }
   [[ "$text" == *"Lesser General Public License"* && "$text" == *"version 2.1"* ]] || { echo "ffmpeg is not an LGPL 2.1 build"; return 1; }
+  # The keyframe sampler (apps/daemon/src/core/media.ts visualChanges) pipes raw grayscale frames.
+  text="$("$1/bin/ffmpeg" -hide_banner -muxers)" || { echo "ffmpeg -muxers failed"; return 1; }
+  [[ "$text" == *" rawvideo "* ]] || { echo "ffmpeg has no rawvideo muxer"; return 1; }
   text="$("$1/bin/whisper-cli" --help 2>&1)" || { echo "whisper-cli --help failed"; return 1; }
   [[ "$text" == *--vad* ]] || { echo "whisper-cli has no --vad"; return 1; }
 }

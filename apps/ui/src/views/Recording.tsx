@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { recordingRef } from "@tape/daemon/refs";
+import { matchScreenText } from "@tape/daemon/search";
 import { CheckIcon, CopyIcon, SearchIcon, XIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -14,12 +15,12 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { api, type IndexedEvent, type Recording as Meta, type TranscriptSegment } from "../api.ts";
+import { api, type IndexedEvent, type OcrFrame, type Recording as Meta, type TranscriptSegment } from "../api.ts";
 import { CopyButton } from "../CopyButton.tsx";
 import { clock, count, durationClock } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { native } from "../native.ts";
-import { useEvents, useRecording, useTranscript, useRename } from "../queries.ts";
+import { useEvents, useOcr, useRecording, useTranscript, useRename } from "../queries.ts";
 import {
   noFocusOnPress,
   RATES,
@@ -45,7 +46,14 @@ type SayRow = {
   text: string;
   index?: undefined;
 };
-type Row = IndexedEvent | SayRow;
+/** A keyframe whose on-screen text (OCR) matches the filter: terminals and native apps have no events to find. */
+type ScreenRow = {
+  kind: "screen";
+  ms: number;
+  text: string;
+  index?: undefined;
+};
+type Row = IndexedEvent | SayRow | ScreenRow;
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "timeline", label: "Timeline" },
@@ -56,12 +64,13 @@ const TABS: { id: Tab; label: string }[] = [
 
 const failed = (e: Row) => e.kind === "network" && (!!e.error || e.status === 0 || (e.status ?? 0) >= 400);
 const isError = (e: Row) => e.kind === "console" && e.level === "error";
-const keyOf = (e: Row) => (e.kind === "say" ? `s${e.ms}` : `e${e.index}`);
+const keyOf = (e: Row) => (e.kind === "say" ? `s${e.ms}` : e.kind === "screen" ? `o${e.ms}` : `e${e.index}`);
 const canOpen = (e: Row) => e.kind === "network" || e.kind === "console" || e.kind === "click" || e.kind === "input";
 
 // Stable empties, so the memos below do not recompute on every render while the lists load.
 const NO_EVENTS: IndexedEvent[] = [];
 const NO_SEGMENTS: TranscriptSegment[] = [];
+const NO_SCREEN: OcrFrame[] = [];
 
 function rowsFor(tab: Tab, events: IndexedEvent[], transcript: TranscriptSegment[]): Row[] {
   const say: SayRow[] = transcript.map((s) => ({
@@ -90,6 +99,7 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   const transcriptQuery = useTranscript(id);
   const events = eventsQuery.data ?? NO_EVENTS;
   const transcript = transcriptQuery.data ?? NO_SEGMENTS;
+  const screen = useOcr(id).data ?? NO_SCREEN;
   // "Nothing here." only once both lists have arrived, so it never flashes before the rows.
   const loaded = eventsQuery.isSuccess && transcriptQuery.isSuccess;
   const [tab, setTab] = useState<Tab>("timeline");
@@ -120,10 +130,18 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
 
   const rows = useMemo(() => {
     const q = needle.trim().toLowerCase();
-    return rowsFor(tab, events, transcript).filter(
+    const matched: Row[] = rowsFor(tab, events, transcript).filter(
       (e) => (!q || JSON.stringify(e).toLowerCase().includes(q)) && (!failedOnly || failed(e) || isError(e)),
     );
-  }, [tab, events, transcript, needle, failedOnly]);
+    // Screen text joins the timeline only while filtering: unfiltered, every keyframe would be a row.
+    if (!q || tab !== "timeline" || failedOnly) return matched;
+    const onScreen: ScreenRow[] = matchScreenText(screen, q).map((m) => ({
+      kind: "screen",
+      ms: m.ms,
+      text: m.line,
+    }));
+    return onScreen.length ? [...matched, ...onScreen].sort((a, b) => a.ms - b.ms) : matched;
+  }, [tab, events, transcript, screen, needle, failedOnly]);
 
   // One "current" event: the last one at or before the playhead. Voiceover rows light up while spoken.
   const currentKey = useMemo(() => {
@@ -370,7 +388,10 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
     const map = new Map<string, string>();
     if (!meta || meta.status !== "ready" || !eventsQuery.isSuccess || eventsQuery.isPlaceholderData || eventsQuery.isFetching) return map;
     for (const e of rows) {
-      map.set(keyOf(e), e.kind === "say" ? recordingRef(meta, { atMs: e.ms }) : recordingRef(meta, { eventIndex: e.index }));
+      map.set(
+        keyOf(e),
+        e.kind === "say" || e.kind === "screen" ? recordingRef(meta, { atMs: e.ms }) : recordingRef(meta, { eventIndex: e.index }),
+      );
     }
     return map;
   }, [meta, rows, eventsQuery.isSuccess, eventsQuery.isPlaceholderData, eventsQuery.isFetching]);
@@ -848,7 +869,7 @@ const EventRow = memo(function EventRow({
         </span>
       </Item>
       {rowRef && <EventCopyButton text={rowRef} />}
-      {open && e.kind !== "say" && (
+      {open && e.kind !== "say" && e.kind !== "screen" && (
         <div className="mx-2.5 mb-2 max-h-[340px] overflow-auto border bg-background px-2.5 py-2 type-code whitespace-pre-wrap wrap-anywhere">
           <Detail e={e} />
         </div>
@@ -877,6 +898,8 @@ function kindLabel(e: Row): string {
   switch (e.kind) {
     case "say":
       return "voice";
+    case "screen":
+      return "screen";
     case "network":
       return RESOURCE_LABEL[e.resourceType] ?? e.resourceType;
     case "console":
@@ -903,6 +926,8 @@ function Summary({ e }: { e: Row }) {
   switch (e.kind) {
     case "say":
       return <>“{e.text}”</>;
+    case "screen":
+      return <span className="type-code">{e.text}</span>;
     case "network":
       return (
         <>

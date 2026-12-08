@@ -22,7 +22,8 @@ RUN=$($S/launch.sh)          # prints the run dir, e.g. $TMPDIR/tape-verify/2026
 - Builds `apps/ui` if `apps/ui/dist` is missing (log in `$RUN/ui-build.log`).
 - Starts `node apps/daemon/src/daemon/main.ts` with `TAPE_HOME=$RUN/home`, `HOME=$RUN/fake-home`, `TAPE_PORT`, `TAPE_URL`, and the user's whisper models passed read-only via `TAPE_WHISPER_MODEL` / `TAPE_VAD_MODEL`.
 - **Ready signal**: `GET http://127.0.0.1:$TAPE_PORT/api/health` returns `{"ok":true,…}` (launch.sh waits up to 10 s, then prints the run dir and exits 0). The daemon log line `listening on http://localhost:<port>  (data: "<TAPE_HOME>/recordings")` confirms the data root.
-- Writes `$RUN/run.env` (sourceable: `TAPE_HOME`, `TAPE_PORT`, `TAPE_URL`, `TAPE_DAEMON_PID`, …) and `$RUN/daemon.log`.
+- Builds `apps/macos` (debug, log in `$RUN/swift-build.log`) and gives the daemon `TAPE_OCR_HELPER=apps/macos/.build/debug/Tape`, so processing reads screen text with this checkout's `Tape --ocr`. `TAPE_VERIFY_OCR=0` skips it.
+- Writes `$RUN/run.env` (sourceable: `TAPE_HOME`, `TAPE_PORT`, `TAPE_URL`, `TAPE_DAEMON_PID`, `TAPE_OCR_HELPER`, …) and `$RUN/daemon.log`.
 - **Teardown**: `$S/cleanup.sh "$RUN"` (see [Cleanup](#cleanup)).
 
 ### A release build
@@ -56,8 +57,8 @@ node $S/journey.ts "$RUN"                 # add --no-speech to skip whisper, --h
 2. Loads a copy of the real extension (only the port rewritten) into Playwright Chromium; waits until `/api/health` lists it.
 3. Opens the tab, then starts a recording with `POST /api/recordings {"captureScope":"activeTab"}`, the same call `Daemon.swift` makes.
 4. Reloads, types, clicks **Save changes**.
-5. Writes a video to the returned `videoPath` (ffmpeg test pattern + `say -v Samantha` voiceover), then `POST /api/recordings/<id>/stop` with the app's body. This stands in for ScreenCaptureKit + mic.
-6. Waits for `status: "ready"`, checks the stored events and meta, calls the MCP tools over stdio, opens `/r/<id>` and `/` in the browser.
+5. Writes a video to the returned `videoPath` (a still of the test page, then from 0:10 a terminal showing an error no event carries, + `say -v Samantha` voiceover), then `POST /api/recordings/<id>/stop` with the app's body. This stands in for ScreenCaptureKit + mic.
+6. Waits for `status: "ready"`, checks the stored events, meta, keyframes and OCR text, calls the MCP tools over stdio (`get_frames` mode `changes`, search by on-screen text), opens `/r/<id>` (filter finds the terminal's text) and `/` in the browser.
 7. First run: starts a second daemon with an empty home and its model URLs on a local fixture server, records before the model exists, then drives `/setup` through a checksum failure, an interrupted download and a resume; checks `/doctor` with a stand-in for the window's bridge and **Connect agent…** (see [`features/setup.md`](features/setup.md)).
 8. Data retention: a third daemon on a seeded older library (no `settings.json`) proves the upgrade's grace period and notice, Settings → Save moving a recording to the Trash, the start pass, and Never (see [`features/retention.md`](features/retention.md)).
 
