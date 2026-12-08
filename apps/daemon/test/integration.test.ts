@@ -71,7 +71,16 @@ describe("recording → MCP", () => {
   it("lists the tools", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ["get_console", "get_events", "get_frames", "get_network", "get_recording", "get_transcript", "list_recordings"].sort(),
+      [
+        "get_console",
+        "get_events",
+        "get_frames",
+        "get_network",
+        "get_recording",
+        "get_transcript",
+        "list_recordings",
+        "search_recordings",
+      ].sort(),
     );
   });
 

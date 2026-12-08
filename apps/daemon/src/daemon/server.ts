@@ -33,6 +33,7 @@ import type {
   TitleStatus,
 } from "../core/types.ts";
 import { createAgents, type AgentOptions } from "./agents.ts";
+import { createIndexer, type IndexerOptions } from "./indexer.ts";
 import { appOwningPort, browserLabel } from "./peer.ts";
 import { sanitizeEvents } from "./sanitize.ts";
 
@@ -76,6 +77,8 @@ export interface DaemonOptions {
   now?: () => number;
   /** How often to check whether a day passed since the last retention pass. Default: hourly. */
   retentionCheckMs?: number;
+  /** Search index options (#92). Embeddings use the title's Ollama URL unless `embed` says otherwise. */
+  search?: Pick<IndexerOptions, "embed" | "embedder">;
 }
 
 interface ExtensionClient {
@@ -97,6 +100,8 @@ export interface Daemon {
   processed(id: string): Promise<RecordingMeta>;
   /** Runs a data retention pass now; resolves with the ids moved to the Trash (for tests). */
   applyRetention(): Promise<string[]>;
+  /** Resolves when the search index has caught up with the library (for tests). */
+  indexed(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -208,13 +213,23 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     vad: () => (existsSync(models.path("vad")) ? models.path("vad") : null),
     ...opts.process,
     title: titleOpts(),
-    onStatus: broadcastUi,
+    onStatus: (meta) => {
+      broadcastUi(meta);
+      if (meta.status === "ready") indexer.schedule(meta.id);
+    },
   });
   let sweep: Promise<void> = Promise.resolve();
   let closing = false;
   const now = opts.now ?? Date.now;
   const trashRoot = opts.trashDir ?? (process.env.TAPE_HOME ? null : join(homedir(), ".Trash"));
   let settings = await loadSettings(home, async () => (await store.list()).length > 0, now());
+  const indexer = await createIndexer({
+    home,
+    store,
+    log,
+    embed: { ollamaUrl: opts.process?.title?.ollamaUrl, ...opts.search?.embed },
+    embedder: opts.search?.embedder,
+  });
   /** When the last retention pass ran; about once a day after that. */
   let lastRetention = 0;
 
@@ -509,6 +524,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     if (!existsSync(dir)) return;
     const target = trashRoot && existsSync(trashRoot) ? join(trashRoot, `tape-${id}`) : `${dir}.deleted-${Date.now()}`;
     await rename(dir, target);
+    indexer.remove(id);
   }
 
   const server = createHttpServer(async (req, res) => {
@@ -681,6 +697,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           return res.end(UI_MISSING);
         }
       }
+      if (path === "/api/search" && method === "GET") {
+        const query = (url.searchParams.get("q") ?? "").slice(0, 500);
+        const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit")) || 50));
+        if (!query.trim()) return json(res, 400, { error: "q is required" });
+        return json(res, 200, await indexer.search(query, limit));
+      }
       if (path === "/api/recordings" && method === "GET") {
         const all = await store.list();
         return json(
@@ -712,6 +734,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
             delete mm.titleGenerated;
           });
           broadcastUi(meta);
+          indexer.schedule(id);
           return json(res, 200, withRefs(meta));
         }
         if (!sub && method === "DELETE") {
@@ -745,6 +768,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
             mm.titleGenerated = true;
           });
           broadcastUi(meta);
+          indexer.schedule(id);
           return json(res, 200, { ...withRefs(meta), source: generated.source });
         }
         if (sub === "events") return json(res, 200, await store.readEvents(id));
@@ -866,6 +890,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   // the Mac sleeps, so a 24-hour timer could take days.
   const retentionTimer = setInterval(() => {
     if (now() - lastRetention >= DAY_MS - 3_600_000) void applyRetention();
+    // Also picks up an embedding model installed since, and OCR (#87) written next to a recording.
+    indexer.reconcile();
   }, opts.retentionCheckMs ?? 3_600_000);
   retentionTimer.unref();
 
@@ -896,6 +922,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   // Before the waiting-transcript pass, so a recording about to expire is not transcribed first.
   void applyRetention();
   transcribeWaiting();
+  indexer.reconcile();
 
   return {
     server,
@@ -911,6 +938,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       return job;
     },
     applyRetention,
+    indexed: () => indexer.idle(),
     close: async () => {
       clearInterval(heartbeat);
       clearInterval(retentionTimer);
@@ -922,6 +950,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       await new Promise<void>((r) => server.close(() => r()));
       await Promise.allSettled(processing.values());
       await sweep;
+      await indexer.close();
     },
   };
 }

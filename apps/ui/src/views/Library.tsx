@@ -1,18 +1,20 @@
-import { PlugIcon, SparklesIcon, Trash2Icon } from "lucide-react";
+import { PlugIcon, SearchIcon, SparklesIcon, Trash2Icon } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { api, type Recording } from "../api.ts";
+import { api, type Recording, type SearchResponse, type SearchResult } from "../api.ts";
 import { TapeMark } from "../brand.tsx";
 import { CopyButton } from "../CopyButton.tsx";
 import { clock, language, when } from "../format.ts";
 import { Header, RecordButton } from "../Header.tsx";
-import { useDeleteRecording, useHealth, useRecordings, useSettings, useSetupReport } from "../queries.ts";
+import { useDeleteRecording, useHealth, useRecordings, useSearch, useSettings, useSetupReport } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
 import { LocalTitles } from "./LocalTitles.tsx";
@@ -26,6 +28,9 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
   const setupPending = useSetupReport().isPending;
   const settingsPending = useSettings().isPending;
   const bannersPending = setupPending || settingsPending;
+  const [query, setQuery] = useState("");
+  const searching = query.trim().length > 0;
+  const search = useSearch(useDebounced(query, 200));
 
   const browsers = health?.extensions ?? [];
   const browserLine = browsers.length ? `Browser: ${browsers.map((e) => e.name).join(", ")}` : "No browser extension connected";
@@ -79,13 +84,77 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
             </EmptyHeader>
           </Empty>
         ) : (
-          <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-4">
-            {list ? list.map((r) => <RecordingCard key={r.id} r={r} />) : [0, 1, 2].map((i) => <CardSkeleton key={i} />)}
-          </div>
+          <>
+            {list && (
+              <InputGroup className="mt-4 sm:max-w-md">
+                <InputGroupInput
+                  type="search"
+                  aria-label="Search recordings"
+                  placeholder="Search what was said, shown or broken…"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+                />
+                <InputGroupAddon>
+                  <SearchIcon />
+                </InputGroupAddon>
+              </InputGroup>
+            )}
+            {list && searching ? (
+              <SearchResults list={list} query={query} data={search.data} error={search.error} />
+            ) : (
+              <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-4">
+                {list ? list.map((r) => <RecordingCard key={r.id} r={r} />) : [0, 1, 2].map((i) => <CardSkeleton key={i} />)}
+              </div>
+            )}
+          </>
         )}
       </main>
       <ConnectAgent open={connect} onClose={() => navigate("/")} />
       <LocalTitles open={titles} onClose={() => navigate("/")} />
+    </>
+  );
+}
+
+/** `value`, once it has stopped changing for `ms`: a search runs when typing pauses, not on every key. */
+function useDebounced<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
+
+const SEARCH_MODE: Record<SearchResponse["mode"], (model?: string) => string> = {
+  hybrid: (model) => `Matched by meaning and keywords (${model}).`,
+  keyword: () => "Matched by keywords. To also match by meaning, install a local embedding model: ollama pull bge-m3",
+  substring: () => "Matched by text.",
+};
+
+/** The cards that match, each opening at its best moment. Results for recordings this list does not hold yet are left out. */
+function SearchResults({ list, query, data, error }: { list: Recording[]; query: string; data?: SearchResponse; error: Error | null }) {
+  if (error) return <p className="mt-3 type-body-sm text-destructive">Search failed: {error.message}</p>;
+  if (!data) return null;
+  const byId = new Map(list.map((r) => [r.id, r]));
+  const hits = data.results.flatMap((m) => {
+    const r = byId.get(m.id);
+    return r ? [{ r, m }] : [];
+  });
+  return (
+    <>
+      <p className="mt-2 type-body-sm text-muted-foreground" data-search-mode={data.mode}>
+        {SEARCH_MODE[data.mode](data.model)}
+      </p>
+      {hits.length ? (
+        <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-4">
+          {hits.map(({ r, m }) => (
+            <RecordingCard key={r.id} r={r} match={m} />
+          ))}
+        </div>
+      ) : (
+        <p className="mt-3 type-body">No recordings match “{query.trim()}”.</p>
+      )}
     </>
   );
 }
@@ -97,18 +166,19 @@ const STATUS_VARIANT = {
   ready: "outline",
 } as const;
 
-function RecordingCard({ r }: { r: Recording }) {
+function RecordingCard({ r, match }: { r: Recording; match?: SearchResult }) {
   const ready = r.status === "ready";
+  const ref = match?.ref ?? r.ref;
   const title = r.title || "Untitled recording";
   const transcript = r.transcript?.status === "done" ? `${language(r.transcript.language)} transcript`.trim() : null;
   return (
     <Card
       size="sm"
       draggable
-      data-ref={r.ref}
+      data-ref={ref}
       onDragStart={(e) => {
-        e.dataTransfer.setData("text/plain", r.ref);
-        e.dataTransfer.setData("text/uri-list", r.ref);
+        e.dataTransfer.setData("text/plain", ref);
+        e.dataTransfer.setData("text/uri-list", ref);
         e.dataTransfer.effectAllowed = "copy";
       }}
       className="relative pt-0 transition-shadow hover:ring-foreground/25"
@@ -132,7 +202,7 @@ function RecordingCard({ r }: { r: Recording }) {
       <CardHeader>
         <CardTitle className="min-w-0 truncate" dir="auto" title={title}>
           {/* The link's ::after covers the whole card, so the card opens on click while the copy button stays its own control. */}
-          <Link className="no-underline after:absolute after:inset-0" href={`/r/${r.id}`}>
+          <Link className="no-underline after:absolute after:inset-0" href={match?.viewerPath ?? `/r/${r.id}`}>
             {title}
           </Link>
         </CardTitle>
@@ -146,6 +216,12 @@ function RecordingCard({ r }: { r: Recording }) {
           {when(r.createdAt)}
           {transcript && ` · ${transcript}`}
         </CardDescription>
+        {match && (
+          <CardDescription className="col-span-full line-clamp-2 min-w-0 text-foreground" dir="auto" title={match.snippet}>
+            {match.atMs !== undefined && <span className="type-code text-muted-foreground">{clock(match.atMs)} </span>}
+            {match.snippet}
+          </CardDescription>
+        )}
         {r.status === "failed" && r.error && (
           <CardDescription className="col-span-full min-w-0 truncate text-destructive" title={r.error}>
             {r.error}
@@ -153,7 +229,7 @@ function RecordingCard({ r }: { r: Recording }) {
         )}
         <CardAction className="flex items-center gap-2">
           {!ready && <Badge variant={STATUS_VARIANT[r.status]}>{r.status}</Badge>}
-          <CopyButton text={r.ref} title={r.ref} variant="outline" size="sm" className="relative" aria-label="Copy ref for an agent">
+          <CopyButton text={ref} title={ref} variant="outline" size="sm" className="relative" aria-label="Copy ref for an agent">
             Copy ref
           </CopyButton>
         </CardAction>

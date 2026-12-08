@@ -59,9 +59,9 @@ const NAV_EVENT = "tape:navigate";
 
 /** On the dev server, keeps the `?data=` fixture choice (src/dev) across in-app navigation. */
 function keepDevQuery(to: string): string {
-  if (!import.meta.env.DEV || to.includes("?")) return to;
+  if (!import.meta.env.DEV || /[?&]data=/.test(to)) return to;
   const data = new URLSearchParams(location.search).get("data");
-  return data ? `${to}?data=${encodeURIComponent(data)}` : to;
+  return data ? `${to}${to.includes("?") ? "&" : "?"}data=${encodeURIComponent(data)}` : to;
 }
 
 // Scroll positions per history entry, so Back returns to where the page was. The browser's own restoration

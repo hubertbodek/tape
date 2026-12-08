@@ -237,3 +237,34 @@ export interface SettingsPatch {
   retentionDays?: RetentionDays;
   dismissNotice?: true;
 }
+
+/**
+ * How a search ranked its results: "hybrid" mixes the SQLite FTS5 keyword index with local embeddings,
+ * "keyword" is the FTS5 index alone (no embedding model), "substring" scans the files (no index yet).
+ */
+export type SearchMode = "hybrid" | "keyword" | "substring";
+
+/** Why one result matched: a keyword hit, a semantic (embedding) hit, both, or a plain substring hit. */
+export type SearchMatch = "keyword" | "semantic" | "both" | "substring";
+
+export interface SearchResult {
+  id: string;
+  number?: number;
+  title?: string;
+  createdAt: string;
+  /** The best-matching moment, ms into the recording; absent when the title matched. */
+  atMs?: number;
+  /** tape:// ref, with an @M:SS anchor when `atMs` is set. */
+  ref: string;
+  /** The viewer path that opens the recording at `atMs`. */
+  viewerPath: string;
+  snippet: string;
+  match: SearchMatch;
+}
+
+export interface SearchResponse {
+  mode: SearchMode;
+  /** The local embedding model used for "hybrid". */
+  model?: string;
+  results: SearchResult[];
+}

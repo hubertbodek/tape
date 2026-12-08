@@ -104,7 +104,7 @@ function cleanPath(rawUrl: string): string {
   }
 }
 
-function cleanPageUrl(rawUrl: string): string {
+export function cleanPageUrl(rawUrl: string): string {
   try {
     const u = new URL(rawUrl);
     const path = u.pathname === "/" ? "" : u.pathname.replace(/\/+$/, "");

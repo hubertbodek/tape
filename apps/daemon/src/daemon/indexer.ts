@@ -1,0 +1,168 @@
+// Keeps <TAPE_HOME>/index.db in step with the library (#92): a recording is indexed once it is ready, again when its
+// title, transcript or OCR changes or an embedding model appears, and pruned when it leaves the library. One job at a
+// time, in the background: stopping a recording and get_recording never wait for it.
+import { ollamaEmbedder, type Embedder, type EmbedderOptions } from "../core/embeddings.ts";
+import { buildChunks, contentSignature, readOcr, SearchIndex, searchRecordings, textHash, type IndexedChunk } from "../core/search.ts";
+import { RecordingNotFoundError, type RecordingStore } from "../core/store.ts";
+import type { SearchResponse } from "../core/types.ts";
+
+export interface IndexerOptions {
+  home: string;
+  store: RecordingStore;
+  log: (msg: string) => void;
+  /** Ollama options for embeddings; `ollamaUrl: null` turns them off. */
+  embed?: EmbedderOptions;
+  /** Supplies the embedder instead of asking Ollama (tests). */
+  embedder?: () => Promise<Embedder | null>;
+}
+
+export interface Indexer {
+  /** Indexes one recording when it is ready and changed since it was indexed. */
+  schedule(id: string): void;
+  /** Drops a recording from the index. */
+  remove(id: string): void;
+  /** Prunes recordings that left the library and indexes the ones missing or out of date. */
+  reconcile(): void;
+  search(query: string, limit?: number): Promise<SearchResponse>;
+  /** Resolves when every queued job has run (tests). */
+  idle(): Promise<void>;
+  close(): Promise<void>;
+}
+
+const EMBED_BATCH = 16;
+/** How long an answer about the installed embedding model holds before Ollama is asked again. */
+const EMBEDDER_TTL_MS = 60_000;
+
+export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
+  const { store, log } = opts;
+  const index = await SearchIndex.open(opts.home, { create: true });
+  if (!index) log("search: SQLite with FTS5 is unavailable in this Node; search scans recordings instead");
+  let chain: Promise<void> = Promise.resolve();
+  const queued = new Set<string>();
+  let closing = false;
+  let cached: { at: number; embedder: Promise<Embedder | null> } | null = null;
+
+  function embedder(): Promise<Embedder | null> {
+    if (opts.embedder) return opts.embedder();
+    if (!cached || Date.now() - cached.at > EMBEDDER_TTL_MS) {
+      cached = {
+        at: Date.now(),
+        embedder: ollamaEmbedder(opts.embed).catch(() => null),
+      };
+    }
+    return cached.embedder;
+  }
+
+  function enqueue(job: () => Promise<void>) {
+    chain = chain.then(async () => {
+      if (closing || !index) return;
+      try {
+        await job();
+      } catch (err) {
+        log(`search: ${(err as Error).message}`);
+      }
+    });
+  }
+
+  async function indexOne(id: string) {
+    queued.delete(id);
+    let meta;
+    try {
+      meta = await store.readMeta(id);
+    } catch (err) {
+      if (err instanceof RecordingNotFoundError) return index!.remove(id);
+      throw err;
+    }
+    if (meta.status !== "ready") return;
+    const dir = store.dir(id);
+    const engine = await embedder();
+    const signature = await contentSignature(meta, dir);
+    const prev = index!.state().get(id);
+    if (prev && prev.signature === signature && (!engine || prev.model === engine.model)) return;
+
+    const [transcript, events, ocr] = await Promise.all([store.readTranscript(id), store.readEvents(id, meta), readOcr(dir)]);
+    const known = index!.embeddings(id);
+    const chunks: IndexedChunk[] = buildChunks(meta, transcript, events, ocr).map((c) => {
+      const hash = textHash(c.text);
+      const have = known.get(hash);
+      // Without an engine now, keep what an earlier one embedded; with one, only its own vectors count.
+      const reuse = have && (!engine || have.model === engine.model) ? have : null;
+      return {
+        ...c,
+        hash,
+        model: reuse?.model ?? null,
+        embedding: reuse?.embedding ?? null,
+      };
+    });
+    let complete = false;
+    if (engine) {
+      const missing = chunks.filter((c) => !c.embedding);
+      try {
+        for (let i = 0; i < missing.length; i += EMBED_BATCH) {
+          const batch = missing.slice(i, i + EMBED_BATCH);
+          const vectors = await engine.embed(
+            batch.map((c) => c.text),
+            "document",
+          );
+          batch.forEach((c, j) => {
+            c.embedding = vectors[j]!;
+            c.model = engine.model;
+          });
+        }
+        complete = true;
+      } catch (err) {
+        log(`search: embedding ${id} with ${engine.model} failed, indexed keywords only: ${(err as Error).message}`);
+      }
+    }
+    index!.replace(id, signature, chunks, complete ? engine!.model : null);
+    if (complete) index!.setModel(engine!.model);
+  }
+
+  function schedule(id: string) {
+    if (queued.has(id)) return;
+    queued.add(id);
+    enqueue(() => indexOne(id));
+  }
+
+  function reconcile() {
+    enqueue(async () => {
+      const metas = await store.list();
+      const ids = new Set(metas.map((m) => m.id));
+      for (const id of index!.state().keys()) if (!ids.has(id)) index!.remove(id);
+      for (const m of metas) if (m.status === "ready") schedule(m.id);
+    });
+  }
+
+  let reconcilingFor: string | undefined;
+  return {
+    schedule,
+    reconcile,
+    remove(id) {
+      queued.delete(id);
+      enqueue(async () => index!.remove(id));
+    },
+    async search(query, limit) {
+      const engine = await embedder();
+      // An embedding model installed (or switched) since the last pass: embed the library with it now.
+      if (index && engine && engine.model !== index.model() && reconcilingFor !== engine.model) {
+        reconcilingFor = engine.model;
+        log(`search: indexing the library with ${engine.model}`);
+        reconcile();
+      }
+      return searchRecordings(store, query, { index, embedder: engine, limit });
+    },
+    async idle() {
+      // A job may queue more (reconcile schedules each recording): wait until the chain stops growing.
+      let seen: Promise<void> | null = null;
+      while (seen !== chain) {
+        seen = chain;
+        await chain;
+      }
+    },
+    async close() {
+      closing = true;
+      await chain;
+      index?.close();
+    },
+  };
+}
