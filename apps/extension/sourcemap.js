@@ -69,6 +69,8 @@
     return {
       sources: json.sources.map((s) => {
         const path = root + String(s ?? "");
+        // An absolute path in a map with no web address (a webpack eval module) is a file on disk.
+        if (path.startsWith("/") && !/^(https?|file):/.test(mapUrl)) return path;
         try {
           return new URL(path, mapUrl).href;
         } catch {
@@ -173,12 +175,63 @@
     return path || raw;
   }
 
+  // webpack's eval dev builds (Next.js with --webpack, and webpack's eval-source-map elsewhere) run each module as a
+  // string named webpack-internal:///<module>, so there is no script of that name to fetch. Each string ends with its
+  // own inline map followed by that name; find the module in the page's scripts, newest first, so a hot update's
+  // copy of a module wins over the chunk it replaced.
+  const EVAL_MODULE =
+    /sourceMappingURL=data:application\/json;[^,]{0,40}base64,([A-Za-z0-9+/=]+)(?:\\[rn]|\s){1,4}\/\/# sourceURL=(webpack-internal:\/\/\/[^"'\\\s]+)/g;
+  const evalIndexes = new Map(); // script URL -> Promise<Map<module URL, base64 map>>
+  const evalMaps = new Map(); // module URL + script URL -> parsed map
+
+  function evalIndex(scriptUrl) {
+    let p = evalIndexes.get(scriptUrl);
+    if (!p) {
+      p = text(scriptUrl)
+        .then((script) => {
+          const index = new Map();
+          if (script) for (const m of script.matchAll(EVAL_MODULE)) index.set(m[2], m[1]);
+          return index;
+        })
+        .catch(() => new Map());
+      evalIndexes.set(scriptUrl, p);
+      if (evalIndexes.size > MAX_MAPS) evalIndexes.delete(evalIndexes.keys().next().value);
+    }
+    return p;
+  }
+
+  async function evalModuleMap(moduleUrl, scripts) {
+    for (const scriptUrl of scripts) {
+      const base64 = (await evalIndex(scriptUrl)).get(moduleUrl);
+      if (!base64) continue;
+      const key = `${moduleUrl} ${scriptUrl}`;
+      if (!evalMaps.has(key)) {
+        evalMaps.set(key, parseMap(JSON.parse(decodeDataUrl(`data:;base64,${base64}`) ?? "null"), moduleUrl));
+        if (evalMaps.size > MAX_MAPS) evalMaps.delete(evalMaps.keys().next().value);
+      }
+      return evalMaps.get(key);
+    }
+    return null;
+  }
+
   /**
    * The original { file, line, column } of a { url, line, column } stack frame (1-based). Only scripts from `origin`,
    * the page's own, are fetched: the page could load those itself, so this reads nothing the page could not.
+   * `scripts` lists the page's script URLs, newest first, where a webpack-internal:/// frame's module is looked for.
    */
-  async function resolveFrame(frame, origin) {
+  async function resolveFrame(frame, origin, scripts = []) {
     const fallback = { file: displayPath(frame.url), line: frame.line, column: frame.column };
+    if (String(frame.url).startsWith("webpack-internal:///")) {
+      const own = scripts.filter((u) => {
+        try {
+          return !!origin && new URL(u).origin === origin && /^https?:/.test(u);
+        } catch {
+          return false;
+        }
+      });
+      const hit = lookup(await evalModuleMap(frame.url, own), frame.line - 1, frame.column - 1);
+      return hit ? { file: displayPath(hit.url), line: hit.line, column: hit.column } : fallback;
+    }
     let url;
     try {
       url = new URL(frame.url);

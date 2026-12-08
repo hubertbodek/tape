@@ -52,6 +52,29 @@ const LEGACY = html(`<div id="root"><button id="legacy">Pay now</button></div>
   document.getElementById("legacy").__reactFiber$x1y2z3 = host;
 </script>`);
 
+// The Next.js App Router in development, as React 19 leaves it on the fibers above a client component (shapes taken
+// from Next.js 16 with Turbopack): server components have no fiber and are listed in _debugInfo on what they returned;
+// Next.js's own components were written in chunks named after node_modules, or in eval'd code (<anonymous>).
+const NEXT_RSC = html(`<html-root id="root"><button id="rsc">Save card</button></html-root>
+<script>
+  const at = (...frames) => ({ stack: ["Error: react-stack-top-frame", ...frames.map((f) => "    at " + f)].join("\\n") });
+  const chunk = (name, line) => "(" + location.origin + "/_next/static/chunks/" + name + ":" + line + ":7)";
+  const server = (file, line) => "(about://React/Server/file:///Users/dev/shop/" + file + ":" + line + ":5)";
+  const info = (name, file) => ({ name, env: "Server", key: null, stack: [["", "about://React/Server/file:///Users/dev/shop/" + file, 3, 5]], props: { token: "rsc-s3cret" } });
+  const fiber = (tag, type, debug, parent, extra) => Object.assign({ tag, type, _debugStack: debug, _debugInfo: null, return: parent }, extra);
+  const html = fiber(5, "html", null, null, {
+    _debugInfo: [{ time: 1 }, info("ViewportBoundary", "node_modules/next/dist/lib/metadata/metadata.js"), info("RootLayout", "app/layout.tsx")],
+  });
+  const redirect = fiber(0, function RedirectBoundary() {}, at("exports.jsxDEV " + chunk("1daa_next_dist_compiled_react_0mp0._.js", 1), "OuterLayoutRouter " + chunk("1q96_next_dist_client_components_11z0._.js", 774)), html);
+  const inner = fiber(0, function InnerLayoutRouter() {}, at("exports.jsxDEV " + chunk("x._.js", 1), "OuterLayoutRouter " + chunk("node_modules_next_dist_11z0esw1whiw4._.js", 561)), redirect);
+  const segment = fiber(0, function SegmentViewNode() {}, at("exports.jsxDEV " + chunk("x._.js", 1), "Function.all (<anonymous>:1:21)"), inner);
+  const main = fiber(5, "main", at("exports.jsxDEV " + chunk("x._.js", 1), "Home " + server("app/page.tsx", 5)), segment, { _debugInfo: [{ time: 2 }, info("Home", "app/page.tsx")] });
+  const section = fiber(5, "section", at("exports.jsxDEV " + chunk("x._.js", 1), "Panel " + server("app/components/Panel.tsx", 5)), main, { _debugInfo: [info("Panel", "app/page.tsx")] });
+  const saveButton = fiber(0, function SaveButton() {}, at("fakeJSXCallSite " + chunk("node_modules_next_dist_compiled_react-server-dom-turbopack_164k._.js", 2110), "Panel " + server("app/components/Panel.tsx", 7)), section, { memoizedProps: { token: "rsc-s3cret" } });
+  const button = fiber(5, "button", at("exports.jsxDEV " + chunk("x._.js", 1), "SaveButton " + chunk("_1ufo4wo2l6g_w._.js", 19)), saveButton);
+  document.getElementById("rsc").__reactFiber$n3xt = button;
+</script>`);
+
 let session: Session;
 let site: { server: Server; url: string };
 // /held/app.js.map: the request is answered only when the test calls releaseMap, so a click's source lookup stays open.
@@ -82,7 +105,9 @@ beforeAll(async () => {
         ? html(`<div id="root"></div><script src="${req.url}app.js"></script>`)
         : req.url === "/legacy/"
           ? LEGACY
-          : html(`<button id="plain">Plain</button>`);
+          : req.url === "/next-rsc/"
+            ? NEXT_RSC
+            : html(`<button id="plain">Plain</button>`);
     res.writeHead(200, { "content-type": "text/html" });
     res.end(page);
   });
@@ -214,5 +239,37 @@ it("stores a click whose source lookup is still running when the recording stops
     selector: 'button[data-testid="save"]',
     component: { name: "SaveButton", stack: ["App", "BillingCard", "SaveButton"], source: { file: "held/app.js" } },
   });
+  await page.close();
+}, 60_000);
+
+it("names the server components above a client component and skips Next.js's own", async () => {
+  const { daemon, context } = session;
+  const created = (await (
+    await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+  ).json()) as { id: string; videoPath: string; startedAtMs: number };
+  await new Promise((r) => setTimeout(r, 500));
+  const page = await context.newPage();
+  await page.goto(`${site.url}/next-rsc/`);
+  await page.click("#rsc");
+  await page.waitForTimeout(2000);
+  await copyFile(silentVideo(), created.videoPath);
+  await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
+    method: "POST",
+    body: JSON.stringify({ startedAtMs: created.startedAtMs }),
+  });
+  await daemon.processed(created.id);
+  const clicks = (await daemon.store.readEvents(created.id)).filter((e): e is IndexedEvent & ClickEvent => e.kind === "click");
+  expect(clicks).toHaveLength(1);
+  // The script is not served here, so the source stays at the browser's position in the app's chunk.
+  expect(clicks[0]).toMatchObject({
+    selector: "button#rsc",
+    component: {
+      name: "SaveButton",
+      stack: ["RootLayout", "Home", "Panel", "SaveButton"],
+      source: { file: "_next/static/chunks/_1ufo4wo2l6g_w._.js", line: 19 },
+    },
+  });
+  const raw = await readFile(join(daemon.store.root, created.id, "events.jsonl"), "utf8");
+  expect(raw).not.toMatch(/rsc-s3cret/);
   await page.close();
 }, 60_000);

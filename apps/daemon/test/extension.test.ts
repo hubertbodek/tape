@@ -171,7 +171,7 @@ describe("Chrome Web Store assets", () => {
 describe("extension source maps (sourcemap.js)", () => {
   type Frame = { url: string; line: number; column: number };
   type SourceMapApi = {
-    resolveFrame(frame: Frame, origin: string): Promise<{ file: string; line?: number; column?: number }>;
+    resolveFrame(frame: Frame, origin: string, scripts?: string[]): Promise<{ file: string; line?: number; column?: number }>;
     displayPath(url: string): string;
   };
 
@@ -256,6 +256,60 @@ describe("extension source maps (sourcemap.js)", () => {
     const url = "http://localhost:8080/app.js";
     const { api } = await load({ [url]: "console.log(1)" });
     expect(await api.resolveFrame({ url, line: 10, column: 2 }, "http://localhost:8080")).toEqual({ file: "app.js", line: 10, column: 2 });
+  });
+
+  // What webpack's eval-source-map dev build (Next.js --webpack) sends: each module is a string run with eval, ending
+  // with its inline map and its webpack-internal:/// name, inside a chunk whose URL the stack never mentions.
+  const MODULE = "webpack-internal:///(app-pages-browser)/./app/components/SaveButton.tsx";
+  async function webpackChunk(banner = "") {
+    const { transform } = await import("esbuild");
+    const out = await transform(SOURCE, {
+      loader: "tsx",
+      jsx: "automatic",
+      jsxDev: true,
+      sourcemap: "inline",
+      // webpack's maps name the file on disk.
+      sourcefile: "/Users/jane/shop/app/components/SaveButton.tsx",
+      banner: `${banner}"use strict";\n`,
+    });
+    const lines = out.code.split("\n");
+    const line = lines.findIndex((l) => l.includes('jsxDEV("button"'));
+    const chunk = `(self.webpackChunk = self.webpackChunk || []).push([["app/page"], {
+"(app-pages-browser)/./app/components/SaveButton.tsx": (function (module, exports, require) {
+eval(${JSON.stringify(`${out.code}\n//# sourceURL=${MODULE}`)});
+})}]);`;
+    return { chunk, frame: { url: MODULE, line: line + 1, column: lines[line]!.indexOf("jsxDEV") + 1 } };
+  }
+
+  it("maps a webpack-internal:/// frame through the module's map inside the page's scripts", async () => {
+    const { chunk, frame } = await webpackChunk();
+    const page = "http://localhost:3000/_next/static/chunks/app/page.js";
+    const { api, fetched } = await load({ [page]: chunk, "http://localhost:3000/_next/static/chunks/main-app.js": "/* framework */" });
+    const scripts = ["https://cdn.example.com/analytics.js", "http://localhost:3000/_next/static/chunks/main-app.js", page];
+    expect(await api.resolveFrame(frame, "http://localhost:3000", scripts)).toEqual({
+      file: "/Users/jane/shop/app/components/SaveButton.tsx",
+      line: 11,
+      column: 5,
+    });
+    expect(fetched).not.toContain("https://cdn.example.com/analytics.js");
+
+    // Without the page's scripts there is nothing to look in: the browser's position stays.
+    const { api: bare } = await load({});
+    expect(await bare.resolveFrame(frame, "http://localhost:3000")).toEqual({
+      file: "app/components/SaveButton.tsx",
+      line: frame.line,
+      column: frame.column,
+    });
+  });
+
+  it("uses the first script that has the module, so a hot update listed first wins over the chunk it replaced", async () => {
+    const edited = await webpackChunk("// a line the edit added\n// and another\n");
+    const stale = await webpackChunk();
+    const hot = "http://localhost:3000/_next/static/webpack/app/page.0076aa.hot-update.js";
+    const page = "http://localhost:3000/_next/static/chunks/app/page.js";
+    const { api } = await load({ [hot]: edited.chunk, [page]: stale.chunk });
+    expect(edited.frame.line).not.toBe(stale.frame.line);
+    expect(await api.resolveFrame(edited.frame, "http://localhost:3000", [hot, page])).toMatchObject({ line: 11, column: 5 });
   });
 
   it("names files the way the project does", async () => {

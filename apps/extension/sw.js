@@ -263,7 +263,7 @@ function settlePendingClicks() {
 }
 
 function pushWithSource(e, origin) {
-  const { frames, ...component } = e.component;
+  const { frames, scripts, ...component } = e.component;
   e.component = component;
   const list = frames.filter((f) => f && typeof f.url === "string").slice(0, 6);
   if (!list.length) return push(e);
@@ -280,7 +280,11 @@ function pushWithSource(e, origin) {
   (async () => {
     let fallback = null;
     for (const frame of list) {
-      const at = await tapeSourceMap.resolveFrame(frame, origin);
+      const at = await tapeSourceMap.resolveFrame(
+        frame,
+        origin,
+        Array.isArray(scripts) ? scripts.filter((u) => typeof u === "string") : [],
+      );
       if (!/(^|\/)node_modules\//.test(at.file)) return at;
       fallback = fallback || at;
     }

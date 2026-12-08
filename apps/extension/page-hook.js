@@ -298,11 +298,20 @@
   // Production bundles mangle names to one or two letters, and lowercase names are not components in JSX.
   const meaningful = (name) => /^[A-Z][\w$.]{2,}/.test(name) && name.length <= 120;
 
-  const fromLibrary = (file) => /\/node_modules\//.test(file);
+  // JSX a library wrote: a path through node_modules, or a Turbopack chunk named after one (Turbopack flattens
+  // "node_modules/next/dist/…" into "node_modules_next_dist_…", and shortens long names to a hash then "_modules_…" or
+  // "_next_dist_…").
+  const LIBRARY_CHUNK = /\/_next\/static\/chunks\/(?:[^/]*node_modules_|[0-9a-z]{4}_modules_|[^/]*_next_dist_)/;
+  const fromLibrary = (file) => /\/node_modules\//.test(file) || LIBRARY_CHUNK.test(file);
+
+  // React names a server component's frames about://React/<environment>/<file the server ran>.
+  const SERVER_FRAME = /^about:\/\/React\/[^/]*\//;
 
   // React 19 keeps the stack of the JSX call that created each element (_debugStack); positions are in the code the
   // browser ran. After the message and the JSX call itself (jsxDEV, createElement), the first frame outside
-  // node_modules, before React's render frame, is the code that wrote the JSX.
+  // node_modules, before React's render frame, is the code that wrote the JSX. A frame in code the server ran (a server
+  // component's JSX) or in eval'd code with no file (<anonymous>) is not the client's to map: it still says the JSX is
+  // the app's, so the component keeps its name, but it carries no position ({ server: true }).
   function frameFromStack(stack) {
     const lines = String(stack || "")
       .split("\n")
@@ -310,7 +319,12 @@
     for (const line of lines) {
       if (/react[-_]stack[-_]bottom[-_]frame/.test(line)) break;
       const m = /^\s*at (?:.*? \()?(.+?):(\d+):(\d+)\)?\s*$/.exec(line);
-      if (!m || fromLibrary(m[1])) continue;
+      if (!m || !/^[a-z][\w+.-]*:/i.test(m[1])) continue; // <anonymous>, native code
+      if (SERVER_FRAME.test(m[1])) {
+        if (fromLibrary(m[1].replace(SERVER_FRAME, ""))) continue;
+        return { server: true };
+      }
+      if (fromLibrary(m[1])) continue;
       return { url: m[1], line: Number(m[2]), column: Number(m[3]) };
     }
     return null;
@@ -329,6 +343,28 @@
       if (stack) return frameFromStack(typeof stack === "string" ? stack : stack.stack);
     } catch {}
     return null;
+  }
+
+  // Server components (React Server Components, as in the Next.js App Router) have no fiber of their own: React lists
+  // them, innermost last, in _debugInfo on the fibers of what they returned. Their name and the file of the JSX that
+  // rendered them only; never their props.
+  function serverComponents(fiber) {
+    const names = [];
+    let info;
+    try {
+      info = fiber._debugInfo;
+    } catch {}
+    if (!Array.isArray(info)) return names;
+    for (let i = info.length - 1; i >= 0; i--) {
+      try {
+        const c = info[i];
+        if (!c || typeof c.name !== "string" || typeof c.env !== "string") continue;
+        const top = Array.isArray(c.stack) && Array.isArray(c.stack[0]) ? String(c.stack[0][1] || "") : "";
+        if (fromLibrary(top.replace(SERVER_FRAME, ""))) continue;
+        names.push(c.name);
+      } catch {}
+    }
+    return names;
   }
 
   function fiberOf(el) {
@@ -353,15 +389,14 @@
     const names = [];
     let source = null;
     const frames = []; // nearest first: the service worker keeps the first that maps outside node_modules
+    const add = (name) => meaningful(name) && names[names.length - 1] !== name && names.push(name);
     for (let fiber = first, i = 0; fiber && i < 300 && names.length < MAX_COMPONENTS; fiber = fiber.return, i++) {
       const loc = dev ? locate(fiber) : null;
       if (loc && loc.file && !source) source = loc;
-      else if (loc && !loc.file && frames.length < MAX_FRAMES) frames.push(loc);
-      if (!COMPONENT_TAGS.has(fiber.tag)) continue;
+      else if (loc && loc.url && frames.length < MAX_FRAMES) frames.push(loc);
       // In a development build, a component a library rendered for itself (its JSX lives in node_modules) is noise.
-      if (dev && !loc) continue;
-      const name = componentName(fiber.type);
-      if (meaningful(name) && names[names.length - 1] !== name) names.push(name);
+      if (COMPONENT_TAGS.has(fiber.tag) && (!dev || loc)) add(componentName(fiber.type));
+      if (dev) for (const name of serverComponents(fiber)) if (names.length < MAX_COMPONENTS) add(name);
     }
     if (!names.length && !source && !frames.length) return null;
     const info = {};
@@ -370,8 +405,27 @@
       info.stack = names.reverse();
     }
     if (source) info.source = source;
-    else if (frames.length) info.frames = frames;
+    else if (frames.length) {
+      info.frames = frames;
+      if (frames.some((f) => f.url.startsWith("webpack-internal:"))) info.scripts = pageScripts();
+    }
     return info;
+  }
+
+  // The page's script URLs, in the order the service worker looks for a webpack-internal:/// module in them: webpack's
+  // hot updates newest first (an edited module's latest copy), then the smallest first (the app's own chunks are small
+  // next to a framework's multi-megabyte main chunk). Resource timing still lists hot updates webpack already removed.
+  function pageScripts() {
+    const sizes = new Map();
+    try {
+      for (const e of performance.getEntriesByType("resource"))
+        if (e.initiatorType === "script") sizes.set(e.name, e.decodedBodySize || Infinity);
+    } catch {}
+    for (const s of document.scripts) if (s.src && !sizes.has(s.src)) sizes.set(s.src, Infinity);
+    const all = [...sizes.keys()];
+    const hot = all.filter((u) => /\.hot-update\.js(\?|$)/.test(u)).reverse();
+    const rest = all.filter((u) => !hot.includes(u)).sort((a, b) => sizes.get(a) - sizes.get(b));
+    return [...hot, ...rest].slice(0, 40);
   }
 
   window.addEventListener(
