@@ -13,10 +13,10 @@ env:
 
 jobs:
   screenshots:
-    runs-on: ubuntu-latest
-    # The same image as ci.yml's e2e job, so the images match what CI compares.
+    runs-on: ubuntu-24.04
+    # The same image as ci.yml's e2e job, pinned by the same digest, so the images match what CI compares.
     container:
-      image: mcr.microsoft.com/playwright:v1.65.1-noble
+      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -1,0 +1,51 @@
+name: ffmpeg
+description: >-
+  A static ffmpeg and ffprobe (with libx264) on PATH, for the daemon tests' fixture videos and the media code they run,
+  on Linux x64 and macOS arm64. The release files are pinned by SHA-256 and cached; apt and Homebrew were slow and
+  stalled on some runners.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: cache
+      with:
+        path: ~/.cache/tape-ci-ffmpeg
+        key: ffmpeg-static-b6.1.1-${{ runner.os }}-${{ runner.arch }}
+
+    # The ffmpeg-static npm package's own release (johnvansickle.com builds for Linux): permanent URLs on GitHub.
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        PLATFORM: ${{ runner.os }}-${{ runner.arch }}
+      run: |
+        set -euo pipefail
+        case "$PLATFORM" in
+          Linux-X64)
+            asset=linux-x64
+            ffmpeg_sha=bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa
+            ffprobe_sha=25d9b6ccb05e3d9de9e04e31e2506d8dd7f9f0418981965ac6df12e8d3afd067
+            ;;
+          macOS-ARM64)
+            asset=darwin-arm64
+            ffmpeg_sha=8923876afa8db5585022d7860ec7e589af192f441c56793971276d450ed3bbfa
+            ffprobe_sha=d986a8ec7b030899fe66a8a288ed809a3543338705a3ce178cfb85869c5d80be
+            ;;
+          *) echo "no pinned ffmpeg for $PLATFORM" >&2; exit 1 ;;
+        esac
+        dir=~/.cache/tape-ci-ffmpeg
+        mkdir -p "$dir"
+        base=https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1
+        curl -fsSL --retry 5 --retry-all-errors -o "$dir/ffmpeg.gz" "$base/ffmpeg-$asset.gz"
+        curl -fsSL --retry 5 --retry-all-errors -o "$dir/ffprobe.gz" "$base/ffprobe-$asset.gz"
+        shasum -a 256 -c - <<SUMS
+        $ffmpeg_sha  $dir/ffmpeg.gz
+        $ffprobe_sha  $dir/ffprobe.gz
+        SUMS
+        gunzip -f "$dir/ffmpeg.gz" "$dir/ffprobe.gz"
+        chmod +x "$dir/ffmpeg" "$dir/ffprobe"
+
+    - shell: bash
+      run: |
+        echo ~/.cache/tape-ci-ffmpeg >> "$GITHUB_PATH"
+        ~/.cache/tape-ci-ffmpeg/ffmpeg -version | head -1
