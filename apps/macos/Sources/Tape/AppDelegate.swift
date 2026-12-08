@@ -507,9 +507,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     private func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        copied = (text, NSPasteboard.general.changeCount)
+        let changeCount = NSPasteboard.general.clearContents()
+        copied = NSPasteboard.general.setString(text, forType: .string) ? (text, changeCount) : nil
     }
 
     private func pasteboardHolds(_ text: String) -> Bool {
@@ -520,12 +519,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// its first message, so once processing ends, swap in the ref with the title's slug (tape://42/coupon-returns-422)
     /// on the pasteboard, unless something else was copied since, and for Copy Last Tape.
     @MainActor private func nameRef(id: String, ref: String) async {
-        for _ in 0..<300 {
-            try? await Task.sleep(for: .seconds(1))
+        let deadline = ContinuousClock.now + .seconds(300)
+        while ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(500))
             guard pasteboardHolds(ref) || lastRef == ref else { return }
-            guard let rec = await daemon.recording(id: id), rec.status != "processing" else { continue }
+            let rec: RecordingSummary?
+            do { rec = try await daemon.recording(id: id) } catch { return }
+            guard let rec, rec.status != "processing" else { continue }
             let named = rec.agentRef
-            if named == ref { return }
+            // Only ever add the slug to the same ref; an untitled or failed recording keeps the bare one.
+            guard named.hasPrefix(ref + "/") else { return }
             if lastRef == ref { lastRef = named }
             if pasteboardHolds(ref) { copy(named) }
             return
