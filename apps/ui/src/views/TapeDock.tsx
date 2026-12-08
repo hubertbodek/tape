@@ -2,9 +2,10 @@
 // recording) and a minimap with the visible window. Clicking or dragging the canvas seeks; the wheel scrolls
 // sideways, ⌘/⌃ + wheel zooms; while playing the view follows the playhead.
 // Only the events inside the visible window are drawn, so a long recording with 100k events stays cheap.
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { ChevronDownIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
 import type { IndexedEvent, TranscriptSegment } from "../api.ts";
@@ -127,30 +128,30 @@ function Mark({ it }: { it: Item }): ReactNode {
     case "dot":
       return <i className="-ml-1 size-2 shrink-0 rounded-full bg-foreground" />;
     case "hollow":
-      return <i className="-ml-1 size-2 shrink-0 rounded-full border-[1.5px] border-muted-foreground" />;
+      return <i className="-ml-1 size-2 shrink-0 rounded-full border-mark border-muted-foreground" />;
     case "tick":
       return <i className="-ml-px h-3.5 w-0.5 shrink-0 bg-muted-foreground" />;
     default:
-      return <i className={cn("h-2.5 min-w-[3px] shrink-0", TONE_BAR[it.tone])} style={{ width: it.w }} />;
+      return <i className={cn("h-2.5 w-(--w) min-w-[3px] shrink-0", TONE_BAR[it.tone])} style={{ "--w": `${it.w}px` } as CSSProperties} />;
   }
 }
 
 const Lane = memo(function Lane({ items, h, from, to }: { items: Item[]; h: number; from: number; to: number }) {
   return (
-    <div className="relative overflow-hidden border-t border-border/70" style={{ height: h }}>
+    <div className="relative h-(--h) overflow-hidden border-t border-border/70" style={{ "--h": `${h}px` } as CSSProperties}>
       {items.map((it) =>
         it.ms + it.w + it.label.length * CHAR_PX < from || it.ms > to ? null : (
           <div
             key={it.key}
             data-event-index={it.key}
-            className="absolute flex h-[18px] items-center gap-1.5 font-mono text-[11px] leading-[18px] whitespace-nowrap"
-            style={{ left: it.ms, top: 8 + it.row * 22 }}
+            className="absolute top-(--top) left-(--left) flex h-[18px] items-center gap-1.5 font-mono text-2xs leading-4.5 whitespace-nowrap"
+            style={{ "--left": `${it.ms}px`, "--top": `${8 + it.row * 22}px` } as CSSProperties}
           >
             <Mark it={it} />
             {it.label && (
               <span
-                className={cn("overflow-hidden text-ellipsis", TONE_TEXT[it.tone])}
-                style={it.max != null ? { maxWidth: it.max } : undefined}
+                className={cn("max-w-(--max) overflow-hidden text-ellipsis", TONE_TEXT[it.tone])}
+                style={it.max != null ? ({ "--max": `${it.max}px` } as CSSProperties) : undefined}
               >
                 {it.label}
               </span>
@@ -339,7 +340,7 @@ export function TapeDock({
         </span>
         <span className="flex-1" />
         <StatLine stats={stats} className="max-md:hidden" />
-        <span className="mx-1.5 h-5 w-px shrink-0 bg-border max-md:hidden" />
+        <Separator orientation="vertical" className="mx-1.5 h-5 data-vertical:self-center max-md:hidden" />
         <Tip label="Zoom out" keys={["−"]}>
           <Button variant="ghost" size="icon" aria-label="Zoom out" onClick={() => onZoom((z) => z / 1.4)}>
             <MinusIcon />
@@ -360,7 +361,7 @@ export function TapeDock({
           </Button>
         </Tip>
         <Tip label="Fit whole recording" keys={["0"]}>
-          <Button variant="outline" className="type-tag" onClick={() => onZoom(1)}>
+          <Button variant="outline" onClick={() => onZoom(1)}>
             Fit
           </Button>
         </Tip>
@@ -374,7 +375,7 @@ export function TapeDock({
         <div className="border-r type-tag text-muted-foreground" aria-hidden="true">
           <div className="h-[46px]" />
           {LANES.map((l) => (
-            <div key={l.id} className="border-t border-border/70 px-2.5 pt-2" style={{ height: l.h }}>
+            <div key={l.id} className="h-(--h) border-t border-border/70 px-2.5 pt-2" style={{ "--h": `${l.h}px` } as CSSProperties}>
               {l.id}
             </div>
           ))}
@@ -393,27 +394,27 @@ export function TapeDock({
             {transcript.map((s, i) => (
               <i
                 key={i}
-                className="absolute top-[9px] h-1 bg-foreground/35"
-                style={{ left: `${(s.startMs / total) * 100}%`, width: `${((s.endMs - s.startMs) / total) * 100}%` }}
+                className="absolute top-[9px] left-(--left) h-1 w-(--w) bg-foreground/35"
+                style={{ "--left": `${(s.startMs / total) * 100}%`, "--w": `${((s.endMs - s.startMs) / total) * 100}%` } as CSSProperties}
               />
             ))}
             {miniMarks.map((m, i) => (
               <i
                 key={i}
                 className={cn(
-                  "absolute top-[5px] z-1 h-3 w-px", // above the window's outline, so edge markers stay visible
+                  "absolute top-[5px] left-(--left) z-1 h-3 w-px", // above the window's outline, so edge markers stay visible
                   m.tone === "click" ? "bg-foreground" : m.tone === "bad" ? "bg-destructive" : "bg-muted-foreground/60",
                 )}
-                style={{ left: `min(${m.at}%, 100% - 1px)` }}
+                style={{ "--left": `min(${m.at}%, 100% - 1px)` } as CSSProperties}
               />
             ))}
             {canvasW > 0 && (
               <div
-                className="pointer-events-none absolute inset-y-0 border border-foreground bg-foreground/10"
-                style={{ left: `${(scrollX / canvasW) * 100}%`, width: `${Math.min(100, (viewW / canvasW) * 100)}%` }}
+                className="pointer-events-none absolute inset-y-0 left-(--left) w-(--w) border border-foreground bg-foreground/10"
+                style={{ "--left": `${(scrollX / canvasW) * 100}%`, "--w": `${Math.min(100, (viewW / canvasW) * 100)}%` } as CSSProperties}
               />
             )}
-            <div className="absolute inset-y-0 left-0 w-[calc(100%-1px)]" style={{ transform: "translateX(calc(var(--p, 0) * 100%))" }}>
+            <div className="absolute inset-y-0 left-0 w-[calc(100%-1px)] [transform:translateX(calc(var(--p,0)*100%))]">
               <div className="absolute inset-y-0 left-0 w-px bg-record" />
             </div>
           </div>
@@ -424,8 +425,8 @@ export function TapeDock({
           >
             <div
               ref={canvas}
-              className="relative cursor-pointer touch-none"
-              style={{ width: canvasW || "100%" }}
+              className="relative w-(--w) cursor-pointer touch-none"
+              style={{ "--w": canvasW ? `${canvasW}px` : "100%" } as CSSProperties}
               onPointerDown={down}
               onPointerMove={move}
               data-slot="dock-canvas"
@@ -435,16 +436,19 @@ export function TapeDock({
                   <span
                     key={t.ms}
                     className={cn(
-                      "absolute inset-y-0 border-l pl-1.5 leading-6 text-muted-foreground",
+                      "absolute inset-y-0 left-(--left) border-l pl-1.5 leading-6 text-muted-foreground",
                       t.major ? "border-border" : "border-border/60",
                     )}
-                    style={{ left: X(t.ms) }}
+                    style={{ "--left": `${X(t.ms)}px` } as CSSProperties}
                   >
                     {t.major && t.ms > 0 ? clock(t.ms) : ""}
                   </span>
                 ))}
               </div>
-              <div className="relative overflow-hidden border-t border-border/70" style={{ height: LANES[0].h }}>
+              <div
+                className="relative h-(--h) overflow-hidden border-t border-border/70"
+                style={{ "--h": `${LANES[0].h}px` } as CSSProperties}
+              >
                 {transcript.map((s) => {
                   const left = X(s.startMs);
                   const w = Math.max(3, X(s.endMs - s.startMs));
@@ -455,10 +459,10 @@ export function TapeDock({
                       key={s.startMs}
                       title={s.text}
                       className={cn(
-                        "absolute top-[7px] h-[26px] truncate border-l-2 border-foreground px-2 py-1 type-body-sm",
+                        "absolute top-[7px] left-(--left) h-[26px] w-(--w) truncate border-l-2 border-foreground px-2 py-1 type-body-sm",
                         on ? "bg-foreground/25" : "bg-foreground/12",
                       )}
-                      style={{ left, width: w }}
+                      style={{ "--left": `${left}px`, "--w": `${w}px` } as CSSProperties}
                     >
                       {w > 46 ? `“${s.text}”` : ""}
                     </div>
@@ -472,10 +476,7 @@ export function TapeDock({
                   <Lane items={lanes.console} h={LANES[3].h} from={from} to={to} />
                 </>
               )}
-              <div
-                className="pointer-events-none absolute inset-y-0 left-0 z-[2] w-px bg-record"
-                style={{ transform: "translateX(var(--x, 0))" }}
-              >
+              <div className="pointer-events-none absolute inset-y-0 left-0 z-[2] w-px bg-record [transform:translateX(var(--x,0))]">
                 <span
                   className={cn(
                     "absolute top-1 bg-record px-1.5 type-tag whitespace-nowrap text-record-foreground",

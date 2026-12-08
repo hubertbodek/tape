@@ -62,8 +62,8 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
         {bannersPending ? null : list && !list.length ? (
           <Empty className="mt-6 border bg-card py-16">
             <EmptyHeader>
-              <EmptyMedia className="text-[40px] text-foreground">
-                <TapeMark />
+              <EmptyMedia>
+                <TapeMark className="h-10 text-foreground" />
               </EmptyMedia>
               <EmptyTitle>Nothing on tape yet</EmptyTitle>
               <EmptyDescription>
@@ -111,9 +111,9 @@ function RecordingCard({ r }: { r: Recording }) {
         e.dataTransfer.setData("text/uri-list", r.ref);
         e.dataTransfer.effectAllowed = "copy";
       }}
-      className="relative pt-0 transition-shadow hover:ring-foreground/25"
+      className="relative"
     >
-      <div className="relative aspect-video bg-muted">
+      <div data-slot="card-media" className="relative aspect-video bg-muted">
         {/* Lazy, so a library of a thousand recordings does not fetch a thousand posters at once. A missing poster leaves the muted box. */}
         {ready && (
           <img
@@ -126,7 +126,11 @@ function RecordingCard({ r }: { r: Recording }) {
             onError={(e) => (e.currentTarget.hidden = true)}
           />
         )}
-        {r.durationMs != null && <Badge className="absolute right-2 bottom-2 bg-black/75 text-white">{clock(r.durationMs)}</Badge>}
+        {r.durationMs != null && (
+          <Badge variant="overlay" className="absolute right-2 bottom-2">
+            {clock(r.durationMs)}
+          </Badge>
+        )}
         {(ready || r.status === "failed") && <DeleteButton id={r.id} />}
       </div>
       <CardHeader>
@@ -171,34 +175,35 @@ function RecordingCard({ r }: { r: Recording }) {
 function DeleteButton({ id }: { id: string }) {
   const remove = useDeleteRecording();
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Move to Trash"
-            className="absolute top-2 right-2 z-10 bg-black/75 text-white opacity-0 group-focus-within/card:opacity-100 group-hover/card:opacity-100 hover:bg-destructive hover:text-white [@media(hover:none)]:opacity-100"
-            onClick={() =>
-              remove.mutate(id, {
-                onSuccess: () => toast.success("Moved to the Trash"),
-                onError: (err) => toast.error(`Could not delete: ${err.message}`),
-              })
-            }
-          />
-        }
-      >
-        <Trash2Icon />
-      </TooltipTrigger>
-      <TooltipContent side="bottom">Move to Trash</TooltipContent>
-    </Tooltip>
+    <span className="absolute top-2 right-2 z-10 opacity-0 group-focus-within/card:opacity-100 group-hover/card:opacity-100 [@media(hover:none)]:opacity-100">
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant="overlay-destructive"
+              size="icon-sm"
+              aria-label="Move to Trash"
+              onClick={() =>
+                remove.mutate(id, {
+                  onSuccess: () => toast.success("Moved to the Trash"),
+                  onError: (err) => toast.error(`Could not delete: ${err.message}`),
+                })
+              }
+            />
+          }
+        >
+          <Trash2Icon />
+        </TooltipTrigger>
+        <TooltipContent side="bottom">Move to Trash</TooltipContent>
+      </Tooltip>
+    </span>
   );
 }
 
 function CardSkeleton() {
   return (
-    <Card size="sm" className="pt-0">
-      <Skeleton className="aspect-video" />
+    <Card size="sm">
+      <Skeleton data-slot="card-media" className="aspect-video" />
       {/* Line boxes at the loaded card's heights (title 20px, date 18px), so the grid does not grow when cards arrive. */}
       <CardHeader>
         <div className="flex h-5 items-center">

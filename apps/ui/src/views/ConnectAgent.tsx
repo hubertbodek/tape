@@ -1,9 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { CheckIcon, MinusIcon, PlusIcon } from "lucide-react";
+import { CheckIcon } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
 import { Spinner } from "@/components/ui/spinner";
@@ -86,7 +86,7 @@ function ConnectBody() {
         className="h-auto! w-[220px] shrink-0 items-stretch self-stretch justify-start overflow-auto border-r p-2 max-md:w-full max-md:flex-row max-md:border-r-0 max-md:border-b"
       >
         {data.agents.map((a) => (
-          <TabsTrigger key={a.id} value={a.id} className="group/agent h-auto flex-none gap-2.5 px-2 py-1.5 max-md:w-auto">
+          <TabsTrigger key={a.id} value={a.id} className="group/agent h-auto flex-none max-md:w-auto">
             <span className="inline-flex size-6.5 shrink-0 items-center justify-center border bg-muted">
               <AgentIcon
                 id={a.id}
@@ -94,8 +94,16 @@ function ConnectBody() {
               />
             </span>
             <span className="flex-1 text-left whitespace-nowrap">{a.name}</span>
-            {a.connection === "connected" && <span className="size-1.75 shrink-0 rounded-full bg-success" title="Connected" />}
-            {a.connection === "stale" && <span className="size-1.75 shrink-0 rounded-full bg-warning" title="Needs update" />}
+            {a.connection === "connected" && (
+              <span className="size-1.75 shrink-0 rounded-full bg-success" title="Connected">
+                <span className="sr-only">Connected</span>
+              </span>
+            )}
+            {a.connection === "stale" && (
+              <span className="size-1.75 shrink-0 rounded-full bg-warning" title="Needs update">
+                <span className="sr-only">Needs update</span>
+              </span>
+            )}
           </TabsTrigger>
         ))}
       </TabsList>
@@ -120,7 +128,6 @@ function AgentSteps({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
-  const [manualOpen, setManualOpen] = useState(!agent.canInstall);
   const connected = agent.connection === "connected";
 
   async function install() {
@@ -148,7 +155,7 @@ function AgentSteps({
 
       <Step done={connected} title={agent.id === "other" ? "Add Tape to your agent" : `Connect to ${agent.name}`}>
         {agent.id !== "other" && (
-          <Item variant="outline" className="flex-wrap bg-muted/30">
+          <Item variant="outline" className="flex-wrap">
             <ItemContent className="min-w-48">
               <ItemTitle className="line-clamp-none">{installLine(agent)}</ItemTitle>
               {agent.connection === "stale" && agent.current && (
@@ -181,31 +188,34 @@ function AgentSteps({
             )}
           </Item>
         )}
-        <Collapsible open={manualOpen} onOpenChange={setManualOpen} className="border">
-          <CollapsibleTrigger render={<Button variant="ghost" className="h-10 w-full justify-between px-4 text-muted-foreground" />}>
-            {agent.id === "other" ? "Add this to the agent's MCP config" : "Or, install manually"}
-            {manualOpen ? <MinusIcon data-icon="inline-end" /> : <PlusIcon data-icon="inline-end" />}
-          </CollapsibleTrigger>
-          <CollapsibleContent className="flex flex-col gap-2 px-4 pb-3.5">
-            <p className="text-muted-foreground">
-              {agent.manual.kind === "command" ? (
-                "Run in a terminal:"
-              ) : agent.manual.file ? (
-                <>
-                  Add to <code className="wrap-anywhere">{tilde(agent.manual.file)}</code>:
-                </>
-              ) : (
-                "Most agents take this shape:"
-              )}
-            </p>
-            <div className="relative">
-              <pre className="border bg-muted/50 py-2.5 pr-20 pl-3 type-code whitespace-pre-wrap wrap-anywhere">{agent.manual.text}</pre>
-              <CopyButton text={agent.manual.text} variant="outline" size="xs" className="absolute top-1.5 right-1.5">
-                Copy
-              </CopyButton>
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
+        <Accordion defaultValue={agent.canInstall ? [] : ["manual"]}>
+          <AccordionItem value="manual">
+            <AccordionTrigger>{agent.id === "other" ? "Add this to the agent's MCP config" : "Or, install manually"}</AccordionTrigger>
+            <AccordionContent>
+              <div className="flex flex-col gap-2">
+                <p className="text-muted-foreground">
+                  {agent.manual.kind === "command" ? (
+                    "Run in a terminal:"
+                  ) : agent.manual.file ? (
+                    <>
+                      Add to <code className="wrap-anywhere">{tilde(agent.manual.file)}</code>:
+                    </>
+                  ) : (
+                    "Most agents take this shape:"
+                  )}
+                </p>
+                <div className="relative">
+                  <pre className="border bg-muted/50 py-2.5 pr-20 pl-3 type-code whitespace-pre-wrap wrap-anywhere">
+                    {agent.manual.text}
+                  </pre>
+                  <CopyButton text={agent.manual.text} variant="outline" size="xs" className="absolute top-1.5 right-1.5">
+                    Copy
+                  </CopyButton>
+                </div>
+              </div>
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
       </Step>
 
       <Step done={connected} title="Run your first prompt">
@@ -217,6 +227,7 @@ function AgentSteps({
               text={p}
               copiedLabel={null}
               variant="outline"
+              // oxlint-disable-next-line shadcn/no-restyle -- a prompt that wraps over several lines: the sizes fix one line's height
               className="h-auto max-w-full py-1.5 text-left whitespace-normal"
               iconClassName="text-muted-foreground"
             >
@@ -248,7 +259,7 @@ function Step({ done, title, children }: { done?: boolean; title: string; childr
       <h3 className="flex items-center gap-2.5 type-heading">
         <span
           className={cn(
-            "inline-flex size-5 shrink-0 items-center justify-center rounded-full border-[1.5px]",
+            "inline-flex size-5 shrink-0 items-center justify-center rounded-full border-mark",
             done && "border-success bg-success text-background",
           )}
         >

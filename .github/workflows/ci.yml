@@ -89,6 +89,10 @@ jobs:
       - name: Test scripts
         run: node --test "scripts/*.test.mjs"
 
+      # shadcn lint and the viewer's own rule against native controls (apps/ui/.oxlintrc.json), with that rule's tests.
+      - name: Lint the viewer
+        run: npm run lint -w @tape/ui && npm test -w @tape/ui
+
   macos:
     name: macOS Swift build and test
     needs: changes
