@@ -188,6 +188,8 @@ describe("dictation: text", () => {
     expect(cleanWhisperText("Open amara.org and check the subtitles.")).toBe("Open amara.org and check the subtitles.");
     expect(cleanWhisperText("Open amara.org.")).toBe("Open amara.org.");
     expect(cleanWhisperText("Use [skip ci] in the commit title.")).toBe("Use [skip ci] in the commit title.");
+    expect(cleanWhisperText("Please open amara.org.")).toBe("Please open amara.org.");
+    expect(cleanWhisperText("Compute 2*3*4 now.")).toBe("Compute 2*3*4 now.");
     expect(cleanWhisperText("Hello [ Silence ] there [Music playing]")).toBe("Hello there");
   });
 
@@ -249,6 +251,17 @@ describe("dictation: text", () => {
     // A correction takes back only the words before it.
     expect(sanitizePolish("Do restart the daemon.", "No, do not restart the daemon.")).toBeNull();
     expect(sanitizePolish("Tell me what to do. Do restart the daemon.", "Tell me what to do, no, do not restart the daemon.")).toBeNull();
+    expect(sanitizePolish("No, do restart the daemon.", "No, do not restart the daemon.")).toBeNull();
+    expect(sanitizePolish("Do deploy it.", "Actually, do not deploy it.")).toBeNull();
+    expect(
+      sanitizePolish(
+        "Deploy to production, but do run the migrations.",
+        "Deploy to staging, no, to production, but do not run the migrations.",
+      ),
+    ).toBeNull();
+    // A "no" that ends the sentence or follows "if" takes nothing back.
+    expect(sanitizePolish("Tell him the answer.", "Tell him the answer is no.")).toBeNull();
+    expect(sanitizePolish("Sprawdź testy, a jeśli tak, napraw je.", "Sprawdź testy, a jeśli nie, napraw je.")).toBeNull();
     // "nie" and "no" are words, not a correction, unless a pause sets them apart.
     expect(sanitizePolish("Sprawdź proszę logi w CI, to ważne.", "Yyy, to nie działa, sprawdź proszę logi w CI.")).toBeNull();
     expect(

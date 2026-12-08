@@ -108,7 +108,7 @@ export function vocabularyPrompt(terms: readonly string[]): string | undefined {
  * "items[0]" or "[skip ci]" is speech.
  */
 const NON_SPEECH =
-  /(?<![\p{L}\p{N}_)\]])\[\s*(?:blank_audio|[^\]]*\b(?:music|muzyka|silence|cisza|applause|laughter|noise|inaudible|sound|typing)\b[^\]]*)\s*\]|\((?:music|muzyka|silence|cisza|applause|laughter|noise)[^)]*\)|\*[^*]*\*/giu;
+  /(?<![\p{L}\p{N}_)\]])\[\s*(?:blank_audio|[^\]]*\b(?:music|muzyka|silence|cisza|applause|laughter|noise|inaudible|sound|typing)\b[^\]]*)\s*\]|\((?:music|muzyka|silence|cisza|applause|laughter|noise)[^)]*\)|(?<![\p{L}\p{N}_)\]])\*[^*\s][^*]*\*/giu;
 const CREDITS = /^(?:napisy (?:stworzone|wykonane)|subtitles by|transcribed by)\b.*$/iu;
 
 /** Whisper's text as one clean line: non-speech markers and subtitle credits dropped, spaces collapsed. */
@@ -179,11 +179,12 @@ const FILLER_WORDS = new Set([
   "tak",
 ]);
 /**
- * A self-correction ("at 5, no, at 6"): the words it takes back may go too. A bare word counts only before a pause, so
- * "to nie działa" or "no tests" is not one.
+ * A self-correction ("at 5, no, at 6"): the words it takes back may go too. A bare word counts only between a pause and
+ * more speech, and not after "if" or "or", so "to nie działa", "no tests", "the answer is no." and "jeśli nie, …" are
+ * not one.
  */
 const CORRECTION =
-  /(?:^|[\s,.;])(?:(?:no|nope|sorry|actually|wait|nie)(?=[,.;:!?…])|(?:i mean|scratch that|or rather|znaczy|przepraszam|a raczej)(?=[\s,.;:!?…]|$))/iu;
+  /(?:^|[\s,.;])(?:(?<!\b(?:if|or|whether|jeśli|czy|albo|lub)\s)(?:no|nope|sorry|actually|wait|nie)(?=[,.;:!?…]\s*[\p{L}\p{N}])|(?:i mean|scratch that|or rather|znaczy|przepraszam|a raczej)(?=[\s,.;:!?…]|$))/iu;
 const CORRECTIONS = new RegExp(CORRECTION.source, "giu");
 const IS_HESITATION = new RegExp(`^${HESITATION}$`, "iu");
 
