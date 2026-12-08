@@ -2796,11 +2796,13 @@ try {
         meta = await api<ShotMeta>(`/api/recordings/${id}`);
       return meta;
     };
+    // The journey has made more than one recording by now: the screenshot takes the number after the last.
+    const lastNumber = Math.max(...(await api<Array<{ number?: number }>>("/api/recordings")).map((r) => r.number ?? 0));
     const shot = await post("mode=area&scale=2&scope=activeTab");
     console.log(`screenshot #${shot.number} (${shot.id})  ${shot.ref}`);
     check(
       "screenshot: POST /api/screenshots stores it as its own kind with the next tape:// number",
-      shot.kind === "screenshot" && shot.number === created.number + 1 && shot.ref.startsWith(`tape://${shot.number}`),
+      shot.kind === "screenshot" && shot.number === lastNumber + 1 && shot.ref.startsWith(`tape://${shot.number}`),
       JSON.stringify(shot),
     );
     const meta = await ready(shot.id);
