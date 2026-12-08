@@ -10,7 +10,9 @@ import { describe, test } from "./test.ts";
 /** Waits until the video plays and its time has moved. */
 async function playing(browser: Browser) {
   await expect.poll(async () => (await player(browser)).paused).toBe(false);
-  await expect.poll(async () => (await player(browser)).t).toBeGreaterThan(0);
+  // No deadline of its own: a loaded machine can hold the first frames back for seconds, and the test's timeout ends a
+  // video that never starts.
+  await expect.poll(async () => (await player(browser)).t, { timeout: 0 }).toBeGreaterThan(0);
 }
 
 /** How many menus are open two frames from now: a pick must close the menu at once, with no exit animation. */

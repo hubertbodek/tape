@@ -175,7 +175,8 @@ it("captures an XHR opened while idle and sent after recording starts", async ()
     body: JSON.stringify({ startedAtMs: second.startedAtMs }),
   });
   await daemon.processed(second.id);
-  const secondEvents = await daemon.store.readEvents(second.id);
+  // The raw events: reading through the index drops events stamped well before the recording, as a stale report would be.
+  const secondEvents = await daemon.store.readRawEvents(second.id);
   expect(secondEvents.filter((e) => e.kind === "network")).toHaveLength(0);
   await page.close();
 }, 60_000);

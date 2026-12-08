@@ -124,7 +124,7 @@ export async function seekedTo(browser: Browser, target: number): Promise<number
         const w = window as unknown as { __seeks?: number[]; __seekMark?: number };
         const seeks = w.__seeks ?? [];
         const last = seeks.slice(w.__seekMark ?? 0).at(-1);
-        if (last === undefined || Math.abs(last - target) >= within || document.querySelector("video")!.seeking) return null;
+        if (last === undefined || !(Math.abs(last - target) < within) || document.querySelector("video")!.seeking) return null;
         w.__seekMark = seeks.length;
         return seeks;
       },
