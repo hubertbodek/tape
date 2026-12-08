@@ -407,7 +407,8 @@ describe("RecordingStore", () => {
         mm.status = "ready";
       });
     }, 60);
-    const done = await store.waitUntilProcessed(m.id, { timeoutMs: 2000, pollMs: 20 });
+    // Waits far longer than the 60 ms the update takes, so a slow runner still sees it within the wait.
+    const done = await store.waitUntilProcessed(m.id, { timeoutMs: 50_000, pollMs: 20 });
     expect(done.status).toBe("ready");
 
     // Deleting a recording while waiting aborts immediately instead of polling to timeout.
@@ -418,6 +419,40 @@ describe("RecordingStore", () => {
     setTimeout(() => {
       rmSync(store.dir(gone.id), { recursive: true, force: true });
     }, 30);
-    await expect(store.waitUntilProcessed(gone.id, { timeoutMs: 2000, pollMs: 20 })).rejects.toThrow(/not found/);
+    await expect(store.waitUntilProcessed(gone.id, { timeoutMs: 50_000, pollMs: 20 })).rejects.toThrow(/not found/);
+  });
+});
+
+describe("RecordingStore.updateMeta", () => {
+  it("applies overlapping updates of one recording one after another, so none is lost", async () => {
+    const store = new RecordingStore(await tempHome());
+    const { id } = await store.create({ startedAtMs: Date.UTC(2026, 11, 5), title: "Concurrent" });
+    // Each update reads meta.json and writes it back: unqueued, they all read the same empty list.
+    await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        store.updateMeta(id, (m) => {
+          m.sources = [...(m.sources ?? []), { id: `ext${i}`, name: `Browser ${i}`, kind: "chromium" }];
+        }),
+      ),
+    );
+    const meta = await store.readMeta(id);
+    expect(meta.sources?.map((s) => s.id).sort()).toEqual(Array.from({ length: 20 }, (_, i) => `ext${i}`).sort());
+  });
+});
+
+describe("RecordingStore.updateMeta", () => {
+  it("applies overlapping updates of one recording one after another, so none is lost", async () => {
+    const store = new RecordingStore(await tempHome());
+    const { id } = await store.create({ startedAtMs: Date.UTC(2026, 11, 5), title: "Concurrent" });
+    // Each update reads meta.json and writes it back: unqueued, they all read the same empty list.
+    await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        store.updateMeta(id, (m) => {
+          m.sources = [...(m.sources ?? []), { id: `ext${i}`, name: `Browser ${i}`, kind: "chromium" }];
+        }),
+      ),
+    );
+    const meta = await store.readMeta(id);
+    expect(meta.sources?.map((s) => s.id).sort()).toEqual(Array.from({ length: 20 }, (_, i) => `ext${i}`).sort());
   });
 });

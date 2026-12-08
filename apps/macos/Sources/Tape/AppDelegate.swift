@@ -61,6 +61,9 @@ enum TapeURLRoute: Equatable {
     private var busy = false
     private var lastRef: String?
     private var lastNumber: Int?
+    /// What Tape last put on the pasteboard and the pasteboard's changeCount then. The pasteboard still holds that
+    /// text while the count matches, which Tape can tell without reading it.
+    private var copied: (text: String, changeCount: Int)?
     private var navigationGeneration = 0
     private var daemonError: String?
     private var health: Health?
@@ -351,6 +354,7 @@ enum TapeURLRoute: Equatable {
             copy(ref)
             NSSound(named: "Pop")?.play()
             flash(rec.number.map { "Copied #\($0)" } ?? "Copied")
+            Task { @MainActor in await nameRef(id: rec.id, ref: ref) }
         } catch {
             try? await daemon.stop(id: rec.id, result: nil, discard: true)
             fail(error.localizedDescription)
@@ -616,8 +620,32 @@ enum TapeURLRoute: Equatable {
     }
 
     private func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        let changeCount = NSPasteboard.general.clearContents()
+        copied = NSPasteboard.general.setString(text, forType: .string) ? (text, changeCount) : nil
+    }
+
+    private func pasteboardHolds(_ text: String) -> Bool {
+        copied?.text == text && copied?.changeCount == NSPasteboard.general.changeCount
+    }
+
+    /// The ref copied at stop is bare (tape://42): the title comes from processing. Agent harnesses title a chat from
+    /// its first message, so once processing ends, swap in the ref with the title's slug (tape://42/coupon-returns-422)
+    /// on the pasteboard, unless something else was copied since, and for Copy Last Tape.
+    @MainActor private func nameRef(id: String, ref: String) async {
+        let deadline = ContinuousClock.now + .seconds(300)
+        while ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(500))
+            guard pasteboardHolds(ref) || lastRef == ref else { return }
+            let rec: RecordingSummary?
+            do { rec = try await daemon.recording(id: id) } catch { return }
+            guard let rec, rec.status != "processing" else { continue }
+            let named = rec.agentRef
+            // Only ever add the slug to the same ref; an untitled or failed recording keeps the bare one.
+            guard named.hasPrefix(ref + "/") else { return }
+            if lastRef == ref { lastRef = named }
+            if pasteboardHolds(ref) { copy(named) }
+            return
+        }
     }
 
     private func disabled(_ title: String) -> NSMenuItem {

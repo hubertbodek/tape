@@ -185,6 +185,8 @@ final class Daemon {
         env["PATH"] = launch.path + ":" + (env["PATH"] ?? "")
         // The stable link to the live checkout; the daemon registers MCP servers with paths under it.
         env["TAPE_ROOT"] = launch.root
+        // This binary reads screen text for the daemon (`Tape --ocr`, TextRecognizer.swift); it is the same build, so it knows the flag.
+        if let binary = Bundle.main.executablePath { env["TAPE_APP_BINARY"] = binary }
         p.environment = env
         p.standardOutput = log
         p.standardError = log
@@ -283,6 +285,16 @@ final class Daemon {
         guard let (data, _) = try? await session.data(from: base.appendingPathComponent("api/recordings")),
               let all = try? JSONDecoder().decode([RecordingSummary].self, from: data) else { return [] }
         return Array(all.prefix(limit))
+    }
+
+    /// One recording, with its ref named after its title once processing gave it one. nil when the daemon does not
+    /// answer; throws when the recording is gone (404).
+    func recording(id: String) async throws -> RecordingSummary? {
+        guard let (data, response) = try? await session.data(from: base.appendingPathComponent("api/recordings/\(id)")) else { return nil }
+        let status = (response as? HTTPURLResponse)?.statusCode
+        if status == 404 { throw NSError(domain: "Tape", code: 404) }
+        guard status == 200 else { return nil }
+        return try? JSONDecoder().decode(RecordingSummary.self, from: data)
     }
 
     /// Resolves a tape:// ref (number, slug, @time, #event, latest, id) through the daemon into a viewer path.

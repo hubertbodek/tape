@@ -27,6 +27,7 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
     },
     events: (id) => later(f.events[id] ?? []),
     transcript: (id) => later(f.transcript[id] ?? []),
+    ocr: (id) => later(f.ocr?.[id] ?? []),
     rename: (id, title) => {
       const r = find(id);
       if (!r) return fail(`recording ${id} not found`);

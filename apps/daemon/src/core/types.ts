@@ -4,6 +4,8 @@
 //   events.jsonl     one CapturedEvent per line, as received from capture sources
 //   transcript.json  TranscriptSegment[] (whisper output, ms relative to video start)
 //   transcript.vtt   the same as WebVTT
+//   keyframes.json   number[]: ms of each sampled frame where the screen visibly changed (screen.ts)
+//   ocr.json         OcrFrame[]: the text on screen at each keyframe, read by Apple Vision (Tape --ocr); only inside Tape.app
 // A screenshot (kind "screenshot") is a directory of the same library with no video:
 //   meta.json         RecordingMeta with `screenshot`
 //   original.png      the picture as it was taken; never sent to an agent
@@ -44,6 +46,18 @@ export interface RecordingMeta {
     status: "pending" | "waiting" | "done" | "failed" | "none";
     language?: string;
     model?: string;
+    error?: string;
+  };
+  /** Visual-change keyframes and on-screen text (keyframes.json, ocr.json). Absent before processing reaches it. */
+  screen?: {
+    /** "failed": no keyframes (see error); OCR failing alone still counts as "done", with the error. */
+    status: "done" | "failed";
+    /** How many keyframes keyframes.json holds. */
+    keyframes?: number;
+    /** "vision" when Apple Vision read the keyframes' text into ocr.json; absent when no OCR helper ran (outside Tape.app). */
+    ocr?: "vision";
+    /** Wall time of sampling plus OCR. */
+    tookMs?: number;
     error?: string;
   };
   /** Capture sources that sent events (browser extension instances). */
@@ -310,4 +324,25 @@ export interface TapeSettings {
 export interface SettingsPatch {
   retentionDays?: RetentionDays;
   dismissNotice?: true;
+}
+
+/** A box on the frame as 0..1 fractions from the top left, like get_frames' `region`. */
+export interface OcrBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** One line or run of text Apple Vision found on screen. */
+export interface OcrBlock {
+  text: string;
+  box: OcrBox;
+}
+
+/** The text on screen at one keyframe. `text` is every block's text, one per line, in reading order. */
+export interface OcrFrame {
+  ms: number;
+  text: string;
+  blocks: OcrBlock[];
 }

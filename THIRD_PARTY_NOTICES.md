@@ -28,7 +28,7 @@ The exact source archive (`ffmpeg-9.1.tar.xz`) is attached alongside each Tape r
 Configure flags:
 
 ```sh
-./configure --cc=clang --arch=arm64 --target-os=darwin --extra-cflags=-mmacosx-version-min=15.0 --extra-ldflags=-mmacosx-version-min=15.0 --disable-autodetect --pkg-config=false --enable-zlib --disable-doc --disable-debug --disable-ffplay --disable-network --disable-devices --disable-protocols --enable-protocol=file,pipe --disable-encoders --enable-encoder=mjpeg,pcm_s16le --disable-muxers --enable-muxer=image2,image2pipe,wav
+./configure --cc=clang --arch=arm64 --target-os=darwin --extra-cflags=-mmacosx-version-min=15.0 --extra-ldflags=-mmacosx-version-min=15.0 --disable-autodetect --pkg-config=false --enable-zlib --disable-doc --disable-debug --disable-ffplay --disable-network --disable-devices --disable-protocols --enable-protocol=file,pipe --disable-encoders --enable-encoder=mjpeg,pcm_s16le,rawvideo --disable-muxers --enable-muxer=image2,image2pipe,wav,rawvideo
 ```
 
 FFmpeg links only macOS system libraries and frameworks (zlib, CoreFoundation, CoreVideo, CoreMedia).
