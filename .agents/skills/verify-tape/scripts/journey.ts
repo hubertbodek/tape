@@ -592,13 +592,15 @@ try {
   await copyFile(join(media, "video.mp4"), created.videoPath);
 
   // The page's last event before the stop: the extension's worker sends its buffer every 300 ms, so it
-  // still holds this one when the stop arrives. `lastMoment` resolves once sw.js's `push` took it.
+  // still holds this one when the stop arrives. `lastMoment` resolves once sw.js's `push` took it, or
+  // after 15 s if it never did; the check below then fails.
   type WorkerScope = { push(e: { message?: string }): void; lastMoment: Promise<void> };
   const worker = context.serviceWorkers()[0]!;
   await worker.evaluate(() => {
     const g = globalThis as unknown as WorkerScope;
     const push = g.push;
     g.lastMoment = new Promise((resolve) => {
+      setTimeout(resolve, 15_000);
       g.push = (e) => {
         push(e);
         if (e.message !== "last moment before stop") return;
@@ -876,9 +878,10 @@ try {
     "uncaught exception captured",
     events.some((e) => e.kind === "console" && e.origin === "exception" && String(e.message).includes("Boom after save")),
   );
+  // Read from the file itself: the indexed events above keep only what falls inside the video.
   check(
     "the page's last event before the stop is stored (the extension sends its buffer when the recording stops)",
-    events.some((e) => e.kind === "console" && e.message === "last moment before stop"),
+    (await readFile(join(dir, "events.jsonl"), "utf8")).includes('"message":"last moment before stop"'),
   );
   const click = events.find((e) => e.kind === "click" && e.text === "Save changes");
   check("click captured with selector", click?.selector === 'button[data-testid="save-button"]', JSON.stringify(click));

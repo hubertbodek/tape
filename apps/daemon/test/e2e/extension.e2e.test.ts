@@ -225,48 +225,67 @@ it("names the browser by the app it runs as, not only by what the extension repo
   expect(session.daemon.extensions()[0]!.name).toMatch(new RegExp(`^${app} \\d+$`));
 });
 
+/** sw.js's buffer, for the code below that runs in the service worker. */
+declare const buffer: Array<{ message?: string }>;
+
 it("stores an event the worker still holds when the recording stops", async () => {
   const { daemon, context } = session;
   const worker = context.serviceWorkers()[0]!;
   const page = await context.newPage();
   await page.goto(site.url);
-  const created = (await (
-    await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
-  ).json()) as { id: string; videoPath: string; startedAtMs: number };
-  const stored = async (message: string) =>
-    (await daemon.store.readRawEvents(created.id)).some((e) => e.kind === "console" && e.message === message);
-  // Until the page's events reach the daemon, and the daemon has named the browser on the recording: that
-  // write follows a browser's first batch, so the batch the stop brings is not the first.
-  for (;;) {
-    await page.evaluate(() => console.warn("warm-up"));
-    if ((await stored("warm-up")) && (await daemon.store.readMeta(created.id)).sources?.length) break;
-    await page.waitForTimeout(100);
-  }
+  type WorkerScope = {
+    push(e: { message?: string }): void;
+    setRecording(r: object | null): Promise<void>;
+    lastMoment: Promise<void>;
+    heldAtStop: Promise<boolean>;
+  };
+  // sw.js sends its buffer every 300 ms, so now and then that timer sends the page's last event just before the
+  // stop arrives. Such a recording proves nothing, and the next one tries again.
+  for (let held = false; !held;) {
+    const created = (await (
+      await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+    ).json()) as { id: string; videoPath: string; startedAtMs: number };
+    const onDisk = async (message: string) =>
+      (await daemon.store.readRawEvents(created.id)).some((e) => e.kind === "console" && e.message === message);
+    // Until the page's events reach the daemon, and the daemon has named the browser on the recording: that
+    // write follows a browser's first batch, so the batch the stop brings is not the first.
+    for (;;) {
+      await page.evaluate(() => console.warn("warm-up"));
+      if ((await onDisk("warm-up")) && (await daemon.store.readMeta(created.id)).sources?.length) break;
+      await page.waitForTimeout(100);
+    }
 
-  // sw.js sends its buffer every 300 ms. `lastMoment` resolves once its `push` put the page's last event
-  // there; the stop follows at once, while the worker still holds it.
-  type WorkerScope = { push(e: { message?: string }): void; lastMoment: Promise<void> };
-  await worker.evaluate(() => {
-    const g = globalThis as unknown as WorkerScope;
-    const push = g.push;
-    g.lastMoment = new Promise((resolve) => {
-      g.push = (e) => {
-        push(e);
-        if (e.message !== "last moment") return;
-        g.push = push;
-        resolve();
-      };
+    // `lastMoment` resolves once sw.js's `push` took the page's last event. `heldAtStop` says whether the worker
+    // still held it when the stop reached `setRecording`.
+    await worker.evaluate(() => {
+      const g = globalThis as unknown as WorkerScope;
+      const { push, setRecording } = g;
+      g.lastMoment = new Promise((resolve) => {
+        g.push = (e) => {
+          push(e);
+          if (e.message === "last moment") resolve();
+        };
+      });
+      g.heldAtStop = new Promise((resolve) => {
+        g.setRecording = (r) => {
+          if (r) return setRecording(r);
+          resolve(buffer.some((e) => e.message === "last moment"));
+          Object.assign(g, { push, setRecording });
+          return setRecording(null);
+        };
+      });
     });
-  });
-  await copyFile(silentVideo(), created.videoPath);
-  await page.evaluate(() => console.error("last moment"));
-  await worker.evaluate(() => (globalThis as unknown as WorkerScope).lastMoment);
-  await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
-    method: "POST",
-    body: JSON.stringify({ startedAtMs: created.startedAtMs }),
-  });
-  await daemon.processed(created.id);
-  expect(await stored("last moment")).toBe(true);
+    await copyFile(silentVideo(), created.videoPath);
+    await page.evaluate(() => console.error("last moment"));
+    await worker.evaluate(() => (globalThis as unknown as WorkerScope).lastMoment);
+    await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
+      method: "POST",
+      body: JSON.stringify({ startedAtMs: created.startedAtMs }),
+    });
+    held = await worker.evaluate(() => (globalThis as unknown as WorkerScope).heldAtStop);
+    await daemon.processed(created.id);
+    if (held) expect(await onDisk("last moment")).toBe(true);
+  }
   await page.close();
 });
 
