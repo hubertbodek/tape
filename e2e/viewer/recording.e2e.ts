@@ -23,6 +23,19 @@ describe("recording", () => {
     await expect(browser.locator("[data-event='network']")).toContainText("500");
   });
 
+  test("the filter finds text read from the screen, with no event behind it", async ({ app, browser, screen }) => {
+    await app.open("/r/k3x9demo?data=demo");
+    await browser.locator("[data-event]").first().waitFor();
+    // Unfiltered, keyframes are not rows.
+    await expect(browser.locator("[data-event='screen']")).toHaveCount(0);
+
+    await screen.getByRole("textbox", "Filter events").fill("econnrefused 127");
+
+    await expect(browser.locator("[data-event]")).toHaveCount(1);
+    await expect(browser.locator("[data-event='screen']")).toContainText("Error: connect ECONNREFUSED 127.0.0.1:5432");
+    await expect(browser.locator("[data-event='screen']")).toContainText("0:11");
+  });
+
   test("the Failed chip keeps failed requests and errors", async ({ app, browser, screen }) => {
     await app.open("/r/k3x9demo?data=demo");
     await browser.locator("[data-event]").first().waitFor();

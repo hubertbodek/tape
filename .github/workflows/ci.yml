@@ -127,6 +127,10 @@ jobs:
           swift build --build-tests --disable-index-store
           swift test --skip-build
 
+      # The release's media-tools.sh refuses an ffmpeg the daemon cannot use (stand-in tools, seconds).
+      - name: Test media-tools.sh verify
+        run: apps/macos/media-tools.test.sh
+
   daemon:
     name: daemon tests and extension e2e
     needs: changes
