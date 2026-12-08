@@ -59,14 +59,21 @@ describe("player", () => {
     await screen.getByRole("button", "Play").tap();
     await playing(browser);
 
-    // Driven by timeupdate it would step about four times a second; 12 frames must show at least 8 positions.
+    // Driven by timeupdate it would step about four times a second; 12 frames must show at least 8 positions. Only
+    // frames in which the video's time moved count: a loaded machine can stall the video for a few frames, and a
+    // playhead that follows it stands still with it.
     const heads = await browser.evaluate(
       () =>
         new Promise<number[]>((done) => {
           const head = document.querySelector("[data-slot=playhead-time]")!.parentElement!;
+          const video = document.querySelector("video")!;
           const xs: number[] = [];
+          let t = video.currentTime;
           const tick = () => {
-            xs.push(head.getBoundingClientRect().left);
+            if (video.currentTime !== t) {
+              t = video.currentTime;
+              xs.push(head.getBoundingClientRect().left);
+            }
             if (xs.length < 12) requestAnimationFrame(tick);
             else done(xs);
           };
