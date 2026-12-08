@@ -1,5 +1,6 @@
 // Data retention (#58): recordings older than the chosen limit go to the Trash. The setting lives in
 // <TAPE_HOME>/settings.json because the daemon owns the library and also runs without the app.
+import { randomBytes } from "node:crypto";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseDictation } from "./dictation.ts";
@@ -64,7 +65,7 @@ async function readStored(home: string): Promise<StoredSettings | null> {
 
 export async function saveSettings(home: string, settings: StoredSettings): Promise<void> {
   const target = settingsFile(home);
-  const tmp = `${target}.${process.pid}.tmp`;
+  const tmp = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`; // two saves at once must not share it
   await writeFile(tmp, JSON.stringify(settings, null, 2) + "\n");
   await rename(tmp, target);
 }

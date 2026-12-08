@@ -236,6 +236,8 @@ export function isLoopbackUrl(raw: string): boolean {
 interface OllamaTag {
   name?: string;
   size?: number;
+  /** Set on an Ollama Cloud model: it runs on ollama.com, not on this Mac. */
+  remote_host?: string;
 }
 
 function isRecommendedModel(name: string): boolean {
@@ -262,8 +264,8 @@ function modelTier(m: { name: string; size?: number }): number {
  */
 export function usableOllamaModels(models: OllamaTag[]): string[] {
   return models
-    .filter((m): m is { name: string; size?: number } => typeof m.name === "string" && m.name.trim().length > 0)
-    .filter((m) => !NON_CHAT_MODEL.test(m.name))
+    .filter((m): m is OllamaTag & { name: string } => typeof m.name === "string" && m.name.trim().length > 0)
+    .filter((m) => !NON_CHAT_MODEL.test(m.name) && !isCloudModel(m))
     .sort((a, b) => {
       const ta = modelTier(a);
       const tb = modelTier(b);
@@ -275,6 +277,9 @@ export function usableOllamaModels(models: OllamaTag[]): string[] {
     })
     .map((m) => m.name);
 }
+
+/** An Ollama Cloud model runs on ollama.com: text sent to it would leave this Mac. */
+const isCloudModel = (m: OllamaTag & { name: string }): boolean => !!m.remote_host || /(?:^|[:-])cloud$/i.test(m.name);
 
 /** Picks the best installed chat model for fast, multilingual local titling. */
 export function pickOllamaModel(models: OllamaTag[]): string | null {
@@ -498,14 +503,19 @@ function runHelperWithStdin(cmd: string, args: string[], stdinText: string, time
  * Runs Apple's on-device FoundationModels through the app's own binary (`Tape <flag>`, input on stdin) on macOS 26+.
  * Null when the helper is missing, not supported, fails or times out.
  */
-export async function runAppleHelper(flag: string, input: string, opts: TitleOptions = {}, timeoutMs = 10_000): Promise<string | null> {
+export async function runAppleHelper(
+  flags: string | string[],
+  input: string,
+  opts: TitleOptions = {},
+  timeoutMs = 10_000,
+): Promise<string | null> {
   if (opts.appleHelper === null) return null;
   const explicit = opts.appleHelper ?? process.env.TAPE_TITLE_HELPER;
   // FoundationModels ships in macOS 26 (Darwin 25+). Skip spawning on older macOS unless a helper was explicitly set.
   if (!explicit && (process.platform !== "darwin" || darwinMajor() < 25)) return null;
   const helper = explicit ?? defaultAppleHelper();
   if (!helper || !existsSync(helper)) return null;
-  return runHelperWithStdin(helper, [flag], input, timeoutMs);
+  return runHelperWithStdin(helper, typeof flags === "string" ? [flags] : flags, input, timeoutMs);
 }
 
 /** Runs Apple's on-device FoundationModels via `Tape --generate-title` on macOS 26+. */

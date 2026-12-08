@@ -13,7 +13,9 @@ final class Dictation {
     private let hud = DictationHUD()
     private var machine = DictationMachine(mode: .hold)
     private var hotkey: Hotkey?
-    private var escape: Hotkey?
+    private var escape: [Hotkey] = []
+    /// The clipboard from before the last paste and its pending restore, while that restore has not run.
+    private var pendingRestore: (snapshot: PasteboardSnapshot, ours: Int, work: DispatchWorkItem)?
     private(set) var settings: DictationSettings?
     private(set) var shortcut: DictationShortcut?
     /// Why the shortcut does not work, for the menu.
@@ -21,6 +23,8 @@ final class Dictation {
     private(set) var lastText: String?
     /// Bumped by every finish and cancel, so a transcript that arrives after Esc is dropped.
     private var generation = 0
+    /// The app that had focus when listening began: the text is pasted only into it.
+    private var target: pid_t?
 
     /// A screen recording is running or starting: its microphone stream and a dictation's would collide.
     var screenRecordingActive: () -> Bool = { false }
@@ -94,6 +98,7 @@ final class Dictation {
             Permissions.openSettings("microphone")
             return
         }
+        target = NSWorkspace.shared.frontmostApplication?.processIdentifier
         // Loads the model while the person speaks, so the text is back soon after they stop.
         Task { await daemon.warmDictation() }
         do {
@@ -105,7 +110,10 @@ final class Dictation {
             hud.flash("Could not listen: \(error.localizedDescription)", error: true, seconds: 3)
             return
         }
-        escape = Hotkey(keyCode: kVK_Escape, modifiers: 0, onPress: { [weak self] in self?.cancel(flash: true) })
+        // Carbon matches modifiers exactly: Esc alone, and Esc while the shortcut's modifiers are still held.
+        escape = Set([0, shortcut?.modifiers ?? 0]).compactMap {
+            Hotkey(keyCode: kVK_Escape, modifiers: $0, onPress: { [weak self] in self?.cancel(flash: true) })
+        }
         if machine.mode == .toggle, let shortcut { hud.show(.latched(shortcut.label)) } else { hud.show(.listening) }
         onChange()
     }
@@ -160,7 +168,7 @@ final class Dictation {
 
     private func done() {
         machine.reset()
-        escape = nil
+        escape = []
         onChange()
     }
 
@@ -174,21 +182,30 @@ final class Dictation {
         }
         lastText = text
         onChange()
-        if result.autoPaste, AXIsProcessTrusted() {
+        let canPaste = result.autoPaste && AXIsProcessTrusted()
+        // Focus moved while Whisper ran: ⌘V would land in another app, so the text is only copied.
+        if canPaste, NSWorkspace.shared.frontmostApplication?.processIdentifier == target {
             let pasteboard = NSPasteboard.general
-            let snapshot = PasteboardSnapshot.take(pasteboard)
+            // A paste within a second of the last one: the clipboard still holds that dictation, so the person's own
+            // contents are the ones saved then.
+            let pending = pendingRestore.flatMap { pasteboard.changeCount == $0.ours ? $0.snapshot : nil }
+            pendingRestore?.work.cancel()
+            let snapshot = pending ?? PasteboardSnapshot.take(pasteboard)
             let ours = placeForPaste(text, on: pasteboard)
             hud.hide()
             Paste.commandV()
             // Apps read the pasteboard when they handle ⌘V, some a moment later; the earlier contents come back after.
-            DispatchQueue.main.asyncAfter(deadline: .now() + Paste.restoreDelay) {
+            let work = DispatchWorkItem { [weak self] in
+                self?.pendingRestore = nil
                 _ = restoreAfterPaste(snapshot, on: pasteboard, ours: ours)
             }
+            pendingRestore = (snapshot, ours, work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Paste.restoreDelay, execute: work)
         } else {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
-            hud.flash(result.autoPaste ? "Copied. Press ⌘V (allow Accessibility in Settings to paste)" : "Copied. Press ⌘V",
-                      seconds: result.autoPaste ? 3 : 1.6)
+            let hint = result.autoPaste && !canPaste
+            hud.flash(hint ? "Copied. Press ⌘V (allow Accessibility in Settings to paste)" : "Copied. Press ⌘V", seconds: hint ? 3 : 1.6)
         }
     }
 }

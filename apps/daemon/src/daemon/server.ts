@@ -592,7 +592,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       if (path === "/api/setup" && method === "GET") return json(res, 200, await setupReport());
       if (path === "/api/settings" && method === "GET") return json(res, 200, await currentSettings());
       if (path === "/api/settings" && method === "PUT") {
-        const next = applyPatch(settings, await readBody(req, 64 * 1024));
+        const body = await readBody(req, 64 * 1024); // read first: a save that lands meanwhile must not be lost
+        const next = applyPatch(settings, body);
         const changed = next.retentionDays !== settings.retentionDays || next.retentionStartsAt !== settings.retentionStartsAt;
         await saveSettings(home, next);
         settings = next;
@@ -606,7 +607,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       }
       if (path === "/api/dictation" && method === "GET") return json(res, 200, dictationStatus());
       if (path === "/api/dictation" && method === "PUT") {
-        const next = applyDictationPatch(dictationSettings(), await readBody(req, 64 * 1024));
+        const body = await readBody(req, 64 * 1024);
+        const next = applyDictationPatch(dictationSettings(), body);
         const stored = { ...settings, dictation: next };
         await saveSettings(home, stored);
         settings = stored;

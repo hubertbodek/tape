@@ -176,6 +176,13 @@ describe("local-only guards & Ollama model selection", () => {
     ).toBe("llama3.2:3b");
 
     expect(pickOllamaModel([{ name: "nomic-embed-text:latest", size: 274_000_000 }])).toBeNull();
+    // An Ollama Cloud model runs on ollama.com: the text would leave the Mac.
+    expect(
+      pickOllamaModel([
+        { name: "gpt-oss:120b-cloud", size: 384 },
+        { name: "qwen3-coder:480b", remote_host: "https://ollama.com:443" },
+      ]),
+    ).toBeNull();
   });
 });
 

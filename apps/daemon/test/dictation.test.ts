@@ -177,6 +177,9 @@ describe("dictation: text", () => {
     expect(cleanWhisperText("(music) Hello *laughs* there")).toBe("Hello there");
     expect(cleanWhisperText("Napisy stworzone przez społeczność Amara.org")).toBe("");
     expect(cleanWhisperText("[BLANK_AUDIO]")).toBe("");
+    // Code and links are speech: a subscript and a site name stay.
+    expect(cleanWhisperText("Return items[0] from the list.")).toBe("Return items[0] from the list.");
+    expect(cleanWhisperText("Open amara.org and check the subtitles.")).toBe("Open amara.org and check the subtitles.");
   });
 
   it("strips English and Polish hesitations without touching real words", () => {
@@ -205,6 +208,14 @@ describe("dictation: text", () => {
     const ask = "Um, please ask Kubrick's to review the pull request for tape on GitHub.";
     // Seen from a 4B model: the request read as meant for it.
     expect(sanitizePolish("Kubrix to review the pull request for tape on GitHub.", ask, ["Kubrix"])).toBeNull();
+    // Seen when Whisper already spelled the terms right: they make up for no dropped word.
+    expect(
+      sanitizePolish(
+        "Kubrix to review the pull request for tape on GitHub.",
+        "Um, please ask Kubrix to review the pull request for tape on GitHub.",
+        ["Kubrix", "GitHub"],
+      ),
+    ).toBeNull();
     expect(sanitizePolish("Please ask Kubrix to review the pull request for Tape on GitHub.", ask, ["Kubrix"])).toBe(
       "Please ask Kubrix to review the pull request for Tape on GitHub.",
     );
@@ -226,6 +237,13 @@ describe("dictation: text", () => {
         "So the meeting is at 5, no, at 6 on Tuesday, um, and bring the laptop.",
       ),
     ).toBe("The meeting is at 6 on Tuesday, and bring the laptop.");
+    // A correction takes back only the words before it.
+    expect(sanitizePolish("Do restart the daemon.", "No, do not restart the daemon.")).toBeNull();
+    // "nie" and "no" are words, not a correction, unless a pause sets them apart.
+    expect(sanitizePolish("Sprawdź proszę logi w CI, to ważne.", "Yyy, to nie działa, sprawdź proszę logi w CI.")).toBeNull();
+    expect(
+      sanitizePolish("There are tests for the parser in this repo yet.", "There are no tests for the parser in this repo yet."),
+    ).toBeNull();
     expect(
       sanitizePolish(
         "Can you write a function that parses the config file?",
@@ -364,6 +382,19 @@ describe("dictation: whisper engine", () => {
     const none = await engine(fake, null);
     expect(none.kind).toBe("cli");
     expect((await none.transcribe(f)).engine).toBe("cli");
+  });
+
+  it("keeps the server for when the model arrives: a model still downloading is not a server failure", async () => {
+    const fake = await fakeWhisper();
+    process.env.TAPE_WHISPER = fake.cli;
+    let model = join(fake.dir, "not-downloaded-yet.bin");
+    const e = createWhisperEngine({ model: () => model, vad: () => null, server: fake.server });
+    engines.push(e);
+    await e.warm();
+    await e.warm();
+    expect(e.loaded()).toBe(false);
+    model = fake.model;
+    expect((await e.transcribe(await wavFile(fake.dir))).engine).toBe("server");
   });
 
   it("stops whisper-server when the daemon is killed, so no model stays loaded", async () => {

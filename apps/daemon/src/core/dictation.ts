@@ -102,8 +102,8 @@ export function vocabularyPrompt(terms: readonly string[]): string | undefined {
 }
 
 /** Whisper writes these for silence, music and noise, and subtitle credits it learned from films. */
-const NON_SPEECH = /\[[^\]]*\]|\((?:music|muzyka|silence|cisza|applause|laughter|noise)[^)]*\)|\*[^*]*\*/giu;
-const CREDITS = /^(?:napisy (?:stworzone|wykonane)|subtitles by|transcribed by)\b.*$|amara\.org/iu;
+const NON_SPEECH = /(?<![\p{L}\p{N}_)\]])\[[^\]]*\]|\((?:music|muzyka|silence|cisza|applause|laughter|noise)[^)]*\)|\*[^*]*\*/giu;
+const CREDITS = /^(?:napisy (?:stworzone|wykonane)|subtitles by|transcribed by)\b.*$|^[^.!?]*\bamara\.org[.!]?$/iu;
 
 /** Whisper's text as one clean line: non-speech markers and subtitle credits dropped, spaces collapsed. */
 export function cleanWhisperText(raw: string): string {
@@ -172,9 +172,13 @@ const FILLER_WORDS = new Set([
   "generalnie",
   "tak",
 ]);
-/** A self-correction ("at 5, no, at 6"): the words it takes back may go too. */
+/**
+ * A self-correction ("at 5, no, at 6"): the words it takes back may go too. A bare word counts only before a pause, so
+ * "to nie działa" or "no tests" is not one.
+ */
 const CORRECTION =
-  /(?:^|[\s,.;])(?:no|nope|sorry|i mean|actually|wait|scratch that|or rather|nie|znaczy|przepraszam|a raczej)(?=[\s,.;:!?…]|$)/iu;
+  /(?:^|[\s,.;])(?:(?:no|nope|sorry|actually|wait|nie)(?=[,.;:!?…])|(?:i mean|scratch that|or rather|znaczy|przepraszam|a raczej)(?=[\s,.;:!?…]|$))/iu;
+const CORRECTIONS = new RegExp(CORRECTION.source, "giu");
 const IS_HESITATION = new RegExp(`^${HESITATION}$`, "iu");
 
 const words = (text: string): string[] => text.toLocaleLowerCase().match(/[\p{L}\p{N}]+(?:['’]\p{L}+)*/gu) ?? [];
@@ -186,8 +190,6 @@ const words = (text: string): string[] => text.toLocaleLowerCase().match(/[\p{L}
 function droppedWords(reply: string, input: string, vocabulary: readonly string[]): number {
   const kept = new Map<string, number>();
   for (const w of words(reply)) kept.set(w, (kept.get(w) ?? 0) + 1);
-  const terms = new Set(vocabulary.flatMap(words));
-  const respelled = [...kept].reduce((n, [w, c]) => n + (terms.has(w) ? c : 0), 0);
   let dropped = 0;
   for (const w of words(input.replace(FILLER_PHRASES, " "))) {
     if (IS_HESITATION.test(w) || FILLER_WORDS.has(w)) continue;
@@ -195,6 +197,9 @@ function droppedWords(reply: string, input: string, vocabulary: readonly string[
     if (left > 0) kept.set(w, left - 1);
     else dropped++;
   }
+  // Only a term the input did not already have can stand in for a misspelled word.
+  const terms = new Set(vocabulary.flatMap(words));
+  const respelled = [...kept].reduce((n, [w, c]) => n + (terms.has(w) ? c : 0), 0);
   return Math.max(0, dropped - respelled);
 }
 
@@ -219,8 +224,11 @@ export function sanitizePolish(reply: string, input: string, vocabulary: readonl
   if (!s) return null;
   if (s.length > input.length * 1.3 + 20) return null;
   if (input.length > 20 && s.length < input.length * 0.4) return null;
-  // Only a self-correction takes words back; otherwise every word stays (one in 20 may change form, as "five" → "5").
-  if (!CORRECTION.test(input) && droppedWords(s, input, vocabulary) > Math.floor(words(input).length / 20)) return null;
+  // Only a self-correction takes words back, and only those up to it; every word after stays (one in 20 may change
+  // form, as "five" → "5"). So "No, do not restart it" cannot lose its "not".
+  const last = [...input.matchAll(CORRECTIONS)].at(-1);
+  const takeBack = last ? words(input.slice(0, last.index + last[0].length)).length : 0;
+  if (droppedWords(s, input, vocabulary) > takeBack + Math.floor(words(input).length / 20)) return null;
   return s;
 }
 
@@ -231,7 +239,9 @@ export async function polishDictation(
   opts: TitleOptions = {},
 ): Promise<{ text: string; source: "apple" | "ollama" | "rules" }> {
   const prompt = polishPrompt(text, vocabulary);
-  const apple = await runAppleHelper("--polish-dictation", prompt, opts, 8_000);
+  // An older Tape.app without --polish-dictation sees --generate-title and prints a title (refused below) instead of
+  // launching a second menu bar app.
+  const apple = await runAppleHelper(["--generate-title", "--polish-dictation"], prompt, opts, 8_000);
   const fromApple = apple && sanitizePolish(apple, text, vocabulary);
   if (fromApple) return { text: fromApple, source: "apple" };
   const reply = await ollamaChat(POLISH_INSTRUCTIONS, prompt, opts, {
@@ -432,8 +442,9 @@ export function createWhisperEngine(opts: WhisperEngineOptions): WhisperEngine {
           failures = 0;
           return run;
         })
-        .catch((err: Error) => {
-          failures++;
+        .catch((err: Error & { status?: number }) => {
+          // A model still downloading is not the server failing: it would otherwise turn the server off for good.
+          if (err.status !== 503) failures++;
           throw err;
         })
         .finally(() => (starting = null));
