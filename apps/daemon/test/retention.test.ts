@@ -135,14 +135,21 @@ describe("retention in the daemon", () => {
   it("runs again about a day later without a restart", async () => {
     const { store, trashDir } = await library({ retentionDays: 14 }, [["twelveday", ago(12)]]);
     let clock = NOW;
-    const d = await startDaemon({ store, port: 0, log: () => {}, trashDir, now: () => clock, retentionCheckMs: 20 });
+    let reads = 0; // the hourly check reads the clock on every tick
+    const now = () => (reads++, clock);
+    const d = await startDaemon({ store, port: 0, log: () => {}, trashDir, now, retentionCheckMs: 20 });
     daemons.push(d);
     await d.applyRetention();
     clock = NOW + 1 * DAY_MS; // a day later the next pass runs; 13 days old is still kept
-    await new Promise((r) => setTimeout(r, 100));
+    // Wait for a tick that sees the new day (it queues its pass at once), then for that pass: applyRetention
+    // queues behind it. A fixed sleep would let a slow timer leave the check below with no pass to check.
+    const seen = reads;
+    while (reads === seen) await new Promise((r) => setTimeout(r, 5));
+    await d.applyRetention();
     expect(await ids(store)).toEqual(["twelveday"]);
     clock = NOW + 3 * DAY_MS; // 15 days old at the following pass
-    for (let end = Date.now() + 2000; (await ids(store)).length && Date.now() < end;) await new Promise((r) => setTimeout(r, 20));
+    // The timer, not a call from here, must clear it. No budget: the test's timeout ends a pass that never runs.
+    while ((await ids(store)).length) await new Promise((r) => setTimeout(r, 20));
     expect(await ids(store)).toEqual([]);
     expect(existsSync(join(trashDir, "tape-twelveday"))).toBe(true);
   });
@@ -213,8 +220,9 @@ describe("retention in the daemon", () => {
     const stream = await fetch(`${d.url}/api/stream`, { signal: ac.signal });
     const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
     let text = "";
+    // Reads until `needle` arrives; the test's timeout, not a budget here, ends a wait for one that never does.
     const until = async (needle: string) => {
-      for (let end = Date.now() + 3000; !text.includes(needle) && Date.now() < end;) {
+      while (!text.includes(needle)) {
         const { value, done } = await reader.read();
         if (done) break;
         text += value;

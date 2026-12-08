@@ -2,9 +2,10 @@
 
 ## Sub-features
 
-- `list_recordings`: newest first, with `tape://` refs (`tape://<n>/<slug>`); optional `query` searches titles, transcripts, URLs, console errors, clicks and typed text.
+- `list_recordings`: newest first, with `tape://` refs (`tape://<n>/<slug>`); optional `query` searches titles, transcripts, URLs, console errors, clicks, typed text, then the on-screen text in `ocr.json` (case and diacritics ignored: macOS 15's Vision has no Polish and reads "można zapisać" as "mozna zapisac"; it misreads ł as "t" and ź as "é", which no search can undo).
+- Screen keyframes and OCR (processing, `apps/daemon/src/core/screen.ts`): one ffmpeg pass at 1 fps finds the frames that differ from the last keyframe; `Tape --ocr` (`TextRecognizer.swift`, Apple Vision) reads their text into `ocr.json` with boxes as 0..1 fractions from the top left; `get_recording` lists the changes in its header and timeline (`[0:10] Screen changed: "<new lines>"`) and the text at a focused `@time`.
 - `get_recording`: accepts `tape://<n>`, `tape://<n>/<slug>`, `tape://<n>/@M:SS`, `tape://<n>/@M:SS-M:SS`, `tape://<n>#<index>`, `tape://latest`, an id, or a legacy link; waits briefly while `status: "processing"`; auto-expands focused events (`#index`) or moments (`@time`) above one timeline of voiceover, navigations, tab switches, clicks, typing, API calls and console errors as `[M:SS #index]`.
-- `get_frames`: `overview` grid (12 cells), `at` timestamps, `window` with `count` (inherits `@time`, `@from-to` or `#index` anchors from the ref); `size` small/medium/large/full; `region` crop; `saveTo` writes JPEGs; max 30 frames; refuses while `status: "recording"`.
+- `get_frames`: `overview` grid (12 cells), `at` timestamps, `window` with `count` (inherits `@time`, `@from-to` or `#index` anchors from the ref), `changes` (only the keyframes in `keyframes.json`, each with its `ocr.json` text; an anchor narrows the window, `count` thins evenly; recordings without keyframes get them computed on the fly, without text); `size` small/medium/large/full; `region` crop; `saveTo` writes JPEGs; max 30 frames; refuses while `status: "recording"`.
 - `get_transcript`: `vtt` / `text` / `json`; waits briefly while processing; "still being made" if still pending.
 - `get_network`: filters `statusCode` (`5xx`, `failed`), `method`, `host`, `contentType`, `index`, `fromMs`/`toMs` (inherits `#index` / `@time` anchors); failed requests carry bodies by default; `headers: true`.
 - `get_console`, `get_events`: levels, types, windows, pagination (`More: after=N`), `format: "json"` (inherit anchors).
@@ -28,9 +29,12 @@ $S/mcp.sh "$RUN" get_frames '{"recording":"<id>","mode":"at","at":[1000],"size":
 
 - Both spawn `node apps/daemon/src/mcp/main.ts` over stdio, as agents do, with `TAPE_HOME`, `TAPE_PORT`, `TAPE_URL` of the run.
 - The MCP server reads the store directly; it does not need the daemon running (frames need ffmpeg).
-- `journey.ts` checks: `list_recordings` ids equal the dirs in `$TAPE_HOME/recordings` and every link is on the run port (isolation), `get_recording` has the 500 and the click, `get_network` 5xx has `POST <site>/api/save → 500` and the body, `get_console` has the exception, `get_transcript` has the words, `get_frames` returns and saves 2 JPEGs. Outputs in `$RUN/evidence/mcp/<tool>.txt`.
+- `journey.ts` checks: `list_recordings` ids equal the dirs in `$TAPE_HOME/recordings` and every link is on the run port (isolation), `get_recording` has the 500 and the click, `get_network` 5xx has `POST <site>/api/save → 500` and the body, `get_console` has the exception, `get_transcript` has the words, `get_frames` returns and saves 2 JPEGs; the screen part: `keyframes.json` holds exactly the page (0:00) and the terminal (0:10), `ocr.json` has the terminal's `ECONNREFUSED` line with top-left boxes, `get_frames` mode `changes` returns those 2 frames with the screen text, and `list_recordings` finds `ECONNREFUSED` and `można zapisać faktury` only on screen. Outputs in `$RUN/evidence/mcp/<tool>.txt` (`get_frames-changes.txt`, `list_recordings-screen*.txt`), frames in `$RUN/evidence/frames-changes/`.
 
 ## Gotchas
+
+- OCR needs `Tape --ocr`. `launch.sh` builds this checkout's `apps/macos` (debug) and passes it as `TAPE_OCR_HELPER`; a release run uses the app's own binary. A daemon started any other way from a checkout runs no OCR on purpose: an older `~/Applications/Tape.app` would not know `--ocr` and would start a second menu bar app. `TAPE_VERIFY_OCR=0` runs the journey without OCR.
+- The journey's video is two stills (the test page, then a terminal rendered in the library's own browser so the extension sees no new tab), so a static screen must add no keyframes; a moving test pattern would make every second one.
 
 - The MCP SDK's `StdioClientTransport` passes only `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `USER` to the child. Without an explicit `env`, `TAPE_HOME` is dropped and the server reads the user's real library. `mcp-call.ts` and `journey.ts` forward it; any new client must too.
 - The `.mcp.json` / Claude Code registration points at the user's default library, so the `tape` MCP tools in an agent session read real recordings. Use `mcp.sh` for verification.

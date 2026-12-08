@@ -10,7 +10,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import type { ClickEvent, IndexedEvent } from "../../src/core/types.ts";
 import { createServer as createMcp } from "../../src/mcp/server.ts";
 import { silentVideo } from "../helpers.ts";
-import { startSession, type Session } from "./setup.ts";
+import { armed, startSession, stored, type Session } from "./setup.ts";
 
 const APP_DIR = join(import.meta.dirname, "react-app");
 const APP_SRC = join(APP_DIR, "app.jsx");
@@ -36,6 +36,9 @@ async function bundle(mode: "development" | "production", map: "inline" | "linke
 }
 
 const html = (body: string) => `<!doctype html><html><body>${body}</body></html>`;
+
+const clickOn = (path: string) => (e: { kind: string; pageUrl?: string }) =>
+  e.kind === "click" && !!e.pageUrl && new URL(e.pageUrl).pathname === path;
 
 // React 18 keeps where each element's JSX was written on its fiber (_debugSource). A fiber here is what React 18 puts
 // on a DOM node: a library's forwardRef rendered the <button> (no source), inside the app's own components. Props and
@@ -113,7 +116,10 @@ beforeAll(async () => {
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const addr = server.address();
-  site = { server, url: `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}` };
+  site = {
+    server,
+    url: `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`,
+  };
   session = await startSession();
 }, 60_000);
 
@@ -124,24 +130,31 @@ afterAll(async () => {
 });
 
 it("records the React component stack and source file of a click, once, and never props or state", async () => {
-  const { daemon, context } = session;
+  const { daemon, context, worker } = session;
   const created = (await (
-    await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+    await fetch(`${daemon.url}/api/recordings`, {
+      method: "POST",
+      body: JSON.stringify({ captureScope: "allTabs" }),
+    })
   ).json()) as { id: string; videoPath: string; startedAtMs: number };
-  await new Promise((r) => setTimeout(r, 500));
 
   const page = await context.newPage();
   await page.goto(`${site.url}/dev/`);
+  await armed(worker, page, created.id);
   await page.getByRole("button", { name: "Save card" }).click();
   await page.getByRole("button", { name: "Saved" }).waitFor();
   await page.goto(`${site.url}/prod/`);
+  await armed(worker, page, created.id);
   await page.getByRole("button", { name: "Save card" }).click();
   await page.getByRole("button", { name: "Saved" }).waitFor();
   await page.goto(`${site.url}/legacy/`);
+  await armed(worker, page, created.id);
   await page.click("#legacy");
   await page.goto(`${site.url}/plain/`);
+  await armed(worker, page, created.id);
   await page.click("#plain");
-  await page.waitForTimeout(1500);
+  // The dev click is stored once its source lookup has finished.
+  await stored(daemon, created.id, clickOn("/dev/"), clickOn("/prod/"), clickOn("/legacy/"), clickOn("/plain/"));
 
   await copyFile(silentVideo(), created.videoPath);
   await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
@@ -164,12 +177,19 @@ it("records the React component stack and source file of a click, once, and neve
     component: {
       name: "SaveButton",
       stack: ["App", "BillingCard", "SaveButton"],
-      source: { file: "app.jsx", line: buttonLine, column: lines[buttonLine - 1]!.indexOf("<button") + 1 },
+      source: {
+        file: "app.jsx",
+        line: buttonLine,
+        column: lines[buttonLine - 1]!.indexOf("<button") + 1,
+      },
     },
   });
 
   // Production build: names are mangled to a letter or two and there is no source; the click keeps its selector only.
-  expect(prod).toMatchObject({ selector: 'button[data-testid="save"]', text: "Save card" });
+  expect(prod).toMatchObject({
+    selector: 'button[data-testid="save"]',
+    text: "Save card",
+  });
   expect(prod!.component).toBeUndefined();
 
   // React 18: the library's Slot and the host <button> carry no source; the nearest JSX in the app is <PayButton>.
@@ -195,7 +215,12 @@ it("records the React component stack and source file of a click, once, and neve
   const client = new Client({ name: "e2e", version: "1" });
   await Promise.all([mcp.connect(a), client.connect(b)]);
   const text = async (name: string, args: Record<string, unknown>) =>
-    ((await client.callTool({ name, arguments: { recording: created.id, ...args } })) as { content: Array<{ text: string }> }).content
+    (
+      (await client.callTool({
+        name,
+        arguments: { recording: created.id, ...args },
+      })) as { content: Array<{ text: string }> }
+    ).content
       .map((c) => c.text)
       .join("\n");
   const overview = await text("get_recording", {});
@@ -209,14 +234,17 @@ it("records the React component stack and source file of a click, once, and neve
 }, 60_000);
 
 it("stores a click whose source lookup is still running when the recording stops", async () => {
-  const { daemon, context } = session;
+  const { daemon, context, worker } = session;
   const created = (await (
-    await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+    await fetch(`${daemon.url}/api/recordings`, {
+      method: "POST",
+      body: JSON.stringify({ captureScope: "allTabs" }),
+    })
   ).json()) as { id: string; videoPath: string; startedAtMs: number };
-  await new Promise((r) => setTimeout(r, 500));
 
   const page = await context.newPage();
   await page.goto(`${site.url}/held/`);
+  await armed(worker, page, created.id);
   await page.getByRole("button", { name: "Save card" }).click();
   // The worker asked for the map, so the click is in the worker and waiting for a lookup that will not finish.
   await mapRequested;
@@ -237,21 +265,29 @@ it("stores a click whose source lookup is still running when the recording stops
   expect(clicks).toHaveLength(1);
   expect(clicks[0]).toMatchObject({
     selector: 'button[data-testid="save"]',
-    component: { name: "SaveButton", stack: ["App", "BillingCard", "SaveButton"], source: { file: "held/app.js" } },
+    component: {
+      name: "SaveButton",
+      stack: ["App", "BillingCard", "SaveButton"],
+      source: { file: "held/app.js" },
+    },
   });
   await page.close();
 }, 60_000);
 
 it("names the server components above a client component and skips Next.js's own", async () => {
-  const { daemon, context } = session;
+  const { daemon, context, worker } = session;
   const created = (await (
-    await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+    await fetch(`${daemon.url}/api/recordings`, {
+      method: "POST",
+      body: JSON.stringify({ captureScope: "allTabs" }),
+    })
   ).json()) as { id: string; videoPath: string; startedAtMs: number };
-  await new Promise((r) => setTimeout(r, 500));
   const page = await context.newPage();
   await page.goto(`${site.url}/next-rsc/`);
+  await armed(worker, page, created.id);
   await page.click("#rsc");
-  await page.waitForTimeout(2000);
+  // Stored when the worker's lookup of the unserved chunk fails, or at the latest after its 1.5 s cap.
+  await stored(daemon, created.id, clickOn("/next-rsc/"));
   await copyFile(silentVideo(), created.videoPath);
   await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
     method: "POST",

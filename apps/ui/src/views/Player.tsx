@@ -68,13 +68,16 @@ export function usePlayer(video: RefObject<HTMLVideoElement | null>) {
   const [volume, setVolume] = useState(1);
   const [rate, setRate] = useState(1);
 
+  // Also called right where the player sets the volume: volumechange comes as a task of its own, and a second key or
+  // click on the slider before it arrives would step from the old volume.
+  const mirrorVolume = useCallback((v: HTMLVideoElement) => {
+    setMuted(v.muted);
+    setVolume(v.volume);
+  }, []);
   const videoProps = {
     onPlay: () => setPaused(false),
     onPause: () => setPaused(true),
-    onVolumeChange: (e: { currentTarget: HTMLVideoElement }) => {
-      setMuted(e.currentTarget.muted);
-      setVolume(e.currentTarget.volume);
-    },
+    onVolumeChange: (e: { currentTarget: HTMLVideoElement }) => mirrorVolume(e.currentTarget),
     onRateChange: (e: { currentTarget: HTMLVideoElement }) => setRate(e.currentTarget.playbackRate),
   };
 
@@ -90,15 +93,17 @@ export function usePlayer(video: RefObject<HTMLVideoElement | null>) {
     if (!v) return;
     v.muted = !v.muted;
     if (!v.muted && v.volume === 0) v.volume = 1;
-  }, [video]);
+    mirrorVolume(v);
+  }, [video, mirrorVolume]);
   const changeVolume = useCallback(
     (to: number) => {
       const v = video.current;
       if (!v) return;
       v.volume = Math.min(1, Math.max(0, Math.round(to * 100) / 100));
       v.muted = v.volume === 0;
+      mirrorVolume(v);
     },
-    [video],
+    [video, mirrorVolume],
   );
   const changeRate = useCallback(
     (to: number) => {
@@ -135,6 +140,8 @@ type Prefs = {
   lastTape: Record<Mode, Collapsed>;
   captions: boolean;
   zoom: number;
+  /** The expanded tape scrolls with the playhead while it plays. */
+  follow: boolean;
 };
 
 const PREFS: Prefs = {
@@ -143,6 +150,7 @@ const PREFS: Prefs = {
   lastTape: { default: "tracks", theater: "tracks", full: "bar" },
   captions: true,
   zoom: 1,
+  follow: true,
 };
 const PREFS_KEY = "tape.viewer";
 const MODES: Mode[] = ["default", "theater", "full"];
@@ -162,6 +170,7 @@ function loadPrefs(): Prefs {
     lastTape: per("lastTape", (v): v is Collapsed => v === "bar" || v === "tracks"),
     captions: typeof raw.captions === "boolean" ? raw.captions : PREFS.captions,
     zoom: typeof raw.zoom === "number" && raw.zoom >= 1 && raw.zoom <= ZOOM_MAX ? raw.zoom : PREFS.zoom,
+    follow: typeof raw.follow === "boolean" ? raw.follow : PREFS.follow,
   };
 }
 
@@ -239,6 +248,7 @@ export function useView() {
       setPrefs((p) => ({ ...p, zoom: Math.min(ZOOM_MAX, Math.max(1, typeof z === "function" ? z(p.zoom) : z)) })),
     [],
   );
+  const setFollow = useCallback((follow: boolean) => setPrefs((p) => ({ ...p, follow })), []);
 
   return {
     mode,
@@ -246,6 +256,7 @@ export function useView() {
     tape: prefs.tape[mode],
     captions: prefs.captions,
     zoom: prefs.zoom,
+    follow: prefs.follow,
     setMode,
     toggleFull,
     toggleTheater,
@@ -254,6 +265,7 @@ export function useView() {
     toggleTape,
     toggleCaptions,
     setZoom,
+    setFollow,
   };
 }
 
@@ -415,7 +427,7 @@ export function Tip({ label, keys = [], children }: { label: string; keys?: stri
   );
 }
 
-const KEY_BUTTON =
+export const KEY_BUTTON =
   "text-muted-foreground hover:text-foreground aria-checked:bg-muted aria-checked:text-foreground aria-pressed:bg-muted aria-pressed:text-foreground";
 
 export type Stats = { events: number; failed: number; errors: number };

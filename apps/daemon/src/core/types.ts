@@ -4,6 +4,8 @@
 //   events.jsonl     one CapturedEvent per line, as received from capture sources
 //   transcript.json  TranscriptSegment[] (whisper output, ms relative to video start)
 //   transcript.vtt   the same as WebVTT
+//   keyframes.json   number[]: ms of each sampled frame where the screen visibly changed (screen.ts)
+//   ocr.json         OcrFrame[]: the text on screen at each keyframe, read by Apple Vision (Tape --ocr); only inside Tape.app
 
 export type RecordingStatus = "recording" | "processing" | "ready" | "failed";
 
@@ -27,6 +29,18 @@ export interface RecordingMeta {
     status: "pending" | "waiting" | "done" | "failed" | "none";
     language?: string;
     model?: string;
+    error?: string;
+  };
+  /** Visual-change keyframes and on-screen text (keyframes.json, ocr.json). Absent before processing reaches it. */
+  screen?: {
+    /** "failed": no keyframes (see error); OCR failing alone still counts as "done", with the error. */
+    status: "done" | "failed";
+    /** How many keyframes keyframes.json holds. */
+    keyframes?: number;
+    /** "vision" when Apple Vision read the keyframes' text into ocr.json; absent when no OCR helper ran (outside Tape.app). */
+    ocr?: "vision";
+    /** Wall time of sampling plus OCR. */
+    tookMs?: number;
     error?: string;
   };
   /** Capture sources that sent events (browser extension instances). */
@@ -72,6 +86,58 @@ export interface NetworkEvent extends EventBase {
   responseBody?: string;
   responseBodyTruncated?: boolean;
   mimeType?: string;
+  /** Server-Sent Events (fetch or EventSource) and WebSocket traffic, merged from the "stream" records on read. */
+  stream?: StreamLog;
+}
+
+/** One message on a long-lived connection, or a lifecycle note on it. */
+export interface StreamMessage {
+  /** Epoch ms. */
+  t: number;
+  /** "in": from the server; "out": sent by the page (WebSocket); "info": opened, error, reconnecting, closed. */
+  dir: "in" | "out" | "info";
+  /** SSE event name ("message" when unnamed); for "info": open | error | close. */
+  event?: string;
+  /** SSE `id:` field. */
+  id?: string;
+  /** Text payload, cut at the capture limit; binary frames read "[binary, N B]". */
+  data: string;
+  /** Payload size in bytes, when `data` is cut or binary. */
+  size?: number;
+  truncated?: boolean;
+  binary?: boolean;
+}
+
+/** The messages of one SSE stream or WebSocket, as the reader assembles them. */
+export interface StreamLog {
+  messages: StreamMessage[];
+  /** Messages the page saw, including those over the capture limits. */
+  total: number;
+  /** Payload bytes the page saw. */
+  bytes: number;
+  /** Messages counted but not kept: the connection passed its message or byte cap. */
+  dropped?: number;
+  /** Epoch ms the connection closed or failed; absent while it was still open when the recording stopped. */
+  closedAt?: number;
+  closeCode?: number;
+  closeReason?: string;
+}
+
+/**
+ * Stored in events.jsonl only: a batch of messages for the network event with the same requestId.
+ * The page hook sends them while the connection is open, so a recording keeps what arrived before it stopped.
+ */
+export interface StreamRecord extends EventBase {
+  kind: "stream";
+  requestId: string;
+  messages?: StreamMessage[];
+  /** Running totals at this record: messages and payload bytes seen so far, kept or not. */
+  total?: number;
+  bytes?: number;
+  /** The connection's status once known (101 for an open WebSocket, 200 for an open EventSource). */
+  status?: number;
+  error?: string;
+  closed?: { t: number; code?: number; reason?: string };
 }
 
 export interface ConsoleEvent extends EventBase {
@@ -135,6 +201,8 @@ export interface InputEvent extends EventBase {
 
 export type CapturedEvent = NetworkEvent | ConsoleEvent | NavigationEvent | TabEvent | ClickEvent | InputEvent;
 export type EventKind = CapturedEvent["kind"];
+/** What events.jsonl holds: events, plus stream records that the reader folds into their network event. */
+export type StoredEvent = CapturedEvent | StreamRecord;
 
 /** An event placed on the recording's clock. `index` is stable for one recording. */
 export type IndexedEvent = CapturedEvent & { index: number; ms: number };
@@ -256,4 +324,25 @@ export interface TapeSettings {
 export interface SettingsPatch {
   retentionDays?: RetentionDays;
   dismissNotice?: true;
+}
+
+/** A box on the frame as 0..1 fractions from the top left, like get_frames' `region`. */
+export interface OcrBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** One line or run of text Apple Vision found on screen. */
+export interface OcrBlock {
+  text: string;
+  box: OcrBox;
+}
+
+/** The text on screen at one keyframe. `text` is every block's text, one per line, in reading order. */
+export interface OcrFrame {
+  ms: number;
+  text: string;
+  blocks: OcrBlock[];
 }
