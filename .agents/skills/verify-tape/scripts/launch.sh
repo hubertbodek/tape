@@ -16,7 +16,8 @@
 # copy first, as left by an older app version, which the bundled daemon must replace.
 #
 # A checkout run reads screen text with this checkout's `Tape --ocr` (apps/macos, swift build, log in
-# <run>/swift-build.log) through TAPE_OCR_HELPER; TAPE_VERIFY_OCR=0 skips it. A release run uses its app's own binary.
+# <run>/swift-build.log) through TAPE_OCR_HELPER; TAPE_VERIFY_OCR=0 skips it. A release run uses its app's own binary
+# (TAPE_APP_BINARY, as Daemon.swift passes it); TAPE_VERIFY_OCR=0 starts its daemon with TAPE_OCR=0.
 #
 # Writes <run>/run.env (sourceable) and <run>/daemon.log. Ready signal: GET /api/health → {"ok":true}.
 set -euo pipefail
@@ -90,6 +91,7 @@ TAPE_VAD_MODEL='$VAD'
 TAPE_VERIFY_APP='$APP'
 TAPE_VERIFY_SANDBOX='${APP:+$RUN/no-homebrew.sb}'
 TAPE_OCR_HELPER='$OCR_HELPER'
+TAPE_VERIFY_OCR='${TAPE_VERIFY_OCR:-}'
 ENV
 
 # The daemon gets a fake HOME so nothing it does can reach the user's real home directory.

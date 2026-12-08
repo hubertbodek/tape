@@ -68,8 +68,12 @@ const TERMINAL_LINES = [
   // Letters Vision reads as their base letter (no Polish model on macOS 15); it misreads ł and ź outright.
   "Nie można zapisać faktury: baza danych nie odpowiada",
 ];
-/** OCR is expected unless TAPE_VERIFY_OCR=0: launch.sh sets TAPE_OCR_HELPER for a checkout run; a release daemon has its app. */
-const OCR_EXPECTED = process.env.TAPE_VERIFY_OCR !== "0" && !!(env.TAPE_OCR_HELPER || env.TAPE_VERIFY_APP);
+/** TAPE_VERIFY_OCR=0 given to launch.sh (kept in run.env) or to this script: no OCR helper, or a release daemon with TAPE_OCR=0. */
+const OCR_OFF = (env.TAPE_VERIFY_OCR || process.env.TAPE_VERIFY_OCR) === "0";
+/** OCR is expected unless it is off: launch.sh sets TAPE_OCR_HELPER for a checkout run; a release daemon has its app. */
+const OCR_EXPECTED = !OCR_OFF && !!(env.TAPE_OCR_HELPER || env.TAPE_VERIFY_APP);
+/** Release runs: lib.sh's TAPE_APP_BINARY probe logs each call the daemon makes to the app's `Tape --ocr` here. */
+const OCR_CALLS = join(runDir, "ocr-calls.log");
 
 type Check = { name: string; ok: boolean; detail?: string };
 const checks: Check[] = [];
@@ -276,6 +280,20 @@ try {
       "the app ships ffmpeg, ffprobe and whisper-cli in Contents/Helpers, linked only against system libraries",
       tools.every((x) => !x.missing && x.foreign?.length === 0),
       JSON.stringify(tools),
+    );
+    // The keyframe sampler (core/media.ts visualChanges) pipes raw grayscale frames out of the bundled ffmpeg.
+    const ffmpegLists = (what: string) => {
+      try {
+        return execFileSync(join(HELPERS, "ffmpeg"), ["-hide_banner", what], {
+          encoding: "utf8",
+        });
+      } catch {
+        return "";
+      }
+    };
+    check(
+      "the bundled ffmpeg has the rawvideo encoder and muxer the keyframe sampler needs",
+      / rawvideo /.test(ffmpegLists("-encoders")) && / rawvideo /.test(ffmpegLists("-muxers")),
     );
     // The same profile launch.sh started the daemon with: it must run programs (a broken profile
     // fails both probes) and must not see Homebrew's ffmpeg.
@@ -737,9 +755,23 @@ try {
     );
   } else {
     check(
-      "no OCR helper (TAPE_VERIFY_OCR=0): keyframes without ocr.json",
-      !ocrFrames && meta.screen?.ocr === undefined,
-      JSON.stringify(meta.screen),
+      RES
+        ? "OCR off (TAPE_OCR=0 for the release daemon): the recording is ready with keyframes and without ocr.json"
+        : "no OCR helper (TAPE_VERIFY_OCR=0): keyframes without ocr.json",
+      !ocrFrames && meta.screen?.ocr === undefined && meta.status === "ready",
+      JSON.stringify({ status: meta.status, screen: meta.screen }),
+    );
+  }
+  if (RES) {
+    // Daemon.swift gives its daemon TAPE_APP_BINARY; lib.sh passes a probe there that logs, then runs the app's binary.
+    const calls = existsSync(OCR_CALLS) ? await readFile(OCR_CALLS, "utf8") : "";
+    if (existsSync(OCR_CALLS)) await copyFile(OCR_CALLS, join(EVIDENCE, "recording", "ocr-calls.log"));
+    check(
+      OCR_EXPECTED
+        ? "the release daemon reads screen text with the app's own binary from TAPE_APP_BINARY (`Tape --ocr <keyframes>`)"
+        : "with TAPE_OCR=0 the release daemon never calls the app's `Tape --ocr`",
+      OCR_EXPECTED ? /^--ocr .*\.(jpg|png)/m.test(calls) : calls === "",
+      calls.split("\n")[0]?.slice(0, 300) || "no calls",
     );
   }
 

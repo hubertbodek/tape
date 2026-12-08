@@ -4,6 +4,8 @@
 #
 #   media-tools.sh    build, or reuse the cached build, and print its directory:
 #                     <dir>/bin/{ffmpeg,ffprobe,whisper-cli}  <dir>/licenses/*
+#   media-tools.sh --verify <dir>
+#                     only check a built <dir> the way every build is checked (media-tools.test.sh)
 #
 # The cache is ${TAPE_MEDIA_CACHE:-~/Library/Caches/Tape/media-tools}/<key>, where <key> hashes this
 # file and the toolchain (SDK, clang, cmake): changing a version or a flag here, or updating Xcode,
@@ -87,12 +89,21 @@ verify() {
   done
   text="$("$1/bin/ffmpeg" -hide_banner -L)" || { echo "ffmpeg -L failed"; return 1; }
   [[ "$text" == *"Lesser General Public License"* && "$text" == *"version 2.1"* ]] || { echo "ffmpeg is not an LGPL 2.1 build"; return 1; }
-  # The keyframe sampler (apps/daemon/src/core/media.ts visualChanges) pipes raw grayscale frames.
+  # The keyframe sampler (apps/daemon/src/core/media.ts visualChanges) encodes raw grayscale frames
+  # and pipes them out: it needs the rawvideo encoder and muxer, which --disable-encoders/-muxers drop.
+  text="$("$1/bin/ffmpeg" -hide_banner -encoders)" || { echo "ffmpeg -encoders failed"; return 1; }
+  [[ "$text" == *" rawvideo "* ]] || { echo "ffmpeg has no rawvideo encoder"; return 1; }
   text="$("$1/bin/ffmpeg" -hide_banner -muxers)" || { echo "ffmpeg -muxers failed"; return 1; }
   [[ "$text" == *" rawvideo "* ]] || { echo "ffmpeg has no rawvideo muxer"; return 1; }
   text="$("$1/bin/whisper-cli" --help 2>&1)" || { echo "whisper-cli --help failed"; return 1; }
   [[ "$text" == *--vad* ]] || { echo "whisper-cli has no --vad"; return 1; }
 }
+
+# media-tools.sh --verify <dir>: only run verify on a built folder (media-tools.test.sh).
+if [[ "${1:-}" == --verify ]]; then
+  problem="$(verify "$2")" || { echo "error: $problem" >&2; exit 1; }
+  exit 0
+fi
 
 if [[ -e "$OUT" ]]; then
   if problem="$(verify "$OUT")"; then
