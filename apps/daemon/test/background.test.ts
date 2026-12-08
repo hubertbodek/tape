@@ -119,6 +119,8 @@ describe("backgroundRequests", () => {
       get(1300, "/other/data", { tabId: 2 }),
     ];
     expect(folded(raw)).toEqual(["/api/poll", "/other/data"]);
+    // One event without a tab id (an older recording): the whole recording reads as one tab.
+    expect(folded([click(1000, { tabId: 1 }), get(1010, "/api/items")])).toEqual([]);
   });
 
   it("never folds a failure, a pending request, a mutation or a stream", () => {

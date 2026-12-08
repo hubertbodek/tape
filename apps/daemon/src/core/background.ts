@@ -55,10 +55,12 @@ export function backgroundRequests(events: IndexedEvent[]): Request[] {
     isStream(e) ||
     (e.resourceType === "document" && pages.has(withoutHash(e.url)));
 
+  // Tabs are told apart only when every event names its tab; a recording that leaves some out is read as one tab.
+  const perTab = events.every((e) => e.tabId !== undefined);
   const background: Request[] = [];
   const tabs = new Map<string, Tab>();
   for (const e of events) {
-    const key = `${e.sourceId ?? ""}/${e.tabId ?? ""}`;
+    const key = perTab ? `${e.sourceId ?? ""}/${e.tabId}` : "";
     const tab = tabs.get(key) ?? { answers: [] };
     tabs.set(key, tab);
     const inWindow = tab.action !== undefined && e.ms - tab.action.ms <= ACTION_WINDOW_MS;
