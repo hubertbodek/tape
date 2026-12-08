@@ -95,6 +95,13 @@ describe("backgroundRequests", () => {
     expect(folded(raw)).toEqual(["/pulls/40/data/labels", "/pulls/40?partial=1", "/pulls/40/data/checks", "/api/me"]);
   });
 
+  it("folds what sits under a page whose path ends in a slash, and lets the root claim only itself", () => {
+    const docs = [click(1000, { pageUrl: `${SITE}/` }), get(1010, "/docs/intro.json"), navigation(1050, "/docs/")];
+    expect(folded(docs)).toEqual(["/docs/intro.json"]);
+    const home = [click(1000, { pageUrl: `${SITE}/pulls` }), get(1010, "/?_rsc=1"), get(1020, "/api/feed"), navigation(1050, "/")];
+    expect(folded(home)).toEqual(["/?_rsc=1"]);
+  });
+
   it("leaves a click's answer alone when the navigation comes later than 1.5 s", () => {
     const raw = [click(1000, { pageUrl: `${SITE}/` }), get(1010, "/pulls/data"), navigation(4000, "/pulls"), get(4100, "/pulls/data")];
     expect(folded(raw)).toEqual(["/pulls/data"]);
@@ -118,6 +125,14 @@ describe("backgroundRequests", () => {
 
   it("keeps the reads when nothing says which page the action was on", () => {
     expect(folded([click(1000), get(1010, "/pulls/40/data/labels"), navigation(1050, "/pulls/40")])).toEqual([]);
+    // A tab event with an empty URL (a tab the extension may not read) says nothing; the click's own page counts.
+    const blank: CapturedEvent[] = [
+      { kind: "tab", t: START + 10, url: "", initial: true },
+      click(1000, { pageUrl: `${SITE}/board` }),
+      navigation(1050, "/board?filter=open"),
+      get(1100, "/api/cards?filter=open"),
+    ];
+    expect(folded(blank)).toEqual([]);
   });
 
   it("keeps each browser tab's actions and navigations to that tab", () => {
@@ -125,7 +140,9 @@ describe("backgroundRequests", () => {
       navigation(100, "/inbox", { tabId: 1 }),
       click(1000, { tabId: 1 }),
       get(1010, "/api/items", { tabId: 1 }),
+      // Events the rule never reads may lack a tab id.
       { kind: "console", t: START + 1050, level: "log", message: "no tab id on this one" },
+      get(1060, "/logo.png", { resourceType: "image" }),
       get(1100, "/api/poll", { tabId: 2 }),
       navigation(1200, "/other", { tabId: 2 }),
       get(1300, "/other/data", { tabId: 2 }),

@@ -28,7 +28,10 @@ function pageOf(url: string): string {
 /** Whether a read fetches `page` itself or something under its path, as a router does before it shows the page. */
 function loads(url: string, page: string): boolean {
   const read = pageOf(url);
-  return read === page || (!page.endsWith("/") && read.startsWith(page + "/"));
+  if (read === page) return true;
+  const under = page.endsWith("/") ? page : page + "/";
+  // The root is a prefix of every path on its origin, so it claims only itself.
+  return URL.parse(under)?.pathname !== "/" && read.startsWith(under);
 }
 
 /** One browser tab's place in the rule: the page it shows, and the click or typing still waiting for its reads. */
@@ -48,7 +51,8 @@ interface Tab {
  * in its tab. One exception: when that action opens another page (a navigation to a different path
  * follows it inside the window), the navigation line stands for the page's loading. Routers fetch a
  * page's data before they change the URL, so the reads to that page's path fold on both sides of the
- * navigation; a read to anywhere else before it (a validation call) is still the action's answer.
+ * navigation; a read to anywhere else before it (a validation call) is still the action's answer. After
+ * the navigation, every read in the window folds as part of the page's loading.
  */
 export function backgroundRequests(events: IndexedEvent[]): Request[] {
   // An embedded frame's document is stored like a page's; only a page has a navigation or tab event with its URL.
@@ -61,7 +65,8 @@ export function backgroundRequests(events: IndexedEvent[]): Request[] {
     (e.resourceType === "document" && pages.has(pageOf(e.url)));
 
   // Tabs are told apart only when every event the rule reads names its tab; otherwise the recording is read as one tab.
-  const perTab = events.every((e) => e.kind === "console" || e.tabId !== undefined);
+  const unread = (e: IndexedEvent) => e.kind === "console" || (e.kind === "network" && !isApiCall(e));
+  const perTab = events.every((e) => unread(e) || e.tabId !== undefined);
   const background: Request[] = [];
   const tabs = new Map<string, Tab>();
   for (const e of events) {
@@ -74,7 +79,8 @@ export function backgroundRequests(events: IndexedEvent[]): Request[] {
       tab.action = { ms: e.ms, page: tab.page ?? (e.pageUrl ? pageOf(e.pageUrl) : undefined) };
       tab.answers = [];
     } else if (e.kind === "tab") {
-      tab.page = pageOf(e.url);
+      // A tab the extension may not read (a new tab, a browser page) comes with an empty URL: the page is unknown.
+      tab.page = e.url ? pageOf(e.url) : undefined;
     } else if (e.kind === "navigation") {
       const page = pageOf(e.url);
       tab.page = page;
