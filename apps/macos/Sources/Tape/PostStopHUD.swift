@@ -309,8 +309,9 @@ final class PostStopHUD: NSObject, NSTextFieldDelegate {
 
     private func makePanel(recording: HUDRecording) -> HUDPanel {
         let panel = HUDPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 120), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.level = .statusBar
         panel.isFloatingPanel = true
+        // After isFloatingPanel, which sets the level back to .floating.
+        panel.level = .statusBar
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
@@ -325,9 +326,8 @@ final class PostStopHUD: NSObject, NSTextFieldDelegate {
         content.material = .hudWindow
         content.blendingMode = .behindWindow
         content.state = .active
-        content.wantsLayer = true
-        content.layer?.cornerRadius = 12
-        content.layer?.masksToBounds = true
+        // A layer corner radius does not clip a behind-window blur (the corners stay square); a mask does, shadow included.
+        content.maskImage = .roundedMask(radius: 12)
         content.onHover = { [weak self] inside in
             guard let self else { return }
             if inside { self.dismissal.hold(.hover, at: Date()) } else { self.dismissal.release(.hover, at: Date()) }
@@ -411,6 +411,7 @@ final class PostStopHUD: NSObject, NSTextFieldDelegate {
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
         guard let frame = screen?.visibleFrame else { return }
         panel.setFrame(NSRect(x: frame.maxX - size.width - 12, y: frame.maxY - size.height - 10, width: size.width, height: size.height), display: true)
+        panel.invalidateShadow()
     }
 
     private func label(_ text: String, size: CGFloat, weight: NSFont.Weight, mono: Bool = false) -> NSTextField {
@@ -443,4 +444,19 @@ private final class ClosureTarget: NSObject {
     let action: () -> Void
     init(_ action: @escaping () -> Void) { self.action = action }
     @objc func fire() { action() }
+}
+
+private extension NSImage {
+    /// A stretchable rounded rectangle for NSVisualEffectView.maskImage.
+    static func roundedMask(radius: CGFloat) -> NSImage {
+        let side = radius * 2 + 1
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        return image
+    }
 }
