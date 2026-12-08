@@ -138,16 +138,22 @@ enum EditorError: LocalizedError {
         toolbar.isBusy = true
         let original = canvas.original
         Task {
+            var editedSince = false
             defer {
                 saving = false
                 toolbar.isBusy = false
+                if editedSince { saveAndClose() }
             }
             do {
                 let flat = try await Self.flatten(original, document)
                 try await daemon.saveScreenshot(id: id, image: flat.png, annotations: document)
                 saved = document
                 onSaved()
-                close()
+                // The canvas stays live while a big picture is saved. What was drawn meanwhile (a blur, say)
+                // is not in this save, so it is saved too before the window goes.
+                canvas.commitText()
+                editedSince = canvas.document != document
+                if !editedSince { close() }
             } catch {
                 alert(error)
             }

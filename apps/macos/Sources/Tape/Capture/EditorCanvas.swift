@@ -400,8 +400,15 @@ final class EditorCanvas: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         changed()
     }
 
+    /// A drag points at its annotation by its place in the list, so it ends when the list changes under it.
+    private func endDrag() {
+        draft = nil
+        pressed = nil
+    }
+
     private func deleteSelected() {
         guard let selected, document.items.indices.contains(selected) else { return }
+        endDrag()
         history.apply { $0.items.remove(at: selected) }
         self.selected = nil
         changed()
@@ -434,6 +441,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate, NSMenuItemValidation {
 
     @objc func undo(_ sender: Any?) {
         commitText()
+        endDrag()
         history.undo()
         selected = nil
         changed()
@@ -441,6 +449,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate, NSMenuItemValidation {
 
     @objc func redo(_ sender: Any?) {
         commitText()
+        endDrag()
         history.redo()
         selected = nil
         changed()

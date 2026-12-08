@@ -115,6 +115,29 @@ import XCTest
         XCTAssertEqual(canvas.document.items.count, 1, "deleting is one step back")
     }
 
+    func testDeletingOrUndoingInTheMiddleOfADragEndsTheDrag() throws {
+        canvas.tool = .arrow
+        try drag(from: at(40, 40), to: at(200, 40))
+        canvas.tool = .select
+        // Delete while the arrow is being dragged: the drag pointed at an annotation that is gone.
+        canvas.mouseDown(with: try mouse(.leftMouseDown, at(120, 40)))
+        canvas.mouseDragged(with: try mouse(.leftMouseDragged, at(130, 90)))
+        try key(kVK_Delete)
+        canvas.mouseUp(with: try mouse(.leftMouseUp, at(130, 90)))
+        XCTAssertTrue(canvas.document.items.isEmpty)
+
+        // ⌘Z in the middle of a drag takes the arrow away the same way.
+        canvas.undo(nil)
+        XCTAssertEqual(canvas.document.items.count, 1)
+        canvas.mouseDown(with: try mouse(.leftMouseDown, at(120, 40)))
+        canvas.mouseDragged(with: try mouse(.leftMouseDragged, at(130, 90)))
+        canvas.undo(nil)
+        canvas.mouseUp(with: try mouse(.leftMouseUp, at(130, 90)))
+        XCTAssertTrue(canvas.document.items.isEmpty)
+        canvas.redo(nil)
+        XCTAssertEqual(canvas.document.items, [.arrow(from: CGPoint(x: 40, y: 40), to: CGPoint(x: 200, y: 40), color: .red, width: 8)])
+    }
+
     func testCropKeepsThePartDraggedAndCanBeReset() throws {
         canvas.tool = .crop
         try drag(from: at(100, 50), to: at(300, 250))
