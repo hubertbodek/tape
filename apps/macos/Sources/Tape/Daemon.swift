@@ -267,6 +267,13 @@ final class Daemon {
         return Array(all.prefix(limit))
     }
 
+    /// One recording, with its ref named after its title once processing gave it one; nil when the daemon does not answer.
+    func recording(id: String) async -> RecordingSummary? {
+        guard let (data, response) = try? await session.data(from: base.appendingPathComponent("api/recordings/\(id)")),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? JSONDecoder().decode(RecordingSummary.self, from: data)
+    }
+
     /// Resolves a tape:// ref (number, slug, @time, #event, latest, id) through the daemon into a viewer path.
     func resolve(ref: String) async -> ResolvedRecording? {
         var comps = URLComponents(url: base.appendingPathComponent("api/resolve"), resolvingAgainstBaseURL: false)
