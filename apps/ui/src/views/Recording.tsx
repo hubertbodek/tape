@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { api, type IndexedEvent, type OcrFrame, type Recording as Meta, type TranscriptSegment } from "../api.ts";
+import { api, type IndexedEvent, type OcrFrame, type Recording as Meta, type StreamLog, type TranscriptSegment } from "../api.ts";
 import { CopyButton } from "../CopyButton.tsx";
 import { clock, count, durationClock } from "../format.ts";
 import { Header } from "../Header.tsx";
@@ -918,7 +918,7 @@ const RESOURCE_LABEL: Record<string, string> = {
 };
 
 function kindTitle(e: Row): string | undefined {
-  return e.kind === "network" ? e.resourceType : undefined;
+  return e.kind === "network" ? (e.stream && e.resourceType === "fetch" ? "fetch (event stream)" : e.resourceType) : undefined;
 }
 
 function kindLabel(e: Row): string {
@@ -928,7 +928,8 @@ function kindLabel(e: Row): string {
     case "screen":
       return "screen";
     case "network":
-      return RESOURCE_LABEL[e.resourceType] ?? e.resourceType;
+      // An event stream read with fetch reads as SSE too; the title keeps "fetch".
+      return e.stream && e.resourceType === "fetch" ? "sse" : (RESOURCE_LABEL[e.resourceType] ?? e.resourceType);
     case "console":
       return e.level;
     case "navigation":
@@ -960,6 +961,11 @@ function Summary({ e }: { e: Row }) {
         <>
           <span className={cn("mr-1.5 type-code", failed(e) ? "text-destructive" : "text-success")}>{e.error ?? e.status ?? "…"}</span>
           {e.method} <span className="type-code">{shortUrl(e.url)}</span>
+          {e.stream && (
+            <span className="ml-1.5 type-code text-muted-foreground">
+              {count(e.stream.total)} {e.stream.total === 1 ? "message" : "messages"}
+            </span>
+          )}
         </>
       );
     case "console":
@@ -1023,12 +1029,55 @@ function status(e: Extract<IndexedEvent, { kind: "network" }>): string {
   return [head, e.durationMs != null && `${Math.round(e.durationMs)} ms`, e.resourceType].filter(Boolean).join(" · ");
 }
 
+const ARROW = { in: "↓", out: "↑", info: "·" } as const;
+const DIRECTION = { in: "received", out: "sent", info: "connection" } as const;
+
+function closing(log: StreamLog): string {
+  if (log.closedAt == null) return "Still open when the recording stopped";
+  return ["Closed", log.closeCode, log.closeReason].filter((v) => v != null && v !== "").join(" ");
+}
+
+/** An SSE stream's or WebSocket's messages, on the recording clock, with ↓ received and ↑ sent. */
+function Messages({ e }: { e: Extract<IndexedEvent, { kind: "network" }> }) {
+  const log = e.stream!;
+  const title = `Messages (${count(log.total)}${log.dropped ? `, ${count(log.dropped)} past the capture limit not kept` : ""})`;
+  return (
+    <Block title={title}>
+      <ol aria-label="Messages" className="m-0 list-none p-0">
+        {log.messages.map((m, i) => (
+          <li
+            key={i}
+            data-dir={m.dir}
+            className={cn(
+              "grid grid-cols-[52px_14px_minmax(0,1fr)] gap-1 border-b border-dashed py-0.5 last:border-0",
+              m.dir === "info" && "text-muted-foreground",
+            )}
+          >
+            <span className="text-muted-foreground">{clock(e.ms + (m.t - e.t))}</span>
+            <span aria-label={DIRECTION[m.dir]} title={DIRECTION[m.dir]} className={m.dir === "out" ? "text-primary" : undefined}>
+              {ARROW[m.dir]}
+            </span>
+            <span className="wrap-anywhere">
+              {m.event && m.event !== "message" && <b className="mr-1.5 font-medium">{m.event}</b>}
+              {m.id && <span className="mr-1.5 text-muted-foreground">id {m.id}</span>}
+              {m.data}
+              {m.truncated && m.size != null && <span className="ml-1.5 text-muted-foreground">(cut, {count(m.size)} B in all)</span>}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <span className="mt-1 block text-muted-foreground">{closing(log)}</span>
+    </Block>
+  );
+}
+
 function Detail({ e }: { e: IndexedEvent }) {
   if (e.kind === "network") {
     return (
       <>
         <Block title="URL">{`${e.method} ${e.url}`}</Block>
         <Block title="Status">{status(e)}</Block>
+        {e.stream && <Messages e={e} />}
         <Block title="Request body">{pretty(e.requestBody)}</Block>
         <Block title={e.responseBodyTruncated ? "Response body (truncated)" : "Response body"}>{pretty(e.responseBody)}</Block>
         <Block title="Request headers">{headers(e.requestHeaders)}</Block>

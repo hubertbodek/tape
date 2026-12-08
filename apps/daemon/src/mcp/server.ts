@@ -55,7 +55,7 @@ const networkArgs = {
   bodies: z
     .enum(["errors", "all", "none"])
     .optional()
-    .describe("'errors' (default): failed requests' bodies; 'all': every body, cut at 4 KB"),
+    .describe("'errors' (default): failed requests' bodies; 'all': every body, cut at 4 KB, and every SSE/WebSocket message"),
   headers: z.boolean().optional().describe("Add request and response headers (auth and cookies redacted at capture)"),
   assets: z.boolean().optional().describe("Include scripts, images and styles that loaded fine. Default false"),
 };
@@ -68,7 +68,15 @@ function matchEvents(events: IndexedEvent[], needle: string): string | null {
   for (const e of events) {
     const fields: Array<string | undefined> =
       e.kind === "network"
-        ? [e.url, e.method, e.status !== undefined ? String(e.status) : undefined, e.error, e.requestBody, e.responseBody]
+        ? [
+            e.url,
+            e.method,
+            e.status !== undefined ? String(e.status) : undefined,
+            e.error,
+            e.requestBody,
+            e.responseBody,
+            ...(e.stream?.messages.map((m) => m.data) ?? []),
+          ]
         : e.kind === "console"
           ? [e.message, e.stack]
           : e.kind === "click"
@@ -233,7 +241,11 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
   ) {
     const matched = filterEvents(events, filter);
     // Reading by index means the caller wants the details, so bodies come along.
-    const opts: RenderOptions = filter.index ? { ...render, bodies: render.bodies ?? "all" } : render;
+    const opts: RenderOptions = {
+      ...(filter.index ? { ...render, bodies: render.bodies ?? "all" } : render),
+      fromMs: filter.fromMs,
+      toMs: filter.toMs,
+    };
     const page = paginate(matched, args.limit ?? 200, args.after);
     if (args.format === "json") {
       return text(
@@ -537,7 +549,7 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
     {
       title: "Get network requests",
       description:
-        "The page's network requests: `[M:SS #index] METHOD url → status (type, duration)`, with bodies and headers under them. Filters are arrays, OR within one and AND across. Failed requests carry their bodies by default. Inherits @time or #event anchors from the ref when not overridden.",
+        "The page's network requests: `[M:SS #index] METHOD url → status (type, duration)`, with bodies and headers under them. Server-Sent Events streams and WebSockets are one event per connection with their messages under it (↓ received, ↑ sent): pass its index, or fromMs/toMs for the messages in that window. Filters are arrays, OR within one and AND across. Failed requests carry their bodies by default. Inherits @time or #event anchors from the ref when not overridden.",
       inputSchema: { recording: recordingArg, ...networkArgs, ...windowArgs },
       annotations: { readOnlyHint: true },
     },
@@ -587,7 +599,7 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
     {
       title: "Get events",
       description:
-        "Every captured event in time order: network, console, and user actions (clicks with CSS selectors, typing, navigations, tab switches). Use fromMs/toMs (or an @time / #event anchor in the ref) to read everything around a moment, bodies included for failures.",
+        "Every captured event in time order: network, console, and user actions (clicks with CSS selectors, typing, navigations, tab switches). Use fromMs/toMs (or an @time / #event anchor in the ref) to read everything around a moment, bodies included for failures and SSE/WebSocket messages included for that window.",
       inputSchema: {
         recording: recordingArg,
         types: z
