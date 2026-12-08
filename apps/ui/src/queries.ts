@@ -267,6 +267,8 @@ const STREAM: Record<string, (data: unknown, qc: QueryClient) => void> = {
     // The upgrade notice counts the recordings it will move.
     void qc.invalidateQueries({ queryKey: keys.settings });
   },
+  // The search index changed (a recording indexed, renamed or pruned): open searches ask again.
+  indexed: (_data, qc) => void qc.invalidateQueries({ queryKey: keys.search() }),
   // Settings saved, from this window or another one.
   settings: (data, qc) => qc.setQueryData(keys.settings, data as TapeSettings),
 };

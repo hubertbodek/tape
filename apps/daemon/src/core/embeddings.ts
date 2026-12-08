@@ -16,11 +16,16 @@ export interface EmbedderOptions {
   /** A model to use without asking Ollama which are installed. Defaults to TAPE_EMBED_MODEL. */
   model?: string;
   probeTimeoutMs?: number;
+  /** For embedding documents while indexing. */
   timeoutMs?: number;
+  /** For embedding a query: a search waits this long at most before it answers with keywords alone. */
+  queryTimeoutMs?: number;
 }
 
 const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
 const EMBED_MODEL = /(?:embed|bge-|minilm|(?:^|[/:_-])(?:multilingual-)?e5(?:[:_-]|$)|gte-|paraphrase-)/i;
+/** Ollama's cloud models run off this Mac; their names end in `cloud` (`…:cloud`, `…-cloud`). */
+const CLOUD_MODEL = /[:-]cloud$/i;
 /** Best first: multilingual models that handle a Polish voiceover searched in English. */
 const PREFERENCE = [/bge-m3/i, /multilingual-e5/i, /embeddinggemma/i, /granite-embedding/i, /snowflake-arctic-embed2/i, /nomic-embed/i];
 
@@ -36,7 +41,7 @@ export function embeddingModels(models: Array<{ name?: string; capabilities?: st
   return models
     .filter((m) => (Array.isArray(m.capabilities) ? m.capabilities.includes("embedding") : EMBED_MODEL.test(m.name ?? "")))
     .map((m) => m.name)
-    .filter((n): n is string => typeof n === "string" && n.length > 0)
+    .filter((n): n is string => typeof n === "string" && n.length > 0 && !CLOUD_MODEL.test(n))
     .sort((a, b) => rank(a) - rank(b));
 }
 
@@ -65,6 +70,7 @@ export async function ollamaEmbedder(opts: EmbedderOptions = {}): Promise<Embedd
   if (!model) {
     try {
       const res = await fetch(`${url}/api/tags`, {
+        redirect: "error",
         signal: AbortSignal.timeout(opts.probeTimeoutMs ?? 800),
       });
       if (!res.ok) return null;
@@ -76,7 +82,7 @@ export async function ollamaEmbedder(opts: EmbedderOptions = {}): Promise<Embedd
       return null;
     }
   }
-  if (!model) return null;
+  if (!model || CLOUD_MODEL.test(model)) return null;
   const name = model;
   return {
     model: name,
@@ -90,7 +96,9 @@ export async function ollamaEmbedder(opts: EmbedderOptions = {}): Promise<Embedd
           input: texts.map((t) => prefix(name, kind) + t),
           truncate: true,
         }),
-        signal: AbortSignal.timeout(opts.timeoutMs ?? 60_000),
+        // A redirect could carry the text off this Mac: only the loopback address checked above is called.
+        redirect: "error",
+        signal: AbortSignal.timeout(kind === "query" ? (opts.queryTimeoutMs ?? 5_000) : (opts.timeoutMs ?? 60_000)),
       });
       if (!res.ok) throw new Error(`Ollama embed failed with HTTP ${res.status}`);
       const body = (await res.json()) as { embeddings?: unknown };

@@ -223,13 +223,6 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const now = opts.now ?? Date.now;
   const trashRoot = opts.trashDir ?? (process.env.TAPE_HOME ? null : join(homedir(), ".Trash"));
   let settings = await loadSettings(home, async () => (await store.list()).length > 0, now());
-  const indexer = await createIndexer({
-    home,
-    store,
-    log,
-    embed: { ollamaUrl: opts.process?.title?.ollamaUrl, ...opts.search?.embed },
-    embedder: opts.search?.embedder,
-  });
   /** When the last retention pass ran; about once a day after that. */
   let lastRetention = 0;
 
@@ -252,6 +245,16 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   /** Recordings with a job running; data retention leaves them alone. */
   const busy = new Map<string, number>();
   let port = opts.port ?? 0;
+  const indexer = await createIndexer({
+    home,
+    store,
+    log,
+    embed: { ollamaUrl: opts.process?.title?.ollamaUrl, ...opts.search?.embed },
+    embedder: opts.search?.embedder,
+    onChange: () => {
+      for (const res of sseClients) res.write("event: indexed\ndata: {}\n\n");
+    },
+  });
 
   /** Records a processing job for `processed()` and counts it until it settles. */
   function track(id: string, job: Promise<RecordingMeta>): Promise<RecordingMeta> {

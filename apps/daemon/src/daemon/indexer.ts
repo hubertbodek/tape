@@ -2,7 +2,16 @@
 // title, transcript or OCR changes or an embedding model appears, and pruned when it leaves the library. One job at a
 // time, in the background: stopping a recording and get_recording never wait for it.
 import { ollamaEmbedder, type Embedder, type EmbedderOptions } from "../core/embeddings.ts";
-import { buildChunks, contentSignature, readOcr, SearchIndex, searchRecordings, textHash, type IndexedChunk } from "../core/search.ts";
+import {
+  buildChunks,
+  contentSignature,
+  embedInput,
+  readOcr,
+  SearchIndex,
+  searchRecordings,
+  textHash,
+  type IndexedChunk,
+} from "../core/search.ts";
 import { RecordingNotFoundError, type RecordingStore } from "../core/store.ts";
 import type { SearchResponse } from "../core/types.ts";
 
@@ -14,6 +23,8 @@ export interface IndexerOptions {
   embed?: EmbedderOptions;
   /** Supplies the embedder instead of asking Ollama (tests). */
   embedder?: () => Promise<Embedder | null>;
+  /** Called after the index changed, so open searches can ask again. */
+  onChange?: () => void;
 }
 
 export interface Indexer {
@@ -70,7 +81,7 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
     try {
       meta = await store.readMeta(id);
     } catch (err) {
-      if (err instanceof RecordingNotFoundError) return index!.remove(id);
+      if (err instanceof RecordingNotFoundError) return removeNow(id);
       throw err;
     }
     if (meta.status !== "ready") return;
@@ -100,10 +111,7 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
       try {
         for (let i = 0; i < missing.length; i += EMBED_BATCH) {
           const batch = missing.slice(i, i + EMBED_BATCH);
-          const vectors = await engine.embed(
-            batch.map((c) => c.text),
-            "document",
-          );
+          const vectors = await engine.embed(batch.map(embedInput), "document");
           batch.forEach((c, j) => {
             c.embedding = vectors[j]!;
             c.model = engine.model;
@@ -115,7 +123,14 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
       }
     }
     index!.replace(id, signature, chunks, complete ? engine!.model : null);
+    opts.onChange?.();
     if (complete) index!.setModel(engine!.model);
+  }
+
+  function removeNow(id: string) {
+    if (!index!.state().has(id)) return;
+    index!.remove(id);
+    opts.onChange?.();
   }
 
   function schedule(id: string) {
@@ -128,7 +143,7 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
     enqueue(async () => {
       const metas = await store.list();
       const ids = new Set(metas.map((m) => m.id));
-      for (const id of index!.state().keys()) if (!ids.has(id)) index!.remove(id);
+      for (const id of index!.state().keys()) if (!ids.has(id)) removeNow(id);
       for (const m of metas) if (m.status === "ready") schedule(m.id);
     });
   }
@@ -139,7 +154,7 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
     reconcile,
     remove(id) {
       queued.delete(id);
-      enqueue(async () => index!.remove(id));
+      enqueue(async () => removeNow(id));
     },
     async search(query, limit) {
       const engine = await embedder();

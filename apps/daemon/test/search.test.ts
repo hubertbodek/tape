@@ -197,12 +197,13 @@ describe("search: chunks", () => {
       { ms: 23_000, text: "Card declined" },
     ]);
     expect(chunks).toEqual([
-      { atMs: TITLE_AT, text: "Checkout" },
+      { atMs: TITLE_AT, text: "Checkout", times: [TITLE_AT] },
       {
         atMs: 200,
         text: "Płacę kartą\nPage: shop.test/cart\nFailed request: POST shop.test/api/pay → 422",
+        times: [200, 500, 1_500],
       },
-      { atMs: 21_000, text: 'Clicked "Pay now"\nOn screen: Card declined' },
+      { atMs: 21_000, text: 'Clicked "Pay now"\nOn screen: Card declined', times: [21_000, 22_000] },
     ]);
     const all = chunks.map((c) => c.text).join("\n");
     for (const secret of ["secret", "4111", "Bearer", 'declined"}', "debug noise", "api/ok"]) expect(all).not.toContain(secret);
@@ -232,6 +233,7 @@ describe("search: index and ranking", () => {
       "sig",
       chunks.map((c) => ({
         ...c,
+        times: c.text.split("\n").map(() => c.atMs),
         hash: textHash(c.text),
         model,
         embedding: model ? Float32Array.from(normalize(conceptVector(c.text))) : null,
@@ -287,6 +289,24 @@ describe("search: index and ranking", () => {
     expect(hits.find((h) => h.id === "polish")!.atMs).toBe(24_000);
   });
 
+  it("points at the line that matched, not at the start of its window", async () => {
+    const { index } = await openIndex();
+    const text = "Opening the dashboard\nConsole error: connect ECONNREFUSED";
+    index.replace("rec", "sig", [{ atMs: 1_000, text, times: [1_000, 19_000], hash: textHash(text), model: null, embedding: null }], null);
+    expect(index.search("econnrefused")).toEqual([
+      { id: "rec", atMs: 19_000, snippet: "Console error: connect ECONNREFUSED", match: "keyword" },
+    ]);
+  });
+
+  it("builds a torn index file again instead of turning search off", async () => {
+    const home = await tempHome();
+    await writeFile(indexFile(home), "not a database at all, just bytes left by a crash".repeat(100));
+    const index = await SearchIndex.open(home, { create: true });
+    expect(index).not.toBeNull();
+    indexes.push(index!);
+    expect(index!.state().size).toBe(0);
+  });
+
   it("a reader gets no index where the daemon made none", async () => {
     const home = await tempHome();
     expect(await SearchIndex.open(home)).toBeNull();
@@ -315,6 +335,7 @@ describe("search: embeddings from the local Ollama", () => {
         { name: "gemma4:e2b", capabilities: ["completion", "vision"] },
         { name: "my-retriever", capabilities: ["embedding"] },
         { name: "nomic-embed-text", capabilities: ["embedding"] },
+        { name: "qwen3-embedding:8b-cloud", capabilities: ["embedding"] },
       ]),
     ).toEqual(["nomic-embed-text", "my-retriever"]);
   });
@@ -448,6 +469,32 @@ describe("search: the indexer", () => {
     indexer.reconcile();
     await indexer.idle();
     expect((await indexer.search("billing dialog flickers")).results[0]).toMatchObject({ id: billing.id, match: "semantic" });
+  });
+
+  it("never finds typed values or request bodies in recordings it scans", async () => {
+    const store = new RecordingStore(await tempHome());
+    await seed(store, {
+      title: "Sign in",
+      events: [
+        { ms: 1_000, event: { kind: "input", selector: "#pw", value: "hunter22" } },
+        {
+          ms: 2_000,
+          event: {
+            kind: "network",
+            requestId: "r1",
+            method: "POST",
+            url: "http://x.test/login",
+            resourceType: "fetch",
+            status: 401,
+            requestBody: '{"pw":"hunter22"}',
+          },
+        },
+      ],
+    });
+    expect((await searchRecordings(store, "hunter22", { index: null, embedder: null })).results).toEqual([]);
+    expect((await searchRecordings(store, "login", { index: null, embedder: null })).results).toMatchObject([
+      { atMs: 2_000, snippet: "Failed request: POST x.test/login → 401" },
+    ]);
   });
 
   it("scans recordings the index does not hold yet, substring by substring", async () => {

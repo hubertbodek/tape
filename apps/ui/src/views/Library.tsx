@@ -30,7 +30,8 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
   const bannersPending = setupPending || settingsPending;
   const [query, setQuery] = useState("");
   const searching = query.trim().length > 0;
-  const search = useSearch(useDebounced(query, 200));
+  const settled = useDebounced(query, 200);
+  const search = useSearch(settled);
 
   const browsers = health?.extensions ?? [];
   const browserLine = browsers.length ? `Browser: ${browsers.map((e) => e.name).join(", ")}` : "No browser extension connected";
@@ -85,23 +86,28 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
           </Empty>
         ) : (
           <>
-            {list && (
-              <InputGroup className="mt-4 sm:max-w-md">
-                <InputGroupInput
-                  type="search"
-                  aria-label="Search recordings"
-                  placeholder="Search what was said, shown or broken…"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => e.key === "Escape" && setQuery("")}
-                />
-                <InputGroupAddon>
-                  <SearchIcon />
-                </InputGroupAddon>
-              </InputGroup>
-            )}
+            {/* Drawn with the skeletons too: appearing with the cards would push them down. */}
+            <InputGroup className="mt-4 sm:max-w-md">
+              <InputGroupInput
+                type="search"
+                aria-label="Search recordings"
+                placeholder="Search what was said, shown or broken…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+              />
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+            </InputGroup>
             {list && searching ? (
-              <SearchResults list={list} query={query} data={search.data} error={search.error} />
+              <SearchResults
+                list={list}
+                query={query}
+                data={search.data}
+                stale={search.isPlaceholderData || settled.trim() !== query.trim()}
+                error={search.error}
+              />
             ) : (
               <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-4">
                 {list ? list.map((r) => <RecordingCard key={r.id} r={r} />) : [0, 1, 2].map((i) => <CardSkeleton key={i} />)}
@@ -133,7 +139,20 @@ const SEARCH_MODE: Record<SearchResponse["mode"], (model?: string) => string> = 
 };
 
 /** The cards that match, each opening at its best moment. Results for recordings this list does not hold yet are left out. */
-function SearchResults({ list, query, data, error }: { list: Recording[]; query: string; data?: SearchResponse; error: Error | null }) {
+function SearchResults({
+  list,
+  query,
+  data,
+  stale,
+  error,
+}: {
+  list: Recording[];
+  query: string;
+  data?: SearchResponse;
+  /** `data` answers an earlier query while this one loads. */
+  stale: boolean;
+  error: Error | null;
+}) {
   if (error) return <p className="mt-3 type-body-sm text-destructive">Search failed: {error.message}</p>;
   if (!data) return null;
   const byId = new Map(list.map((r) => [r.id, r]));
@@ -152,7 +171,7 @@ function SearchResults({ list, query, data, error }: { list: Recording[]; query:
             <RecordingCard key={r.id} r={r} match={m} />
           ))}
         </div>
-      ) : (
+      ) : stale ? null : (
         <p className="mt-3 type-body">No recordings match “{query.trim()}”.</p>
       )}
     </>

@@ -5,7 +5,7 @@
 // only reads it. Recordings the index does not hold yet are scanned the old way, substring by substring.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { Embedder } from "./embeddings.ts";
@@ -22,9 +22,10 @@ export const INDEX_VERSION = 1;
 export const WINDOW_MS = 20_000;
 /** `atMs` of the title chunk: a title match points at the whole recording, not a moment. */
 export const TITLE_AT = -1;
-const MAX_CHUNK_CHARS = 2000;
+/** What an embedding model reads of a chunk; keyword search reads all of it. */
+const MAX_EMBED_CHARS = 2000;
 const RRF_K = 60;
-const MAX_CANDIDATES = 200;
+const MAX_CANDIDATES = 1000;
 const MAX_SEMANTIC = 50;
 /** Below this cosine similarity a chunk is not about the query, whatever its rank. */
 const MIN_SIMILARITY = 0.3;
@@ -41,7 +42,10 @@ export interface OcrEntry {
 
 export interface Chunk {
   atMs: number;
+  /** One item per line. */
   text: string;
+  /** When each line happened, so a result points at the line that matched, not at the window's start. */
+  times: number[];
 }
 
 /**
@@ -81,20 +85,18 @@ export function buildChunks(
   for (const o of ocr ?? []) if (o.text?.trim()) items.push({ ms: o.ms, line: `On screen: ${oneLine(o.text, 500)}` });
   items.sort((a, b) => a.ms - b.ms);
 
-  const windows = new Map<number, { atMs: number; lines: string[] }>();
+  const windows = new Map<number, { lines: string[]; times: number[] }>();
   for (const { ms, line } of items) {
     const key = Math.floor(ms / WINDOW_MS);
-    const w = windows.get(key) ?? { atMs: ms, lines: [] };
+    const w = windows.get(key) ?? { lines: [], times: [] };
     windows.set(key, w);
-    if (!w.lines.includes(line)) w.lines.push(line);
+    if (w.lines.includes(line)) continue;
+    w.lines.push(line);
+    w.times.push(ms);
   }
   const chunks: Chunk[] = [];
-  if (meta.title?.trim()) chunks.push({ atMs: TITLE_AT, text: oneLine(meta.title, 200) });
-  for (const w of windows.values())
-    chunks.push({
-      atMs: w.atMs,
-      text: w.lines.join("\n").slice(0, MAX_CHUNK_CHARS),
-    });
+  if (meta.title?.trim()) chunks.push({ atMs: TITLE_AT, text: oneLine(meta.title, 200), times: [TITLE_AT] });
+  for (const w of windows.values()) chunks.push({ atMs: w.times[0]!, text: w.lines.join("\n"), times: w.times });
   return chunks;
 }
 
@@ -115,11 +117,13 @@ export async function readOcr(dir: string): Promise<OcrEntry[] | null> {
 
 /** What a recording's chunks are made from; a change means the recording is indexed again. */
 export async function contentSignature(meta: RecordingMeta, dir: string): Promise<string> {
-  const ocr = await stat(ocrFile(dir)).then(
-    (s) => `${s.size}:${s.mtimeMs}`,
-    () => "",
-  );
-  const parts = [INDEX_VERSION, meta.title ?? "", meta.transcript?.status ?? "", meta.transcript?.model ?? "", meta.endedAtMs ?? 0, ocr];
+  const stamp = (file: string) =>
+    stat(file).then(
+      (s) => `${s.size}:${s.mtimeMs}`,
+      () => "",
+    );
+  const [ocr, transcript] = await Promise.all([stamp(ocrFile(dir)), stamp(join(dir, "transcript.json"))]);
+  const parts = [INDEX_VERSION, meta.title ?? "", meta.transcript?.status ?? "", transcript, meta.endedAtMs ?? 0, ocr];
   return createHash("sha1").update(JSON.stringify(parts)).digest("hex");
 }
 
@@ -136,12 +140,18 @@ export function fold(text: string): string {
 const words = (text: string): string[] => fold(text).match(/[\p{L}\p{N}]+/gu) ?? [];
 
 /** The line of a chunk that shows why it matched: the first holding a query word, else the first. */
-function snippetOf(text: string, query: string): string {
+function matchingLine(text: string, query: string): { line: string; index: number } {
   const terms = [...new Set(words(query))];
   const lines = text.split("\n");
-  const hit = lines.find((line) => words(line).some((w) => terms.some((t) => (t.length >= 3 ? w.startsWith(t) : w === t))));
-  return oneLine(hit ?? lines[0] ?? "", 200);
+  const index = Math.max(
+    0,
+    lines.findIndex((line) => words(line).some((w) => terms.some((t) => (t.length >= 3 ? w.startsWith(t) : w === t)))),
+  );
+  return { line: oneLine(lines[index] ?? "", 200), index };
 }
+
+/** The text an embedding model reads for a chunk. */
+export const embedInput = (c: Pick<Chunk, "text">): string => c.text.slice(0, MAX_EMBED_CHARS);
 
 type Sqlite = typeof import("node:sqlite");
 let sqlite: Sqlite | null | undefined;
@@ -184,6 +194,7 @@ const SCHEMA = `
     recording_id TEXT NOT NULL,
     at_ms INTEGER NOT NULL,
     text TEXT NOT NULL,
+    times TEXT NOT NULL,
     hash TEXT NOT NULL,
     model TEXT,
     embedding BLOB
@@ -222,10 +233,22 @@ export class SearchIndex {
     if (!create && !existsSync(file)) return null;
     const mod = await loadSqlite();
     if (!mod) return null;
+    const index = SearchIndex.openWith(mod, file, create);
+    if (index !== "corrupt") return index;
+    if (!create) return null;
+    // The index is a cache of the recordings: one that does not open (torn by a crash, a full disk) is built again.
+    await Promise.all(["", "-wal", "-shm"].map((suffix) => rm(file + suffix, { force: true })));
+    const fresh = SearchIndex.openWith(mod, file, create);
+    return fresh === "corrupt" ? null : fresh;
+  }
+
+  private static openWith(mod: Sqlite, file: string, create: boolean): SearchIndex | null | "corrupt" {
     let db: DatabaseSync | null = null;
     try {
       db = new mod.DatabaseSync(file);
       db.exec("PRAGMA busy_timeout = 3000");
+      // A deleted recording's text is overwritten, not left in free pages.
+      db.exec("PRAGMA secure_delete = ON");
       const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
       if (version !== INDEX_VERSION) {
         if (!create) {
@@ -248,7 +271,7 @@ export class SearchIndex {
       } catch {
         // already closed
       }
-      return null;
+      return "corrupt";
     }
   }
 
@@ -275,13 +298,16 @@ export class SearchIndex {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.deleteRows(id);
-      const insert = this.db.prepare("INSERT INTO chunks (recording_id, at_ms, text, hash, model, embedding) VALUES (?, ?, ?, ?, ?, ?)");
+      const insert = this.db.prepare(
+        "INSERT INTO chunks (recording_id, at_ms, text, times, hash, model, embedding) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      );
       const fts = this.db.prepare("INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)");
       for (const c of chunks) {
         const { lastInsertRowid } = insert.run(
           id,
           c.atMs,
           c.text,
+          JSON.stringify(c.times),
           c.hash,
           c.embedding ? c.model : null,
           c.embedding ? toBlob(c.embedding) : null,
@@ -305,6 +331,8 @@ export class SearchIndex {
       this.db.exec("ROLLBACK");
       throw err;
     }
+    // Moves the overwritten pages out of the write-ahead log too (best effort while a reader holds it).
+    this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   }
 
   private deleteRows(id: string): void {
@@ -334,73 +362,84 @@ export class SearchIndex {
       id: string;
       atMs: number;
       text: string;
+      times: string;
       score: number;
       keyword: boolean;
       semantic: boolean;
     };
     const scored = new Map<number, Scored>();
     const fts = ftsQuery(query);
-    if (fts) {
-      const rows = this.db
-        .prepare(
-          `SELECT c.id AS cid, c.recording_id AS id, c.at_ms AS atMs, c.text AS text
+    // One read snapshot for both queries: the daemon may replace chunks (and reuse their row ids) in between.
+    this.db.exec("BEGIN");
+    try {
+      if (fts) {
+        const rows = this.db
+          .prepare(
+            `SELECT c.id AS cid, c.recording_id AS id, c.at_ms AS atMs, c.text AS text, c.times AS times
            FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid
            WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts) LIMIT ${MAX_CANDIDATES}`,
-        )
-        .all(fts) as Array<{
-        cid: number;
-        id: string;
-        atMs: number;
-        text: string;
-      }>;
-      rows.forEach((r, rank) =>
-        scored.set(r.cid, {
-          id: r.id,
-          atMs: r.atMs,
-          text: r.text,
-          score: 1 / (RRF_K + rank + 1),
-          keyword: true,
-          semantic: false,
-        }),
-      );
-    }
-    if (vector && model) {
-      const rows = this.db
-        .prepare(
-          "SELECT id AS cid, recording_id AS id, at_ms AS atMs, text, embedding FROM chunks WHERE model = ? AND embedding IS NOT NULL",
-        )
-        .all(model) as Array<{
-        cid: number;
-        id: string;
-        atMs: number;
-        text: string;
-        embedding: Uint8Array;
-      }>;
-      const sims: Array<{ row: (typeof rows)[number]; sim: number }> = [];
-      for (const row of rows) {
-        const v = fromBlob(row.embedding);
-        if (v.length !== vector.length) continue;
-        let dot = 0;
-        for (let i = 0; i < v.length; i++) dot += v[i]! * vector[i]!;
-        if (dot >= MIN_SIMILARITY) sims.push({ row, sim: dot });
+          )
+          .all(fts) as Array<{
+          cid: number;
+          id: string;
+          atMs: number;
+          text: string;
+          times: string;
+        }>;
+        rows.forEach((r, rank) =>
+          scored.set(r.cid, {
+            id: r.id,
+            atMs: r.atMs,
+            text: r.text,
+            times: r.times,
+            score: 1 / (RRF_K + rank + 1),
+            keyword: true,
+            semantic: false,
+          }),
+        );
       }
-      sims.sort((a, b) => b.sim - a.sim);
-      sims.slice(0, MAX_SEMANTIC).forEach(({ row }, rank) => {
-        const add = 1 / (RRF_K + rank + 1);
-        const prev = scored.get(row.cid);
-        if (prev) {
-          prev.score += add;
-          prev.semantic = true;
-        } else
-          scored.set(row.cid, {
-            id: row.id,
-            atMs: row.atMs,
-            text: row.text,
-            score: add,
-            keyword: false,
-            semantic: true,
-          });
-      });
+      if (vector && model) {
+        const rows = this.db
+          .prepare(
+            "SELECT id AS cid, recording_id AS id, at_ms AS atMs, text, times, embedding FROM chunks WHERE model = ? AND embedding IS NOT NULL",
+          )
+          .all(model) as Array<{
+          cid: number;
+          id: string;
+          atMs: number;
+          text: string;
+          times: string;
+          embedding: Uint8Array;
+        }>;
+        const sims: Array<{ row: (typeof rows)[number]; sim: number }> = [];
+        for (const row of rows) {
+          const v = fromBlob(row.embedding);
+          if (v.length !== vector.length) continue;
+          let dot = 0;
+          for (let i = 0; i < v.length; i++) dot += v[i]! * vector[i]!;
+          if (dot >= MIN_SIMILARITY) sims.push({ row, sim: dot });
+        }
+        sims.sort((a, b) => b.sim - a.sim);
+        sims.slice(0, MAX_SEMANTIC).forEach(({ row }, rank) => {
+          const add = 1 / (RRF_K + rank + 1);
+          const prev = scored.get(row.cid);
+          if (prev) {
+            prev.score += add;
+            prev.semantic = true;
+          } else
+            scored.set(row.cid, {
+              id: row.id,
+              atMs: row.atMs,
+              text: row.text,
+              times: row.times,
+              score: add,
+              keyword: false,
+              semantic: true,
+            });
+        });
+      }
+    } finally {
+      this.db.exec("COMMIT");
     }
 
     const best = new Map<string, Scored>();
@@ -410,12 +449,16 @@ export class SearchIndex {
     }
     return [...best.values()]
       .sort((a, b) => b.score - a.score)
-      .map((c) => ({
-        id: c.id,
-        ...(c.atMs !== TITLE_AT && { atMs: c.atMs }),
-        snippet: snippetOf(c.text, query),
-        match: c.keyword && c.semantic ? "both" : c.keyword ? "keyword" : "semantic",
-      }));
+      .map((c) => {
+        const { line, index } = matchingLine(c.text, query);
+        const atMs = (JSON.parse(c.times) as number[])[index] ?? c.atMs;
+        return {
+          id: c.id,
+          ...(atMs !== TITLE_AT && { atMs }),
+          snippet: line,
+          match: c.keyword && c.semantic ? "both" : c.keyword ? "keyword" : "semantic",
+        };
+      });
   }
 
   close(): void {
@@ -467,6 +510,28 @@ export async function findRecordingMatch(
       };
   }
   return matchEvents(await store.readEvents(meta.id, meta), needle);
+}
+
+/**
+ * A substring match over the text the index would hold (so the same privacy rule applies: no typed values, bodies or
+ * headers), for a recording the index does not hold yet. Unlike #73's `findRecordingMatch` behind list_recordings.
+ */
+async function scanRecording(
+  store: RecordingStore,
+  meta: RecordingMeta,
+  needle: string,
+): Promise<{ atMs?: number; snippet: string } | null> {
+  const dir = store.dir(meta.id);
+  const [transcript, events, ocr] = await Promise.all([store.readTranscript(meta.id), store.readEvents(meta.id, meta), readOcr(dir)]);
+  const want = fold(needle);
+  for (const chunk of buildChunks(meta, transcript, events, ocr)) {
+    const lines = chunk.text.split("\n");
+    const i = lines.findIndex((line) => fold(line).includes(want));
+    if (i === -1) continue;
+    const atMs = chunk.times[i]!;
+    return { ...(atMs !== TITLE_AT && { atMs }), snippet: oneLine(lines[i]!, 200) };
+  }
+  return null;
 }
 
 function toResult(meta: RecordingMeta, atMs: number | undefined, snippet: string, match: SearchMatch): SearchResult {
@@ -528,7 +593,7 @@ export async function searchRecordings(
   if (needle && results.length < limit && unindexed.length) {
     const pool = unindexed.slice(0, MAX_SCAN);
     if (unindexed.length > pool.length) scanned = { searched: pool.length, total: unindexed.length };
-    const matches = await mapLimit(pool, 4, (m) => findRecordingMatch(store, m, needle).catch(() => null));
+    const matches = await mapLimit(pool, 4, (m) => scanRecording(store, m, needle).catch(() => null));
     pool.forEach((m, i) => {
       const found = matches[i];
       if (found && results.length < limit) results.push(toResult(m, found.atMs, found.snippet, "substring"));

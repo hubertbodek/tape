@@ -824,7 +824,7 @@ try {
   };
   let found: Found = { mode: "", results: [] };
   for (const end = Date.now() + 15_000; Date.now() < end; await new Promise((r) => setTimeout(r, 250))) {
-    found = await api<Found>(`/api/search?q=${encodeURIComponent("timeout")}`);
+    found = await api<Found>(`/api/search?q=${encodeURIComponent("boom")}`);
     if (found.results.some((r) => r.id === created.id && r.match !== "substring")) break;
   }
   await writeFile(join(EVIDENCE, "search.json"), JSON.stringify(found, null, 2) + "\n");
@@ -835,7 +835,7 @@ try {
       hit.match !== "substring" &&
       hit.atMs !== undefined &&
       hit.ref.startsWith("tape://1/@") &&
-      /timeout/i.test(hit.snippet) &&
+      /Boom after save/.test(hit.snippet) &&
       (found.mode === "hybrid" || found.mode === "keyword"),
     JSON.stringify(found),
   );
@@ -849,7 +849,7 @@ try {
     indexBytes.length > 0 && !["hunter22", "ada@example.com", "secret-token", '{"theme":"dark"}'].some((v) => indexBytes.includes(v)),
     `${indexBytes.length} bytes in index.db (+wal)`,
   );
-  const searched = await call("search_recordings", { query: "timeout" });
+  const searched = await call("search_recordings", { query: "boom" });
   check(
     "MCP search_recordings returns tape://1/@M:SS and why it matched",
     !searched.res.isError && /tape:\/\/1\/@\d+:\d\d/.test(searched.text) && / match at \d+:\d\d: /.test(searched.text),
