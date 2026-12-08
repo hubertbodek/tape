@@ -226,6 +226,7 @@ let watchBrowser: import("playwright").Browser | undefined;
 let storeDaemonProc: ChildProcess | undefined;
 let retentionProc: ChildProcess | undefined;
 let models: ReturnType<typeof createServer> | undefined;
+let viteDev: ChildProcess | undefined;
 try {
   if (RES) {
     // The release app: its own Node and daemon bundle, no checkout, and the extension the browser
@@ -1183,6 +1184,138 @@ try {
       templates: templates.resourceTemplates.map((t) => t.uriTemplate),
     }),
   );
+
+  // 9b. The React component behind a click, against Tape's own viewer (React 19) on the Vite dev server, proxying to
+  //     this run's daemon: a second recording in which the user clicks the Tape logo in the header. The click must
+  //     name its components and the JSX line in apps/ui, mapped through Vite's source map, and that mapping must not
+  //     show up as the page's network traffic.
+  {
+    const vitePort = await new Promise<number>((resolve) => {
+      const s = createNetServer().listen(0, "127.0.0.1", () => {
+        const a = s.address();
+        s.close(() => resolve(typeof a === "object" && a ? a.port : 0));
+      });
+    });
+    const viteBin = join(REPO, "node_modules", "vite", "bin", "vite.js");
+    viteDev = spawn(
+      process.execPath,
+      [viteBin, "--config", join(REPO, "e2e", "viewer.vite.config.ts"), "--host", "127.0.0.1", "--port", String(vitePort), "--strictPort"],
+      {
+        cwd: join(REPO, "apps", "ui"),
+        // Its own pre-bundle cache, never apps/ui's (a developer's `npm run dev` may share it); /api goes to this run.
+        env: { ...process.env, TAPE_PORT: String(PORT), E2E_VITE_CACHE: join(runDir, "vite-cache") },
+        stdio: "ignore",
+      },
+    );
+    const devUrl = `http://127.0.0.1:${vitePort}`;
+    let devUp = false;
+    for (let end = Date.now() + 30_000; !devUp && Date.now() < end; await sleep(300))
+      devUp = await fetch(`${devUrl}/`).then(
+        (r) => r.ok,
+        () => false,
+      );
+    check("Tape's viewer runs on the Vite dev server (React development build) against this run", devUp, devUrl);
+
+    const ui = await context.newPage();
+    await ui.goto(`${devUrl}/`);
+    const logo = ui.getByRole("link", { name: "Tape, all recordings" });
+    await logo.waitFor({ timeout: 30_000 });
+    await ui.bringToFront();
+    const reactRec = await api<{ id: string; videoPath: string; startedAtMs: number; ref: string }>("/api/recordings", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ captureScope: "activeTab" }),
+    });
+    await sleep(600);
+    await logo.click();
+    await ui.waitForTimeout(1500);
+    await ui.screenshot({ path: join(EVIDENCE, "ui", "react-dev-viewer-during-recording.png") });
+    // The last click before stop: the worker's fetch of the clicked button's module (its source map) is held open, and
+    // the recording stops while it waits. The click must still be stored, with its components.
+    let heldLookup: (() => void) | undefined;
+    const lookupHeld = new Promise<void>((resolve) => {
+      void context.route(`${devUrl}/src/**`, (route) => {
+        if (!route.request().serviceWorker()) return route.continue();
+        resolve();
+        heldLookup = () => void route.continue().catch(() => {});
+      });
+    });
+    await ui.getByRole("button", { name: "Connect agent" }).click();
+    const held = await Promise.race([lookupHeld.then(() => true), sleep(5000).then(() => false)]);
+    execFileSync(FFMPEG, [
+      ...["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10:duration=10"],
+      ...["-c:v", "libx264", "-pix_fmt", "yuv420p", join(media, "react-video.mp4")],
+    ]);
+    await copyFile(join(media, "react-video.mp4"), reactRec.videoPath);
+    await api(`/api/recordings/${reactRec.id}/stop`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        startedAtMs: reactRec.startedAtMs,
+        endedAtMs: reactRec.startedAtMs + 10_000,
+        width: 640,
+        height: 360,
+        hasAudio: false,
+      }),
+    });
+    let reactMeta: Record<string, any> = {};
+    for (let end = Date.now() + 60_000; Date.now() < end; await sleep(500)) {
+      reactMeta = await api(`/api/recordings/${reactRec.id}`);
+      if (reactMeta.status === "ready" || reactMeta.status === "failed") break;
+    }
+    heldLookup?.();
+    await context.unroute(`${devUrl}/src/**`);
+    const reactEvents = await api<Array<Record<string, any>>>(`/api/recordings/${reactRec.id}/events`);
+    await writeFile(join(EVIDENCE, "recording", "react-events.json"), JSON.stringify(reactEvents, null, 2) + "\n");
+    const reactClicks = reactEvents.filter((e) => e.kind === "click");
+    const logoClick = reactClicks[0];
+    const comp = logoClick?.component ?? {};
+    check(
+      "React clicks in Tape's viewer are recorded once each; the logo's has its component stack (… > Header > Link)",
+      reactMeta.status === "ready" &&
+        reactClicks.length === 2 &&
+        comp.name === "Link" &&
+        Array.isArray(comp.stack) &&
+        comp.stack.slice(-2).join(" > ") === "Header > Link",
+      JSON.stringify({ status: reactMeta.status, clicks: reactClicks }),
+    );
+    // The source names the <a> that Link renders in apps/ui/src/router.tsx: the line and column read from the file.
+    const routerLines = (await readFile(join(REPO, "apps", "ui", "src", "router.tsx"), "utf8")).split("\n");
+    const at = comp.source ?? {};
+    check(
+      "React click's source maps through Vite's source map to the <a> JSX in src/router.tsx",
+      at.file === "src/router.tsx" &&
+        typeof at.line === "number" &&
+        !!routerLines[at.line - 1]?.slice((at.column ?? 1) - 1).startsWith("<a "),
+      JSON.stringify({ source: at, line: at.line ? routerLines[at.line - 1] : null }),
+    );
+    check(
+      "the source-map lookups never appear as the page's network traffic",
+      !reactEvents.some((e) => e.kind === "network" && /\/src\/.*\.tsx/.test(String(e.url))),
+      JSON.stringify(reactEvents.filter((e) => e.kind === "network").map((e) => e.url)),
+    );
+    const lastClick = reactClicks[1];
+    check(
+      "a click whose source lookup is still running at stop is stored, with its components",
+      held &&
+        lastClick?.text === "Connect agent" &&
+        lastClick.component?.stack?.includes("Library") &&
+        typeof lastClick.component?.source?.file === "string",
+      JSON.stringify({ lookupHeldAtStop: held, click: lastClick ?? null }),
+    );
+    const reactOverview = (await mcp.callTool({ name: "get_recording", arguments: { recording: reactRec.ref } })) as {
+      content: Array<{ type: string; text?: string }>;
+    };
+    const reactText = reactOverview.content.map((c) => c.text ?? "").join("\n");
+    await writeFile(join(EVIDENCE, "mcp", "get_recording-react.txt"), reactText + "\n");
+    check(
+      "MCP get_recording shows the click's components and source file",
+      /Header > Link> src\/router\.tsx:\d+:\d+/.test(reactText),
+      reactText,
+    );
+    await ui.close();
+    viteDev.kill("SIGTERM");
+  }
   await mcp.close();
 
   // 10. The viewer, as a person opens the pasted link.
@@ -3021,6 +3154,7 @@ try {
   await watchBrowser?.close().catch(() => {});
   storeDaemonProc?.kill("SIGTERM");
   retentionProc?.kill("SIGTERM");
+  viteDev?.kill("SIGTERM");
   const failed = checks.filter((c) => !c.ok);
   exitCode = failed.length ? 1 : 0;
   await writeFile(

@@ -81,7 +81,7 @@ function matchEvents(events: IndexedEvent[], needle: string): string | null {
         : e.kind === "console"
           ? [e.message, e.stack]
           : e.kind === "click"
-            ? [e.text, e.selector, e.pageUrl]
+            ? [e.text, e.selector, e.pageUrl, ...(e.component?.stack ?? []), e.component?.name, e.component?.source?.file]
             : e.kind === "input"
               ? [e.value, e.selector, e.pageUrl]
               : e.kind === "tab"
@@ -629,7 +629,7 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
     {
       title: "Get events",
       description:
-        "Every captured event in time order: network, console, and user actions (clicks with CSS selectors, typing, navigations, tab switches). Use fromMs/toMs (or an @time / #event anchor in the ref) to read everything around a moment, bodies included for failures and SSE/WebSocket messages included for that window.",
+        "Every captured event in time order: network, console, and user actions (clicks with CSS selectors and, in React development builds, the component stack and source file; typing, navigations, tab switches). Use fromMs/toMs (or an @time / #event anchor in the ref) to read everything around a moment, bodies included for failures and SSE/WebSocket messages included for that window.",
       inputSchema: {
         recording: recordingArg,
         types: z

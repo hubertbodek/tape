@@ -130,6 +130,24 @@
     return { target, text: text.replace(/\s+/g, " ").trim().slice(0, 120) };
   }
 
+  // The page hook reads the page's React tree, which this world cannot see. Events dispatch synchronously, so its
+  // answer arrives before dispatchEvent returns and the click is still recorded once, here.
+  function componentFor(el) {
+    let info;
+    const take = (e) => {
+      try {
+        info = JSON.parse(e.detail);
+      } catch {}
+    };
+    window.addEventListener("__tape_component", take, { once: true });
+    try {
+      el.dispatchEvent(new CustomEvent("__tape_inspect", { bubbles: true, composed: true }));
+    } finally {
+      window.removeEventListener("__tape_component", take);
+    }
+    return info && typeof info === "object" ? info : undefined;
+  }
+
   document.addEventListener(
     "click",
     (e) => {
@@ -144,6 +162,7 @@
         x: Math.round(e.clientX),
         y: Math.round(e.clientY),
         pageUrl: location.href,
+        component: componentFor(target),
       });
     },
     { capture: true, signal: ac.signal },
