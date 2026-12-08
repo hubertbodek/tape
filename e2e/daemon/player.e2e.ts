@@ -144,8 +144,9 @@ describe("player", () => {
 
     await screen.getByRole("slider", "Tape position").tap();
 
-    await seekedTo(browser, half);
-    expect((await player(browser)).time?.startsWith(clockOf(half))).toBe(true);
+    // The readout shows where the click seeked, which can be a little before or after the middle.
+    const to = (await seekedTo(browser, half)).at(-1)!;
+    await expect.poll(async () => (await player(browser)).time?.startsWith(clockOf(to))).toBe(true);
   });
 
   test("→ on the focused TapeStrip steps 5 s once", async ({ browser, screen }) => {

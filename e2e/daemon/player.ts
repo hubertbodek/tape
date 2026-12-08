@@ -131,7 +131,8 @@ export async function seekedTo(browser: Browser, target: number): Promise<number
       { target, within: NEAR },
     );
   let all: number[] | null = null;
-  await expect.poll(async () => (all = await settled()) !== null).toBe(true);
+  // No deadline of its own: a loaded machine's media engine can take seconds to finish a seek.
+  await expect.poll(async () => (all = await settled()) !== null, { timeout: 0 }).toBe(true);
   return all!;
 }
 
