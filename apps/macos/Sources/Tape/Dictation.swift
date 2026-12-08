@@ -47,7 +47,7 @@ final class Dictation {
         problem = nil
         shortcut = nil
         if next.enabled {
-            let chosen = DictationShortcut.named(next.hotkey) ?? DictationShortcut.all[0]
+            let chosen = DictationShortcut.parse(next.hotkey) ?? DictationShortcut.presets[0]
             shortcut = chosen
             hotkey = Hotkey(keyCode: chosen.keyCode, modifiers: chosen.modifiers,
                             onPress: { [weak self] in self?.pressed() },

@@ -29,6 +29,42 @@ describe("Settings: dictation", () => {
     expect(status.settings).toMatchObject({ hotkey: "ctrl-opt-d", mode: "toggle", polish: true });
   });
 
+  test("records a custom shortcut from the keys pressed", async ({ app, browser, request, screen }) => {
+    const dictation = screen.getByTestId(section);
+    const custom = dictation.getByRole("radio", "Custom shortcut");
+    await app.open("/settings");
+
+    await custom.check();
+    await expect(dictation.getByTestId("dictation-hotkey-recorder")).toBeFocused();
+    await browser.keyboard.press("Control+Alt+KeyK");
+
+    await expect(dictation.getByTestId("dictation-hotkey-custom")).toHaveText("⌃ ⌥ K");
+    await app.open("/settings");
+    await expect(custom).toBeChecked();
+    await expect(dictation.getByTestId("dictation-hotkey-custom")).toHaveText("⌃ ⌥ K");
+    const status = (await (await request.get("/api/dictation")).json()) as DictationStatus;
+    expect(status.settings.hotkey).toBe("ctrl+opt+KeyK");
+  });
+
+  test("refuses a custom shortcut that types text, and Esc keeps the one before", async ({ app, browser, request, screen }) => {
+    const dictation = screen.getByTestId(section);
+    const preset = dictation.getByRole("radio", "⌃ ⌥ Space");
+    await app.open("/settings");
+    await preset.check();
+    await expect(preset).toBeChecked();
+
+    await dictation.getByRole("radio", "Custom shortcut").check();
+    await expect(preset).not.toBeChecked();
+    await browser.keyboard.press("Shift+KeyK");
+    await expect(dictation.getByTestId("dictation-hotkey-problem")).toHaveText("⇧K types text; add ⌃, ⌥ or ⌘");
+    await browser.keyboard.press("Escape");
+
+    await expect(dictation.getByTestId("dictation-hotkey-recorder")).toHaveCount(0);
+    await expect(preset).toBeChecked();
+    const status = (await (await request.get("/api/dictation")).json()) as DictationStatus;
+    expect(status.settings.hotkey).toBe("ctrl-opt-space");
+  });
+
   test("saves the vocabulary with its button, one term per line", async ({ app, request, screen }) => {
     const dictation = screen.getByTestId(section);
     const vocabulary = dictation.getByLabel("Vocabulary");

@@ -238,8 +238,14 @@ export interface SettingsPatch {
   dismissNotice?: true;
 }
 
-/** The global shortcut that starts dictation (#98). Carbon hot keys need a key besides the modifiers. */
-export type DictationHotkey = "ctrl-opt-space" | "ctrl-opt-d" | "ctrl-shift-space";
+/** The shortcuts Settings offers for dictation (#98). */
+export type DictationPreset = "ctrl-opt-space" | "ctrl-opt-d" | "ctrl-shift-space";
+
+/**
+ * The global shortcut that starts dictation: a preset, or one the person recorded, written `ctrl+opt+shift+cmd+<code>`
+ * with the modifiers it has and a KeyboardEvent.code (core/hotkey.ts). Carbon hot keys need a key besides the modifiers.
+ */
+export type DictationHotkey = DictationPreset | (string & {});
 
 /** Hold: speak while the shortcut is down (a quick tap keeps listening until the next press). Toggle: press to start, press to stop. */
 export type DictationMode = "hold" | "toggle";

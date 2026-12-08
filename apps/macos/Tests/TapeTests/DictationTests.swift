@@ -49,11 +49,26 @@ final class DictationMachineTests: XCTestCase {
     }
 
     func testShortcuts() {
-        XCTAssertEqual(DictationShortcut.named("ctrl-opt-space")?.keyCode, kVK_Space)
-        XCTAssertEqual(DictationShortcut.named("ctrl-opt-space")?.modifiers, controlKey | optionKey)
-        XCTAssertEqual(DictationShortcut.named("ctrl-opt-d")?.label, "⌃⌥D")
-        XCTAssertEqual(DictationShortcut.named("ctrl-shift-space")?.modifiers, controlKey | shiftKey)
-        XCTAssertNil(DictationShortcut.named("cmd-q"))
+        XCTAssertEqual(DictationShortcut.parse("ctrl-opt-space")?.keyCode, kVK_Space)
+        XCTAssertEqual(DictationShortcut.parse("ctrl-opt-space")?.modifiers, controlKey | optionKey)
+        XCTAssertEqual(DictationShortcut.parse("ctrl-opt-d")?.label, "⌃⌥D")
+        XCTAssertEqual(DictationShortcut.parse("ctrl-shift-space")?.modifiers, controlKey | shiftKey)
+        XCTAssertNil(DictationShortcut.parse("cmd-q"))
+    }
+
+    func testRecordedShortcuts() {
+        let k = DictationShortcut.parse("ctrl+opt+KeyK")
+        XCTAssertEqual(k?.keyCode, kVK_ANSI_K)
+        XCTAssertEqual(k?.modifiers, controlKey | optionKey)
+        XCTAssertEqual(k?.label, "⌃⌥K")
+        XCTAssertEqual(DictationShortcut.parse("shift+cmd+Digit7")?.modifiers, shiftKey | cmdKey)
+        XCTAssertEqual(DictationShortcut.parse("shift+cmd+Digit7")?.keyCode, kVK_ANSI_7)
+        XCTAssertEqual(DictationShortcut.parse("F19")?.keyCode, kVK_F19)
+        XCTAssertEqual(DictationShortcut.parse("F19")?.modifiers, 0)
+        XCTAssertEqual(DictationShortcut.parse("opt+Slash")?.label, "⌥/")
+        XCTAssertNil(DictationShortcut.parse("opt+ctrl+KeyK"), "modifiers out of order")
+        XCTAssertNil(DictationShortcut.parse("ctrl+Escape"), "Esc cancels a dictation")
+        XCTAssertNil(DictationShortcut.parse("hyper+KeyK"))
     }
 
     func testDecodesTheDaemonsAnswers() throws {

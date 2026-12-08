@@ -1,7 +1,17 @@
 // Settings → Dictation (#98): the shortcut, how it listens, pasting, the local cleanup and the vocabulary. Every
 // choice saves at once (none of them deletes anything); the vocabulary saves with its own button.
+import {
+  DICTATION_PRESETS,
+  formatHotkey,
+  hotkeyKeys,
+  hotkeyProblem,
+  isPreset,
+  keyLabel,
+  MODIFIER_SYMBOLS,
+  type Modifier,
+} from "@tape/daemon/hotkey";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Textarea } from "@/components/ui/textarea";
@@ -11,11 +21,126 @@ import type { DictationPatch, DictationSettings, TitleStatus } from "../api.ts";
 import { canDictate, native } from "../native.ts";
 import { useDictation, useSaveDictation, useTitles } from "../queries.ts";
 
-const SHORTCUTS: { id: DictationSettings["hotkey"]; keys: string[] }[] = [
-  { id: "ctrl-opt-space", keys: ["⌃", "⌥", "Space"] },
-  { id: "ctrl-opt-d", keys: ["⌃", "⌥", "D"] },
-  { id: "ctrl-shift-space", keys: ["⌃", "⇧", "Space"] },
-];
+/** The modifiers a key event holds, in macOS's order. */
+function heldModifiers(e: KeyboardEvent): Modifier[] {
+  const held: Modifier[] = [];
+  if (e.ctrlKey) held.push("ctrl");
+  if (e.altKey) held.push("opt");
+  if (e.shiftKey) held.push("shift");
+  if (e.metaKey) held.push("cmd");
+  return held;
+}
+
+/**
+ * The custom shortcut: shows the one saved, and records a new one from the keys pressed while it listens. The daemon's
+ * rules (hotkeyProblem) say which ones Tape takes; the key's place on the keyboard (event.code) is what is saved.
+ */
+function CustomShortcut({
+  hotkey,
+  disabled,
+  listening,
+  setListening,
+  onSave,
+}: {
+  hotkey: DictationSettings["hotkey"];
+  disabled: boolean;
+  /** Owned by the section, so the presets look unchosen while a new shortcut is being recorded. */
+  listening: boolean;
+  setListening: (listening: boolean) => void;
+  onSave: (hotkey: string) => void;
+}) {
+  const [held, setHeld] = useState<Modifier[]>([]);
+  const [problem, setProblem] = useState<string | undefined>(undefined);
+  const custom = !isPreset(hotkey);
+
+  function stop() {
+    setListening(false);
+    setHeld([]);
+  }
+
+  function keyDown(e: KeyboardEvent) {
+    if (e.key === "Tab" && heldModifiers(e).length === 0) return stop(); // let focus move on
+    e.preventDefault();
+    const modifiers = heldModifiers(e);
+    if (e.code === "Escape" && modifiers.length === 0) {
+      setProblem(undefined);
+      return stop();
+    }
+    if (keyLabel(e.code) === undefined) {
+      // A modifier on its own (or a key Tape cannot use): show what is held so far.
+      setHeld(modifiers);
+      if (!["Control", "Alt", "Shift", "Meta"].includes(e.key)) setProblem(`Tape cannot use ${e.key === " " ? "that key" : e.key}`);
+      return;
+    }
+    const next = formatHotkey({ modifiers, code: e.code });
+    const why = hotkeyProblem(next);
+    setProblem(why);
+    if (why) return setHeld([]);
+    stop();
+    onSave(next);
+  }
+
+  return (
+    <div className="flex flex-col gap-1">
+      <div
+        data-hotkey="custom"
+        className={cn(
+          "flex items-center gap-2 border px-3 py-2 type-body-sm",
+          custom || listening ? "border-foreground/40 bg-muted" : "border-transparent",
+        )}
+      >
+        <input
+          type="radio"
+          name="dictation-hotkey"
+          className="accent-foreground"
+          checked={custom || listening}
+          disabled={disabled}
+          onChange={() => setListening(true)}
+          aria-label="Custom shortcut"
+        />
+        {listening ? (
+          <button
+            type="button"
+            autoFocus
+            data-testid="dictation-hotkey-recorder"
+            className="flex min-w-40 items-center gap-1 border border-dashed border-foreground/40 bg-background px-2 py-0.5 text-left outline-none"
+            onKeyDown={keyDown}
+            onKeyUp={(e) => setHeld(heldModifiers(e))}
+            onBlur={stop}
+          >
+            {held.length > 0 ? (
+              held.map((m) => <Kbd key={m}>{MODIFIER_SYMBOLS[m]}</Kbd>)
+            ) : (
+              <span className="text-muted-foreground">Press the keys… Esc cancels</span>
+            )}
+          </button>
+        ) : (
+          <>
+            {custom ? (
+              <span className="flex gap-1" data-testid="dictation-hotkey-custom">
+                {hotkeyKeys(hotkey).map((k) => (
+                  <Kbd key={k}>{k}</Kbd>
+                ))}
+              </span>
+            ) : (
+              <span>Custom…</span>
+            )}
+            {custom && (
+              <Button variant="ghost" size="xs" className="-my-1" disabled={disabled} onClick={() => setListening(true)}>
+                Change…
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+      {problem && (
+        <p data-testid="dictation-hotkey-problem" role="alert" className="type-body-sm text-destructive">
+          {problem}
+        </p>
+      )}
+    </div>
+  );
+}
 
 const MODES: { id: DictationSettings["mode"]; label: string; detail: string }[] = [
   { id: "hold", label: "Hold to talk", detail: "Speak while you hold it. A quick tap keeps listening until you press it again." },
@@ -53,6 +178,7 @@ export function DictationSection() {
   const titles = useTitles({ enabled: !!status?.settings.polish });
   const accessibility = useAccessibility();
   const [draft, setDraft] = useState<string | undefined>(undefined);
+  const [recording, setRecording] = useState(false);
   const settings = status?.settings;
   const vocabulary = draft ?? (settings ? asText(settings.vocabulary) : "");
   const vocabularyDirty = settings !== undefined && draft !== undefined && asText(asTerms(draft)) !== asText(settings.vocabulary);
@@ -99,31 +225,38 @@ export function DictationSection() {
 
           <fieldset className="flex flex-col gap-1" disabled={!settings.enabled || save.isPending}>
             <legend className="mb-1 type-body-sm font-medium">Shortcut</legend>
-            <div className="flex flex-wrap gap-2">
-              {SHORTCUTS.map((s) => (
+            <div className="flex flex-wrap items-start gap-2">
+              {DICTATION_PRESETS.map((id) => (
                 <label
-                  key={s.id}
-                  data-hotkey={s.id}
+                  key={id}
+                  data-hotkey={id}
                   className={cn(
                     "flex cursor-pointer items-center gap-2 border px-3 py-2 type-body-sm",
-                    settings.hotkey === s.id ? "border-foreground/40 bg-muted" : "border-transparent hover:bg-muted/60",
+                    settings.hotkey === id && !recording ? "border-foreground/40 bg-muted" : "border-transparent hover:bg-muted/60",
                   )}
                 >
                   <input
                     type="radio"
                     name="dictation-hotkey"
                     className="accent-foreground"
-                    checked={settings.hotkey === s.id}
-                    onChange={() => change({ hotkey: s.id })}
-                    aria-label={s.keys.join(" ")}
+                    checked={settings.hotkey === id && !recording}
+                    onChange={() => change({ hotkey: id })}
+                    aria-label={hotkeyKeys(id).join(" ")}
                   />
                   <span className="flex gap-1">
-                    {s.keys.map((k) => (
+                    {hotkeyKeys(id).map((k) => (
                       <Kbd key={k}>{k}</Kbd>
                     ))}
                   </span>
                 </label>
               ))}
+              <CustomShortcut
+                hotkey={settings.hotkey}
+                disabled={!settings.enabled || save.isPending}
+                listening={recording}
+                setListening={setRecording}
+                onSave={(hotkey) => change({ hotkey }, "Shortcut saved")}
+              />
             </div>
           </fieldset>
 

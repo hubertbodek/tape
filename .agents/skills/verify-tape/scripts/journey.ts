@@ -2241,6 +2241,35 @@ try {
     JSON.stringify(stored.dictation?.vocabulary) === JSON.stringify(VOCAB),
     JSON.stringify(stored.dictation),
   );
+  // A custom shortcut, as Settings records it (`ctrl+opt+…+<KeyboardEvent.code>`): saved as written, one that
+  // matches a preset saved as the preset, and keys people type with or app shortcuts refused with the reason.
+  const putHotkey = (hotkey: string) =>
+    fetch(`${BASE}/api/dictation`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ hotkey }) });
+  const customRes = await putHotkey("ctrl+opt+KeyK");
+  const customStored = JSON.parse(await readFile(join(env.TAPE_HOME!, "settings.json"), "utf8")) as { dictation?: { hotkey?: string } };
+  const asPreset = (await (await putHotkey("ctrl+shift+Space")).json()) as { settings: { hotkey: string } };
+  const typesText = await putHotkey("shift+KeyK");
+  const appShortcut = await putHotkey("cmd+KeyC");
+  const typesTextError = ((await typesText.json()) as { error?: string }).error ?? "";
+  const appShortcutError = ((await appShortcut.json()) as { error?: string }).error ?? "";
+  check(
+    "dictation: a custom shortcut is saved in settings.json; ⇧K and ⌘C are refused with the reason",
+    customRes.status === 200 &&
+      customStored.dictation?.hotkey === "ctrl+opt+KeyK" &&
+      asPreset.settings.hotkey === "ctrl-shift-space" &&
+      typesText.status === 400 &&
+      typesTextError.includes("types text") &&
+      appShortcut.status === 400 &&
+      appShortcutError.includes("app shortcut"),
+    JSON.stringify({
+      custom: customRes.status,
+      stored: customStored.dictation?.hotkey,
+      asPreset: asPreset.settings.hotkey,
+      typesText: [typesText.status, typesTextError],
+      appShortcut: [appShortcut.status, appShortcutError],
+    }),
+  );
+  await putHotkey("ctrl-opt-space");
   if (speech) {
     const aiff = join(runDir, "media", "dictation.aiff");
     const dwav = join(runDir, "media", "dictation.wav");

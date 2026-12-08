@@ -12,12 +12,12 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { formatHotkey, hotkeyProblem, parseHotkey } from "./hotkey.ts";
 import { findTool } from "./media.ts";
 import { ollamaChat, runAppleHelper, type TitleOptions } from "./title.ts";
 import { toPlainText, transcribeWav, whisperThreads } from "./transcribe.ts";
-import type { DictationHotkey, DictationMode, DictationResult, DictationSettings } from "./types.ts";
+import type { DictationMode, DictationResult, DictationSettings } from "./types.ts";
 
-export const DICTATION_HOTKEYS: readonly DictationHotkey[] = ["ctrl-opt-space", "ctrl-opt-d", "ctrl-shift-space"];
 export const DICTATION_MODES: readonly DictationMode[] = ["hold", "toggle"];
 export const MAX_TERMS = 100;
 export const MAX_TERM_LENGTH = 80;
@@ -56,7 +56,7 @@ export function parseDictation(raw: unknown): DictationSettings {
   const r = raw as Record<string, unknown>;
   return {
     enabled: typeof r.enabled === "boolean" ? r.enabled : d.enabled,
-    hotkey: DICTATION_HOTKEYS.includes(r.hotkey as DictationHotkey) ? (r.hotkey as DictationHotkey) : d.hotkey,
+    hotkey: typeof r.hotkey === "string" && !hotkeyProblem(r.hotkey) ? formatHotkey(parseHotkey(r.hotkey)!) : d.hotkey,
     mode: DICTATION_MODES.includes(r.mode as DictationMode) ? (r.mode as DictationMode) : d.mode,
     autoPaste: typeof r.autoPaste === "boolean" ? r.autoPaste : d.autoPaste,
     polish: typeof r.polish === "boolean" ? r.polish : d.polish,
@@ -75,8 +75,10 @@ export function applyDictationPatch(current: DictationSettings, body: unknown): 
     next[key] = p[key];
   }
   if ("hotkey" in p) {
-    if (!DICTATION_HOTKEYS.includes(p.hotkey as DictationHotkey)) throw badRequest(`hotkey must be one of ${DICTATION_HOTKEYS.join(", ")}`);
-    next.hotkey = p.hotkey as DictationHotkey;
+    if (typeof p.hotkey !== "string") throw badRequest("hotkey must be a string");
+    const problem = hotkeyProblem(p.hotkey);
+    if (problem) throw badRequest(problem);
+    next.hotkey = formatHotkey(parseHotkey(p.hotkey)!);
   }
   if ("mode" in p) {
     if (!DICTATION_MODES.includes(p.mode as DictationMode)) throw badRequest(`mode must be one of ${DICTATION_MODES.join(", ")}`);

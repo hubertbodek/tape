@@ -140,6 +140,7 @@ describe("dictation: settings", () => {
       polish: false,
       vocabulary: [],
     });
+    expect(parseDictation({ hotkey: "opt+F13" }).hotkey).toBe("opt+F13");
     expect(parseDictation({ enabled: false, hotkey: "f19", mode: "toggle", vocabulary: [" Tape ", "tape", "", 3, "GitHub"] })).toEqual({
       ...dictationDefaults(),
       enabled: false,
@@ -155,7 +156,12 @@ describe("dictation: settings", () => {
       "Claude Code",
       "worktree",
     ]);
-    expect(() => applyDictationPatch(d, { hotkey: "cmd-q" })).toThrow(/hotkey must be one of/);
+    expect(() => applyDictationPatch(d, { hotkey: "cmd-q" })).toThrow(/does not know that key/);
+    expect(() => applyDictationPatch(d, { hotkey: "cmd+KeyQ" })).toThrow(/⌘Q is an app shortcut/);
+    expect(() => applyDictationPatch(d, { hotkey: 3 })).toThrow(/hotkey must be a string/);
+    // A recorded shortcut is kept as written, and one that matches a preset is saved as the preset.
+    expect(applyDictationPatch(d, { hotkey: "ctrl+opt+KeyK" }).hotkey).toBe("ctrl+opt+KeyK");
+    expect(applyDictationPatch(d, { hotkey: "ctrl+shift+Space" }).hotkey).toBe("ctrl-shift-space");
     expect(() => applyDictationPatch(d, { mode: "always" })).toThrow(/mode must be/);
     expect(() => applyDictationPatch(d, { autoPaste: "yes" })).toThrow(/autoPaste must be true or false/);
     expect(() => applyDictationPatch(d, { vocabulary: "Tape" })).toThrow(/list of strings/);
