@@ -53,6 +53,44 @@ export function windowBridge() {
   n.addEventListener("currententrychange", () => window.dispatchEvent(new CustomEvent("tape:history", { detail: state() })));
 }
 
+/**
+ * A stand-in for the bridge of a Tape build that takes screenshots (MainWindow.swift): it says it has the editor and
+ * the shortcut, answers the shortcut queries as AppDelegate does, and keeps each message the page posts (read them
+ * back with `posted`). "Change…" there waits for a key press; here it answers ⌥⇧4 at once.
+ */
+export function captureBridge() {
+  const w = window as unknown as Record<string, unknown>;
+  const posted: unknown[] = [];
+  const standard = { display: "⌃⌥⌘S", isDefault: true, registered: true };
+  let hotkey = standard;
+  w.__posted = posted;
+  w.tapeNative = Object.freeze({ version: "e2e", features: ["editScreenshot", "captureHotkey"] });
+  w.webkit = {
+    messageHandlers: {
+      // As JSON: a message crosses to Swift that way, and a field left undefined is dropped.
+      tape: { postMessage: (message: unknown) => void posted.push(JSON.parse(JSON.stringify(message))) },
+      tapeQuery: {
+        postMessage: async (q: { type: string }) =>
+          q.type === "captureHotkey"
+            ? hotkey
+            : q.type === "recordCaptureHotkey"
+              ? (hotkey = { display: "⌥⇧4", isDefault: false, registered: true })
+              : q.type === "resetCaptureHotkey"
+                ? (hotkey = standard)
+                : q.type === "history"
+                  ? { canGoBack: false, canGoForward: false }
+                  : q.type === "permissions"
+                    ? { microphone: "granted", screen: "granted" }
+                    : null,
+      },
+    },
+  };
+}
+
+/** The messages the page has posted to the bridge (needs captureBridge). */
+export const posted = (browser: Browser) =>
+  browser.evaluate(() => (window as unknown as { __posted?: Array<{ type: string; id?: string }> }).__posted ?? []);
+
 /** The recording's stored meta, as the daemon serves it. */
 export async function stored(request: { get(url: string): Promise<{ json(): Promise<unknown> }> }, id: string) {
   return (await (await request.get(`/api/recordings/${id}`)).json()) as { title?: string; link: string; ref: string };
