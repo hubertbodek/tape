@@ -6,6 +6,7 @@ import {
   buildChunks,
   contentSignature,
   embedInput,
+  isCorrupt,
   readOcr,
   SearchIndex,
   searchRecordings,
@@ -46,7 +47,7 @@ const EMBEDDER_TTL_MS = 60_000;
 
 export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
   const { store, log } = opts;
-  const index = await SearchIndex.open(opts.home, { create: true });
+  let index = await SearchIndex.open(opts.home, { create: true });
   if (!index) log("search: SQLite with FTS5 is unavailable in this Node; search scans recordings instead");
   let chain: Promise<void> = Promise.resolve();
   const queued = new Set<string>();
@@ -71,6 +72,7 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
         await job();
       } catch (err) {
         log(`search: ${(err as Error).message}`);
+        if (isCorrupt(err)) await rebuild();
       }
     });
   }
@@ -127,6 +129,15 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
     if (complete) index!.setModel(engine!.model);
   }
 
+  /** Builds a damaged index again from the recordings. */
+  async function rebuild() {
+    log("search: the index file is damaged; building it again");
+    queued.clear();
+    index?.close();
+    index = await SearchIndex.open(opts.home, { create: true, reset: true });
+    if (index) reconcile();
+  }
+
   function removeNow(id: string) {
     if (!index!.state().has(id)) return;
     index!.remove(id);
@@ -149,6 +160,7 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
   }
 
   let reconcilingFor: string | undefined;
+  let rebuilding = false;
   return {
     schedule,
     reconcile,
@@ -164,7 +176,17 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
         log(`search: indexing the library with ${engine.model}`);
         reconcile();
       }
-      return searchRecordings(store, query, { index, embedder: engine, limit });
+      return searchRecordings(store, query, {
+        index,
+        embedder: engine,
+        limit,
+        onIndexError: (err) => {
+          log(`search: ${(err as Error).message}`);
+          if (!isCorrupt(err) || rebuilding) return;
+          rebuilding = true;
+          enqueue(() => rebuild().finally(() => (rebuilding = false)));
+        },
+      });
     },
     async idle() {
       // A job may queue more (reconcile schedules each recording): wait until the chain stops growing.

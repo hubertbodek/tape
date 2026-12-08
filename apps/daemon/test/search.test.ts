@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { dirname, join } from "node:path";
@@ -298,6 +298,33 @@ describe("search: index and ranking", () => {
     ]);
   });
 
+  it("leaves no words of a removed recording in the index file", async () => {
+    const { home, index } = await openIndex();
+    put(index, "gone", [{ atMs: 1_000, text: "zebrasecretpassword spoken here" }], null);
+    put(index, "kept", [{ atMs: 2_000, text: "ordinary words" }], null);
+    index.remove("gone");
+    const bytes = ["", "-wal"]
+      .map((s) => indexFile(home) + s)
+      .filter((f) => existsSync(f))
+      .map((f) => readFileSync(f).toString("latin1"))
+      .join("");
+    expect(index.search("zebrasecretpassword")).toEqual([]);
+    expect(bytes).not.toContain("zebrasecretpassword");
+  });
+
+  it("anchors a query of several words on the line holding most of them, and finds text inside words", async () => {
+    const { index } = await openIndex();
+    const text = 'Clicked "Save"\nConsole error: ECONNREFUSED after save\nPage: app.test/workspace';
+    index.replace(
+      "rec",
+      "sig",
+      [{ atMs: 1_000, text, times: [1_000, 17_000, 18_000], hash: textHash(text), model: null, embedding: null }],
+      null,
+    );
+    expect(index.search("save ECONNREFUSED")[0]).toMatchObject({ atMs: 17_000, snippet: "Console error: ECONNREFUSED after save" });
+    expect(index.search("space")[0]).toMatchObject({ atMs: 18_000, snippet: "Page: app.test/workspace", match: "keyword" });
+  });
+
   it("builds a torn index file again instead of turning search off", async () => {
     const home = await tempHome();
     await writeFile(indexFile(home), "not a database at all, just bytes left by a crash".repeat(100));
@@ -495,6 +522,20 @@ describe("search: the indexer", () => {
     expect((await searchRecordings(store, "login", { index: null, embedder: null })).results).toMatchObject([
       { atMs: 2_000, snippet: "Failed request: POST x.test/login → 401" },
     ]);
+  });
+
+  it("scans files when the index fails mid-search, and says so", async () => {
+    const store = new RecordingStore(await tempHome());
+    const econn = await seed(store, ECONN);
+    const errors: unknown[] = [];
+    const broken = {
+      state: () => {
+        throw new Error("database disk image is malformed");
+      },
+    } as unknown as SearchIndex;
+    const found = await searchRecordings(store, "econnrefused", { index: broken, embedder: null, onIndexError: (e) => errors.push(e) });
+    expect(found).toMatchObject({ mode: "substring", results: [{ id: econn.id, atMs: 41_000 }] });
+    expect(errors).toHaveLength(1);
   });
 
   it("scans recordings the index does not hold yet, substring by substring", async () => {

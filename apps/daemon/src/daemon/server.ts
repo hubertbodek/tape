@@ -245,14 +245,20 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   /** Recordings with a job running; data retention leaves them alone. */
   const busy = new Map<string, number>();
   let port = opts.port ?? 0;
+  let indexedTimer: ReturnType<typeof setTimeout> | null = null;
   const indexer = await createIndexer({
     home,
     store,
     log,
     embed: { ollamaUrl: opts.process?.title?.ollamaUrl, ...opts.search?.embed },
     embedder: opts.search?.embedder,
+    // At most one event per 500 ms: a first pass indexes a whole library, and each event makes open searches refetch.
     onChange: () => {
-      for (const res of sseClients) res.write("event: indexed\ndata: {}\n\n");
+      if (indexedTimer) return;
+      indexedTimer = setTimeout(() => {
+        indexedTimer = null;
+        for (const res of sseClients) res.write("event: indexed\ndata: {}\n\n");
+      }, 500);
     },
   });
 
@@ -945,6 +951,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     close: async () => {
       clearInterval(heartbeat);
       clearInterval(retentionTimer);
+      if (indexedTimer) clearTimeout(indexedTimer);
       closing = true; // the waiting-transcript pass stops after its current recording
       await models.pause();
       for (const c of clients) c.ws.terminate();
