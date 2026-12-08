@@ -36,6 +36,7 @@ interface StreamSite {
 
 /** A page's backend with an SSE endpoint, an endless SSE stream and a WebSocket echo server. */
 async function startStreamSite(): Promise<StreamSite> {
+  const compatPage = await readFile(join(import.meta.dirname, "fixtures", "stream-compat.html"), "utf8");
   let closed = 0;
   const sse = (res: ServerResponse) => res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
   const server: Server = createServer((req, res) => {
@@ -56,6 +57,10 @@ async function startStreamSite(): Promise<StreamSite> {
         closed++;
       });
       return;
+    }
+    if (req.url === "/compat") {
+      res.writeHead(200, { "content-type": "text/html" });
+      return res.end(compatPage);
     }
     res.writeHead(200, { "content-type": "text/html" });
     res.end("<!doctype html><title>Streams</title><h1>Streams</h1>");
@@ -376,5 +381,66 @@ it("keeps an endless stream under its caps and tells how much it dropped", async
   expect(kept[0]!.data.startsWith("0 ")).toBe(true);
   expect(ws.stream!.messages.map((m) => m.event).filter(Boolean)).toEqual(["open", "close"]);
   expect(ws.stream).toMatchObject({ total: 1400, dropped: 1400 - kept.length, closeCode: 1000, closeReason: "done" });
+  await page.close();
+}, 60_000);
+
+it("leaves the page's own socket code working, idle, while recording and after", async () => {
+  const page = await session.context.newPage();
+  await page.goto(`${streams.url}/compat`);
+  const compat = <T>(fn: "identity" | "patterns" | "after") =>
+    page.evaluate((name) => (window as unknown as { compat: Record<string, () => T> }).compat[name]!(), fn);
+
+  // What the same page sees with no extension at all.
+  const browser = await chromium.launch({
+    channel: "chromium",
+    headless: true,
+  });
+  let without: { identity: unknown; patterns: unknown; after: unknown };
+  try {
+    const plain = await browser.newPage();
+    await plain.goto(`${streams.url}/compat`);
+    const run = (name: string) =>
+      plain.evaluate((n) => (window as unknown as { compat: Record<string, () => unknown> }).compat[n]!(), name);
+    without = {
+      identity: await run("identity"),
+      patterns: await run("patterns"),
+      after: await run("after"),
+    };
+  } finally {
+    await browser.close();
+  }
+  expect(without).toEqual({
+    identity: {
+      wsCtor: true,
+      wsProtoCtor: true,
+      esCtor: true,
+      esProtoCtor: true,
+      rebuilt: true,
+      native: true,
+      own: [[], []],
+    },
+    patterns: { patched: 1, ownWhileOpen: [], headers: "TypeError" },
+    after: {
+      countingOwn: ["send", "sent"],
+      sent: 2,
+      esOwn: ["close"],
+      closedByPage: 1,
+    },
+  });
+
+  expect(await compat("identity")).toEqual(without.identity);
+  const created = await record();
+  await hookEnabled(page);
+  expect(await compat("identity")).toEqual(without.identity);
+  expect(await compat("patterns")).toEqual(without.patterns);
+  await page.waitForTimeout(1500);
+  const events = await stop(created);
+  await page.waitForTimeout(300); // the relay tells the hook the recording stopped
+  expect(await compat("after")).toEqual(without.after);
+
+  // The subclass's own send still goes through Tape while recording.
+  const sockets = events.filter((e): e is IndexedEvent & NetworkEvent => e.kind === "network" && e.resourceType === "websocket");
+  const sent = sockets.flatMap((e) => e.stream!.messages.filter((m) => m.dir === "out").map((m) => m.data));
+  expect(sent).toEqual(expect.arrayContaining(["from subclass", "through the patch"]));
   await page.close();
 }, 60_000);

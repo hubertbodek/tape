@@ -316,13 +316,76 @@
     pageBytes = 0;
   }
 
-  /** Our own method on one object, invisible to for-in and removable without trace. */
-  function override(obj, name, fn) {
-    Object.defineProperty(obj, name, { value: fn, configurable: true, writable: true, enumerable: false });
-    return () => {
-      try {
-        delete obj[name];
-      } catch {}
+  // Instances Tape watches, each with its tracker. The page's objects get nothing of Tape's on them:
+  // the constructors are Proxies, and the methods Tape needs to see are Proxies on the prototypes.
+  const watched = new WeakMap();
+
+  /**
+   * Puts a Proxy of the method `name` on `proto` that calls `before(instance, args)` for a watched
+   * instance and then the method. To the page it is still the native function (name, length,
+   * toString). An inherited method is looked up at call time, so a later patch of the parent
+   * prototype still runs. Subclasses, per-instance overrides and the page's own patches all reach it.
+   */
+  function hookMethod(proto, name, before) {
+    const own = Object.getOwnPropertyDescriptor(proto, name);
+    const parent = Object.getPrototypeOf(proto);
+    const current = own ? own.value : parent && parent[name];
+    if (typeof current !== "function") return;
+    const desc = own || { writable: true, enumerable: true, configurable: true };
+    const value = new Proxy(current, {
+      apply(target, self, args) {
+        if (watched.has(self)) {
+          try {
+            before(self, args);
+          } catch {}
+        }
+        return Reflect.apply(own ? target : parent[name], self, args);
+      },
+    });
+    Object.defineProperty(proto, name, { ...desc, value });
+  }
+
+  /**
+   * Replaces window[name] with a Proxy that calls `watch` on each object built while recording.
+   * `new`, `extends`, `instanceof`, the statics and `obj.constructor === X` all behave as before.
+   */
+  function wrapConstructor(name, watch) {
+    const Native = window[name];
+    const wrapped = new Proxy(Native, {
+      construct(target, args, newTarget) {
+        const obj = Reflect.construct(target, args, newTarget);
+        if (enabled || !known) {
+          try {
+            watch(obj);
+          } catch {}
+        }
+        return obj;
+      },
+    });
+    const ctor = Object.getOwnPropertyDescriptor(Native.prototype, "constructor");
+    if (ctor) Object.defineProperty(Native.prototype, "constructor", { ...ctor, value: wrapped });
+    window[name] = wrapped;
+    return Native;
+  }
+
+  /** Adds Tape's listeners to `target`, each unable to throw into the page; `remove` takes them all off. */
+  function listenAll(target, listeners) {
+    const added = [];
+    const listen = (type, fn) => {
+      const safe = (e) => {
+        try {
+          fn(e);
+        } catch {}
+      };
+      EventTarget.prototype.addEventListener.call(target, type, safe);
+      added.push([type, safe]);
+    };
+    for (const [type, fn] of listeners) listen(type, fn);
+    return {
+      listen,
+      remove: () => {
+        for (const [type, fn] of added) EventTarget.prototype.removeEventListener.call(target, type, fn);
+      },
     };
   }
 
@@ -393,7 +456,8 @@
     });
     try {
       wrapped = new Response(ts.readable, { status: res.status, statusText: res.statusText, headers: res.headers });
-      for (const k of ["url", "redirected", "type"]) Object.defineProperty(wrapped, k, { value: res[k], configurable: true });
+      // What a fetched response reports itself, headers included: that object is immutable, a built one is not.
+      for (const k of ["url", "redirected", "type", "headers"]) Object.defineProperty(wrapped, k, { value: res[k], configurable: true });
     } catch {
       return null;
     }
@@ -415,79 +479,51 @@
     return wrapped;
   }
 
-  const NativeEventSource = window.EventSource;
-  if (NativeEventSource) {
+  if (window.EventSource) {
     const BUILTIN = new Set(["open", "error", "message"]);
-    window.EventSource = new Proxy(NativeEventSource, {
-      construct(target, args, newTarget) {
-        const es = Reflect.construct(target, args, newTarget);
-        if (enabled || !known) {
-          try {
-            watchEventSource(es);
-          } catch {}
-        }
-        return es;
-      },
-    });
-    function watchEventSource(es) {
+    const Native = wrapConstructor("EventSource", (es) => {
       const tr = newTracker("eventsource", es.url);
-      const listeners = [];
-      const listen = (type, fn) => {
-        EventTarget.prototype.addEventListener.call(es, type, fn);
-        listeners.push([type, fn]);
-      };
+      const events = listenAll(es, [
+        [
+          "open",
+          () => {
+            tr.status = 200; // an EventSource opens only on a 200 text/event-stream response
+            tr.error = undefined;
+            lifecycle(tr, "open");
+          },
+        ],
+        [
+          "error",
+          () => {
+            if (es.readyState === 2) closeTracker(tr, {}, tr.status ? "stream closed by an error" : "connection failed");
+            else lifecycle(tr, "error", "reconnecting");
+          },
+        ],
+      ]);
       // Named events reach only listeners for their name, so Tape listens to each name the page does.
       const tapped = new Set();
       const tap = (type) => {
         if (tapped.has(type)) return;
         tapped.add(type);
-        listen(type, (e) => note(tr, "in", payload(e.data), { event: type, id: e.lastEventId || undefined }));
+        events.listen(type, (e) => note(tr, "in", payload(e.data), { event: type, id: e.lastEventId || undefined }));
       };
       tap("message");
-      listen("open", () => {
-        tr.status = 200; // an EventSource opens only on a 200 text/event-stream response
-        tr.error = undefined;
-        lifecycle(tr, "open");
-      });
-      listen("error", () => {
-        if (es.readyState === 2) closeTracker(tr, {}, tr.status ? "stream closed by an error" : "connection failed");
-        else lifecycle(tr, "error", "reconnecting");
-      });
-      const ownAdd = es.addEventListener;
-      const ownClose = es.close;
-      const undo = [
-        override(es, "addEventListener", function (type) {
-          if (typeof type === "string" && !BUILTIN.has(type)) tap(type);
-          return ownAdd.apply(this, arguments);
-        }),
-        override(es, "close", function () {
-          closeTracker(tr, { reason: "closed by the page" });
-          return ownClose.apply(this, arguments);
-        }),
-      ];
+      watched.set(es, { tr, tap });
       tr.detach = () => {
-        for (const [type, fn] of listeners) EventTarget.prototype.removeEventListener.call(es, type, fn);
-        for (const u of undo) u();
+        watched.delete(es);
+        events.remove();
       };
-    }
+    });
+    hookMethod(Native.prototype, "addEventListener", (es, [type]) => {
+      if (typeof type === "string" && !BUILTIN.has(type)) watched.get(es).tap(type);
+    });
+    hookMethod(Native.prototype, "close", (es) => closeTracker(watched.get(es).tr, { reason: "closed by the page" }));
   }
 
-  const NativeWebSocket = window.WebSocket;
-  if (NativeWebSocket) {
-    window.WebSocket = new Proxy(NativeWebSocket, {
-      construct(target, args, newTarget) {
-        const ws = Reflect.construct(target, args, newTarget);
-        if (enabled || !known) {
-          try {
-            watchWebSocket(ws);
-          } catch {}
-        }
-        return ws;
-      },
-    });
-    function watchWebSocket(ws) {
+  if (window.WebSocket) {
+    const Native = wrapConstructor("WebSocket", (ws) => {
       const tr = newTracker("websocket", ws.url);
-      const listeners = [
+      const events = listenAll(ws, [
         [
           "open",
           () => {
@@ -504,18 +540,16 @@
           },
         ],
         ["close", (e) => closeTracker(tr, { code: e.code, reason: e.reason || undefined })],
-      ];
-      for (const [type, fn] of listeners) EventTarget.prototype.addEventListener.call(ws, type, fn);
-      const ownSend = ws.send;
-      const undo = override(ws, "send", function (data) {
-        if (ws.readyState === 1) note(tr, "out", payload(data));
-        return ownSend.apply(this, arguments);
-      });
+      ]);
+      watched.set(ws, { tr });
       tr.detach = () => {
-        for (const [type, fn] of listeners) EventTarget.prototype.removeEventListener.call(ws, type, fn);
-        undo();
+        watched.delete(ws);
+        events.remove();
       };
-    }
+    });
+    hookMethod(Native.prototype, "send", (ws, [data]) => {
+      if (ws.readyState === 1) note(watched.get(ws).tr, "out", payload(data));
+    });
   }
 
   // ---------- XMLHttpRequest ----------

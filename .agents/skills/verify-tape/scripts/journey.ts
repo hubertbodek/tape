@@ -134,6 +134,12 @@ document.getElementById('save').addEventListener('click', async () => {
   const ws = new WebSocket('ws://' + location.host + '/ws');
   ws.onopen = () => ws.send(JSON.stringify({ subscribe: 'cart' }));
   ws.onmessage = (e) => { window.__cart = e.data; ws.close(1000, 'done'); };
+  // A socket wrapper that puts its own send on the instance, as some libraries do. It stays open.
+  const keep = new WebSocket('ws://' + location.host + '/ws?keep');
+  const nativeSend = keep.send;
+  keep.send = (data) => { keep.sent = (keep.sent || 0) + 1; return nativeSend.call(keep, data); };
+  keep.onopen = () => keep.send('keep 1');
+  window.__keep = keep;
 });
 </script></body></html>`;
 const site = createServer((req, res) => {
@@ -558,6 +564,19 @@ try {
       hasAudio: speech,
     }),
   });
+  // The page's own code on a socket Tape watched outlives the recording, and the constructor is the one it knows.
+  await page.waitForTimeout(800); // the relay tells the hook the recording stopped
+  const kept = await page.evaluate(async () => {
+    const keep = (window as unknown as { __keep: WebSocket & { sent: number } }).__keep;
+    keep.send("keep 2");
+    await new Promise((r) => keep.addEventListener("message", r, { once: true }));
+    return { own: Object.getOwnPropertyNames(keep).sort(), sent: keep.sent, ctor: keep.constructor === WebSocket };
+  });
+  check(
+    "after stop, the page's own send on a watched WebSocket is still there and works; ws.constructor === WebSocket",
+    JSON.stringify(kept) === JSON.stringify({ own: ["send", "sent"], sent: 2, ctor: true }),
+    JSON.stringify(kept),
+  );
   // An update's relaunch waits for this count (UpdateGate): the stopped recording counts at once.
   const processingAfterStop = (await api<{ processing?: number }>("/api/health")).processing;
   check("/api/health counts the stopped recording in processing", processingAfterStop === 1, processingAfterStop);
@@ -763,6 +782,15 @@ try {
       socket[0]!.stream.closeCode === 1000 &&
       JSON.stringify(socketFrames) === JSON.stringify(["info ", 'out {"subscribe":"cart"}', 'in {"cart":{"items":2}}', "info 1000 done"]),
     JSON.stringify(socket),
+  );
+  const keepSocket = events.filter((e) => e.kind === "network" && e.url === `${SITE.replace("http", "ws")}/ws?keep`);
+  const keepSent = (keepSocket[0]?.stream?.messages ?? [])
+    .filter((m: { dir: string }) => m.dir === "out")
+    .map((m: { data: string }) => m.data);
+  check(
+    "WebSocket /ws?keep: a frame sent through the page's own send on the instance is captured",
+    keepSocket.length === 1 && JSON.stringify(keepSent) === JSON.stringify(["keep 1"]),
+    JSON.stringify(keepSocket),
   );
   check(
     "events.jsonl keeps stream records apart from events (backward-compatible lines)",
