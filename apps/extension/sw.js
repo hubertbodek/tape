@@ -1,6 +1,7 @@
 // Service worker: keeps one WebSocket to the Tape daemon on this Mac. The daemon says when a
 // recording starts and stops; while it runs, page events and browser-level events go to it.
 const DAEMON = "ws://127.0.0.1:47823/ext";
+importScripts("sourcemap.js");
 const MAX_BUFFER = 5000;
 
 let ws = null;
@@ -128,6 +129,12 @@ const ICONS = { 16: "icons/16.png", 32: "icons/32.png", 48: "icons/48.png", 128:
 const ICONS_REC = { 16: "icons/rec-16.png", 32: "icons/rec-32.png", 48: "icons/rec-48.png", 128: "icons/rec-128.png" };
 
 async function setRecording(r) {
+  // The recording ends here (stopped, or replaced by another): send what is still waiting before `recording` changes,
+  // or flush() would send nothing and push() would drop the clicks whose source lookup has not finished.
+  if (recording && (!r || r.id !== recording.id)) {
+    settlePendingClicks();
+    flush();
+  }
   const starting = r && (!recording || recording.id !== r.id);
   // A stop sends what is still buffered first: flush() needs the recording the events belong to.
   if (!r) flush();
@@ -241,9 +248,51 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   for (const e of msg.events) {
     e.tabId = tabId;
     e.pageUrl = e.pageUrl || sender.url || (sender.tab && sender.tab.url);
-    push(e);
+    if (e.kind === "click" && e.component && Array.isArray(e.component.frames)) pushWithSource(e, sender.origin);
+    else push(e);
   }
 });
+
+// A React 19 click names its JSX by positions in the code the browser ran, nearest element first. Map them to the
+// files they were written in and keep the first outside node_modules; a page without source maps keeps the browser's
+// position. Fetched from here, not the page, so these requests never show up as the page's own network traffic.
+// A click waits for its lookup at most 1.5 s; if the recording ends first, settlePendingClicks() stores it at once
+// with the browser's position, because the last click before stop is often the one that shows the bug.
+const pendingClicks = new Set(); // settle functions of clicks whose source lookup is still running
+
+function settlePendingClicks() {
+  for (const settle of [...pendingClicks]) settle();
+}
+
+function pushWithSource(e, origin) {
+  const { frames, scripts, ...component } = e.component;
+  e.component = component;
+  const list = frames.filter((f) => f && typeof f.url === "string").slice(0, 6);
+  if (!list.length) return push(e);
+  const first = { file: tapeSourceMap.displayPath(list[0].url), line: list[0].line, column: list[0].column };
+  let timer;
+  const settle = (source) => {
+    if (!pendingClicks.delete(settle)) return; // already stored
+    clearTimeout(timer);
+    component.source = source || first;
+    push(e);
+  };
+  pendingClicks.add(settle);
+  timer = setTimeout(settle, 1500);
+  (async () => {
+    let fallback = null;
+    for (const frame of list) {
+      const at = await tapeSourceMap.resolveFrame(
+        frame,
+        origin,
+        Array.isArray(scripts) ? scripts.filter((u) => typeof u === "string") : [],
+      );
+      if (!/(^|\/)node_modules\//.test(at.file)) return at;
+      fallback = fallback || at;
+    }
+    return fallback;
+  })().then(settle, () => settle());
+}
 
 // ---------- browser-level events the page cannot see ----------
 chrome.webNavigation.onCommitted.addListener((d) => {
