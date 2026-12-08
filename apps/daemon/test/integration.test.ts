@@ -78,6 +78,10 @@ describe("recording → MCP", () => {
     );
   });
 
+  it("asks agents that can rename the conversation to name it after the recording's task", () => {
+    expect(client.getInstructions()).toContain("renames the current conversation or thread");
+  });
+
   it("get_recording returns the merged timeline from tape:// refs, anchors, and legacy links", async () => {
     const res = await call("get_recording", { recording: `http://localhost:47823/r/${id}` });
     const text = res.content[0]!.text!;
@@ -567,6 +571,23 @@ describe("daemon", () => {
       expect(((await (await fetch(`${d.url}/api/recordings/${rec.id}/events`)).json()) as unknown[]).length).toBe(1);
     } finally {
       endFlush(); // close() waits for the job
+      await d.close();
+    }
+  });
+
+  // A file can go between the daemon's stat and its read, as when a recording moves to the Trash while the library
+  // loads its poster. A poster the daemon can stat but not open stands for that here. (Root opens it anyway.)
+  it.skipIf(process.getuid?.() === 0)("answers a file it cannot open with 404 and keeps running", async () => {
+    const store = new RecordingStore(await tempHome());
+    const rec = await store.create({ startedAtMs: Date.now() - 10_000 });
+    const poster = store.file(rec.id, "poster.jpg");
+    await writeFile(poster, "jpeg");
+    await chmod(poster, 0);
+    const d = await startDaemon({ store, port: 0, process: { transcribe: false }, log: () => {} });
+    try {
+      expect((await fetch(`${d.url}/api/recordings/${rec.id}/poster.jpg`)).status).toBe(404);
+      expect((await fetch(`${d.url}/api/health`)).ok).toBe(true);
+    } finally {
       await d.close();
     }
   });

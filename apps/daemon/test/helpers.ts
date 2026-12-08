@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -93,6 +93,72 @@ export function silentVideo(): string {
       out,
     ]),
   );
+}
+
+/**
+ * A mostly static 6 s 1280×720 screen: white, then a thin dark bar (a new line of text, 0.4% of the screen) from 2 s
+ * and a second one from 4 s. Keyframes: 0, 2000 and 4000 ms.
+ */
+export function screenVideo(): string {
+  mkdirSync(FIXTURES, { recursive: true });
+  return cached(join(FIXTURES, "screen-v1.mp4"), (out) =>
+    execFileSync(findTool("ffmpeg"), [
+      "-v",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=white:size=1280x720:rate=30:duration=6",
+      "-vf",
+      "drawbox=x=40:y=100:w=300:h=12:color=black:t=fill:enable='gte(t,2)',drawbox=x=40:y=130:w=300:h=12:color=black:t=fill:enable='gte(t,4)'",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-pix_fmt",
+      "yuv420p",
+      out,
+    ]),
+  );
+}
+
+/**
+ * A stand-in for `Tape --ocr` (TextRecognizer.swift) with the same output: one JSON entry per image, in order. The
+ * sample number in each file name (f00003.jpg) picks how many lines of LINES are "on screen"; other names read
+ * "Saved 3 invoices". Every call's arguments are appended to `<dir>/calls.log`.
+ */
+export const SCREEN_LINES = [
+  "$ npm run dev",
+  "Listening on :3000",
+  "Error: connect ECONNREFUSED 127.0.0.1:5432",
+  "Błąd zapisu faktury",
+  "Retrying in 5s",
+  "Connected",
+];
+export async function fakeOcrHelper(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "tape-ocr-helper-"));
+  const helper = join(dir, "Tape");
+  writeFileSync(
+    helper,
+    `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(join(dir, "calls.log"))}, JSON.stringify(args) + "\\n");
+if (args[0] !== "--ocr") process.exit(1);
+const files = args.slice(args.indexOf("--") + 1);
+const LINES = ${JSON.stringify(SCREEN_LINES)};
+console.log(JSON.stringify(files.map((file) => {
+  if (!fs.existsSync(file)) return { file, error: "could not decode image " + file };
+  const n = /f(\\d+)\\.jpg$/.exec(path.basename(file));
+  const lines = n ? LINES.slice(0, Number(n[1])) : ["Saved 3 invoices"];
+  return { file, text: lines.join("\\n"), blocks: lines.map((text, i) => ({ text, box: { x: 0.03, y: 0.14 + i * 0.04, w: 0.4, h: 0.03 } })) };
+})));
+`,
+  );
+  chmodSync(helper, 0o755);
+  return helper;
 }
 
 export async function tempHome(): Promise<string> {

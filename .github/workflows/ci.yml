@@ -233,6 +233,10 @@ jobs:
           swift build --build-tests --disable-index-store
           swift test --skip-build
 
+      # The release's media-tools.sh refuses an ffmpeg the daemon cannot use (stand-in tools, seconds).
+      - name: Test media-tools.sh verify
+        run: apps/macos/media-tools.test.sh
+
   # The one extension test Linux can't run: the daemon names the browser by the app bundle that owns its socket
   # (peer.ts, lsof and ps), which exists only on macOS.
   naming:

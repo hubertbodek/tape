@@ -188,6 +188,133 @@ export async function overviewGrid(
   }
 }
 
+/**
+ * The small grayscale frame the change detector compares. Tuned on a 3024×1890 terminal recording: a short new line of
+ * 13 pt text (about 0.03% of the screen) still counts; a blinking cursor does not. A moving pointer does; OCR drops
+ * those keyframes again when the text stayed the same (screen.ts).
+ */
+export const DIFF_WIDTH = 640;
+export const DIFF_HEIGHT = 360;
+/** A pixel counts as changed past this many gray levels (0..255): ignores compression noise and antialiasing. */
+const PIXEL_DELTA = 24;
+/** A frame is a keyframe once this fraction of pixels changed since the last keyframe: about one short line of text. */
+export const CHANGED_FRACTION = 0.0002;
+/** One sample a second: the most keyframes a stretch of constant change can produce. */
+export const SAMPLE_MS = 1000;
+
+/** The fraction of pixels that differ by more than PIXEL_DELTA between two same-size grayscale frames. */
+export function changedFraction(a: Uint8Array, b: Uint8Array): number {
+  let changed = 0;
+  for (let i = 0; i < a.length; i++) if (Math.abs(a[i]! - b[i]!) > PIXEL_DELTA) changed++;
+  return a.length ? changed / a.length : 0;
+}
+
+/**
+ * Picks keyframes from a stream of samples: the first frame, then every frame that differs from the last keyframe
+ * (not the previous sample), so slow change such as typing adds up until it counts.
+ */
+export class ChangeDetector {
+  private last: Uint8Array | null = null;
+  private readonly threshold: number;
+  constructor(threshold = CHANGED_FRACTION) {
+    this.threshold = threshold;
+  }
+
+  /** How much changed since the last keyframe when this sample is a new one (1 for the first), else null. */
+  push(frame: Uint8Array): number | null {
+    const changed = this.last ? changedFraction(this.last, frame) : 1;
+    if (changed < this.threshold) return null;
+    this.last = frame;
+    return changed;
+  }
+}
+
+/** The file name visualChanges gives the sample at `ms` in its framesDir. */
+export function sampleFile(ms: number): string {
+  return `f${String(Math.round(ms / SAMPLE_MS) + 1).padStart(5, "0")}.jpg`;
+}
+
+export interface Keyframe {
+  ms: number;
+  /** Fraction of the screen that changed since the previous keyframe; 1 for the first. */
+  changed: number;
+}
+
+/**
+ * One decode pass at one frame a second. Returns each keyframe (see ChangeDetector) within the video.
+ * With `framesDir`, also writes every sample there at up to `maxHeight` (named by sampleFile) for OCR, so the
+ * video is decoded once whatever reads the frames next.
+ */
+export async function visualChanges(
+  video: string,
+  durationMs: number,
+  opts: {
+    framesDir?: string;
+    maxHeight?: number;
+    threshold?: number;
+    timeoutMs?: number;
+  } = {},
+): Promise<Keyframe[]> {
+  const small = `fps=${1000 / SAMPLE_MS},scale=${DIFF_WIDTH}:${DIFF_HEIGHT}:flags=area,format=gray`;
+  const args = ["-v", "error", "-i", video, "-an", "-sn"];
+  if (opts.framesDir) {
+    const h = opts.maxHeight ?? 1440;
+    args.push(
+      "-filter_complex",
+      `[0:v]fps=${1000 / SAMPLE_MS},split=2[s][b];[s]${small.slice(small.indexOf(",") + 1)}[small];[b]scale=-2:'min(${h},ih)'[big]`,
+      "-map",
+      "[small]",
+      "-f",
+      "rawvideo",
+      "pipe:1",
+      "-map",
+      "[big]",
+      "-fps_mode",
+      "passthrough",
+      "-q:v",
+      "3",
+      join(opts.framesDir, "f%05d.jpg"),
+    );
+  } else {
+    args.push("-vf", small, "-f", "rawvideo", "pipe:1");
+  }
+  const size = DIFF_WIDTH * DIFF_HEIGHT;
+  const detector = new ChangeDetector(opts.threshold);
+  const keyframes: Keyframe[] = [];
+  const lastMs = Math.max(0, durationMs - 50);
+  let index = 0;
+  let pending: Buffer = Buffer.alloc(0);
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(ffmpeg(), args, { stdio: ["ignore", "pipe", "pipe"] });
+    let err = "";
+    const timer = setTimeout(() => child.kill("SIGKILL"), opts.timeoutMs ?? 10 * 60_000);
+    child.stdout.on("data", (d: Buffer) => {
+      pending = pending.length ? Buffer.concat([pending, d]) : d;
+      while (pending.length >= size) {
+        // A copy: the detector keeps its last keyframe while the stream reuses its chunks.
+        const frame = new Uint8Array(pending.subarray(0, size));
+        pending = pending.subarray(size);
+        const ms = index++ * SAMPLE_MS;
+        const changed = ms <= lastMs ? detector.push(frame) : null;
+        if (changed !== null) keyframes.push({ ms, changed });
+      }
+    });
+    child.stderr.on("data", (d: Buffer) => {
+      err = (err + d.toString()).slice(-8000);
+    });
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      reject(new Error(`ffmpeg could not start: ${e.message}`));
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(`ffmpeg sampling exited with ${code ?? signal}: ${err.trim().split("\n").slice(-3).join(" | ")}`));
+    });
+  });
+  return keyframes;
+}
+
 /** 16 kHz mono WAV, the input whisper.cpp expects. */
 export async function extractAudio(video: string, outWav: string): Promise<void> {
   await run(ffmpeg(), ["-v", "error", "-y", "-i", video, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", outWav], {
