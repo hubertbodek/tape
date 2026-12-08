@@ -8,12 +8,12 @@ Inside a release `Tape.app`, this file, Tape's own license, the binary license f
 
 ## Bundled binaries
 
-| Component                                      | Version | License           | Source                                                                  |
-| ---------------------------------------------- | ------- | ----------------- | ----------------------------------------------------------------------- |
-| Node.js (`Helpers/node`)                       | 24.23.0 | MIT               | https://nodejs.org/dist/v24.23.0/node-v24.23.0-darwin-arm64.tar.xz      |
-| FFmpeg (`Helpers/ffmpeg`, `Helpers/ffprobe`)   | 9.1     | LGPL-2.1-or-later | https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz                           |
-| whisper.cpp (`Helpers/whisper-cli`, with ggml) | 1.9.6   | MIT               | https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz |
-| Sparkle (`Frameworks/Sparkle.framework`)       | 2.10.1  | MIT               | https://github.com/sparkle-project/Sparkle/releases/tag/2.10.1          |
+| Component                                                                | Version | License           | Source                                                                  |
+| ------------------------------------------------------------------------ | ------- | ----------------- | ----------------------------------------------------------------------- |
+| Node.js (`Helpers/node`)                                                 | 24.23.0 | MIT               | https://nodejs.org/dist/v24.23.0/node-v24.23.0-darwin-arm64.tar.xz      |
+| FFmpeg (`Helpers/ffmpeg`, `Helpers/ffprobe`)                             | 9.1     | LGPL-2.1-or-later | https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz                           |
+| whisper.cpp (`Helpers/whisper-cli`, `Helpers/whisper-server`, with ggml) | 1.9.6   | MIT               | https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz |
+| Sparkle (`Frameworks/Sparkle.framework`)                                 | 2.10.1  | MIT               | https://github.com/sparkle-project/Sparkle/releases/tag/2.10.1          |
 
 ### Node.js 24.23.0
 
@@ -37,23 +37,25 @@ This software is based in part on the work of the Independent JPEG Group.
 
 Full license files ship at `Contents/Resources/licenses/ffmpeg-COPYING.LGPLv2.1`, `Contents/Resources/licenses/ffmpeg-LICENSE.md`, and `Contents/Resources/licenses/ffmpeg-NOTICE.txt`.
 
-### whisper.cpp 1.9.6 (`whisper-cli`, with ggml)
+### whisper.cpp 1.9.6 (`whisper-cli`, `whisper-server`, with ggml)
 
 Licensed under the MIT License. Built unmodified from https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz (SHA-256 `7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445`). `ggml` is part of the same source tree and license.
 
 CMake flags:
 
 ```sh
-cmake -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DWHISPER_BUILD_IS_DEV=OFF -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_BLAS=ON -DGGML_ACCELERATE=ON -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF -DWHISPER_COREML=OFF -DWHISPER_COMMON_FFMPEG=OFF -DGGML_LLAMAFILE=OFF -DGGML_CPU_KLEIDIAI=OFF "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local"
+cmake -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DWHISPER_BUILD_IS_DEV=OFF -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_BLAS=ON -DGGML_ACCELERATE=ON -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=ON -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF -DWHISPER_COREML=OFF -DWHISPER_COMMON_FFMPEG=OFF -DGGML_LLAMAFILE=OFF -DGGML_CPU_KLEIDIAI=OFF "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local"
 ```
 
-Additional notices for code compiled into `whisper-cli`:
+Additional notices for code compiled into `whisper-cli` and `whisper-server`:
 
 - YaRN (`ggml/src/ggml-cpu/ops.cpp` and the embedded Metal kernel `ggml/src/ggml-metal/kernels/rope.metal`): MIT License, Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng.
 - `examples/miniaudio.h`: Public Domain (Unlicense) or MIT No Attribution.
 - `examples/stb_vorbis.c`: Public Domain (Unlicense) or MIT License.
+- `examples/server/httplib.h` (cpp-httplib, in `whisper-server`): MIT License, Copyright (c) 2025 Yuji Hirose.
+- `examples/json.hpp` (nlohmann/json, in `whisper-server`): MIT License, Copyright (c) 2013-2022 Niels Lohmann.
 
-The full license and YaRN notice ship at `Contents/Resources/licenses/whisper.cpp-LICENSE`.
+The full license, the YaRN notice and the cpp-httplib and nlohmann/json notices ship at `Contents/Resources/licenses/whisper.cpp-LICENSE`.
 
 ### Sparkle 2.10.1 (`Sparkle.framework`)
 

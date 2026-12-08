@@ -2,6 +2,9 @@
 // Components read through the hooks in queries.ts, not through `api` directly.
 import type {
   AgentStatus,
+  DictationPatch,
+  DictationSettings,
+  DictationStatus,
   IndexedEvent,
   ModelState,
   RecordingMeta,
@@ -15,6 +18,9 @@ import type {
 
 export type {
   AgentStatus,
+  DictationPatch,
+  DictationSettings,
+  DictationStatus,
   IndexedEvent,
   ModelState,
   RecordingMeta,
@@ -68,6 +74,13 @@ const daemonApi = {
   settings: (signal?: AbortSignal) => get<TapeSettings>("/api/settings", { signal }),
   saveSettings: (patch: SettingsPatch) =>
     get<TapeSettings>("/api/settings", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    }),
+  dictation: (signal?: AbortSignal) => get<DictationStatus>("/api/dictation", { signal }),
+  saveDictation: (patch: DictationPatch) =>
+    get<DictationStatus>("/api/dictation", {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(patch),

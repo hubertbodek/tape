@@ -494,20 +494,36 @@ function runHelperWithStdin(cmd: string, args: string[], stdinText: string, time
   });
 }
 
-/** Runs Apple's on-device FoundationModels via `Tape --generate-title` on macOS 26+. */
-export async function tryAppleFoundationModels(prompt: string, opts: TitleOptions = {}): Promise<string | null> {
+/**
+ * Runs Apple's on-device FoundationModels through the app's own binary (`Tape <flag>`, input on stdin) on macOS 26+.
+ * Null when the helper is missing, not supported, fails or times out.
+ */
+export async function runAppleHelper(flag: string, input: string, opts: TitleOptions = {}, timeoutMs = 10_000): Promise<string | null> {
   if (opts.appleHelper === null) return null;
   const explicit = opts.appleHelper ?? process.env.TAPE_TITLE_HELPER;
   // FoundationModels ships in macOS 26 (Darwin 25+). Skip spawning on older macOS unless a helper was explicitly set.
   if (!explicit && (process.platform !== "darwin" || darwinMajor() < 25)) return null;
   const helper = explicit ?? defaultAppleHelper();
   if (!helper || !existsSync(helper)) return null;
-  const out = await runHelperWithStdin(helper, ["--generate-title"], prompt, opts.appleTimeoutMs ?? 10_000);
+  return runHelperWithStdin(helper, [flag], input, timeoutMs);
+}
+
+/** Runs Apple's on-device FoundationModels via `Tape --generate-title` on macOS 26+. */
+export async function tryAppleFoundationModels(prompt: string, opts: TitleOptions = {}): Promise<string | null> {
+  const out = await runAppleHelper("--generate-title", prompt, opts, opts.appleTimeoutMs ?? 10_000);
   return out ? sanitizeTitle(out) : null;
 }
 
-/** Queries a local loopback Ollama server if running and a chat model is available. */
-export async function tryOllama(prompt: string, opts: TitleOptions = {}): Promise<string | null> {
+/**
+ * One chat turn with the local loopback Ollama: the chosen model (settings, else the best installed one).
+ * Returns the raw reply, or null when Ollama is off, not running, has no chat model, fails or times out.
+ */
+export async function ollamaChat(
+  system: string,
+  user: string,
+  opts: TitleOptions = {},
+  chat: { numPredict: number; temperature?: number; timeoutMs?: number },
+): Promise<string | null> {
   if (opts.ollamaUrl === null) return null;
   const baseUrl = (opts.ollamaUrl ?? process.env.TAPE_OLLAMA_URL ?? DEFAULT_OLLAMA_URL).replace(/\/+$/, "");
   if (!isLoopbackUrl(baseUrl)) return null;
@@ -530,11 +546,11 @@ export async function tryOllama(prompt: string, opts: TitleOptions = {}): Promis
   const payload: Record<string, unknown> = {
     model,
     messages: [
-      { role: "system", content: TITLE_INSTRUCTIONS },
-      { role: "user", content: `${prompt}\n\nTitle:` },
+      { role: "system", content: system },
+      { role: "user", content: user },
     ],
     stream: false,
-    options: { temperature: 0.2, num_predict: 48 },
+    options: { temperature: chat.temperature ?? 0.2, num_predict: chat.numPredict },
   };
   if (THINK_OFF_MODEL.test(model)) payload.think = false;
 
@@ -543,15 +559,21 @@ export async function tryOllama(prompt: string, opts: TitleOptions = {}): Promis
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(opts.ollamaTimeoutMs ?? 15_000),
+      signal: AbortSignal.timeout(chat.timeoutMs ?? opts.ollamaTimeoutMs ?? 15_000),
     });
     if (!res.ok) return null;
     const body = (await res.json()) as { message?: { content?: string }; response?: string };
     const text = typeof body.message?.content === "string" ? body.message.content : body.response;
-    return typeof text === "string" ? sanitizeTitle(text) : null;
+    return typeof text === "string" ? text : null;
   } catch {
     return null;
   }
+}
+
+/** Queries a local loopback Ollama server if running and a chat model is available. */
+export async function tryOllama(prompt: string, opts: TitleOptions = {}): Promise<string | null> {
+  const text = await ollamaChat(TITLE_INSTRUCTIONS, `${prompt}\n\nTitle:`, opts, { numPredict: 48 });
+  return text === null ? null : sanitizeTitle(text);
 }
 
 function formatFailure(e: NetworkEvent): string {

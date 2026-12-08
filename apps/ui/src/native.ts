@@ -14,7 +14,9 @@ export type NativeMessage =
   | { type: "copy"; text: string }
   | { type: "openExternal"; url: string }
   /** The header strip the window can be dragged by, minus the controls in it. In CSS px, which are points here. */
-  | { type: "titlebar"; height: number; controls: Rect[] };
+  | { type: "titlebar"; height: number; controls: Rect[] }
+  /** Dictation settings changed: the app registers the new shortcut and mode. */
+  | { type: "dictationChanged" };
 
 /** macOS privacy (TCC) state. Screen recording only tells granted from not granted. */
 export type PermissionState = "granted" | "denied" | "notDetermined" | "restricted";
@@ -32,7 +34,14 @@ export type NativeQuery =
   /** Quits and reopens Tape, which macOS needs before a new screen recording permission applies. */
   | { type: "relaunch" }
   /** Whether the window can go back or forward now (NativeHistory). */
-  | { type: "history" };
+  | { type: "history" }
+  /** Whether Tape may press ⌘V to paste a dictation (macOS Accessibility). */
+  | { type: "accessibility" }
+  /** Shows the Accessibility prompt and opens its System Settings pane; answers with the state now. */
+  | { type: "requestAccessibility" };
+
+/** The answer to the two Accessibility queries. */
+export type AccessibilityState = { accessibility: "granted" | "denied" };
 
 /** What the window's history allows, from WKWebView's canGoBack / canGoForward. */
 export type NativeHistory = { canGoBack: boolean; canGoForward: boolean };
@@ -79,6 +88,9 @@ async function query<T>(q: NativeQuery): Promise<T | null> {
 
 export const canQueryNative = (): boolean => isNative() && !!window.webkit?.messageHandlers?.tapeQuery;
 
+/** Whether this app build dictates (#98): it answers the Accessibility queries and picks up new shortcuts at once. */
+export const canDictate = (): boolean => isNative() && !!window.tapeNative?.features?.includes("dictation");
+
 /** Whether this app build can discard and restart a running recording. */
 export const canDiscardRecording = (): boolean => isNative() && !!window.tapeNative?.features?.includes("discardRecording");
 
@@ -89,6 +101,9 @@ export const native = {
   relaunch: () => query<null>({ type: "relaunch" }),
   diagnostics: () => query<string>({ type: "diagnostics" }),
   history: () => query<NativeHistory>({ type: "history" }),
+  accessibility: () => query<AccessibilityState>({ type: "accessibility" }),
+  requestAccessibility: () => query<AccessibilityState>({ type: "requestAccessibility" }),
+  dictationChanged: () => post({ type: "dictationChanged" }),
   toggleRecording: () => post({ type: "toggleRecording" }),
   discardRecording: () => post({ type: "discardRecording" }),
   restartRecording: () => post({ type: "restartRecording" }),

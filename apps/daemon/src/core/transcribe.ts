@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { cpus, homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { vttTime } from "./format.ts";
 import { extractAudio, findTool, run } from "./media.ts";
 import { tapeHome } from "./store.ts";
@@ -44,47 +44,65 @@ export function parseWhisperJson(json: WhisperJson): { segments: TranscriptSegme
   return { segments, language: json.result?.language };
 }
 
+export interface WhisperOptions {
+  language?: string;
+  model?: string;
+  vad?: string | null;
+  prompt?: string;
+}
+
+/** Threads for whisper.cpp: most cores, leaving two for the rest of the Mac. */
+export const whisperThreads = (): number => Math.max(2, Math.min(8, cpus().length - 2));
+
 /**
  * Runs whisper.cpp locally on the video's audio track. Nothing leaves the machine.
  * language: "auto" lets whisper detect it (works for Polish with English terms mixed in).
  */
-export async function transcribe(
-  video: string,
-  opts: { language?: string; model?: string; vad?: string | null; prompt?: string } = {},
-): Promise<TranscriptResult> {
+export async function transcribe(video: string, opts: WhisperOptions = {}): Promise<TranscriptResult> {
   const model = opts.model ?? modelPath();
   if (!existsSync(model)) throw new Error(`Whisper model not found at ${model}`);
   const dir = await mkdtemp(join(tmpdir(), "tape-whisper-"));
   try {
     const wav = join(dir, "audio.wav");
     await extractAudio(video, wav);
-    const prefix = join(dir, "out");
-    const args = [
-      "-m",
-      model,
-      "-f",
-      wav,
-      "-l",
-      opts.language ?? process.env.TAPE_LANGUAGE ?? "auto",
-      "-t",
-      String(Math.max(2, Math.min(8, cpus().length - 2))),
-      // Phrase-sized segments (≤90 chars, split on words) so voiceover lines line up with frames.
-      "-ml",
-      "90",
-      "-sow",
-      "-oj",
-      "-of",
-      prefix,
-      "-np",
-    ];
-    const vad = opts.vad !== undefined ? opts.vad : vadModelPath(model);
-    if (vad) args.push("--vad", "-vm", vad);
-    if (opts.prompt) args.push("--prompt", opts.prompt);
+    return await transcribeWav(wav, { ...opts, model });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** whisper-cli on a 16 kHz mono WAV. Its JSON output goes next to the WAV, which the caller removes. */
+export async function transcribeWav(wav: string, opts: WhisperOptions = {}): Promise<TranscriptResult> {
+  const model = opts.model ?? modelPath();
+  if (!existsSync(model)) throw new Error(`Whisper model not found at ${model}`);
+  const prefix = join(dirname(wav), `${basename(wav, ".wav")}.out`);
+  const args = [
+    "-m",
+    model,
+    "-f",
+    wav,
+    "-l",
+    opts.language ?? process.env.TAPE_LANGUAGE ?? "auto",
+    "-t",
+    String(whisperThreads()),
+    // Phrase-sized segments (≤90 chars, split on words) so voiceover lines line up with frames.
+    "-ml",
+    "90",
+    "-sow",
+    "-oj",
+    "-of",
+    prefix,
+    "-np",
+  ];
+  const vad = opts.vad !== undefined ? opts.vad : vadModelPath(model);
+  if (vad) args.push("--vad", "-vm", vad);
+  if (opts.prompt) args.push("--prompt", opts.prompt);
+  try {
     await run(findTool("whisper-cli", "TAPE_WHISPER"), args, { timeoutMs: 30 * 60_000 });
     const parsed = parseWhisperJson(JSON.parse(await readFile(`${prefix}.json`, "utf8")) as WhisperJson);
     return { ...parsed, model: model.split("/").pop()! };
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(`${prefix}.json`, { force: true });
   }
 }
 

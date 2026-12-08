@@ -19,6 +19,7 @@ import { cp, copyFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { createServer as createNetServer } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -184,6 +185,8 @@ let fresh: ChildProcess | undefined;
 let watchBrowser: import("playwright").Browser | undefined;
 let storeDaemonProc: ChildProcess | undefined;
 let retentionProc: ChildProcess | undefined;
+/** whisper-server processes the dictation check saw (pids); none may outlive the daemon. */
+let dictationServers: string[] = [];
 let models: ReturnType<typeof createServer> | undefined;
 try {
   if (RES) {
@@ -1903,8 +1906,8 @@ try {
       .textContent({ timeout: 5_000 })
       .catch(() => "")) ?? "";
   await retPage.screenshot({ path: join(EVIDENCE, "ui", "settings-retention.png"), fullPage: true });
-  await retPage
-    .getByRole("button", { name: "Save" })
+  await retention
+    .getByRole("button", { name: "Save", exact: true })
     .click({ timeout: 5_000 })
     .catch(() => {});
   const movedOnSave = await waitFor(async () => (await retTrashed("retold30")) && !(await retIds()).includes("retold30"));
@@ -2027,7 +2030,8 @@ try {
     .click({ timeout: 10_000 })
     .catch(() => {});
   await neverPage
-    .getByRole("button", { name: "Save" })
+    .getByTestId("settings-retention")
+    .getByRole("button", { name: "Save", exact: true })
     .click({ timeout: 5_000 })
     .catch(() => {});
   const neverSaved = await waitFor(async () => (await retSettings())?.retentionDays === null);
@@ -2188,6 +2192,168 @@ try {
 
   await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${created.ref}\n`);
 
+  // 14d. Dictation (#98), as Tape.app drives it: the shortcut posts a 16 kHz mono WAV of the microphone to
+  //      /api/dictate (no Origin) and pastes the text. A `say` voice stands in for the microphone; the shortcut,
+  //      the pill and the paste are the app's (human steps). The audio must be gone afterwards, the library must not
+  //      grow, and back-to-back dictations must reuse the loaded model when whisper-server is there. The vocabulary is
+  //      proven on a name Whisper misspells without it: the same audio gives "Kubrick's" with no vocabulary, "Kubrix" with it.
+  await mkdir(join(EVIDENCE, "dictation"), { recursive: true });
+  const dictTemp = async () => (await readdir(tmpdir())).filter((f) => f.startsWith("tape-dictate-"));
+  const dictStatus = () =>
+    api<{
+      settings: Record<string, unknown> & { vocabulary: string[] };
+      engine: { kind: string; loaded: boolean };
+    }>("/api/dictation");
+  const libraryBefore = (await api<{ id: string }[]>("/api/recordings")).length;
+  const defaults = await dictStatus();
+  check(
+    "dictation: GET /api/dictation answers the defaults (on, hold ⌃⌥Space, paste, no cleanup)",
+    defaults.settings.enabled === true &&
+      defaults.settings.hotkey === "ctrl-opt-space" &&
+      defaults.settings.mode === "hold" &&
+      defaults.settings.autoPaste === true &&
+      defaults.settings.polish === false,
+    JSON.stringify(defaults),
+  );
+  const dictPost = (body: Uint8Array, headers: Record<string, string> = {}) =>
+    fetch(`${BASE}/api/dictate`, {
+      method: "POST",
+      headers: { "content-type": "audio/wav", ...headers },
+      body,
+    });
+  const refused = await dictPost(new TextEncoder().encode("RIFF....WAVEfmt "), {
+    origin: BASE,
+  });
+  const notWav = await dictPost(new TextEncoder().encode("hello"));
+  check(
+    "dictation: /api/dictate takes audio only from the app (a page's Origin → 403, not a WAV → 400)",
+    refused.status === 403 && notWav.status === 400,
+    JSON.stringify({ origin: refused.status, notWav: notWav.status }),
+  );
+  const VOCAB = ["Kubrix", "GitHub"];
+  await api("/api/dictation", {
+    method: "PUT",
+    body: JSON.stringify({ vocabulary: VOCAB }),
+  });
+  const stored = JSON.parse(await readFile(join(env.TAPE_HOME!, "settings.json"), "utf8")) as { dictation?: { vocabulary?: string[] } };
+  check(
+    "dictation: the vocabulary is saved under `dictation` in settings.json",
+    JSON.stringify(stored.dictation?.vocabulary) === JSON.stringify(VOCAB),
+    JSON.stringify(stored.dictation),
+  );
+  if (speech) {
+    const aiff = join(runDir, "media", "dictation.aiff");
+    const dwav = join(runDir, "media", "dictation.wav");
+    execFileSync("say", ["-v", VOICE, "-o", aiff, "Um, please ask Kubrix to review the pull request for Tape on GitHub."]);
+    execFileSync(FFMPEG, ["-v", "error", "-y", "-i", aiff, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", dwav]);
+    const audio = new Uint8Array(await readFile(dwav));
+    type Dictated = {
+      text: string;
+      raw: string;
+      engine: string;
+      polished: string | null;
+      ms: { transcribe: number; polish: number };
+    };
+    const tempBefore = await dictTemp();
+    const takes: Dictated[] = [];
+    let servers: string[] = [];
+    // The control: the same audio with no vocabulary.
+    await api("/api/dictation", {
+      method: "PUT",
+      body: JSON.stringify({ vocabulary: [] }),
+    });
+    const control = (await (await dictPost(audio)).json()) as Dictated;
+    await api("/api/dictation", {
+      method: "PUT",
+      body: JSON.stringify({ vocabulary: VOCAB }),
+    });
+    for (let i = 0; i < 2; i++) {
+      const t0 = Date.now();
+      const res = await dictPost(audio);
+      const body = (await res.json()) as Dictated;
+      takes.push({
+        ...body,
+        ms: { ...body.ms, total: Date.now() - t0 } as Dictated["ms"],
+      });
+      if (i === 0) {
+        servers = execFileSync("ps", ["-axo", "pid=,command="], {
+          encoding: "utf8",
+        })
+          .split("\n")
+          .filter((l) => l.includes("whisper-server") && l.includes("--request-path") && !l.includes("/bin/sh"))
+          .map((l) => l.trim().split(/\s+/)[0]!);
+      }
+    }
+    await writeFile(join(EVIDENCE, "dictation", "takes.json"), JSON.stringify({ control, takes }, null, 2) + "\n");
+    const [first, second] = takes;
+    const heard = (t?: Dictated) => !!t && /review the pull request for tape on GitHub/i.test(t.text) && /\bKubrix\b/.test(t.text);
+    check(
+      "dictation: two back-to-back dictations come back as the spoken text, spelled with the vocabulary (Kubrix, which the same audio misses without it)",
+      heard(first) && heard(second) && !/\bKubrix\b/.test(control.text),
+      JSON.stringify({
+        withoutVocabulary: control.text,
+        withVocabulary: takes.map((t) => t.text),
+      }),
+    );
+    const status = await dictStatus();
+    check(
+      "dictation: with whisper-server installed, both use it and the model stays loaded between them",
+      defaults.engine.kind !== "server" || (first?.engine === "server" && second?.engine === "server" && status.engine.loaded),
+      JSON.stringify({
+        kind: defaults.engine.kind,
+        engines: takes.map((t) => t.engine),
+        loaded: status.engine.loaded,
+        ms: takes.map((t) => t.ms),
+      }),
+    );
+    check(
+      "dictation: the audio is deleted once transcribed (no tape-dictate-* left in the daemon's temp folder)",
+      JSON.stringify(await dictTemp()) === JSON.stringify(tempBefore),
+      JSON.stringify({
+        before: tempBefore,
+        after: await dictTemp(),
+        tmp: tmpdir(),
+      }),
+    );
+    check(
+      "dictation: nothing is added to the library",
+      (await api<{ id: string }[]>("/api/recordings")).length === libraryBefore,
+      String(libraryBefore),
+    );
+    await api("/api/dictation", {
+      method: "PUT",
+      body: JSON.stringify({ polish: true }),
+    });
+    const polished = (await (await dictPost(audio)).json()) as Dictated;
+    await writeFile(join(EVIDENCE, "dictation", "polished.json"), JSON.stringify(polished, null, 2) + "\n");
+    check(
+      "dictation: with cleanup on, the local engine (or the filler rules) drops the 'um' and keeps every other word",
+      ["apple", "ollama", "rules"].includes(polished.polished ?? "") &&
+        !/^um\b/i.test(polished.text) &&
+        /^please ask Kubrix to review the pull request for tape on GitHub\.?$/i.test(polished.text),
+      JSON.stringify({ polished: polished.polished, raw: polished.raw, text: polished.text, ms: polished.ms }),
+    );
+    await api("/api/dictation", {
+      method: "PUT",
+      body: JSON.stringify({ polish: false }),
+    });
+    dictationServers = servers;
+  }
+  const settingsPage = await context.newPage();
+  await settingsPage.goto(`${BASE}/settings`);
+  const dictSection = settingsPage.getByTestId("settings-dictation");
+  await dictSection.getByLabel("Vocabulary").waitFor({ timeout: 10_000 });
+  const vocabShown = await dictSection.getByLabel("Vocabulary").inputValue();
+  await dictSection.screenshot({
+    path: join(EVIDENCE, "ui", "settings-dictation.png"),
+  });
+  check(
+    "dictation: Settings shows the dictation section with the saved vocabulary",
+    vocabShown === VOCAB.join("\n"),
+    JSON.stringify(vocabShown),
+  );
+  await settingsPage.close();
+
   // 14. Against a release app: Connect Agent → Add, then the person moves Tape.app to another folder
   //     and opens it. The agent's registration must keep working without registering again.
   if (RES) {
@@ -2263,6 +2429,16 @@ try {
     bye.status === 202 && !answers,
     JSON.stringify({ status: bye.status, answers }),
   );
+  if (dictationServers.length) {
+    const alive = (pid: string) => spawnSync("kill", ["-0", pid]).status === 0;
+    let left = dictationServers.filter(alive);
+    for (let end = Date.now() + 10_000; left.length && Date.now() < end; await sleep(200)) left = dictationServers.filter(alive);
+    check(
+      "dictation: the daemon's whisper-server stops with it, so no model stays loaded",
+      left.length === 0,
+      JSON.stringify({ dictationServers, left }),
+    );
+  }
 } catch (err) {
   check("journey ran without throwing", false, (err as Error).stack ?? err);
 } finally {

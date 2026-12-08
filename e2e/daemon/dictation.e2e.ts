@@ -1,0 +1,59 @@
+// Settings → Dictation (#98): each choice saves to the daemon at once, the vocabulary with its own button, and a
+// browser (not the Tape window) explains the Accessibility permission pasting needs instead of offering to ask.
+import { expect } from "e2e";
+import type { DictationStatus } from "@tape/daemon/types";
+import { describe, test } from "./test.ts";
+
+describe("Settings: dictation", () => {
+  const section = "settings-dictation";
+
+  test("saves the shortcut, the listening mode and the cleanup as they are chosen", async ({ app, request, screen }) => {
+    const dictation = screen.getByTestId(section);
+    const shortcut = dictation.getByRole("radio", "⌃ ⌥ D");
+    const toggle = dictation.getByRole("radio", /^Press to start and stop/);
+    const polish = dictation.getByRole("checkbox", "Clean up the text with the local AI model");
+    await app.open("/settings");
+
+    await shortcut.check();
+    await expect(shortcut).toBeChecked();
+    await toggle.check();
+    await expect(toggle).toBeChecked();
+    await polish.check();
+    await expect(dictation.getByTestId("dictation-polish")).toContainText("Removes hesitations");
+    await app.open("/settings");
+
+    await expect(shortcut).toBeChecked();
+    await expect(toggle).toBeChecked();
+    await expect(polish).toBeChecked();
+    const status = (await (await request.get("/api/dictation")).json()) as DictationStatus;
+    expect(status.settings).toMatchObject({ hotkey: "ctrl-opt-d", mode: "toggle", polish: true });
+  });
+
+  test("saves the vocabulary with its button, one term per line", async ({ app, request, screen }) => {
+    const dictation = screen.getByTestId(section);
+    const vocabulary = dictation.getByLabel("Vocabulary");
+    const save = dictation.getByRole("button", "Save vocabulary");
+    await app.open("/settings");
+    await expect(save).toBeDisabled();
+
+    await vocabulary.fill("Tape\n GitHub \ntape\n\nClaude Code");
+    await save.tap();
+    await expect(save).toBeDisabled();
+    await app.open("/settings");
+
+    await expect(vocabulary).toHaveValue("Tape\nGitHub\nClaude Code");
+    const status = (await (await request.get("/api/dictation")).json()) as DictationStatus;
+    expect(status.settings.vocabulary).toEqual(["Tape", "GitHub", "Claude Code"]);
+  });
+
+  test("in a browser, explains the Accessibility permission pasting needs", async ({ app, screen }) => {
+    const dictation = screen.getByTestId(section);
+    await app.open("/settings");
+
+    await expect(dictation.getByRole("checkbox", "Paste into the app in front")).toBeChecked();
+    await expect(dictation.getByTestId("dictation-accessibility")).toContainText("Pasting needs Accessibility for Tape");
+    // Only the Tape window can ask macOS for it.
+    await expect(dictation.getByRole("button", "Allow…")).toHaveCount(0);
+    await expect(dictation.getByTestId("dictation-engine")).toContainText("loads the model for every dictation");
+  });
+});

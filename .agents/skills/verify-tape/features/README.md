@@ -16,6 +16,7 @@ The user-facing features of Tape, one file each. Every file has the same four se
 | Recording from the menu bar app                   | [recording.md](recording.md)             | Daemon side yes; app capture is a human step                                                                              |
 | First-run setup and doctor                        | [setup.md](setup.md)                     | Yes: `journey.ts` (fixture model server); TCC and System Settings are human steps                                         |
 | Data retention and Settings                       | [retention.md](retention.md)             | Yes: `journey.ts` (seeded older library); the app's ⌘, and menu item are human steps                                      |
+| Dictation (push-to-talk)                          | [dictation.md](dictation.md)             | Daemon, engine and Settings yes: `journey.ts` (synthetic voice), `e2e/daemon`; hotkey, mic and paste are human steps      |
 
 A journey proves a feature only through the user's path, with its side effects checked (see SKILL.md → Evidence). When a journey fails, fix the product or the setup; keep the check as strict as the user's expectation.
 

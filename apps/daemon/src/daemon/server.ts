@@ -7,6 +7,15 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { extractFrame, findTool, type FrameSize } from "../core/media.ts";
 import { createModels, type ModelsOptions, type ModelState } from "../core/models.ts";
 import { diagnosticsText, logFile, readTail } from "../core/diagnostics.ts";
+import {
+  applyDictationPatch,
+  createWhisperEngine,
+  dictate,
+  MAX_DICTATION_BYTES,
+  parseDictation,
+  type WhisperEngine,
+  type WhisperEngineOptions,
+} from "../core/dictation.ts";
 import { processRecording, type ProcessOptions } from "../core/process.ts";
 import { checkoutInfo, extensionHash, type CheckoutInfo } from "../core/checkout.ts";
 import { allowedExtensionOrigins, chromeWebStoreUrl, EXTENSION_IDS, resolveChromeWebStoreId } from "../core/extension.ts";
@@ -26,6 +35,7 @@ import type {
   CapturedEvent,
   CaptureScope,
   CaptureSource,
+  DictationStatus,
   RecordingMeta,
   SetupReport,
   TapeSettings,
@@ -76,6 +86,8 @@ export interface DaemonOptions {
   now?: () => number;
   /** How often to check whether a day passed since the last retention pass. Default: hourly. */
   retentionCheckMs?: number;
+  /** Dictation (#98): the whisper engine or its options (tests stand in whisper-server), and where audio waits. */
+  dictation?: { engine?: WhisperEngine; whisper?: Partial<WhisperEngineOptions>; tmpDir?: string };
 }
 
 interface ExtensionClient {
@@ -129,6 +141,20 @@ async function readBody(req: IncomingMessage, max = 8 * 1024 * 1024): Promise<un
   }
   const text = Buffer.concat(chunks).toString("utf8");
   return text ? JSON.parse(text) : {};
+}
+
+/** The raw request body, refused (413) past `max` bytes. */
+async function readRaw(req: IncomingMessage, max: number): Promise<Buffer> {
+  const declared = Number(req.headers["content-length"] ?? 0);
+  if (declared > max) throw Object.assign(new Error("audio too large"), { status: 413 });
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > max) throw Object.assign(new Error("audio too large"), { status: 413 });
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks);
 }
 
 async function sendFile(req: IncomingMessage, res: ServerResponse, file: string, type?: string) {
@@ -215,6 +241,21 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const now = opts.now ?? Date.now;
   const trashRoot = opts.trashDir ?? (process.env.TAPE_HOME ? null : join(homedir(), ".Trash"));
   let settings = await loadSettings(home, async () => (await store.list()).length > 0, now());
+  const dictationSettings = () => settings.dictation ?? parseDictation(undefined);
+  const whisper =
+    opts.dictation?.engine ??
+    createWhisperEngine({
+      model: () => models.path("whisper"),
+      vad: () => (existsSync(models.path("vad")) ? models.path("vad") : null),
+      log,
+      ...opts.dictation?.whisper,
+    });
+  /** One dictation at a time: whisper-server answers one request at a time anyway. */
+  let dictating: Promise<unknown> = Promise.resolve();
+  const dictationStatus = (): DictationStatus => ({
+    settings: dictationSettings(),
+    engine: { kind: whisper.kind, loaded: whisper.loaded(), idleMinutes: Math.round(whisper.idleMs / 60_000) },
+  });
   /** When the last retention pass ran; about once a day after that. */
   let lastRetention = 0;
 
@@ -276,6 +317,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
 
   function broadcastSettings(view: TapeSettings) {
     const data = `event: settings\ndata: ${JSON.stringify(view)}\n\n`;
+    for (const res of sseClients) res.write(data);
+  }
+
+  function broadcastDictation(status: DictationStatus) {
+    const data = `event: dictation\ndata: ${JSON.stringify(status)}\n\n`;
     for (const res of sseClients) res.write(data);
   }
 
@@ -557,6 +603,37 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         const view = await currentSettings();
         broadcastSettings(view); // another open window drops the notice or shows the new choice
         return json(res, 200, view);
+      }
+      if (path === "/api/dictation" && method === "GET") return json(res, 200, dictationStatus());
+      if (path === "/api/dictation" && method === "PUT") {
+        const next = applyDictationPatch(dictationSettings(), await readBody(req, 64 * 1024));
+        const stored = { ...settings, dictation: next };
+        await saveSettings(home, stored);
+        settings = stored;
+        const status = dictationStatus();
+        broadcastDictation(status);
+        return json(res, 200, status);
+      }
+      // Only the app dictates: it posts the audio with no Origin, which no web page (or the extension) can do.
+      if ((path === "/api/dictate" || path === "/api/dictation/warm") && method === "POST" && req.headers.origin)
+        return json(res, 403, { error: "forbidden origin" });
+      if (path === "/api/dictation/warm" && method === "POST") {
+        void whisper.warm();
+        return json(res, 202, dictationStatus());
+      }
+      if (path === "/api/dictate" && method === "POST") {
+        if (closing) return json(res, 503, { error: "Tape's daemon is shutting down" });
+        if (activeId || starting) return json(res, 409, { error: "A recording is running; dictate after it stops" });
+        const audio = await readRaw(req, MAX_DICTATION_BYTES);
+        const job = dictating.then(() =>
+          dictate(audio, { engine: whisper, settings: dictationSettings(), title: titleOpts(), tmpDir: opts.dictation?.tmpDir }),
+        );
+        dictating = job.catch(() => {});
+        const result = await job;
+        log(
+          `dictation: ${result.text.length} chars via ${result.engine} in ${result.ms.transcribe} ms${result.polished ? `, ${result.polished} cleanup in ${result.ms.polish} ms` : ""}`,
+        );
+        return json(res, 200, result);
       }
       if (path === "/api/models/download" && method === "POST") {
         startDownload();
@@ -916,6 +993,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       clearInterval(retentionTimer);
       closing = true; // the waiting-transcript pass stops after its current recording
       await models.pause();
+      await whisper.close();
       for (const c of clients) c.ws.terminate();
       for (const r of sseClients) r.end();
       wss.close();

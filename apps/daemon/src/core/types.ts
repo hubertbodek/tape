@@ -237,3 +237,51 @@ export interface SettingsPatch {
   retentionDays?: RetentionDays;
   dismissNotice?: true;
 }
+
+/** The global shortcut that starts dictation (#98). Carbon hot keys need a key besides the modifiers. */
+export type DictationHotkey = "ctrl-opt-space" | "ctrl-opt-d" | "ctrl-shift-space";
+
+/** Hold: speak while the shortcut is down (a quick tap keeps listening until the next press). Toggle: press to start, press to stop. */
+export type DictationMode = "hold" | "toggle";
+
+/** Push-to-talk dictation, kept under `dictation` in settings.json. */
+export interface DictationSettings {
+  enabled: boolean;
+  hotkey: DictationHotkey;
+  mode: DictationMode;
+  /** Paste into the app in front (needs Accessibility); without it, or when off, the text is copied. */
+  autoPaste: boolean;
+  /** Clean up the text with the local model that titles recordings (#79). Off: Whisper's text as is, the fastest. */
+  polish: boolean;
+  /** Names and jargon Whisper should spell this way, passed as its prompt. */
+  vocabulary: string[];
+}
+
+/** PUT /api/dictation: only the given fields change. */
+export type DictationPatch = Partial<DictationSettings>;
+
+/** GET /api/dictation, and what PUT answers with. */
+export interface DictationStatus {
+  settings: DictationSettings;
+  engine: {
+    /** server: whisper-server keeps the model loaded between dictations; cli: whisper-cli loads it every time. */
+    kind: "server" | "cli";
+    /** The model is in memory now (the server runs). */
+    loaded: boolean;
+    /** How long the server keeps the model after the last dictation. */
+    idleMinutes: number;
+  };
+}
+
+/** POST /api/dictate: the text to insert, and how it was made. */
+export interface DictationResult {
+  text: string;
+  /** Whisper's text before any cleanup. */
+  raw: string;
+  /** What cleaned it up: the local model, filler-word rules when no model answered, or nothing (polish off). */
+  polished: "apple" | "ollama" | "rules" | null;
+  engine: "server" | "cli";
+  /** Whether the app should paste the text (the setting); the app still copies when Accessibility is off. */
+  autoPaste: boolean;
+  ms: { transcribe: number; polish: number };
+}

@@ -2,8 +2,9 @@
 // <TAPE_HOME>/settings.json because the daemon owns the library and also runs without the app.
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { parseDictation } from "./dictation.ts";
 import { isValidOllamaModelName } from "./title.ts";
-import type { RecordingMeta, RetentionDays, SettingsPatch, TapeSettings } from "./types.ts";
+import type { DictationSettings, RecordingMeta, RetentionDays, SettingsPatch, TapeSettings } from "./types.ts";
 
 export const DAY_MS = 86_400_000;
 export const RETENTION_CHOICES: readonly RetentionDays[] = [7, 14, 30, 90, null];
@@ -22,6 +23,8 @@ export interface StoredSettings {
   noticeDismissed?: boolean;
   /** Preferred local Ollama model for auto-titling; absent means Auto. */
   titleModel?: string;
+  /** Push-to-talk dictation (#98), core/dictation.ts; absent means the defaults. */
+  dictation?: DictationSettings;
 }
 
 export function isRetentionDays(value: unknown): value is RetentionDays {
@@ -55,6 +58,7 @@ async function readStored(home: string): Promise<StoredSettings | null> {
       !Number.isNaN(Date.parse(r.retentionStartsAt)) && { retentionStartsAt: r.retentionStartsAt }),
     ...(r.noticeDismissed === true && { noticeDismissed: true }),
     ...(typeof r.titleModel === "string" && isValidOllamaModelName(r.titleModel) && { titleModel: r.titleModel.trim() }),
+    ...(typeof r.dictation === "object" && r.dictation !== null && { dictation: parseDictation(r.dictation) }),
   };
 }
 

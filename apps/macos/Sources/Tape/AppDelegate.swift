@@ -47,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private lazy var window = MainWindow(daemonBase: daemon.base)
     private let recorder = Recorder()
     private var hotkey: Hotkey?
+    private lazy var dictation = Dictation(daemon: daemon)
     private var current: CreatedRecording?
     private var startedAt: Date?
     private var tick: Timer?
@@ -84,6 +85,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         window.diagnostics = { [weak self] in await self?.diagnosticsText() ?? "" }
         MainMenu.install(window: window)
         hotkey = Hotkey.defaultToggle { [weak self] in self?.toggle() }
+        dictation.screenRecordingActive = { [weak self] in
+            guard let self else { return false }
+            return self.current != nil || self.busy
+        }
+        dictation.onChange = { [weak self] in self?.render() }
+        window.onDictationChanged = { [weak self] in
+            Task { @MainActor in await self?.refreshDictation() }
+        }
         recorder.onStreamError = { [weak self] error in
             DispatchQueue.main.async { self?.fail("Capture stopped: \(error.localizedDescription)") }
         }
@@ -131,6 +140,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     @objc func toggle() {
         guard !busy else { return }
+        // The dictation holds the microphone; the recording would lose its voice.
+        if current == nil, dictation.isActive {
+            flash("Dictating; Esc cancels")
+            return
+        }
         if current == nil, updates?.gate.relaunching == true {
             fail("Tape is installing an update; it restarts once the last recording is processed.")
             return
@@ -269,7 +283,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         recent = await daemon.recent()
         let setup = await daemon.setup()
         setupNeeded = Permissions.missing(microphone: microphone) || setup?.missing == true
+        await refreshDictation()
         render()
+    }
+
+    /// The dictation shortcut and mode from the daemon's settings; kept as they are when it does not answer.
+    @MainActor private func refreshDictation() async {
+        if let status = await daemon.dictationStatus() { dictation.apply(status.settings) }
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -314,6 +334,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         tabs.isEnabled = current == nil
         tabs.toolTip = "On: network and console from the browser tab in front. Off: from every open tab."
         menu.addItem(tabs)
+        if let problem = dictation.problem {
+            menu.addItem(disabled("⚠︎ Dictation: \(problem)"))
+        } else if let shortcut = dictation.shortcut {
+            let row = disabled("Dictation: \(dictation.settings?.mode == "toggle" ? "press" : "hold") \(shortcut.label)")
+            row.toolTip = "Speak into the app in front. Change the shortcut in Settings."
+            menu.addItem(row)
+        }
         menu.addItem(.separator())
 
         if let lastRef {
@@ -321,6 +348,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             copyItem.target = self
             copyItem.toolTip = lastRef
             menu.addItem(copyItem)
+        }
+        if dictation.lastText != nil {
+            let copyDictation = NSMenuItem(title: "Copy Last Dictation", action: #selector(copyLastDictation), keyEquivalent: "")
+            copyDictation.target = self
+            copyDictation.toolTip = "Kept in memory only, until Tape quits."
+            menu.addItem(copyDictation)
         }
         if !recent.isEmpty {
             menu.addItem(disabled("Recent"))
@@ -348,7 +381,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         menu.addItem(doctor)
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
-        settings.toolTip = "Data retention: how long Tape keeps recordings before moving them to the Trash"
+        settings.toolTip = "Data retention, and dictation's shortcut, pasting and vocabulary"
         menu.addItem(settings)
         let diagnostics = NSMenuItem(title: "Copy Diagnostics", action: #selector(copyDiagnostics), keyEquivalent: "")
         diagnostics.target = self
@@ -433,6 +466,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if let lastRef {
             copy(lastRef)
             flash(lastNumber.map { "Copied #\($0)" } ?? "Copied")
+        }
+    }
+
+    @objc private func copyLastDictation() {
+        if let text = dictation.lastText {
+            copy(text)
+            flash("Copied")
         }
     }
 

@@ -10,6 +10,8 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     var onToggleRecording: () -> Void = {}
     var onDiscardRecording: () -> Void = {}
     var onRestartRecording: () -> Void = {}
+    /// Settings saved a dictation change (#98): the app reads the new shortcut from the daemon.
+    var onDictationChanged: () -> Void = {}
     /// The Copy Diagnostics block, as the menu item copies it (AppDelegate).
     var diagnostics: @MainActor () async -> String = { "" }
 
@@ -58,7 +60,7 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
         let marker = WKUserScript(
             // `features` lists the messages added after the first ones, so the page hides what an older app would drop.
-            source: "window.tapeNative = Object.freeze({ version: \(jsString(version)), features: Object.freeze([\"discardRecording\", \"restartRecording\"]) });",
+            source: "window.tapeNative = Object.freeze({ version: \(jsString(version)), features: Object.freeze([\"discardRecording\", \"restartRecording\", \"dictation\"]) });",
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         )
@@ -191,6 +193,8 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             onDiscardRecording()
         case "restartRecording":
             onRestartRecording()
+        case "dictationChanged":
+            onDictationChanged()
         case "copy":
             guard let text = body["text"] as? String else { return }
             NSPasteboard.general.clearContents()
@@ -233,6 +237,11 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             Task { @MainActor in replyHandler(await self.diagnostics(), nil) }
         case "history":
             replyHandler(historyState, nil)
+        case "accessibility":
+            replyHandler(["accessibility": Accessibility.granted() ? "granted" : "denied"], nil)
+        case "requestAccessibility":
+            Accessibility.request()
+            replyHandler(["accessibility": Accessibility.granted() ? "granted" : "denied"], nil)
         case "relaunch":
             replyHandler(nil, nil)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { Permissions.relaunch() }

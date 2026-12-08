@@ -9,7 +9,7 @@ enum Diagnostics {
         let app = appSection(
             info: Bundle.main.infoDictionary ?? [:],
             os: ProcessInfo.processInfo.operatingSystemVersionString,
-            permissions: Permissions.current(),
+            permissions: Permissions.current().merging(["accessibility": Accessibility.granted() ? "granted" : "denied"]) { a, _ in a },
             recordsMicrophone: recordsMicrophone
         )
         let rest: String
@@ -34,7 +34,7 @@ enum Diagnostics {
         return [
             "App: Tape \(version) (build \(build)), \(kind)",
             "macOS: \(os), \(arch)",
-            "Permissions: microphone \(permissions["microphone"] ?? "?"), screen recording \(permissions["screen"] ?? "?"); records the microphone: \(recordsMicrophone ? "yes" : "no")",
+            "Permissions: microphone \(permissions["microphone"] ?? "?"), screen recording \(permissions["screen"] ?? "?")\(permissions["accessibility"].map { ", accessibility (dictation pasting) \($0)" } ?? ""); records the microphone: \(recordsMicrophone ? "yes" : "no")",
         ].joined(separator: "\n")
     }
 

@@ -8,7 +8,7 @@ Tape runs locally on your Mac. Recordings, transcripts, and browser activity sta
 
 ## What Tape collects while recording
 
-Tape records only when you explicitly start a recording (via the menu bar, **⌃⌥⌘R**, or `tape://start`) and stops as soon as you stop recording.
+Tape records only when you explicitly start a recording (via the menu bar, **⌃⌥⌘R**, or `tape://start`) and stops as soon as you stop recording. Dictation (below) listens only while you hold or toggle its shortcut.
 
 ### macOS app (`Tape.app`)
 
@@ -16,6 +16,17 @@ Tape records only when you explicitly start a recording (via the menu bar, **⌃
 - **Microphone audio.** Captures your microphone when **Record Microphone** is enabled (on by default). Tape does **not** record system audio, even though macOS groups both under the "Screen & System Audio Recording" permission.
 - **Local voice transcription.** Runs `whisper.cpp` locally on your Mac against the recording's audio track to produce `transcript.json` and `transcript.vtt`. Audio never leaves your Mac.
 - **Local recording titles.** After transcription, the daemon titles a recording that has none from the transcript and the page titles, hosts and paths, errors and click labels in its events (never request or response bodies, headers, typed values or URL query strings). It asks Apple FoundationModels on macOS 26+ through `Tape.app`, else a local Ollama on `127.0.0.1`, else builds the title itself. Tape refuses an Ollama address outside loopback. Set `TAPE_AUTO_TITLE=0` to turn it off.
+
+### Dictation (`Tape.app`)
+
+Dictation turns speech into text in the app in front, without making a recording.
+
+- **Microphone only, only while you dictate.** Tape listens from the moment you press the dictation shortcut (**⌃⌥Space** by default; change or turn it off under **Settings…**) until you release it, press it again, or press Esc. It records nothing from the screen, the browser or system audio, and adds nothing to the recordings library.
+- **Transcribed on your Mac, then deleted.** The audio goes, as a temporary 16 kHz WAV file, from `Tape.app` to the local daemon over `127.0.0.1`, and `whisper.cpp` transcribes it with the same local model as recordings. Both copies of the file are deleted as soon as it is transcribed, whether that worked or not. To answer back-to-back dictations quickly, the daemon keeps `whisper-server` running with the model loaded for 5 minutes after the last one; it listens only on a unix socket in a private temporary folder, not on the network, and stops when the daemon stops.
+- **Your vocabulary.** The names and terms you add under **Settings → Dictation → Vocabulary** are stored in `settings.json` and passed to `whisper.cpp` as its prompt.
+- **Optional cleanup.** With **Clean up the text with the local AI model** on (off by default), the transcript goes to the same local engine as recording titles (Apple FoundationModels through `Tape.app`, else a local Ollama on loopback) to remove filler words. Without either, Tape removes them itself.
+- **The text.** Tape keeps the last dictation in memory for **Copy Last Dictation** until it quits, and writes no dictation text to disk.
+- **Pasting and the Accessibility permission (optional).** Tape needs no Accessibility permission to record or to dictate. To paste a dictation for you, it needs **System Settings → Privacy & Security → Accessibility**, which it asks for only when you choose **Allow…** under **Settings → Dictation**. With it, Tape saves what is on your clipboard, puts the text there marked as transient (so clipboard history apps skip it), presses ⌘V, and puts the earlier clipboard back a second later (with any concealed or transient markers, such as a password manager's, intact), unless something else was copied meanwhile. Tape uses the permission for nothing else: it does not read other apps' windows or what you type. Without it, Tape copies the text and you paste it yourself.
 
 ### Browser extension (`Tape Capture`)
 
@@ -77,7 +88,7 @@ Tape keeps all local data on your Mac until you delete it, except recordings, wh
 - Recordings: `~/Library/Application Support/Tape/recordings/<id>/` (`meta.json`, `video.mp4`, `events.jsonl`, `transcript.json`, `transcript.vtt`, `poster.jpg`)
 - Models, synced extension copy, and MCP launcher: `~/Library/Application Support/Tape/{models,extension,bin}`
 - Daemon log: `~/Library/Logs/Tape/daemon.log`
-- Tape settings (data retention): `~/Library/Application Support/Tape/settings.json`
+- Tape settings (data retention, dictation's shortcut and vocabulary): `~/Library/Application Support/Tape/settings.json`
 - App preferences: `~/Library/Preferences/app.tape.recorder.plist` (microphone and active-tab toggles)
 - Extension local state: `chrome.storage.local` in your browser profile
 
@@ -91,7 +102,7 @@ To remove all Tape data from your Mac:
 2. Delete `/Applications/Tape.app` (or `~/Applications/Tape.app` for dev builds).
 3. Delete `~/Library/Application Support/Tape` (or your custom `TAPE_HOME`) and `~/Library/Logs/Tape`.
 4. Empty macOS Trash if you previously deleted recordings from the Tape library (`~/.Trash/tape-*`).
-5. Clear saved app preferences with `defaults delete app.tape.recorder`.
+5. Clear saved app preferences with `defaults delete app.tape.recorder`, and remove Tape from **System Settings → Privacy & Security → Accessibility** if you allowed it for dictation.
 6. Remove **Tape Capture** from `chrome://extensions`.
 7. Remove the `tape` MCP server entry from any agents you connected.
 

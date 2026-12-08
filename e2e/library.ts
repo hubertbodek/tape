@@ -70,6 +70,8 @@ export const libraryWith = (seed: readonly (string | undefined)[] = []) =>
           TAPE_FFMPEG: join(bin, "ffmpeg"),
           TAPE_FFPROBE: join(bin, "ffprobe"),
           TAPE_WHISPER: join(bin, "whisper-cli"),
+          // Dictation never starts a whisper-server that happens to be installed here (Homebrew's whisper.cpp has one).
+          TAPE_WHISPER_SERVER: "off",
           // Titles stay deterministic: no Ollama, whatever runs on this machine, and no Apple FoundationModels from a
           // Tape built in this checkout (apps/macos/.build) on macOS 26. A helper path that does not exist turns it off.
           TAPE_OLLAMA_URL: "http://127.0.0.1:1",

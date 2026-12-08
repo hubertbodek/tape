@@ -23,7 +23,25 @@ enum TitleGenerator {
         ("\u{00AB}", "\u{00BB}"),
     ]
 
+    /// Dictation cleanup (#98), invoked as `Tape --polish-dictation`. The daemon checks the answer is a cleanup
+    /// (POLISH_INSTRUCTIONS and sanitizePolish in apps/daemon/src/core/dictation.ts say the same).
+    static let polishInstructions = """
+        You clean up dictated text before it is pasted into a chat, a code review or a prompt.
+        Rules:
+        - Remove hesitations and filler words ("um", "uh", "like" used as filler; Polish "yyy", "eee", "no więc" used as filler).
+        - When the speaker corrects themselves ("at 5, no, at 6"), keep only the correction.
+        - Fix punctuation and capitalization. Split run-on sentences.
+        - Keep the speaker's language, words and meaning. Never translate, summarize, answer, or add anything.
+        - Keep code, file names, commands, URLs, product names and technical terms exactly as spoken, including English terms inside Polish speech.
+        - Output ONLY the cleaned text.
+        """
+
     static func generate(from prompt: String) async -> String? {
+        await respond(instructions: instructions, to: prompt).flatMap { sanitize($0) }
+    }
+
+    /// One answer from Apple's on-device model, or nil when it is unavailable (before macOS 26, Apple Intelligence off).
+    static func respond(instructions: String, to prompt: String) async -> String? {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         #if canImport(FoundationModels)
@@ -33,7 +51,7 @@ enum TitleGenerator {
             do {
                 let session = LanguageModelSession(instructions: instructions)
                 let response = try await session.respond(to: trimmed)
-                return sanitize(response.content)
+                return response.content
             } catch {
                 return nil
             }
@@ -83,8 +101,9 @@ enum TitleGenerator {
         return prefix.replacingOccurrences(of: #"[\s,.:;—–-]+$"#, with: "", options: .regularExpression)
     }
 
-    /// CLI entry point used before AppKit starts. Exit 0 with title on stdout, exit 2 when unavailable.
-    static func runCLI() -> Never {
+    /// CLI entry point used before AppKit starts. Exit 0 with the answer on stdout, exit 2 when unavailable.
+    /// `--generate-title` prints a title; `--polish-dictation` prints the cleaned dictation as the model wrote it.
+    static func runCLI(polish: Bool = false) -> Never {
         let data = FileHandle.standardInput.readDataToEndOfFile()
         guard let prompt = String(data: data, encoding: .utf8),
               !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -92,8 +111,9 @@ enum TitleGenerator {
             exit(1)
         }
         Task {
-            if let title = await generate(from: prompt) {
-                FileHandle.standardOutput.write(Data((title + "\n").utf8))
+            let answer = polish ? await respond(instructions: polishInstructions, to: prompt) : await generate(from: prompt)
+            if let answer {
+                FileHandle.standardOutput.write(Data((answer + "\n").utf8))
                 exit(0)
             }
             exit(2)

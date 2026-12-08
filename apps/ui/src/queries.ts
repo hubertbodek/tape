@@ -7,6 +7,8 @@ import { useEffect } from "react";
 import {
   api,
   fixtureMode,
+  type DictationPatch,
+  type DictationStatus,
   type Health,
   type ModelState,
   type Recording,
@@ -40,6 +42,7 @@ export const keys = {
   setup: ["setup"] as const,
   titles: ["titles"] as const,
   settings: ["settings"] as const,
+  dictation: ["dictation"] as const,
 };
 
 // Events and transcripts reach 100k rows. Structural sharing would deep-compare them on every refetch,
@@ -230,6 +233,23 @@ export function useSaveSettings() {
   });
 }
 
+/** Dictation (#98): the shortcut, pasting, cleanup and vocabulary, and whether the model is loaded. */
+export function useDictation() {
+  return useQuery({
+    queryKey: keys.dictation,
+    queryFn: ({ signal }) => api.dictation(signal),
+  });
+}
+
+/** Saves a dictation change; the daemon answers with the new status, which goes straight into the cache. */
+export function useSaveDictation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: DictationPatch) => api.saveDictation(patch),
+    onSuccess: (status) => qc.setQueryData(keys.dictation, status),
+  });
+}
+
 /** What each daemon stream event changes in the cache. A new event type is one more entry here. */
 const STREAM: Record<string, (data: unknown, qc: QueryClient) => void> = {
   // A recording started, stopped, was processed or renamed.
@@ -254,6 +274,8 @@ const STREAM: Record<string, (data: unknown, qc: QueryClient) => void> = {
   },
   // Settings saved, from this window or another one.
   settings: (data, qc) => qc.setQueryData(keys.settings, data as TapeSettings),
+  // Dictation settings saved, from this window or another one.
+  dictation: (data, qc) => qc.setQueryData(keys.dictation, data as DictationStatus),
 };
 
 /**

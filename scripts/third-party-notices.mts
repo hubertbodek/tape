@@ -398,7 +398,7 @@ async function generate(): Promise<string> {
     [
       ["Node.js (`Helpers/node`)", bins.node.version, "MIT", bins.node.url],
       ["FFmpeg (`Helpers/ffmpeg`, `Helpers/ffprobe`)", bins.ffmpeg.version, "LGPL-2.1-or-later", bins.ffmpeg.url],
-      ["whisper.cpp (`Helpers/whisper-cli`, with ggml)", bins.whisper.version, "MIT", bins.whisper.url],
+      ["whisper.cpp (`Helpers/whisper-cli`, `Helpers/whisper-server`, with ggml)", bins.whisper.version, "MIT", bins.whisper.url],
       ["Sparkle (`Frameworks/Sparkle.framework`)", bins.sparkle.version, "MIT", bins.sparkle.url],
     ],
   );
@@ -452,7 +452,7 @@ This software is based in part on the work of the Independent JPEG Group.
 
 Full license files ship at \`Contents/Resources/licenses/ffmpeg-COPYING.LGPLv2.1\`, \`Contents/Resources/licenses/ffmpeg-LICENSE.md\`, and \`Contents/Resources/licenses/ffmpeg-NOTICE.txt\`.
 
-### whisper.cpp ${bins.whisper.version} (\`whisper-cli\`, with ggml)
+### whisper.cpp ${bins.whisper.version} (\`whisper-cli\`, \`whisper-server\`, with ggml)
 
 Licensed under the MIT License. Built unmodified from ${bins.whisper.url} (SHA-256 \`${bins.whisper.sha256}\`). \`ggml\` is part of the same source tree and license.
 
@@ -462,13 +462,15 @@ CMake flags:
 cmake -G "Unix Makefiles" ${bins.whisper.flags.join(" ")}
 \`\`\`
 
-Additional notices for code compiled into \`whisper-cli\`:
+Additional notices for code compiled into \`whisper-cli\` and \`whisper-server\`:
 
 - YaRN (\`ggml/src/ggml-cpu/ops.cpp\` and the embedded Metal kernel \`ggml/src/ggml-metal/kernels/rope.metal\`): MIT License, Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng.
 - \`examples/miniaudio.h\`: Public Domain (Unlicense) or MIT No Attribution.
 - \`examples/stb_vorbis.c\`: Public Domain (Unlicense) or MIT License.
+- \`examples/server/httplib.h\` (cpp-httplib, in \`whisper-server\`): MIT License, Copyright (c) 2025 Yuji Hirose.
+- \`examples/json.hpp\` (nlohmann/json, in \`whisper-server\`): MIT License, Copyright (c) 2013-2022 Niels Lohmann.
 
-The full license and YaRN notice ship at \`Contents/Resources/licenses/whisper.cpp-LICENSE\`.
+The full license, the YaRN notice and the cpp-httplib and nlohmann/json notices ship at \`Contents/Resources/licenses/whisper.cpp-LICENSE\`.
 
 ### Sparkle ${bins.sparkle.version} (\`Sparkle.framework\`)
 

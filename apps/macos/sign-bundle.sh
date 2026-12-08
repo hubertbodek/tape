@@ -51,7 +51,7 @@ if [[ "$MODE" == release ]]; then
   if (( ${#NODE_ENTITLEMENTS} )); then
     sign --identifier app.tape.recorder.node "${NODE_ENTITLEMENTS[@]}" "$HELPERS/node"
   fi
-  for tool in ffmpeg ffprobe whisper-cli; do
+  for tool in ffmpeg ffprobe whisper-cli whisper-server; do
     sign --identifier "app.tape.recorder.$tool" "$HELPERS/$tool"
   done
 fi
