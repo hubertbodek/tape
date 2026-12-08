@@ -3,7 +3,7 @@
 // "worst" is the realistic worst case: the longest values the daemon accepts, every status at once, missing optional
 // fields, non-Latin text, a three-hour recording with 1,400 events. It is the regression test for the next layout change.
 import { recordingRef } from "@tape/daemon/refs";
-import type { AgentList, Health, IndexedEvent, Recording, TranscriptSegment } from "../api.ts";
+import type { AgentList, Health, IndexedEvent, OcrFrame, Recording, TranscriptSegment } from "../api.ts";
 
 export const DATASETS = ["demo", "worst", "empty", "one", "huge"] as const;
 export type Dataset = (typeof DATASETS)[number];
@@ -13,6 +13,8 @@ export interface Fixture {
   recordings: Recording[];
   events: Record<string, IndexedEvent[]>;
   transcript: Record<string, TranscriptSegment[]>;
+  /** The text on screen per recording (ocr.json); none when absent. */
+  ocr?: Record<string, OcrFrame[]>;
   agents: AgentList;
 }
 
@@ -107,7 +109,27 @@ const demoTranscript: TranscriptSegment[] = [
   { startMs: 9000, endMs: 13_500, text: "I click save and nothing happens." },
 ];
 
-const demoHealth: Health = { ok: true, recording: null, extensions: [{ id: "ext1", name: "Helium 141", kind: "chromium" }] };
+/** A terminal beside the browser: text only OCR finds. */
+const demoOcr: OcrFrame[] = [
+  { ms: 0, text: "Checkout\nSave", blocks: [] },
+  {
+    ms: 11_000,
+    text: "$ npm run dev\nError: connect ECONNREFUSED 127.0.0.1:5432",
+    blocks: [
+      { text: "$ npm run dev", box: { x: 0.52, y: 0.62, w: 0.12, h: 0.02 } },
+      {
+        text: "Error: connect ECONNREFUSED 127.0.0.1:5432",
+        box: { x: 0.52, y: 0.65, w: 0.36, h: 0.02 },
+      },
+    ],
+  },
+];
+
+const demoHealth: Health = {
+  ok: true,
+  recording: null,
+  extensions: [{ id: "ext1", name: "Helium 141", kind: "chromium" }],
+};
 
 function agents(over: Partial<Record<string, Partial<AgentList["agents"][number]>>> = {}): AgentList {
   const node = "/opt/homebrew/bin/node";
@@ -193,6 +215,7 @@ const demo: Fixture = {
   recordings: demoRecordings,
   events: Object.fromEntries(demoRecordings.map((r) => [r.id, demoEvents])),
   transcript: Object.fromEntries(demoRecordings.map((r) => [r.id, demoTranscript])),
+  ocr: Object.fromEntries(demoRecordings.map((r) => [r.id, demoOcr])),
   agents: agents(),
 };
 

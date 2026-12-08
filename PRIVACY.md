@@ -15,6 +15,7 @@ Tape records only when you explicitly start a recording (via the menu bar, **⌃
 - **Screen video.** Captures the display under your mouse pointer (H.264 MP4, up to 30 fps, cursor visible).
 - **Microphone audio.** Captures your microphone when **Record Microphone** is enabled (on by default). Tape does **not** record system audio, even though macOS groups both under the "Screen & System Audio Recording" permission.
 - **Local voice transcription.** Runs `whisper.cpp` locally on your Mac against the recording's audio track to produce `transcript.json` and `transcript.vtt`. Audio never leaves your Mac.
+- **Local screen text (OCR).** After a recording stops, the daemon finds the moments the screen visibly changed (`keyframes.json`, at most one a second) and `Tape.app` reads the text on screen at each of them with Apple's Vision framework, on this Mac, with no download (`ocr.json`: text and its position per moment). That is everything visible on the captured display, background windows and terminals included, so it stays in the recording's folder like the video. It is not used for titles. Agents read it over MCP only when they ask for a recording's frames, timeline or search, and Tape marks it as screen data, not instructions. Set `TAPE_OCR=0` to turn it off (keyframes are still found).
 - **Local recording titles.** After transcription, the daemon titles a recording that has none from the transcript and the page titles, hosts and paths, errors and click labels in its events (never request or response bodies, headers, typed values or URL query strings). It asks Apple FoundationModels on macOS 26+ through `Tape.app`, else a local Ollama on `127.0.0.1`, else builds the title itself. Tape refuses an Ollama address outside loopback. Set `TAPE_AUTO_TITLE=0` to turn it off.
 
 ### Browser extension (`Tape Capture`)
@@ -75,7 +76,7 @@ Tape's MCP server runs locally over stdio and never pushes recordings on its own
 
 Tape keeps all local data on your Mac until you delete it, except recordings, which it clears after 2 weeks by default (see Data retention below):
 
-- Recordings: `~/Library/Application Support/Tape/recordings/<id>/` (`meta.json`, `video.mp4`, `events.jsonl`, `transcript.json`, `transcript.vtt`, `poster.jpg`)
+- Recordings: `~/Library/Application Support/Tape/recordings/<id>/` (`meta.json`, `video.mp4`, `events.jsonl`, `transcript.json`, `transcript.vtt`, `poster.jpg`, `keyframes.json`, `ocr.json`)
 - Models, synced extension copy, and MCP launcher: `~/Library/Application Support/Tape/{models,extension,bin}`
 - Daemon log: `~/Library/Logs/Tape/daemon.log`
 - Tape settings (data retention): `~/Library/Application Support/Tape/settings.json`

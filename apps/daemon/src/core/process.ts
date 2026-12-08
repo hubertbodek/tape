@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { extractFrame, probe } from "./media.ts";
+import { indexScreen, type ScreenIndex, type ScreenOptions } from "./screen.ts";
 import type { RecordingStore } from "./store.ts";
 import { generateTitle, type TitleOptions } from "./title.ts";
 import { modelPath, transcribe, writeTranscript } from "./transcribe.ts";
@@ -14,14 +15,17 @@ export interface ProcessOptions {
   model?: () => string;
   /** The VAD model to use, null for none; default: next to the whisper model. */
   vad?: () => string | null;
+  /** Visual-change keyframes and on-screen text (screen.ts); `false` skips both. */
+  screen?: ScreenOptions | false;
   /** Local auto-title options (Apple FoundationModels → local Ollama → deterministic). */
   title?: TitleOptions;
   onStatus?: (meta: RecordingMeta) => void;
 }
 
 /**
- * Turns a stopped recording into a readable one: measures the video, makes a poster,
- * transcribes the voice locally. Safe to run again on the same recording.
+ * Turns a stopped recording into a readable one: measures the video, makes a poster, transcribes the voice and
+ * finds the keyframes and their text locally. Safe to run again on the same recording: keyframes already on disk
+ * are kept, so a transcript that waited for its model does not read the screen twice.
  */
 export async function processRecording(store: RecordingStore, id: string, opts: ProcessOptions = {}): Promise<RecordingMeta> {
   const notify = (m: RecordingMeta) => {
@@ -56,6 +60,12 @@ export async function processRecording(store: RecordingStore, id: string, opts: 
     const poster = await extractFrame(videoFile, Math.min(1000, info.durationMs / 2), { size: "small", durationMs: info.durationMs });
     await writeFile(store.file(id, "poster.jpg"), poster);
 
+    // Reading the screen (decoder and Neural Engine) runs beside whisper; its meta lands after the transcript's, never at once.
+    const screenTask: Promise<ScreenIndex | { error: string }> | null =
+      opts.screen === false || existsSync(store.file(id, "keyframes.json"))
+        ? null
+        : indexScreen(videoFile, info.durationMs, opts.screen ?? {}).catch((err: Error) => ({ error: err.message.slice(0, 500) }));
+
     const model = (opts.model ?? modelPath)();
     if (info.hasAudio && opts.transcribe !== false && !existsSync(model)) {
       // Recording works without the model; the daemon transcribes this one once the download finishes.
@@ -76,6 +86,27 @@ export async function processRecording(store: RecordingStore, id: string, opts: 
       }
     }
 
+    if (screenTask) {
+      const screen = await screenTask;
+      if ("error" in screen) {
+        meta = await store.updateMeta(id, (m) => {
+          m.screen = { status: "failed", error: screen.error };
+        });
+      } else {
+        await store.writeScreen(id, screen.keyframes, screen.ocr);
+        meta = await store.updateMeta(id, (m) => {
+          m.screen = {
+            status: "done",
+            keyframes: screen.keyframes.length,
+            ...(screen.ocr && { ocr: "vision" as const }),
+            tookMs: screen.tookMs,
+            ...(screen.ocrError && { error: `OCR failed: ${screen.ocrError}` }),
+          };
+        });
+      }
+    }
+
+    // OCR text stays out of the title prompt: it is whatever the screen showed, background windows included.
     // Never over a title the user set; a generated one is redone, e.g. once a waiting transcript arrives.
     let generatedTitle: string | undefined;
     if (!meta.title || meta.titleGenerated) {
