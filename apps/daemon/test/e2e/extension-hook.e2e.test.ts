@@ -539,6 +539,32 @@ it("keeps real failures for a screenshot, without running the page's code or rea
     };
     console.warn("Save failed", state);
     console.warn("bad buffer", new Float32Array(4_000_000), new Map([["a", 1]]));
+    // Nor a subclass's own size or length, nor the stack of a thrown object that is no Error.
+    class Counted extends Map<string, number> {
+      get size() {
+        ran++;
+        return 7;
+      }
+    }
+    class Samples extends Float32Array {
+      get length() {
+        ran++;
+        return 9;
+      }
+    }
+    console.warn("subclasses", new Counted([["a", 1]]), new Samples(2));
+    await new Promise((resolve) => {
+      window.addEventListener("error", resolve, { once: true });
+      setTimeout(() => {
+        throw {
+          code: 7,
+          get stack() {
+            ran++;
+            return "the page's own";
+          },
+        };
+      });
+    });
     await new Promise((resolve) => {
       const img = new Image();
       img.onerror = resolve;
@@ -592,6 +618,8 @@ it("keeps real failures for a screenshot, without running the page's code or rea
   expect(events.flatMap((e) => (e.kind === "console" ? [`${e.level}: ${e.message}`] : []))).toEqual([
     `warn: Save failed {"code":500,"live":[getter],"toJSON":[function toJSON],"nested":[Object],"list":[Array(3)],"text":"${"y".repeat(200)}…"}`,
     "warn: bad buffer [Float32Array(4000000)] [Map(1)]",
+    "warn: subclasses [Map(1)] [Float32Array(2)]",
+    'error: {"code":7,"stack":[getter]}',
   ]);
 
   // The tab moves on to another page: what failed to load on the last one is not this page's context.

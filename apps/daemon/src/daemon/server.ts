@@ -547,6 +547,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     json,
     sendFile,
     withRefs,
+    trustedOrigin: (req) => trustedOrigin(req, port, extensions),
     snapshotWaitMs: opts.snapshotWaitMs,
   });
 

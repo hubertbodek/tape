@@ -236,4 +236,13 @@ final class CaptureControllerTests: XCTestCase {
         XCTAssertNil(CaptureController.appName(path: "/usr/bin/curl"))
         XCTAssertNil(CaptureController.appName(path: "/tmp/.app/x"))
     }
+
+    func testAnAppThatIsNoBundleGoesByItsProcessName() {
+        // Without a name the daemon would ask every browser for its context, for a picture of another app.
+        XCTAssertEqual(CaptureController.appName(path: "/opt/homebrew/bin/python3", process: "Python"), "Python")
+        XCTAssertEqual(CaptureController.appName(path: nil, process: "java"), "java")
+        XCTAssertEqual(CaptureController.appName(path: "/Applications/Google Chrome.app", process: "Chrome"), "Google Chrome")
+        XCTAssertNil(CaptureController.appName(path: "/usr/bin/curl", process: nil))
+        XCTAssertNil(CaptureController.appName(path: nil, process: ""))
+    }
 }

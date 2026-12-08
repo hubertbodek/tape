@@ -51,6 +51,8 @@ export interface ScreenshotDeps {
   sendFile: (req: IncomingMessage, res: ServerResponse, file: string, type?: string) => Promise<unknown>;
   /** Adds `ref` and `link` to a meta, as every recording answer has them. */
   withRefs: (meta: RecordingMeta) => unknown;
+  /** The server's own rule for requests that change something: no Origin, Tape's viewer or Tape's extension. */
+  trustedOrigin: (req: IncomingMessage) => boolean;
   snapshotWaitMs?: number;
 }
 
@@ -265,6 +267,9 @@ export function createScreenshots(deps: ScreenshotDeps) {
     }
     await writeAtomic(id, "image.png", png);
     if (file) await rename(store.file(id, STAGED), store.file(id, "annotations.json"));
+    // The poster first: a library that reads the new revision asks for the poster under that revision's
+    // address once, so the one on disk must already be the new picture's.
+    await writePoster(id);
     const meta = await store.updateMeta(id, (m) => {
       if (!m.screenshot) return;
       m.screenshot.width = width;
@@ -272,7 +277,6 @@ export function createScreenshots(deps: ScreenshotDeps) {
       m.screenshot.revision = (m.screenshot.revision ?? 1) + 1;
       if (file) markAnnotated(m, file);
     });
-    await writePoster(id);
     deps.changed(meta);
     return meta;
   }
@@ -324,7 +328,7 @@ export function createScreenshots(deps: ScreenshotDeps) {
       // This file holds what an annotation hides, and only Tape.app's editor reads it. A page on another
       // site cannot read a picture's pixels, but it must not get to embed this one either.
       const site = req.headers["sec-fetch-site"];
-      if (site !== undefined && site !== "same-origin" && site !== "none") {
+      if ((site !== undefined && site !== "same-origin" && site !== "none") || !deps.trustedOrigin(req)) {
         deps.json(res, 403, { error: "forbidden origin" });
         return true;
       }

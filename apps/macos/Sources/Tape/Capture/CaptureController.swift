@@ -96,8 +96,16 @@ import ScreenCaptureKit
     /// The app's name as its bundle is called: "Google Chrome" for /Applications/Google Chrome.app, also
     /// for a helper inside it. The daemon names a browser the same way, from its executable's path.
     nonisolated static func appName(_ app: NSRunningApplication?) -> String? {
-        guard let url = app?.bundleURL ?? app?.executableURL else { return nil }
-        return appName(path: url.path)
+        guard let app else { return nil }
+        return appName(path: (app.bundleURL ?? app.executableURL)?.path, process: app.localizedName ?? app.executableURL?.lastPathComponent)
+    }
+
+    /// An app that is no bundle (a program started from a terminal) goes by its process name. No browser
+    /// runs that way, and with a name the daemon asks no browser; without one it would ask them all.
+    nonisolated static func appName(path: String?, process: String?) -> String? {
+        if let path, let name = appName(path: path) { return name }
+        guard let process, !process.isEmpty else { return nil }
+        return process
     }
 
     nonisolated static func appName(path: String) -> String? {

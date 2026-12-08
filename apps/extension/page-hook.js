@@ -752,6 +752,14 @@
   // (A Proxy's ownKeys and getOwnPropertyDescriptor traps still run; nothing can read a Proxy without them.)
   const PREVIEW_KEYS = 20;
   const PREVIEW_TEXT = 200;
+  // The built-in getters, so a subclass's own `size`, `length` or Symbol.toStringTag is not what runs.
+  const builtin = (proto, key) => Object.getOwnPropertyDescriptor(proto, key).get;
+  const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
+  const typedName = builtin(typedArray, Symbol.toStringTag);
+  const typedLength = builtin(typedArray, "length");
+  const bufferLength = builtin(ArrayBuffer.prototype, "byteLength");
+  const mapSize = builtin(Map.prototype, "size");
+  const setSize = builtin(Set.prototype, "size");
   function previewValue(v) {
     if (typeof v === "string") return JSON.stringify(v.length > PREVIEW_TEXT ? `${v.slice(0, PREVIEW_TEXT)}…` : v);
     if (typeof v === "object" && v !== null) return Array.isArray(v) ? `[Array(${v.length})]` : "[Object]";
@@ -762,9 +770,10 @@
     try {
       if (v instanceof Error || (typeof Element !== "undefined" && v instanceof Element)) return describe(v, 1);
       // Their size, not their contents: Object.keys on a typed array makes a string of every index.
-      if (ArrayBuffer.isView(v)) return `[${Object.prototype.toString.call(v).slice(8, -1)}(${v.length ?? v.byteLength})]`;
-      if (v instanceof ArrayBuffer) return `[ArrayBuffer(${v.byteLength})]`;
-      if (v instanceof Map || v instanceof Set) return `[${v instanceof Map ? "Map" : "Set"}(${v.size})]`;
+      if (ArrayBuffer.isView(v)) return typedName.call(v) ? `[${typedName.call(v)}(${typedLength.call(v)})]` : "[DataView]";
+      if (v instanceof ArrayBuffer) return `[ArrayBuffer(${bufferLength.call(v)})]`;
+      if (v instanceof Map) return `[Map(${mapSize.call(v)})]`;
+      if (v instanceof Set) return `[Set(${setSize.call(v)})]`;
       const isArray = Array.isArray(v);
       const keys = isArray ? null : Object.keys(v);
       const count = isArray ? v.length : keys.length;
@@ -816,7 +825,8 @@
       level: "error",
       origin: "exception",
       message: e.error ? show(e.error) : e.message,
-      stack: (e.error && e.error.stack) || `at ${e.filename}:${e.lineno}:${e.colno}`,
+      // Outside a recording only an Error's stack is read: on another object it may be a getter of the page's.
+      stack: ((enabled || e.error instanceof Error) && e.error && e.error.stack) || `at ${e.filename}:${e.lineno}:${e.colno}`,
     });
   });
   window.addEventListener("unhandledrejection", (e) => {

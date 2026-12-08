@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { request } from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { DAY_MS } from "../src/core/retention.ts";
 import {
@@ -511,6 +511,9 @@ describe("screenshot: daemon and MCP", () => {
       expect(refused, site).toMatchObject({ status: 403 });
       expect(refused.bytes, site).toBeLessThan(100);
     }
+    // A request that names another site as its Origin is refused whatever else it says, as a write would be.
+    expect((await get("original.png", { origin: "https://evil.example" })).status).toBe(403);
+    expect((await get("original.png", { origin: daemon.url })).status).toBe(200);
     // The flattened picture is served as before, and both answer HEAD like the daemon's other files.
     expect((await get("image.png", { "sec-fetch-site": "cross-site" })).status).toBe(200);
     expect(await get("original.png", {}, "HEAD")).toMatchObject({ status: 200, policy: "same-origin", bytes: 0 });
@@ -527,6 +530,18 @@ describe("screenshot: daemon and MCP", () => {
     expect((await fetch(`${base}/image`, { method: "PUT", body: new Uint8Array(narrow) })).status).toBe(200);
     await daemon.processed(shot.id);
     expect(jpegSize(await readFile(poster))).toEqual({ width: 270, height: 360 });
+
+    // A library that reads the new revision asks for the poster once, under that revision's address: when
+    // the revision is written, the poster on disk is already the new picture's.
+    const update = daemon.store.updateMeta.bind(daemon.store);
+    const atRevision: Array<{ width: number; height: number }> = [];
+    const spy = vi.spyOn(daemon.store, "updateMeta").mockImplementation(async (id, change) => {
+      if (id === shot.id) atRevision.push(jpegSize(await readFile(poster)));
+      return update(id, change);
+    });
+    expect((await fetch(`${base}/image`, { method: "PUT", body: new Uint8Array(solidPng(400, 300, [30, 30, 200])) })).status).toBe(200);
+    spy.mockRestore();
+    expect(atRevision).toEqual([{ width: 400, height: 300 }]);
 
     // A picture ffmpeg cannot read (a PNG header and nothing else): no poster can be made of it, and the
     // one on disk shows the picture from before this save.
