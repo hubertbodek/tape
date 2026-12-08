@@ -758,7 +758,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         if (sub === "redactions" && method === "PATCH") {
           const patch = (await readBody(req, 64 * 1024)) as RedactionsPatch;
           const durationMs = (await store.readMeta(id)).durationMs ?? 0;
-          const next = await store.updateRedactions(id, (r) => applyRedactionsPatch(r, patch ?? {}, durationMs));
+          const next = await store.updateRedactions(id, (r) => applyRedactionsPatch(r, patch, durationMs));
           return json(res, 200, { regions: next.regions });
         }
         if (sub === "video") return sendFile(req, res, store.file(id, "video.mp4"), "video/mp4");

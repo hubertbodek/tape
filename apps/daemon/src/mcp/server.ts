@@ -73,9 +73,15 @@ async function readAgentOcr(store: RecordingStore, id: string): Promise<OcrFrame
     ocr &&
     ocr.map((f) => {
       const hidden = masksAt(drawn, f.ms);
-      const shown = hidden.length ? f.blocks.filter((b) => !hidden.some((r) => iou(r.box, b.box) > 0)) : f.blocks;
-      const text = shown.length === f.blocks.length ? f.text : shown.map((b) => b.text).join("\n");
-      return { ms: f.ms, text: scrubText(text), blocks: [] };
+      if (!hidden.length) return { ms: f.ms, text: scrubText(f.text), blocks: [] };
+      // Scrubbed whole first, so a secret spanning lines (a private key) is found even where a box hides its start.
+      const lines = scrubText(f.blocks.map((b) => b.text).join("\n")).split("\n");
+      const kept: string[] = [];
+      for (const b of f.blocks) {
+        const own = lines.splice(0, b.text.split("\n").length);
+        if (!hidden.some((r) => iou(r.box, b.box) > 0)) kept.push(...own);
+      }
+      return { ms: f.ms, text: kept.join("\n"), blocks: [] };
     })
   );
 }

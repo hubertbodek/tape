@@ -1183,6 +1183,11 @@ try {
       () => false,
     );
     const redactionRow = rowShown ? await row.textContent() : null;
+    // The dialog fades in: shoot it open, not half drawn.
+    await viewer
+      .getByRole("dialog")
+      .evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {}))))
+      .catch(() => {});
     await viewer.screenshot({ path: join(EVIDENCE, "ui", "redactions.png") });
     check(
       "viewer lists the key hidden from agents: Redacted N regions → 0:1x and its kind",

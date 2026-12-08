@@ -40,15 +40,16 @@ const contains = (outer: OcrBox, inner: OcrBox, e = 0.002) =>
   inner.y + inner.h <= outer.y + outer.h + e;
 
 /**
- * Adds what a detector found for [fromMs, toMs], except what a region covering fromMs already masks whole, and a
- * secret the user turned off: one of the same kind at the same spot stays off when another frame shows it.
+ * Adds what a detector found for [fromMs, toMs], except what a found region already masks whole for all of that time,
+ * and a secret the user turned off: one of the same kind at the same spot stays off when another frame shows it.
+ * A drawn box never stands in for a find: the user may remove it.
  */
 export function addFound(r: Redactions, found: ReadonlyArray<{ kind: SecretKind; box: OcrBox }>, fromMs: number, toMs: number): number {
   let added = 0;
   for (const f of found) {
     const here = r.regions.filter((g) => covers(g, fromMs));
     const known =
-      here.some((g) => g.enabled && contains(g.box, f.box)) ||
+      here.some((g) => g.enabled && g.source === "auto" && g.toMs >= toMs && contains(g.box, f.box)) ||
       here.some((g) => !g.enabled && g.kind === f.kind && iou(g.box, f.box) >= SAME_SPOT);
     if (known) continue;
     r.regions.push({ id: randomUUID().slice(0, 8), kind: f.kind, box: f.box, fromMs, toMs, enabled: true, source: "auto" });
@@ -100,12 +101,14 @@ export async function masksFor(
       try {
         const pages = await ocrAt(video, unread, { helper, durationMs: opts.durationMs, timeoutMs: opts.timeoutMs });
         const read = pages.filter((p) => !p.failed);
-        current = await store.updateRedactions(id, (r) => {
+        const record = (r: Redactions) => {
           for (const page of read) {
             addFound(r, detectSecrets(page.blocks), page.ms, page.ms);
             if (!r.scanned.includes(page.ms)) r.scanned.push(page.ms);
           }
-        });
+        };
+        // What was found is masked now even when it cannot be saved for next time.
+        current = await store.updateRedactions(id, record).catch(() => (record(current), current));
         const failed = pages.length - read.length;
         if (failed)
           note = `Automatic secret masking could not read ${failed} frame${failed === 1 ? "" : "s"}. Only areas found earlier or drawn by the user are masked there.`;
@@ -136,8 +139,15 @@ const bad = (message: string) => Object.assign(new Error(message), { status: 400
 
 /** Applies the viewer's changes. Throws a 400-style error on a malformed patch; nothing is applied then. */
 export function applyPatch(r: Redactions, patch: RedactionsPatch, durationMs: number): void {
-  const { enabled = {}, remove = [], add = [] } = (patch ?? {}) as RedactionsPatch;
-  if (typeof enabled !== "object" || enabled === null || Array.isArray(enabled)) throw bad("enabled must map region ids to true or false");
+  if (typeof patch !== "object" || patch === null || Array.isArray(patch)) throw bad("the body must be an object");
+  const { enabled = {}, remove = [], add = [] } = patch;
+  if (
+    typeof enabled !== "object" ||
+    enabled === null ||
+    Array.isArray(enabled) ||
+    Object.values(enabled).some((v) => typeof v !== "boolean")
+  )
+    throw bad("enabled must map region ids to true or false");
   if (!Array.isArray(remove) || remove.some((x) => typeof x !== "string")) throw bad("remove must list region ids");
   if (!Array.isArray(add) || add.length > MAX_ADD) throw bad(`add must list at most ${MAX_ADD} boxes`);
   const boxes = add.map((a) => {
@@ -148,8 +158,9 @@ export function applyPatch(r: Redactions, patch: RedactionsPatch, durationMs: nu
     if ((a.fromMs !== undefined && !time(a.fromMs)) || (a.toMs !== undefined && !time(a.toMs)))
       throw bad("fromMs and toMs must be times in ms");
     const fromMs = Math.round(a.fromMs ?? 0);
+    if (a.toMs !== undefined && a.toMs < fromMs) throw bad("toMs must not be before fromMs");
     // Without an end, the whole recording; before processing measured it, every frame there will be.
-    const toMs = a.toMs !== undefined && a.toMs >= fromMs ? Math.round(a.toMs) : Math.max(fromMs, durationMs || WHOLE);
+    const toMs = a.toMs !== undefined ? Math.round(a.toMs) : Math.max(fromMs, durationMs || WHOLE);
     return { box, fromMs, toMs };
   });
   for (const [regionId, on] of Object.entries(enabled)) {

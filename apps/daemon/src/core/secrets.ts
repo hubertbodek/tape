@@ -51,17 +51,20 @@ const URL_PASSWORD = /[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:([^\s@/]+)@/gi;
  * the key names a secret. camelCase keys are code, where the value is an expression; quoted literals there are
  * QUOTED_PAIR's.
  */
-const ENV_LINE = /(?:^|[\s;$#>-])(?:export\s+|set\s+)?([A-Z][A-Z0-9_]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)*)\s*(=|:\s)\s*(.*?)\s*$/;
+const ENV_KEY = String.raw`(?:^|[\s;$#>-])(?:export\s+|set\s+)?([A-Z][A-Z0-9_]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)*)`;
+/** KEY=value first, then KEY: value, so "run: DB_PASSWORD=…" is read as the assignment it holds. */
+const ENV_LINES = [new RegExp(`${ENV_KEY}\\s*(=)\\s*(.*?)\\s*$`), new RegExp(`${ENV_KEY}\\s*(:)\\s+(.*?)(?:\\s+#.*)?\\s*$`)];
 /** An Authorization header's credentials, in a curl command or a request dump. */
 const BEARER = /\b(?:Bearer|Basic|Token)\s+([A-Za-z0-9._~+/=-]{16,})/g;
 // Whole words inside the key: PASSWORD and DBPASSWORD, not LOG_PASSTHROUGH or SECRETARY.
 const ENV_SECRET_KEY =
-  /PASS(?:WORD|WD|PHRASE)?(?![A-Z])|PWD|SECRET(?![A-Z])|TOKEN(?![A-Z])|(?:^|_)KEY$|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIALS?|(?:^|_)AUTH(?:_|$)/;
+  /PASS(?:WORD|WD|PHRASE)?(?![A-Z])|PWD|(?:^|_)PIN$|SECRET(?![A-Z])|TOKEN(?![A-Z])|(?:^|_)KEY$|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIALS?|(?:^|_)AUTH(?:_|$)/;
 /** A key whose value may be all digits: a numeric password, where TOKEN_TTL=3600 or API_KEY_ID=42 is not one. */
 const NUMERIC_PASSWORD_KEY = /PASS(?:WORD|WD|PHRASE)?(?![A-Z])|PWD|(?:^|_)PIN$/;
 /** "key": "value" in JSON, YAML, TOML or code: the quoted value, when the key names a secret. */
 const QUOTED_PAIR = /(["']?)([A-Za-z][\w.-]*)\1\s*[:=]\s*(["'])([^"'\s]{6,})\3/g;
-const QUOTED_SECRET_KEY = /pass(?:word|wd)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential/i;
+const QUOTED_SECRET_KEY =
+  /pass(?:word|wd|phrase)?(?![a-z])|secret(?![a-z])|token(?![a-z])|api[_-]?key|access[_-]?key|private[_-]?key|credential/i;
 const PEM_BEGIN = /BEGIN [A-Z0-9 ]*PRIVATE KEY/;
 const PEM_END = /END [A-Z0-9 ]*PRIVATE KEY/;
 const PEM_BODY = /^[A-Za-z0-9+/=]{16,}$/;
@@ -186,15 +189,20 @@ export function findSecrets(lines: readonly string[]): SecretSpan[] {
       const at = m.index + m[0].length - 1 - m[1]!.length;
       if (!placeholder(m[1]!)) add(line, at, at + m[1]!.length, "password");
     }
-    const env = ENV_LINE.exec(text);
-    const value = env?.[3] ?? "";
-    // A lowercase key set to a bare name without digits is code (token = data), not a value.
-    const code = env && /[a-z]/.test(env[1]!) && /^[A-Za-z_$][\w$]*;?$/.test(value) && !/\d/.test(value);
-    // After a colon, prose is as likely as YAML ("TOKEN: Expired"): one word with a digit or a symbol only.
-    const prose = env?.[2] !== "=" && (/\s/.test(value) || /^[A-Za-z]+$/.test(value));
-    const key = env?.[1]!.toUpperCase() ?? "";
-    if (env && !code && !prose && ENV_SECRET_KEY.test(key) && !placeholder(value, { numeric: NUMERIC_PASSWORD_KEY.test(key) })) {
-      add(line, text.lastIndexOf(value), text.lastIndexOf(value) + value.length, "env-secret");
+    for (const rule of ENV_LINES) {
+      const env = rule.exec(text);
+      if (!env) continue;
+      const value = env[3]!;
+      // A lowercase key set to a bare name without digits is code (token = data), not a value.
+      const code = /[a-z]/.test(env[1]!) && /^[A-Za-z_$][\w$]*;?$/.test(value) && !/\d/.test(value);
+      // After a colon, prose is as likely as YAML ("TOKEN: Expired!"): one word with a digit only.
+      const prose = env[2] === ":" && (/\s/.test(value) || !/\d/.test(value));
+      const key = env[1]!.toUpperCase();
+      if (!code && !prose && ENV_SECRET_KEY.test(key) && !placeholder(value, { numeric: NUMERIC_PASSWORD_KEY.test(key) })) {
+        const at = env.index + env[0].lastIndexOf(value);
+        add(line, at, at + value.length, "env-secret");
+        break;
+      }
     }
     for (const m of text.matchAll(QUOTED_PAIR)) {
       if (!QUOTED_SECRET_KEY.test(m[2]!) || placeholder(m[4]!)) continue;
@@ -229,31 +237,21 @@ export function scrubText(text: string): string {
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
 /**
- * The part of `block` that shows characters [start, end). Vision gives one box per line, so the position is estimated
- * from character counts, exact in monospace (terminals, editors) and close in proportional fonts; a margin of two
- * characters each side and a little height absorbs the difference. A secret taking most of the line masks all of it.
+ * The box that masks a secret in `block`: the whole line, a little taller. Vision gives one box per line, and where a
+ * secret sits inside it can only be estimated from character counts, which drift by a word or more in proportional
+ * fonts. The text agents read keeps the rest of the line, with the secret replaced.
  */
-export function spanBox(block: OcrBlock, start: number, end: number): OcrBox {
-  const { box, text } = block;
-  const n = Math.max(1, text.length);
-  const char = box.w / n;
-  let x0 = box.x;
-  let x1 = box.x + box.w;
-  if ((end - start) / n < 0.6) {
-    // Counting characters drifts in a proportional font, more the further along the line: the margin grows with it,
-    // and a secret that ends the line is masked to its end.
-    x0 = Math.max(box.x - char / 2, box.x + start * char - Math.max(2, start * 0.1) * char);
-    x1 = n - end <= 3 ? x1 + char / 2 : Math.min(box.x + box.w + char / 2, box.x + end * char + Math.max(2, end * 0.1) * char);
-  }
-  const y0 = clamp01(box.y - box.h * 0.2);
-  const y1 = clamp01(box.y + box.h * 1.2);
-  const left = clamp01(x0 - 0.002);
-  const right = clamp01(x1 + 0.002);
+export function lineBox(block: OcrBlock): OcrBox {
+  const { box } = block;
+  const left = clamp01(box.x - 0.004);
+  const right = clamp01(box.x + box.w + 0.004);
+  const top = clamp01(box.y - box.h * 0.2);
+  const bottom = clamp01(box.y + box.h * 1.2);
   const round = (v: number) => Math.round(v * 10000) / 10000;
-  return { x: round(left), y: round(y0), w: round(right - left), h: round(y1 - y0) };
+  return { x: round(left), y: round(top), w: round(right - left), h: round(bottom - top) };
 }
 
 /** The boxes to mask in one frame's OCR blocks, one per secret. */
 export function detectSecrets(blocks: readonly OcrBlock[]): Array<{ kind: SecretKind; box: OcrBox }> {
-  return findSecrets(blocks.map((b) => b.text)).map((s) => ({ kind: s.kind, box: spanBox(blocks[s.line]!, s.start, s.end) }));
+  return findSecrets(blocks.map((b) => b.text)).map((s) => ({ kind: s.kind, box: lineBox(blocks[s.line]!) }));
 }
