@@ -6,7 +6,17 @@ import { clock, oneLine } from "./format.ts";
 import { findTool, run, type FrameSize, type Region } from "./media.ts";
 import { isFailure, renderEvent, summarize } from "./query.ts";
 import { recordingRef } from "./refs.ts";
-import type { Annotation, AnnotationsFile, CapturedEvent, IndexedEvent, Point, RecordingMeta, Rect, ScreenshotMode } from "./types.ts";
+import type {
+  Annotation,
+  AnnotationsFile,
+  CapturedEvent,
+  IndexedEvent,
+  Point,
+  RecordingMeta,
+  Rect,
+  ScreenshotMode,
+  StoredEvent,
+} from "./types.ts";
 
 /** A 6K display's PNG stays well under this; anything larger is not a screenshot. */
 export const MAX_PNG_BYTES = 128 * 1024 * 1024;
@@ -114,12 +124,16 @@ export function emptyAnnotations(width: number, height: number, scale?: number):
 /**
  * What a screenshot keeps of the browser's snapshot: the tab in front, console errors and warnings, and
  * failed requests, from the last CONTEXT_WINDOW_MS before the picture. The newest ones win when there are
- * too many. `events` are already sanitized (daemon/sanitize.ts), like a recording's.
+ * too many. `events` are already sanitized (daemon/sanitize.ts), like a recording's. A stream's messages
+ * are not part of a screenshot: only a recording reads them.
  */
-export function selectContext(events: CapturedEvent[], capturedAtMs: number): CapturedEvent[] {
+export function selectContext(events: readonly StoredEvent[], capturedAtMs: number): CapturedEvent[] {
   const from = capturedAtMs - CONTEXT_WINDOW_MS;
   const to = capturedAtMs + CONTEXT_AFTER_MS;
-  const inWindow = events.filter((e) => e.kind === "tab" || (e.t >= from && e.t <= to)).sort((a, b) => a.t - b.t);
+  const inWindow = events
+    .filter((e): e is CapturedEvent => e.kind !== "stream")
+    .filter((e) => e.kind === "tab" || (e.t >= from && e.t <= to))
+    .sort((a, b) => a.t - b.t);
   const tabs = inWindow.filter((e) => e.kind === "tab");
   const consoleEvents = inWindow.filter((e) => e.kind === "console" && (e.level === "error" || e.level === "warn"));
   const network = inWindow.filter((e) => e.kind === "network" && isFailure(e));

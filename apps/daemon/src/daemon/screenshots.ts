@@ -19,7 +19,7 @@ import {
   selectContext,
 } from "../core/screenshot.ts";
 import type { RecordingStore } from "../core/store.ts";
-import type { CapturedEvent, CaptureScope, CaptureSource, RecordingMeta } from "../core/types.ts";
+import type { CaptureScope, CaptureSource, RecordingMeta, StoredEvent } from "../core/types.ts";
 import { sanitizeEvents } from "./sanitize.ts";
 
 /** How long a browser gets to answer with its snapshot; an extension from before screenshots never does. */
@@ -53,7 +53,7 @@ export interface ScreenshotDeps {
 interface Snapshot {
   source: CaptureSource;
   tab?: { url: string; title?: string };
-  events: CapturedEvent[];
+  events: StoredEvent[];
 }
 
 interface Pending {
