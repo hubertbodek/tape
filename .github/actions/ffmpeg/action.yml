@@ -11,7 +11,7 @@ runs:
       id: cache
       with:
         path: ~/.cache/tape-ci-ffmpeg
-        key: ffmpeg-static-b6.1.1-${{ runner.os }}-${{ runner.arch }}
+        key: ffmpeg-static-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/ffmpeg/action.yml') }}
 
     # The ffmpeg-static npm package's own release (johnvansickle.com builds for Linux): permanent URLs on GitHub.
     - if: steps.cache.outputs.cache-hit != 'true'

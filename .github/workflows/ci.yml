@@ -54,7 +54,7 @@ jobs:
           [[ "$EVENT" == pull_request ]] || base="$BEFORE"
           all=false
           if git cat-file -e "$base^{commit}" 2>/dev/null; then
-            git diff --name-only "$base" HEAD | tee changed.txt
+            git -c core.quotePath=false diff --name-only --no-renames "$base" HEAD | tee changed.txt
           else
             echo "no base commit $base: every job runs"
             all=true
@@ -135,8 +135,8 @@ jobs:
   # The viewer suites (e2e/README.md), in four jobs of about the same length. WebKit needs ~130 system packages the
   # runner lacks, and the viewer suite's screenshots need the fonts they were made with (screenshots.yml), so those run
   # in Playwright's own image, pinned by digest. Its browsers are the ones @e2e-dev/web's playwright-core drives: move
-  # the tag (here and in screenshots.yml) with that version. The daemon suite's Chromium runs on the runner, which has
-  # Chrome's libraries and restores the browser from the cache faster than it pulls the image.
+  # the tag and its digest (here and in screenshots.yml) with that version. The daemon suite's Chromium runs on the
+  # runner, which has Chrome's libraries and restores the browser from the cache faster than it pulls the image.
   e2e:
     name: e2e (${{ matrix.name }})
     needs: changes
@@ -162,10 +162,12 @@ jobs:
         with:
           workspaces: e2e apps/ui apps/daemon
 
+      # The browser of the Playwright the suites run (@e2e-dev/web's), which can differ from the daemon's.
       - uses: ./.github/actions/playwright-browsers
         if: ${{ !matrix.image }}
         with:
-          browsers: chromium --only-shell
+          cli: e2e-web
+          browsers: chromium
 
       # The daemon serves the built UI. The viewer suite starts its own server.
       - name: Build the viewer
