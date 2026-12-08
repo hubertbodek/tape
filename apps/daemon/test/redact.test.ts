@@ -110,6 +110,15 @@ describe("secret detection", () => {
     expect(scrubText("password: hunter22 # was hunter22")).toBe("password: [redacted: Secret value] # was [redacted: Secret value]");
     expect(kinds("run: DEBUG=1 DB_PASSWORD=sample42")).toEqual([["env-secret", "sample42"]]);
     expect(kinds('{"pin": "482913"}')).toEqual([["env-secret", "482913"]]);
+    expect(kinds('{"apiKeys": "hunter22x"}')).toEqual([["env-secret", "hunter22x"]]);
+    const scrubbed = (line: string, ...secrets: string[]) => {
+      const out = scrubText(line);
+      for (const s of secrets) expect(out, line).not.toContain(s);
+    };
+    scrubbed(`APP_PASSWORD=localPass42 API_KEY=${OPENAI}`, "localPass42", OPENAI);
+    scrubbed("password: localPass42 # DEBUG=1 PASSWORD=oldPass42", "localPass42", "oldPass42");
+    scrubbed('password: "localPass42" # was localPass42', "localPass42");
+    scrubbed("password: hunter22 password: hunter22", "hunter22");
     expect(kinds('{"secretKey": "hunter22x"}')).toEqual([["env-secret", "hunter22x"]]);
     expect(kinds('  dbPassword: "hunter22x",')).toEqual([["env-secret", "hunter22x"]]);
   });

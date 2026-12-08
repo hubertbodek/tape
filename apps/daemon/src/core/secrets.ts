@@ -52,8 +52,14 @@ const URL_PASSWORD = /[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:([^\s@/]+)@/gi;
  * QUOTED_PAIR's.
  */
 const ENV_KEY = String.raw`(?:^|[\s;$#>-])(?:export\s+|set\s+)?([A-Z][A-Z0-9_]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)*)`;
-/** KEY=value first, then KEY: value, so "run: DB_PASSWORD=…" is read as the assignment it holds. */
-const ENV_LINES = [new RegExp(`${ENV_KEY}\\s*(=)\\s*(.*?)\\s*$`, "d"), new RegExp(`${ENV_KEY}\\s*(:)\\s+(.*?)(?:\\s+#.*)?\\s*$`, "d")];
+/**
+ * KEY=value (a quoted value, or one word: "A=1 B=2" holds two), then KEY: value (the rest of the line before a
+ * comment), so "run: DB_PASSWORD=…" is read as the assignment it holds.
+ */
+const ENV_LINES = [
+  new RegExp(`${ENV_KEY}\\s*(=)\\s*("[^"]*"|'[^']*'|\\S+)`, "d"),
+  new RegExp(`${ENV_KEY}\\s*(:)\\s+(.*?)(?:\\s+#.*)?\\s*$`, "d"),
+];
 /** How many keys in one line the env rules look past for one that names a secret: PGHOST=db PGPASSWORD=… */
 const ENV_KEYS_PER_LINE = 8;
 /** An Authorization header's credentials, in a curl command or a request dump. */
@@ -66,7 +72,7 @@ const NUMERIC_PASSWORD_KEY = /PASS(?:WORD|WD|PHRASE)?(?![A-Z])|PWD|(?:^|_)PIN$/;
 /** "key": "value" in JSON, YAML, TOML or code: the quoted value, when the key names a secret. */
 const QUOTED_PAIR = /(["']?)([A-Za-z][\w.-]*)\1\s*[:=]\s*(["'])([^"'\s]{6,})\3/g;
 const QUOTED_SECRET_KEY =
-  /pass(?:word|wd|phrase)?(?![a-z])|(?:^|_)pin$|secret(?![a-z])|token(?![a-z])|(?:api|access|private)[_-]?key(?![a-z])|credential/i;
+  /pass(?:word|wd|phrase)?(?![a-z])|(?:^|_)pin$|secret(?![a-z])|token(?![a-z])|(?:api|access|private)[_-]?keys?(?![a-z])|credential/i;
 const PEM_BEGIN = /BEGIN [A-Z0-9 ]*PRIVATE KEY/;
 const PEM_END = /END [A-Z0-9 ]*PRIVATE KEY/;
 const PEM_BODY = /^[A-Za-z0-9+/=]{16,}$/;
@@ -194,7 +200,7 @@ export function findSecrets(lines: readonly string[]): SecretSpan[] {
       const at = m.index + m[0].length - 1 - m[1]!.length;
       if (!placeholder(m[1]!)) add(line, at, at + m[1]!.length, "password");
     }
-    envRules: for (const rule of ENV_LINES) {
+    for (const rule of ENV_LINES) {
       // The first key may name nothing secret (PGHOST=db PGPASSWORD=…): look again after it.
       for (let from = 0, n = 0; n < ENV_KEYS_PER_LINE; n++) {
         const env = rule.exec(text.slice(from));
@@ -208,10 +214,10 @@ export function findSecrets(lines: readonly string[]): SecretSpan[] {
         if (!code && !prose && ENV_SECRET_KEY.test(key) && !placeholder(value, { numeric: NUMERIC_PASSWORD_KEY.test(key) })) {
           const at = from + env.indices![3]![0];
           add(line, at, at + value.length, "env-secret");
-          // The same value again on the line, in a comment ("# was …"), is the same secret.
-          for (let i = text.indexOf(value, at + value.length); i >= 0; i = text.indexOf(value, i + value.length))
-            add(line, i, i + value.length, "env-secret");
-          break envRules;
+          // The same value anywhere else on the line ("# was …"), quoted or not, is the same secret.
+          const bare = value.replace(/^(["'])(.*)\1$/, "$2");
+          for (let i = text.indexOf(bare); i >= 0; i = text.indexOf(bare, i + bare.length)) add(line, i, i + bare.length, "env-secret");
+          break;
         }
         from += env.indices![1]![1];
       }
