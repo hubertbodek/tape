@@ -4,7 +4,15 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildArgs, cleanNote, readDispatch, splitCommand, validateTargets, type DispatchValues } from "../src/core/dispatch.ts";
+import {
+  DISPATCH_PRESETS,
+  buildArgs,
+  cleanNote,
+  readDispatch,
+  splitCommand,
+  validateTargets,
+  type DispatchValues,
+} from "../src/core/dispatch.ts";
 import { UNPACKED_EXTENSION_ID } from "../src/core/extension.ts";
 import { settingsFile } from "../src/core/retention.ts";
 import { RecordingStore } from "../src/core/store.ts";
@@ -56,6 +64,24 @@ describe("dispatch: filling placeholders", () => {
       "t3code://new?prompt=a%26b%3D%7B%7Bref%7D%7D&ref=tape%3A%2F%2F12%2Flogin-button-broken",
     ]);
     expect(buildArgs(`script {{note}}`, values({ note: "{{url}}" }))).toEqual(["script", "{{url}}"]);
+  });
+});
+
+describe("dispatch: presets", () => {
+  it("are all targets Settings would save", () => {
+    expect(() => validateTargets(DISPATCH_PRESETS.map(({ name, command }) => ({ name, command })))).not.toThrow();
+  });
+
+  it("T3 Code opens one t3code://new link with the ref and note encoded in its prompt", () => {
+    const t3 = DISPATCH_PRESETS.find((p) => p.name === "T3 Code")!;
+    const [program, link, ...rest] = buildArgs(t3.command, values({ note: "Only on Safari & after a coupon" }));
+    expect([program, rest]).toEqual(["open", []]);
+    const url = new URL(link!);
+    expect([url.protocol, url.host]).toEqual(["t3code:", "new"]);
+    expect([...url.searchParams.keys()]).toEqual(["prompt"]);
+    expect(url.searchParams.get("prompt")).toBe(
+      "Inspect and fix the bug in tape://12/login-button-broken. Only on Safari & after a coupon",
+    );
   });
 });
 

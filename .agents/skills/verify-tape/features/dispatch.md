@@ -11,7 +11,7 @@
 
 ## How to get to it (user POV)
 
-Menu bar → Settings… → Quick dispatch: tick "Show the quick-dispatch panel", Add Claude Code (or Codex, or Script), set the working directory, Save agents. Then record (⌃⌥⌘R) and stop: the ref is copied as before and the panel appears; click it and press 1.
+Menu bar → Settings… → Quick dispatch: tick "Show the quick-dispatch panel", Add Claude Code (or Codex, T3 Code, or Script), set the working directory, Save agents. Then record (⌃⌥⌘R) and stop: the ref is copied as before and the panel appears; click it and press 1.
 
 ## Driving it with journey.ts and e2e
 

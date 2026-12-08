@@ -50,6 +50,11 @@ export const DISPATCH_PRESETS: readonly DispatchPreset[] = [
     hint: "Runs Codex headless in the working directory; its output goes to the dispatch log.",
   },
   {
+    name: "T3 Code",
+    command: 'open "t3code://new?prompt=Inspect%20and%20fix%20the%20bug%20in%20{{ref|uri}}.%20{{note|uri}}"',
+    hint: 'Opens a new T3 Code thread with the prompt. Add &repo=owner/name to the link to pick the project, and -a "T3 Code (Nightly)" after open to pick the app.',
+  },
+  {
     name: "Script",
     command: "~/bin/tape-dispatch {{ref}} {{note}}",
     hint: "Your own script. It also gets TAPE_REF, TAPE_NOTE, TAPE_URL, TAPE_ID and TAPE_NUMBER in its environment.",
