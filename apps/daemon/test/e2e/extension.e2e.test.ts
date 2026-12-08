@@ -51,6 +51,9 @@ it("captures network, console, clicks and typing from a real page", async () => 
     daemon,
     created.id,
     (e) => url(e, "/api/save") && e.kind === "network" && e.resourceType === "fetch",
+    // webRequest's copy of the same request too (its id starts with "w"): the one-request check below proves they merge,
+    // and a stop would drop a copy the worker still holds.
+    (e) => url(e, "/api/save") && e.kind === "network" && e.requestId.startsWith("w"),
     (e) => url(e, "/api/me") && e.kind === "network" && e.responseBody !== undefined,
     (e) => url(e, "/missing.png"),
     (e) => e.kind === "network" && e.resourceType === "document",

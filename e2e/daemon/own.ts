@@ -28,9 +28,9 @@ const freePort = () =>
  * Waits until the spawned daemon says it listens, or exits. Its own log line, not a health check: another process that
  * took the port first would answer one. No budget of its own: the test's timeout ends a start that hangs.
  */
-async function listening(output: () => string, exited: () => boolean): Promise<boolean> {
+async function listening(port: number, output: () => string, exited: () => boolean): Promise<boolean> {
   while (!exited()) {
-    if (output().includes("listening on")) return true;
+    if (output().includes(`listening on http://localhost:${port} `)) return true;
     await new Promise((r) => setTimeout(r, 20));
   }
   return false;
@@ -55,11 +55,15 @@ export async function withOwnDaemon(seed: number, use: (daemon: OwnDaemon) => Pr
       let exited = false;
       void exit.then(
         () => (exited = true),
-        () => (exited = true), // a spawn error: no daemon to wait for
+        (err: Error) => {
+          output += String(err); // a spawn error: no daemon to wait for
+          exited = true;
+        },
       );
       try {
         if (
           await listening(
+            port,
             () => output,
             () => exited,
           )

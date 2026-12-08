@@ -81,8 +81,8 @@ describe("viewer", () => {
 
     await title.press("Enter");
     // The toast comes from the rename's onSuccess, after the mutation has refetched the recording: a stale overwrite
-    // of the field would show by now.
-    await screen.getByText("Title saved").waitFor();
+    // of the field would show by now. The toast itself: a live region announces the same text, at times at once.
+    await screen.getByRole("listitem", "Title saved").waitFor();
 
     await expect(title).toHaveValue(typed);
   });

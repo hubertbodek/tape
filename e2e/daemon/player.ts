@@ -112,28 +112,27 @@ export const seeks = (browser: Browser): Promise<number[]> =>
   browser.evaluate(() => (window as unknown as { __seeks?: number[] }).__seeks ?? []);
 
 /**
- * Waits until the page's last seek since the previous `seekedTo` went to `target` (within `near`) and the video has
+ * Waits until the page's last seek since the previous `seekedTo` went to `target` (within 0.3 s) and the video has
  * finished it, so the next step never seeks while this one still runs. A seek the page makes after it fails the check;
  * a rewind the engine makes afterwards (`recordSeeks`) changes nothing. Returns every seek target so far.
  */
 export async function seekedTo(browser: Browser, target: number): Promise<number[]> {
-  const last = () =>
-    browser.evaluate(() => {
-      const w = window as unknown as { __seeks?: number[]; __seekMark?: number };
-      return (w.__seeks ?? []).slice(w.__seekMark ?? 0).at(-1) ?? null;
-    });
-  const landed = async () => {
-    const t = await last();
-    return t !== null && near(t, target);
-  };
-  await expect.poll(landed).toBe(true);
-  await expect.poll(() => browser.evaluate(() => document.querySelector("video")!.seeking)).toBe(false);
-  expect(await landed()).toBe(true);
-  return browser.evaluate(() => {
-    const w = window as unknown as { __seeks: number[]; __seekMark?: number };
-    w.__seekMark = w.__seeks.length;
-    return w.__seeks;
-  });
+  // One page call checks and moves the mark, so no seek can land between the check and the mark.
+  const settled = () =>
+    browser.evaluate(
+      ({ target, within }) => {
+        const w = window as unknown as { __seeks?: number[]; __seekMark?: number };
+        const seeks = w.__seeks ?? [];
+        const last = seeks.slice(w.__seekMark ?? 0).at(-1);
+        if (last === undefined || Math.abs(last - target) >= within || document.querySelector("video")!.seeking) return null;
+        w.__seekMark = seeks.length;
+        return seeks;
+      },
+      { target, within: NEAR },
+    );
+  let all: number[] | null = null;
+  await expect.poll(async () => (all = await settled()) !== null).toBe(true);
+  return all!;
 }
 
 /** Drops focus from whatever has it, so a key reaches the page's own shortcuts. */
@@ -144,7 +143,7 @@ export const blur = (browser: Browser) =>
   });
 
 /** Within 0.3 s, the step the seek checks allow. */
-const near = (a: number, b: number) => Math.abs(a - b) < 0.3;
+const NEAR = 0.3;
 
 /** The time readout's form: m:ss. */
 export const clockOf = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
