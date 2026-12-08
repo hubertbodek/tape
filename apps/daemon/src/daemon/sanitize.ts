@@ -1,5 +1,5 @@
 import { STREAM_MESSAGE_CHARS, StreamBudget } from "../core/stream.ts";
-import type { StoredEvent, StreamMessage } from "../core/types.ts";
+import type { ClickComponent, StoredEvent, StreamMessage } from "../core/types.ts";
 
 const MAX_BODY = 256 * 1024;
 const MAX_TEXT = 16 * 1024;
@@ -25,6 +25,30 @@ function headers(v: unknown): Record<string, string> | undefined {
     out[k.toLowerCase().slice(0, 200)] = SECRET_HEADERS.test(k) ? "[redacted]" : (str(val, 2000) ?? "");
   }
   return out;
+}
+
+function position(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isInteger(v) && v > 0 && v < 10_000_000 ? v : undefined;
+}
+
+const componentName = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 120) : undefined);
+
+/** Component names and a file location, nothing else: anything else the page put there (props, state) is dropped. */
+function component(v: unknown): ClickComponent | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const c = v as Record<string, unknown>;
+  const name = componentName(c.name);
+  const stack = Array.isArray(c.stack)
+    ? c.stack
+        .map(componentName)
+        .filter((n): n is string => !!n)
+        .slice(-5)
+    : [];
+  const s = c.source && typeof c.source === "object" ? (c.source as Record<string, unknown>) : undefined;
+  const file = s && typeof s.file === "string" ? s.file.trim().slice(0, 1000) : undefined;
+  const source = s && file ? { file, line: position(s.line), column: position(s.column) } : undefined;
+  if (!name && !stack.length && !source) return undefined;
+  return { name, stack: stack.length ? stack : undefined, source };
 }
 
 function messages(v: unknown): StreamMessage[] {
@@ -112,6 +136,7 @@ export function sanitizeEvents(raw: unknown[], sourceId?: string, streams = new 
           tag: str(e.tag, 32),
           x: num(e.x),
           y: num(e.y),
+          component: component(e.component),
         });
         break;
       case "input":

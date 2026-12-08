@@ -54,6 +54,33 @@ describe("recording", () => {
     expect(await overflow(browser)).toBeLessThanOrEqual(0);
   });
 
+  test("a click names its React component in the row, and its component stack and source file once opened", async ({ app, browser }) => {
+    await app.open("/r/w1long?data=worst");
+    const row = browser.locator("[data-event='click']").filter({ hasText: "Zapłać teraz" });
+
+    // Opening it scrolls it into view: WebKit reads no text from rows that content-visibility skips.
+    await row.getByRole("button").first().tap();
+
+    await expect(row).toContainText("<SubmitPaymentButtonWithTermsAcceptanceConfirmation>");
+
+    await expect(row).toContainText(
+      "CheckoutLayoutWithStickyOrderSummaryAndPromotions > PaymentStepContainerForLoggedInAndGuestCustomers > PaymentForm > PaymentActions > SubmitPaymentButtonWithTermsAcceptanceConfirmation",
+    );
+    await expect(row).toContainText("payment/components/SubmitPaymentButtonWithTermsAcceptanceConfirmation.tsx:1428:17");
+  });
+
+  test("an opened click's component and source fit 320px", async ({ app, browser }) => {
+    await app.open("/r/w1long?data=worst");
+    const row = browser.locator("[data-event='click']").filter({ hasText: "Zapłać teraz" });
+    // Opened first: at 320px the fixture switcher pinned to the bottom covers the row.
+    await row.getByRole("button").first().tap();
+    await browser.setViewport({ width: 320, height: 700 });
+    // An attribute, not the text: WebKit reads no text from a row that content-visibility skips off screen.
+    await expect(row.getByRole("button").first()).toHaveAttribute("aria-expanded", "true");
+
+    expect(await overflow(browser)).toBeLessThanOrEqual(0);
+  });
+
   test("a WebSocket row opens its messages with time, direction and how it closed", async ({ app, browser, screen }) => {
     await browser.setViewport({ width: 320, height: 700 });
     await app.open("/r/w1long?data=worst");
