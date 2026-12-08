@@ -136,7 +136,7 @@ For security vulnerabilities, follow [SECURITY.md](SECURITY.md) instead of openi
 
 ## Verification and pull requests
 
-CI (`.github/workflows/ci.yml`) runs `npm run format:check`, `npm run version:check`, `npm run notices:check`, `npm run typecheck`, `npm test`, and `npm run test:e2e` across parallel `ubuntu-latest` (JS/TS static checks and script tests) and `macos-15` (Swift build/tests, daemon tests, and extension e2e) jobs, plus an `ubuntu-latest` job for the viewer e2e suites in Chromium and WebKit, behind the `format, typecheck, test, e2e` gate check.
+CI (`.github/workflows/ci.yml`) runs `npm run format:check`, `npm run version:check`, `npm run notices:check`, `npm run typecheck`, `npm test`, and `npm run test:e2e` in parallel `ubuntu-24.04` jobs, behind the `format, typecheck, test, e2e` gate check. The daemon tests and the extension e2e run on Linux (a tone stands in for the macOS `say` voiceover). The viewer e2e suites run in four jobs; WebKit and the screenshots run in Playwright's image (`mcr.microsoft.com/playwright`, pinned by digest). On pull requests, the daemon and e2e jobs run only when their files change; pushes to `main` run them all. Two jobs run on `macos-15`, only when their files change, as GitHub's macOS runners can queue for minutes: the Swift build and tests (`apps/macos`), and the extension test that names the browser by its app bundle (`peer.ts`).
 
 ### Proof rules (including for coding agents)
 
