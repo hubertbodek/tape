@@ -844,7 +844,8 @@ try {
   // "(×N" of the line a click or typing kept, and get_network still returns each of them.
   await writeFile(join(EVIDENCE, "mcp", "get_recording-timeline.txt"), overview.text + "\n");
   const polls = events.filter((e) => e.kind === "network" && e.url === `${SITE}/api/notifications`);
-  const foldedCount = Number(overview.text.match(/^\+ (\d+) successful GET requests? to 1 host \(get_network to list them\)$/m)?.[1] ?? 0);
+  const summaries = [...overview.text.matchAll(/^\+ (\d+) successful GET requests? to 1 host \(get_network to list them\)$/gm)];
+  const foldedCount = summaries.length === 1 ? Number(summaries[0]![1]) : 0;
   const listedCount = overview.text
     .split("\n")
     .filter((l) => l.includes(`GET ${SITE}/api/notifications → 200`))

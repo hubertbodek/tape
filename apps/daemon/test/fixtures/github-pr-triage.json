@@ -1,5 +1,5 @@
 {
-  "about": "Modelled on a real 1:27 recording of someone triaging pull requests on GitHub (issue #106): the same event kinds, order, timing, selectors and URL shapes, with every name, title, id, hash and spoken word replaced. `t` is ms into the recording. Four requests the session lacked were added (requestId x1-x4): a WebSocket, a failed read, a background POST and a network error.",
+  "about": "Modelled on a real 1:27 recording of someone triaging pull requests on GitHub (issue #106): the same event kinds, order, timing, selectors and URL shapes, with every name, title, id, hash and spoken word replaced. `t` is ms into the recording; the test adds the tab and source ids the extension stores. Four requests the session lacked were added (requestId x1-x4): a WebSocket, a failed read, a background POST and a network error.",
   "durationMs": 87934,
   "events": [
     {
@@ -9,7 +9,8 @@
       "text": "The reviewer opens each pull request in turn and reads the summary",
       "tag": "div",
       "x": 594,
-      "y": 690
+      "y": 690,
+      "pageUrl": "https://github.com/example-org/tape/pulls"
     },
     {
       "kind": "network",
@@ -29,7 +30,8 @@
       "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
       "tag": "div",
       "x": 1133,
-      "y": 702
+      "y": 702,
+      "pageUrl": "https://github.com/example-org/tape/pulls"
     },
     {
       "kind": "click",
@@ -38,7 +40,8 @@
       "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
       "tag": "div",
       "x": 1064,
-      "y": 791
+      "y": 791,
+      "pageUrl": "https://github.com/example-org/tape/pulls"
     },
     {
       "kind": "click",
@@ -47,7 +50,8 @@
       "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
       "tag": "div",
       "x": 589,
-      "y": 684
+      "y": 684,
+      "pageUrl": "https://github.com/example-org/tape/pulls"
     },
     {
       "kind": "click",
@@ -56,7 +60,8 @@
       "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
       "tag": "div",
       "x": 1092,
-      "y": 606
+      "y": 606,
+      "pageUrl": "https://github.com/example-org/tape/pulls"
     },
     {
       "kind": "click",
@@ -65,7 +70,8 @@
       "text": "Author when something needs another look because",
       "tag": "a",
       "x": 720,
-      "y": 561
+      "y": 561,
+      "pageUrl": "https://github.com/example-org/tape/pulls"
     },
     {
       "kind": "network",
@@ -432,7 +438,8 @@
       "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
       "tag": "div",
       "x": 620,
-      "y": 547
+      "y": 547,
+      "pageUrl": "https://github.com/example-org/tape/pulls"
     },
     {
       "kind": "click",
@@ -441,7 +448,8 @@
       "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
       "tag": "div",
       "x": 430,
-      "y": 516
+      "y": 516,
+      "pageUrl": "https://github.com/example-org/tape/pulls"
     },
     {
       "kind": "network",
@@ -490,7 +498,8 @@
       "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
       "tag": "div",
       "x": 594,
-      "y": 490
+      "y": 490,
+      "pageUrl": "https://github.com/example-org/tape/pulls"
     },
     {
       "kind": "click",
@@ -499,7 +508,8 @@
       "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
       "tag": "div",
       "x": 465,
-      "y": 492
+      "y": 492,
+      "pageUrl": "https://github.com/example-org/tape/pulls"
     },
     {
       "kind": "network",
@@ -528,7 +538,8 @@
       "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
       "tag": "div",
       "x": 593,
-      "y": 428
+      "y": 428,
+      "pageUrl": "https://github.com/example-org/tape/pulls"
     },
     {
       "kind": "click",
@@ -537,7 +548,8 @@
       "text": "A stale branch can hide a conflict that only shows up after the merge and nobody wants",
       "tag": "a",
       "x": 618,
-      "y": 424
+      "y": 424,
+      "pageUrl": "https://github.com/example-org/tape/pulls"
     },
     {
       "kind": "network",
@@ -819,7 +831,8 @@
       "text": "To find that out on",
       "tag": "a",
       "x": 804,
-      "y": 332
+      "y": 332,
+      "pageUrl": "https://github.com/example-org/tape/pull/47"
     },
     {
       "kind": "click",
@@ -827,7 +840,8 @@
       "selector": "html > body.logged-in.env-production > a",
       "tag": "a",
       "x": 0,
-      "y": 0
+      "y": 0,
+      "pageUrl": "https://github.com/example-org/tape/pull/47"
     },
     {
       "kind": "network",
@@ -1008,7 +1022,8 @@
       "selector": "div.border.position-relative:nth-of-type(2) > div.tmp-px-3.tmp-py-4 > div.gridColumnTemplate__kXqy-c > div.d-flex.flex-justify-center > button.prc-Button-ButtonBase-9n-Xk.h4",
       "tag": "button",
       "x": 0,
-      "y": 0
+      "y": 0,
+      "pageUrl": "https://github.com/example-org/tape/pull/47/changes"
     },
     {
       "kind": "network",
@@ -1027,7 +1042,8 @@
       "text": "A friday",
       "tag": "span",
       "x": 122,
-      "y": 658
+      "y": 658,
+      "pageUrl": "https://github.com/example-org/tape/pull/47/changes"
     },
     {
       "kind": "click",
@@ -1036,7 +1052,8 @@
       "text": "Afternoon",
       "tag": "span",
       "x": 137,
-      "y": 709
+      "y": 709,
+      "pageUrl": "https://github.com/example-org/tape/pull/47/changes"
     },
     {
       "kind": "click",
@@ -1045,7 +1062,8 @@
       "text": "So",
       "tag": "span",
       "x": 132,
-      "y": 689
+      "y": 689,
+      "pageUrl": "https://github.com/example-org/tape/pull/47/changes"
     },
     {
       "kind": "click",
@@ -1054,7 +1072,8 @@
       "text": "The list",
       "tag": "span",
       "x": 136,
-      "y": 628
+      "y": 628,
+      "pageUrl": "https://github.com/example-org/tape/pull/47/changes"
     },
     {
       "kind": "click",
@@ -1063,7 +1082,8 @@
       "text": "Gets one",
       "tag": "a",
       "x": 143,
-      "y": 499
+      "y": 499,
+      "pageUrl": "https://github.com/example-org/tape/pull/47/changes"
     },
     {
       "kind": "navigation",
@@ -1084,7 +1104,8 @@
       "text": "A stale branch can hide a conflict that only shows up after the merge and nobody wants",
       "tag": "a",
       "x": 420,
-      "y": 22
+      "y": 22,
+      "pageUrl": "https://github.com/example-org/tape/pull/47/changes#diff-3edc011e797dbf623edc011e797dbf623edc011e797dbf623edc011e797dbf62"
     },
     {
       "kind": "navigation",
@@ -1109,7 +1130,8 @@
       "text": "More pass",
       "tag": "a",
       "x": 366,
-      "y": 335
+      "y": 335,
+      "pageUrl": "https://github.com/example-org/tape/pull/47/changes#top"
     },
     {
       "kind": "network",
@@ -1256,7 +1278,8 @@
       "text": "From top to bottom",
       "tag": "a",
       "x": 298,
-      "y": 69
+      "y": 69,
+      "pageUrl": "https://github.com/example-org/tape/pull/47"
     },
     {
       "kind": "network",
@@ -1420,7 +1443,8 @@
       "text": "The reviewer opens each pull request in turn and reads the summary before the diff then checks whether the branch is behind",
       "tag": "li",
       "x": 587,
-      "y": 402
+      "y": 402,
+      "pageUrl": "https://github.com/example-org/tape/pulls"
     },
     {
       "kind": "click",
@@ -1429,7 +1453,8 @@
       "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
       "tag": "div",
       "x": 378,
-      "y": 369
+      "y": 369,
+      "pageUrl": "https://github.com/example-org/tape/pulls"
     },
     {
       "kind": "network",
@@ -1448,7 +1473,8 @@
       "text": "Main and whether the checks are green and leaves a note for the author when something needs another look because",
       "tag": "li",
       "x": 582,
-      "y": 347
+      "y": 347,
+      "pageUrl": "https://github.com/example-org/tape/pulls"
     },
     {
       "kind": "click",
@@ -1457,7 +1483,8 @@
       "text": "Before the diff then checks whether the branch is behind main and whether the checks are green and leaves a note for the",
       "tag": "div",
       "x": 399,
-      "y": 319
+      "y": 319,
+      "pageUrl": "https://github.com/example-org/tape/pulls"
     },
     {
       "kind": "network",
@@ -1506,7 +1533,8 @@
       "text": "A stale branch can hide a conflict that only shows up after the merge and nobody wants to find that out on a",
       "tag": "li",
       "x": 577,
-      "y": 286
+      "y": 286,
+      "pageUrl": "https://github.com/example-org/tape/pulls"
     },
     {
       "kind": "network",

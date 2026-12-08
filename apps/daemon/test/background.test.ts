@@ -79,20 +79,26 @@ describe("backgroundRequests", () => {
     ]);
   });
 
-  it("folds the reads around a navigation the click caused, whichever side of it they start on", () => {
+  it("folds a new page's reads on both sides of the navigation the click caused, and keeps the click's other read", () => {
     const raw = [
       click(1000, { pageUrl: `${SITE}/pulls` }),
+      // Routers fetch the page's data before they change the URL.
       get(1010, "/pulls/40/data/labels"),
+      get(1015, "/pulls/40?partial=1"),
+      get(1020, "/api/validate"),
       navigation(1050, "/pulls/40"),
       get(1100, "/pulls/40/data/checks"),
+      get(1150, "/api/me"),
       click(5000),
       get(5005, "/pulls/40/data/diff_lines"),
     ];
-    expect(folded(raw)).toEqual(["/pulls/40/data/labels", "/pulls/40/data/checks"]);
+    expect(folded(raw)).toEqual(["/pulls/40/data/labels", "/pulls/40?partial=1", "/pulls/40/data/checks", "/api/me"]);
   });
 
   it("leaves a click's answer alone when the navigation comes later than 1.5 s", () => {
-    expect(folded([click(1000), get(1010, "/api/items"), navigation(4000, "/pulls"), get(4100, "/pulls/data")])).toEqual(["/pulls/data"]);
+    const raw = [click(1000, { pageUrl: `${SITE}/` }), get(1010, "/pulls/data"), navigation(4000, "/pulls"), get(4100, "/pulls/data")];
+    expect(folded(raw)).toEqual(["/pulls/data"]);
+    expect(backgroundRequests(indexEvents(raw, meta)).map((e) => e.ms)).toEqual([4100]);
   });
 
   it("keeps the answer when the navigation only changes the query or the hash of the same page", () => {
@@ -100,26 +106,32 @@ describe("backgroundRequests", () => {
     expect(folded(search)).toEqual([]);
     const anchor = [click(1000, { pageUrl: `${SITE}/issues/7` }), navigation(1005, "/issues/7#comments"), get(1200, "/api/comments")];
     expect(folded(anchor)).toEqual([]);
-    // An action without a pageUrl is on the page of the tab's last navigation.
-    const filter = [
-      navigation(200, "/issues"),
-      click(1000),
-      get(1010, "/api/issues?state=closed"),
-      navigation(1300, "/issues?state=closed"),
+    // The tab's last navigation says which page an action is on; a click inside an embedded frame reports the frame's URL.
+    const framed = [
+      navigation(200, "/board"),
+      click(1000, { pageUrl: "https://widget.test/frame" }),
+      get(1010, "/board/cards?f=1"),
+      navigation(1300, "/board?f=1"),
     ];
-    expect(folded(filter)).toEqual([]);
+    expect(folded(framed)).toEqual([]);
+  });
+
+  it("keeps the reads when nothing says which page the action was on", () => {
+    expect(folded([click(1000), get(1010, "/pulls/40/data/labels"), navigation(1050, "/pulls/40")])).toEqual([]);
   });
 
   it("keeps each browser tab's actions and navigations to that tab", () => {
-    const raw = [
+    const raw: CapturedEvent[] = [
+      navigation(100, "/inbox", { tabId: 1 }),
       click(1000, { tabId: 1 }),
       get(1010, "/api/items", { tabId: 1 }),
+      { kind: "console", t: START + 1050, level: "log", message: "no tab id on this one" },
       get(1100, "/api/poll", { tabId: 2 }),
       navigation(1200, "/other", { tabId: 2 }),
       get(1300, "/other/data", { tabId: 2 }),
     ];
     expect(folded(raw)).toEqual(["/api/poll", "/other/data"]);
-    // One event without a tab id (an older recording): the whole recording reads as one tab.
+    // A request without a tab id (an older recording): the whole recording reads as one tab.
     expect(folded([click(1000, { tabId: 1 }), get(1010, "/api/items")])).toEqual([]);
   });
 
@@ -144,7 +156,7 @@ describe("backgroundRequests", () => {
   it("keeps the document of a page the recording shows, and folds an embedded frame's", () => {
     const raw: CapturedEvent[] = [
       // Loading when the recording started: its navigation was missed, the tab event names it.
-      { kind: "tab", t: START + 10, url: `${SITE}/inbox`, title: "Inbox", initial: true },
+      { kind: "tab", t: START + 10, url: `${SITE}/inbox?unread=1`, title: "Inbox", initial: true },
       get(20, "/inbox", { resourceType: "document" }),
       get(1000, "/pulls", { resourceType: "document" }),
       navigation(1300, "/pulls#top"),
@@ -204,7 +216,8 @@ describe("a busy single-page app (fixtures/github-pr-triage.json)", async () => 
   };
   const fixtureMeta: RecordingMeta = { ...meta, number: 12, title: "Triage open pull requests", durationMs: fixture.durationMs };
   const events = indexEvents(
-    fixture.events.map((e) => ({ ...e, t: START + e.t })),
+    // As the extension stores them: every event names its tab and its source.
+    fixture.events.map((e) => ({ ...e, t: START + e.t, tabId: 7, sourceId: "chromium-1" })),
     fixtureMeta,
   );
   const overview = renderOverview(fixtureMeta, events, fixture.transcript);
@@ -215,10 +228,14 @@ describe("a busy single-page app (fixtures/github-pr-triage.json)", async () => 
     // The same fixture through the same renderer, with the folding switched off.
     vi.resetModules();
     vi.doMock("../src/core/background.ts", () => ({ backgroundRequests: () => [], backgroundSummary: () => "" }));
-    const unfolded = await import("../src/core/timeline.ts");
-    const before = unfolded.renderOverview(fixtureMeta, events, fixture.transcript);
-    vi.doUnmock("../src/core/background.ts");
-    vi.resetModules();
+    let before: string;
+    try {
+      const unfolded = await import("../src/core/timeline.ts");
+      before = unfolded.renderOverview(fixtureMeta, events, fixture.transcript);
+    } finally {
+      vi.doUnmock("../src/core/background.ts");
+      vi.resetModules();
+    }
 
     expect(before).toContain("/page_data/diffstat");
     expect(before).not.toContain("successful GET requests");
