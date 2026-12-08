@@ -18,15 +18,12 @@ const configFile = join(import.meta.dirname, "viewer.vite.config.ts");
 // A folder of this process's own: runs side by side (shards, bug bash charters) never share a build.
 const outDir = await mkdtemp(join(tmpdir(), "tape-viewer-"));
 
-await build({ configFile, root: ui, build: { outDir, emptyOutDir: true, reportCompressedSize: false } });
-const server = await preview({ configFile, root: ui, build: { outDir }, preview: { host: "127.0.0.1", port, strictPort: true } });
-console.log(`viewer build served at http://127.0.0.1:${port}/`);
+// The build goes when the process does: the runner stops it with SIGTERM, also while it still builds, and a failed
+// build or preview exits with an error. The server closes with the process.
+const removeBuild = () => rmSync(outDir, { recursive: true, force: true });
+process.once("exit", removeBuild);
+for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => process.exit(0));
 
-// The runner stops the command with SIGTERM. The build goes with it; the server closes with the process.
-for (const signal of ["SIGTERM", "SIGINT"] as const) {
-  process.once(signal, () => {
-    rmSync(outDir, { recursive: true, force: true });
-    void server.close();
-    process.exit(0);
-  });
-}
+await build({ configFile, root: ui, build: { outDir, emptyOutDir: true, reportCompressedSize: false } });
+await preview({ configFile, root: ui, build: { outDir }, preview: { host: "127.0.0.1", port, strictPort: true } });
+console.log(`viewer build served at http://127.0.0.1:${port}/`);

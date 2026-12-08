@@ -202,7 +202,7 @@ describe("view modes", () => {
 
       await clickAt(browser, canvas.x + canvas.width * 0.75, canvas.y + canvas.height - 10);
 
-      await expect.poll(async () => (await seeks(browser)).some((t) => Math.abs(t - duration * 0.75) < 0.5)).toBe(true);
+      await expect.poll(async () => Math.abs(((await seeks(browser)).at(-1) ?? 0) - duration * 0.75) < 0.5).toBe(true);
     });
 
     test("E collapses the expanded tape again", async ({ browser, screen }) => {

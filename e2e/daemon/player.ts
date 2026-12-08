@@ -91,9 +91,10 @@ export const videoReady = async (browser: Browser): Promise<boolean> => {
  * `seeking` event runs, and, rarely, one seeked again while an earlier seek was still running.
  */
 export const recordSeeks = () => {
-  const w = window as unknown as { __seeks?: number[] };
+  const w = window as unknown as { __seeks?: number[]; __seekMark?: number };
   const installed = !!w.__seeks;
   w.__seeks = [];
+  delete w.__seekMark;
   if (installed) return null;
   const time = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime")!;
   Object.defineProperty(HTMLMediaElement.prototype, "currentTime", {
@@ -111,18 +112,23 @@ export const seeks = (browser: Browser): Promise<number[]> =>
   browser.evaluate(() => (window as unknown as { __seeks?: number[] }).__seeks ?? []);
 
 /**
- * Waits until a seek since the previous `seekedTo` went to `target` (within `near`) and the video has finished it, so
- * the next step never seeks while this one still runs. A rewind the engine makes afterwards (`recordSeeks`) changes
- * nothing. Returns every seek target so far.
+ * Waits until the page's last seek since the previous `seekedTo` went to `target` (within `near`) and the video has
+ * finished it, so the next step never seeks while this one still runs. A seek the page makes after it fails the check;
+ * a rewind the engine makes afterwards (`recordSeeks`) changes nothing. Returns every seek target so far.
  */
 export async function seekedTo(browser: Browser, target: number): Promise<number[]> {
-  const since = () =>
+  const last = () =>
     browser.evaluate(() => {
       const w = window as unknown as { __seeks?: number[]; __seekMark?: number };
-      return (w.__seeks ?? []).slice(w.__seekMark ?? 0);
+      return (w.__seeks ?? []).slice(w.__seekMark ?? 0).at(-1) ?? null;
     });
-  await expect.poll(async () => (await since()).some((t) => near(t, target))).toBe(true);
+  const landed = async () => {
+    const t = await last();
+    return t !== null && near(t, target);
+  };
+  await expect.poll(landed).toBe(true);
   await expect.poll(() => browser.evaluate(() => document.querySelector("video")!.seeking)).toBe(false);
+  expect(await landed()).toBe(true);
   return browser.evaluate(() => {
     const w = window as unknown as { __seeks: number[]; __seekMark?: number };
     w.__seekMark = w.__seeks.length;
@@ -138,7 +144,7 @@ export const blur = (browser: Browser) =>
   });
 
 /** Within 0.3 s, the step the seek checks allow. */
-export const near = (a: number, b: number) => Math.abs(a - b) < 0.3;
+const near = (a: number, b: number) => Math.abs(a - b) < 0.3;
 
 /** The time readout's form: m:ss. */
 export const clockOf = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;

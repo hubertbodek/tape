@@ -72,13 +72,13 @@ export interface Session {
 const tick = () => new Promise((r) => setTimeout(r, 50));
 
 /** Polls `cond` until it holds. A wait past 10 s says what it waits for, so a test that times out names it. */
-export async function until(cond: () => boolean | Promise<boolean>, what = "a condition"): Promise<void> {
+export async function until(cond: () => boolean | Promise<boolean>, what: string | (() => string) = "a condition"): Promise<void> {
   const started = Date.now();
   let told = false;
   while (!(await cond())) {
     if (!told && Date.now() - started > 10_000) {
       told = true;
-      console.warn(`still waiting for ${what}`);
+      console.warn(`still waiting for ${typeof what === "string" ? what : what()}`);
     }
     await tick();
   }
@@ -101,15 +101,18 @@ export async function extensionWorker(context: BrowserContext): Promise<Worker> 
  */
 export async function stored(daemon: Daemon, id: string, ...wanted: Array<(e: CapturedEvent) => boolean>): Promise<void> {
   let missing = "";
-  await until(async () => {
-    const events = await daemon.store.readRawEvents(id);
-    const found = wanted.map((w) => events.find(w));
-    missing = `events ${found.flatMap((e, i) => (e ? [] : [String(i)])).join(", ")} of ${events.length}`;
-    if (found.some((e) => !e)) return false;
-    const named = new Set((await daemon.store.readMeta(id)).sources?.map((s) => s.id));
-    missing = `sources (has ${[...named].join(", ")})`;
-    return found.every((e) => !e!.sourceId || named.has(e!.sourceId));
-  }, `recording ${id} to store what the test checks (missing ${missing})`);
+  await until(
+    async () => {
+      const events = await daemon.store.readRawEvents(id);
+      const found = wanted.map((w) => events.find(w));
+      missing = `events ${found.flatMap((e, i) => (e ? [] : [String(i)])).join(", ")} of ${events.length}`;
+      if (found.some((e) => !e)) return false;
+      const named = new Set((await daemon.store.readMeta(id)).sources?.map((s) => s.id));
+      missing = `sources (has ${[...named].join(", ")})`;
+      return found.every((e) => !e!.sourceId || named.has(e!.sourceId));
+    },
+    () => `recording ${id} to store what the test checks (missing ${missing})`,
+  );
 }
 
 /** Evaluates `expression` in the service worker's global scope, where sw.js keeps its state (`recording`, `ws`…). */

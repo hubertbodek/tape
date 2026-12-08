@@ -926,7 +926,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     processed: async (id) => {
       // No budget of its own: on a loaded machine a job can start long after the call (the startup pass lists
       // the library first), and the caller's test timeout ends a wait for one that never starts.
-      while (!processing.has(id)) await new Promise((r) => setTimeout(r, 20));
+      while (!processing.has(id)) {
+        if (closing) throw new Error(`the daemon closed before processing ${id}`);
+        await new Promise((r) => setTimeout(r, 20));
+      }
       return processing.get(id)!;
     },
     applyRetention,

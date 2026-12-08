@@ -24,15 +24,14 @@ const freePort = () =>
     });
   });
 
-/** Waits until the daemon answers, or exits. No budget of its own: the test's timeout ends a start that hangs. */
-async function healthy(url: string, exited: () => boolean): Promise<boolean> {
+/**
+ * Waits until the spawned daemon says it listens, or exits. Its own log line, not a health check: another process that
+ * took the port first would answer one. No budget of its own: the test's timeout ends a start that hangs.
+ */
+async function listening(output: () => string, exited: () => boolean): Promise<boolean> {
   while (!exited()) {
-    const ok = await fetch(`${url}/api/health`).then(
-      (r) => r.ok,
-      () => false,
-    );
-    if (ok) return true;
-    await new Promise((r) => setTimeout(r, 50));
+    if (output().includes("listening on")) return true;
+    await new Promise((r) => setTimeout(r, 20));
   }
   return false;
 }
@@ -54,9 +53,17 @@ export async function withOwnDaemon(seed: number, use: (daemon: OwnDaemon) => Pr
       daemon.stderr.on("data", (d) => (output += d));
       const exit = once(daemon, "exit");
       let exited = false;
-      void exit.then(() => (exited = true));
+      void exit.then(
+        () => (exited = true),
+        () => (exited = true), // a spawn error: no daemon to wait for
+      );
       try {
-        if (await healthy(url, () => exited)) {
+        if (
+          await listening(
+            () => output,
+            () => exited,
+          )
+        ) {
           await use({ url, library });
           return;
         }

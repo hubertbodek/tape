@@ -180,12 +180,16 @@ it("with the active-tab setting, keeps only the tab in front", async () => {
   await front.evaluate(() => fetch("/api/me?from=front-after-switch"));
   await judged("back-after-switch");
   await judged("front-after-switch");
+  // A last request from the tab in front: the worker sends what it kept in order, so once this one is stored, so is
+  // anything it kept before it. A stop drops what the worker still holds, which would hide a request it wrongly kept.
+  await back.evaluate(() => fetch("/api/me?from=last"));
   await stored(
     daemon,
     created.id,
     (e) => e.kind === "tab" && e.tabId === backId,
     (e) => e.kind === "network" && e.url.endsWith("?from=front"),
     (e) => e.kind === "network" && e.url.endsWith("?from=back-after-switch"),
+    (e) => e.kind === "network" && e.url.endsWith("?from=last"),
   );
 
   await copyFile(silentVideo(), created.videoPath);

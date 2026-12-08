@@ -176,6 +176,7 @@ describe("player", () => {
     await browser.keyboard.press("Home");
 
     await seekedTo(browser, 0);
+    expect((await seeks(browser)).at(-1)).toBe(0);
   });
 
   test("→ steps 5 s, L 10 s forward and J 10 s back", async ({ browser }) => {
@@ -389,7 +390,8 @@ describe("player", () => {
     await browser.mouse.move(0, 0);
     // The page's clock stops: the tooltip's delay passes only as the test moves it on, however busy the machine is.
     await browser.clock.install();
-    await browser.clock.pauseAt(Date.now() + 1_000);
+    // Far enough ahead that a loaded machine cannot reach it before the call does (a time in the past is an error).
+    await browser.clock.pauseAt(Date.now() + 10_000);
 
     await browser.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await browser.clock.runFor(150);

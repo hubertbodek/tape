@@ -128,6 +128,6 @@ describe("viewer", () => {
     await expect(browser.locator(`[data-key="e${index}"] > button`)).toHaveAttribute("aria-expanded", "true");
     expect(await videoReady(browser)).toBe(true);
     // The save request is at 7.05 s; the viewer lands 0.3 s before it, so the click that sent it shows too.
-    await expect.poll(async () => (await seeks(browser)).some((t) => Math.abs(t - 6.75) < 0.6)).toBe(true);
+    await expect.poll(async () => Math.abs(((await seeks(browser)).at(-1) ?? 0) - 6.75) < 0.6).toBe(true);
   });
 });
