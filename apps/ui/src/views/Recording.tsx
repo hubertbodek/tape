@@ -613,6 +613,8 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
           zoom={view.zoom}
           stats={stats}
           onZoom={view.setZoom}
+          follow={view.follow}
+          onFollow={view.setFollow}
           onSeek={seekTo}
           onCollapse={view.toggleTape}
         />

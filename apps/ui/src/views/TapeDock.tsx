@@ -1,15 +1,16 @@
 // The expanded tape: a full-width dock at the bottom with labelled events in lanes, zoom (1× fits the whole
 // recording) and a minimap with the visible window. Clicking or dragging the canvas seeks; the wheel scrolls
-// sideways, ⌘/⌃ + wheel zooms; while playing the view follows the playhead.
+// sideways, ⌘/⌃ + wheel zooms. With Follow on, the view scrolls with the playhead once it passes the middle;
+// scrolling by hand while it plays turns Follow off.
 // Only the events inside the visible window are drawn, so a long recording with 100k events stays cheap.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { ChevronDownIcon, MinusIcon, PlusIcon } from "lucide-react";
+import { ArrowRightToLineIcon, ChevronDownIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
 import type { IndexedEvent, TranscriptSegment } from "../api.ts";
 import { clock } from "../format.ts";
-import { StatLine, Tip, ZOOM_MAX, type Stats } from "./Player.tsx";
+import { KEY_BUTTON, StatLine, Tip, ZOOM_MAX, type Stats } from "./Player.tsx";
 import { isApi, isFailed } from "./TapeStrip.tsx";
 import { usePlayhead } from "./usePlayhead.ts";
 
@@ -22,6 +23,8 @@ const LANES = [
 type LaneId = (typeof LANES)[number]["id"];
 /** Width of one character of the 11px mono labels, for packing without measuring. */
 const CHAR_PX = 6.7;
+/** Lanes cull to the view in steps this wide, so a view that scrolls every frame re-renders them only per step. */
+const CULL_PX = 256;
 const MAJOR_S = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 const MINOR_DIV: Record<number, number> = {
   1: 2,
@@ -172,6 +175,8 @@ export function TapeDock({
   zoom,
   stats,
   onZoom,
+  follow,
+  onFollow,
   onSeek,
   onCollapse,
 }: {
@@ -185,6 +190,8 @@ export function TapeDock({
   zoom: number;
   stats: Stats;
   onZoom: (z: number | ((z: number) => number)) => void;
+  follow: boolean;
+  onFollow: (follow: boolean) => void;
   onSeek: (ms: number) => void;
   onCollapse: () => void;
 }) {
@@ -197,12 +204,20 @@ export function TapeDock({
   const pps = viewW ? (viewW / (total / 1000)) * zoom : 0;
   const canvasW = Math.round((pps * total) / 1000);
   const X = (ms: number) => (ms / 1000) * pps;
-  // The playheads move by transform: --x (px) on the canvas, --p (0–1) on the minimap.
+  const following = useRef(false);
+  following.current = follow && playing;
+  // The playheads move by transform: --x (px) on the canvas, --p (0–1) on the minimap. Following, the view scrolls
+  // in the same frame: the playhead runs to the middle, then the tape moves under it.
   usePlayhead(
     (ms) => {
       const p = Math.min(1, Math.max(0, ms / total));
       canvas.current?.style.setProperty("--x", `${Math.round(p * canvasW)}px`);
       mini.current?.style.setProperty("--p", String(p));
+      const el = scroller.current;
+      if (!following.current || !el || !viewW) return;
+      const x = p * canvasW;
+      if (x > el.scrollLeft + viewW / 2) el.scrollLeft = Math.min(canvasW - viewW, x - viewW / 2);
+      else if (x < el.scrollLeft) el.scrollLeft = Math.max(0, x - viewW * 0.2);
     },
     nowMs,
     playing,
@@ -227,24 +242,41 @@ export function TapeDock({
     setScrollX(el.scrollLeft);
   }, [pps, canvasW, viewW]);
 
-  // Keep the playhead in view: while playing, and after a seek from anywhere else (keys, rows, the strip).
+  // Following and paused, keep the playhead in view after a seek from anywhere else (keys, rows, the strip).
   useEffect(() => {
     const el = scroller.current;
-    if (!el || !pps) return;
+    if (!el || !pps || !follow || playing) return;
     const x = (nowMs / 1000) * pps;
-    if (x < el.scrollLeft || x > el.scrollLeft + viewW - (playing ? 40 : 0))
-      el.scrollLeft = Math.min(canvasW - viewW, Math.max(0, x - viewW * 0.2));
-  }, [nowMs, playing, pps, viewW, canvasW]);
+    if (x < el.scrollLeft || x > el.scrollLeft + viewW) el.scrollLeft = Math.min(canvasW - viewW, Math.max(0, x - viewW * 0.2));
+  }, [nowMs, playing, follow, pps, viewW, canvasW]);
+
+  /**
+   * Scrolling by hand while the view follows a playing video would fight it, so it turns Follow off. The ref stops
+   * the following at once, before the frames that run until React renders the change.
+   */
+  const unfollow = () => {
+    if (!following.current) return;
+    following.current = false;
+    onFollow(false);
+  };
+  const unfollowRef = useRef(unfollow);
+  unfollowRef.current = unfollow;
 
   // The wheel scrolls the tape sideways; with ⌘ or ⌃ held it zooms. Not passive, to keep the page from scrolling.
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
     const wheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+        e.preventDefault();
+        onZoom((z) => z * (e.deltaY < 0 ? 1.15 : 0.87));
+        return;
+      }
+      unfollowRef.current();
       if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
       e.preventDefault();
-      if (e.ctrlKey || e.metaKey) onZoom((z) => z * (e.deltaY < 0 ? 1.15 : 0.87));
-      else el.scrollLeft += e.deltaY;
+      el.scrollLeft += e.deltaY;
     };
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
@@ -323,8 +355,8 @@ export function TapeDock({
     el.scrollLeft = ((clientX - r.left) / r.width) * canvasW - viewW / 2;
   }
 
-  const from = scrollX - 50;
-  const to = scrollX + viewW + 50;
+  const from = Math.floor(scrollX / CULL_PX) * CULL_PX - CULL_PX;
+  const to = from + viewW + 3 * CULL_PX;
   const x = X(nowMs);
   const range =
     zoom <= 1.01
@@ -359,6 +391,18 @@ export function TapeDock({
             <PlusIcon />
           </Button>
         </Tip>
+        <Tip label="Follow playhead">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Follow playhead"
+            aria-pressed={follow}
+            className={KEY_BUTTON}
+            onClick={() => onFollow(!follow)}
+          >
+            <ArrowRightToLineIcon />
+          </Button>
+        </Tip>
         <Tip label="Fit whole recording" keys={["0"]}>
           <Button variant="outline" className="type-tag" onClick={() => onZoom(1)}>
             Fit
@@ -386,6 +430,7 @@ export function TapeDock({
             aria-hidden="true"
             onPointerDown={(e) => {
               e.currentTarget.setPointerCapture(e.pointerId);
+              unfollow();
               miniTo(e.clientX);
             }}
             onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && miniTo(e.clientX)}
