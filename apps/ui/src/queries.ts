@@ -130,7 +130,13 @@ export function useModelDownload() {
   });
 }
 
+/**
+ * Writes newer model states, from the stream or the Download button, into the report. A report poll still out was
+ * sent before them and would answer with older ones (a failed download showing again after Download was pressed), so
+ * it is cancelled first; the next poll asks again.
+ */
 function setModels(qc: QueryClient, models: ModelState[]) {
+  void qc.cancelQueries({ queryKey: keys.setup });
   qc.setQueryData<SetupReport>(keys.setup, (r) => r && { ...r, models });
 }
 

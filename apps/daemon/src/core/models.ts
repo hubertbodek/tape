@@ -105,14 +105,19 @@ export function createModels(opts: ModelsOptions) {
   let job: Promise<void> | null = null;
   let abort: AbortController | null = null;
   let lastNotify = 0;
+  /** notify() calls made, and the newest one broadcast: an older snapshot that finishes later is dropped. */
+  let notifies = 0;
+  let sent = 0;
 
   const dest = (s: ModelSpec) => join(opts.dir, s.file);
   const part = (s: ModelSpec) => `${dest(s)}.part`;
 
+  // What transcription reads wins (an explicit TAPE_WHISPER_MODEL over a downloaded copy), as in path().
+  const foundAt = (s: ModelSpec) => inUse(s.id) ?? (existsSync(dest(s)) ? dest(s) : null);
+
   async function state(s: ModelSpec): Promise<ModelState> {
     const base = { id: s.id, label: s.label, file: s.file, required: s.required };
-    // What transcription reads wins (an explicit TAPE_WHISPER_MODEL over a downloaded copy), as in path().
-    const found = inUse(s.id) ?? (existsSync(dest(s)) ? dest(s) : null);
+    const found = foundAt(s);
     const l = live.get(s.id);
     if (found && l?.status !== "downloading" && l?.status !== "verifying") {
       return { ...base, status: "present", path: found, bytes: await size(found), total: await size(found) };
@@ -129,7 +134,11 @@ export function createModels(opts: ModelsOptions) {
     const now = Date.now();
     if (!opts.onChange || (!force && now - lastNotify < 250)) return;
     lastNotify = now;
-    opts.onChange(await states());
+    const n = ++notifies;
+    const snapshot = await states();
+    if (n < sent) return;
+    sent = n;
+    opts.onChange(snapshot);
   }
 
   async function download(s: ModelSpec, signal: AbortSignal) {
@@ -192,7 +201,10 @@ export function createModels(opts: ModelsOptions) {
 
   async function run(signal: AbortSignal) {
     for (const s of specs) {
-      if ((await state(s)).status === "present") continue;
+      if (foundAt(s)) {
+        live.delete(s.id);
+        continue;
+      }
       try {
         await download(s, signal);
       } catch (err) {
@@ -221,6 +233,11 @@ export function createModels(opts: ModelsOptions) {
     /** Downloads every missing model, one after another; resumes partial files. Returns at once. */
     start(): Promise<void> {
       if (job) return job;
+      // A failed model is tried again: say so now, so the answer to Download is not the last try's failure.
+      for (const s of specs) {
+        const l = live.get(s.id);
+        if (l?.status === "failed") live.set(s.id, { ...l, status: "downloading", error: undefined });
+      }
       abort = new AbortController();
       job = run(abort.signal).finally(() => {
         job = null;
