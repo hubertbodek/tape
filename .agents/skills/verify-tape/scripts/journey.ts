@@ -1224,27 +1224,6 @@ try {
   if (await failedRow.count()) await failedRow.locator("button").first().click();
   await viewer.waitForTimeout(500);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording.png") });
-  // The Network tab: the WebSocket's row opens to its frames, with time and direction.
-  await viewer.getByRole("tab", { name: /^Network/ }).click();
-  const wsRow = viewer.locator("[data-event='network']", { hasText: "/ws" }).first();
-  await wsRow.locator("button").first().click();
-  const frameItems = wsRow.getByRole("list", { name: "Messages" }).getByRole("listitem");
-  await frameItems
-    .first()
-    .waitFor({ timeout: 5000 })
-    .catch(() => {});
-  const frameText = await frameItems.allInnerTexts();
-  check(
-    "viewer Network tab: the WebSocket row expands to its frames with ↑ sent and ↓ received",
-    frameText.length === 4 &&
-      frameText.some((t) => t.includes("↑") && t.includes("subscribe")) &&
-      frameText.some((t) => t.includes("↓") && t.includes("cart")),
-    JSON.stringify(frameText),
-  );
-  await wsRow.screenshot({
-    path: join(EVIDENCE, "ui", "network-websocket.png"),
-  });
-
   if (OCR_EXPECTED) {
     // The viewer's filter reaches the screen text too: no event carries ECONNREFUSED.
     const filter = viewer.getByRole("textbox", { name: "Filter events" });
@@ -1265,6 +1244,27 @@ try {
     });
     await filter.fill("");
   }
+
+  // The Network tab: the WebSocket's row opens to its frames, with time and direction.
+  await viewer.getByRole("tab", { name: /^Network/ }).click();
+  const wsRow = viewer.locator("[data-event='network']", { hasText: "/ws" }).first();
+  await wsRow.locator("button").first().click();
+  const frameItems = wsRow.getByRole("list", { name: "Messages" }).getByRole("listitem");
+  await frameItems
+    .first()
+    .waitFor({ timeout: 5000 })
+    .catch(() => {});
+  const frameText = await frameItems.allInnerTexts();
+  check(
+    "viewer Network tab: the WebSocket row expands to its frames with ↑ sent and ↓ received",
+    frameText.length === 4 &&
+      frameText.some((t) => t.includes("↑") && t.includes("subscribe")) &&
+      frameText.some((t) => t.includes("↓") && t.includes("cart")),
+    JSON.stringify(frameText),
+  );
+  await wsRow.screenshot({
+    path: join(EVIDENCE, "ui", "network-websocket.png"),
+  });
 
   streams = 0;
   await viewer.goto(`http://localhost:${PORT}/`);
