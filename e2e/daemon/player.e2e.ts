@@ -459,12 +459,14 @@ describe("player", () => {
       await browser.locator(".v-panel [data-event=tab]").last().waitFor();
       expect(await lastTabInView()).toBe(false);
 
-      // From the start, so only following the playhead can bring that row in; at 2× it gets there in about 7 s.
+      // From the start, so only following the playhead can bring that row in; at 2× it gets there in about 7 s. The
+      // speed changes once the video plays: WebKit on Linux (GStreamer) set to 2× while paused can stall for good on Play.
+      await screen.getByRole("button", "Play").tap();
+      await playing(browser);
       await browser.evaluate(() => {
         document.querySelector("video")!.playbackRate = 2;
         return null;
       });
-      await screen.getByRole("button", "Play").tap();
       if (hidden) {
         await browser.keyboard.press("p");
         await expect.poll(async () => (await layout(browser)).panel).toBe(false);
@@ -475,7 +477,8 @@ describe("player", () => {
         const [m, s] = ((await player(browser)).time ?? "0:00").split("/")[0]!.split(":").map(Number);
         return m! * 60 + s!;
       };
-      await expect.poll(shown, { timeout: 12_000 }).toBeGreaterThanOrEqual(15);
+      // No deadline of its own: a loaded machine plays slower than 2×, and the test's timeout ends a video that stops.
+      await expect.poll(shown, { timeout: 0 }).toBeGreaterThanOrEqual(15);
       if (hidden) {
         // No event after 0:14: only opening the panel can bring that row in now.
         await browser.keyboard.press("p");
