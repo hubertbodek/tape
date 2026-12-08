@@ -53,7 +53,9 @@ const URL_PASSWORD = /[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:([^\s@/]+)@/gi;
  */
 const ENV_KEY = String.raw`(?:^|[\s;$#>-])(?:export\s+|set\s+)?([A-Z][A-Z0-9_]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)*)`;
 /** KEY=value first, then KEY: value, so "run: DB_PASSWORD=…" is read as the assignment it holds. */
-const ENV_LINES = [new RegExp(`${ENV_KEY}\\s*(=)\\s*(.*?)\\s*$`), new RegExp(`${ENV_KEY}\\s*(:)\\s+(.*?)(?:\\s+#.*)?\\s*$`)];
+const ENV_LINES = [new RegExp(`${ENV_KEY}\\s*(=)\\s*(.*?)\\s*$`, "d"), new RegExp(`${ENV_KEY}\\s*(:)\\s+(.*?)(?:\\s+#.*)?\\s*$`, "d")];
+/** How many keys in one line the env rules look past for one that names a secret: PGHOST=db PGPASSWORD=… */
+const ENV_KEYS_PER_LINE = 8;
 /** An Authorization header's credentials, in a curl command or a request dump. */
 const BEARER = /\b(?:Bearer|Basic|Token)\s+([A-Za-z0-9._~+/=-]{16,})/g;
 // Whole words inside the key: PASSWORD and DBPASSWORD, not LOG_PASSTHROUGH or SECRETARY.
@@ -64,7 +66,7 @@ const NUMERIC_PASSWORD_KEY = /PASS(?:WORD|WD|PHRASE)?(?![A-Z])|PWD|(?:^|_)PIN$/;
 /** "key": "value" in JSON, YAML, TOML or code: the quoted value, when the key names a secret. */
 const QUOTED_PAIR = /(["']?)([A-Za-z][\w.-]*)\1\s*[:=]\s*(["'])([^"'\s]{6,})\3/g;
 const QUOTED_SECRET_KEY =
-  /pass(?:word|wd|phrase)?(?![a-z])|secret(?![a-z])|token(?![a-z])|api[_-]?key|access[_-]?key|private[_-]?key|credential/i;
+  /pass(?:word|wd|phrase)?(?![a-z])|(?:^|_)pin$|secret(?![a-z])|token(?![a-z])|(?:api|access|private)[_-]?key(?![a-z])|credential/i;
 const PEM_BEGIN = /BEGIN [A-Z0-9 ]*PRIVATE KEY/;
 const PEM_END = /END [A-Z0-9 ]*PRIVATE KEY/;
 const PEM_BODY = /^[A-Za-z0-9+/=]{16,}$/;
@@ -170,9 +172,12 @@ export function findSecrets(lines: readonly string[]): SecretSpan[] {
         pemFrom = -1;
         return;
       }
-      if (PEM_BODY.test(text.trim())) add(line, 0, text.length, "private-key");
       if (line - pemFrom > PEM_MAX_LINES) pemFrom = -1;
-      return;
+      if (PEM_BODY.test(text.trim())) {
+        add(line, 0, text.length, "private-key");
+        return;
+      }
+      // Text read in between (another window's line) goes through the other rules.
     }
     if (PEM_BEGIN.test(text)) {
       add(line, 0, text.length, "private-key");
@@ -189,23 +194,32 @@ export function findSecrets(lines: readonly string[]): SecretSpan[] {
       const at = m.index + m[0].length - 1 - m[1]!.length;
       if (!placeholder(m[1]!)) add(line, at, at + m[1]!.length, "password");
     }
-    for (const rule of ENV_LINES) {
-      const env = rule.exec(text);
-      if (!env) continue;
-      const value = env[3]!;
-      // A lowercase key set to a bare name without digits is code (token = data), not a value.
-      const code = /[a-z]/.test(env[1]!) && /^[A-Za-z_$][\w$]*;?$/.test(value) && !/\d/.test(value);
-      // After a colon, prose is as likely as YAML ("TOKEN: Expired!"): one word with a digit only.
-      const prose = env[2] === ":" && (/\s/.test(value) || !/\d/.test(value));
-      const key = env[1]!.toUpperCase();
-      if (!code && !prose && ENV_SECRET_KEY.test(key) && !placeholder(value, { numeric: NUMERIC_PASSWORD_KEY.test(key) })) {
-        const at = env.index + env[0].lastIndexOf(value);
-        add(line, at, at + value.length, "env-secret");
-        break;
+    envRules: for (const rule of ENV_LINES) {
+      // The first key may name nothing secret (PGHOST=db PGPASSWORD=…): look again after it.
+      for (let from = 0, n = 0; n < ENV_KEYS_PER_LINE; n++) {
+        const env = rule.exec(text.slice(from));
+        if (!env) break;
+        const value = env[3]!;
+        // A lowercase key set to a bare name without digits is code (token = data), not a value.
+        const code = /[a-z]/.test(env[1]!) && /^[A-Za-z_$][\w$]*;?$/.test(value) && !/\d/.test(value);
+        // After a colon, prose is as likely as YAML ("TOKEN: Expired!"): one word with a digit only.
+        const prose = env[2] === ":" && (/\s/.test(value) || !/\d/.test(value));
+        const key = env[1]!.toUpperCase();
+        if (!code && !prose && ENV_SECRET_KEY.test(key) && !placeholder(value, { numeric: NUMERIC_PASSWORD_KEY.test(key) })) {
+          const at = from + env.indices![3]![0];
+          add(line, at, at + value.length, "env-secret");
+          // The same value again on the line, in a comment ("# was …"), is the same secret.
+          for (let i = text.indexOf(value, at + value.length); i >= 0; i = text.indexOf(value, i + value.length))
+            add(line, i, i + value.length, "env-secret");
+          break envRules;
+        }
+        from += env.indices![1]![1];
       }
     }
     for (const m of text.matchAll(QUOTED_PAIR)) {
-      if (!QUOTED_SECRET_KEY.test(m[2]!) || placeholder(m[4]!)) continue;
+      // camelCase keys as words: secretKey and dbPassword name secrets, secretary and tokenizer do not.
+      const key = m[2]!.replace(/([a-z0-9])([A-Z])/g, "$1_$2");
+      if (!QUOTED_SECRET_KEY.test(key) || placeholder(m[4]!, { numeric: NUMERIC_PASSWORD_KEY.test(key.toUpperCase()) })) continue;
       const at = m.index + m[0].length - 1 - m[4]!.length;
       add(line, at, at + m[4]!.length, "env-secret");
     }

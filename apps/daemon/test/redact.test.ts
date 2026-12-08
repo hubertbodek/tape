@@ -86,6 +86,7 @@ describe("secret detection", () => {
       "  token: z.string().min(8),",
       "TOKEN: Expired!",
       'LOG_PASSTHROUGH="enabled"',
+      '"API_KEYBOARD_LAYOUT": "international"',
     ];
     for (const line of clean) expect(findSecrets([line]), line).toEqual([]);
     expect(randomLooking("9fceb02d0ae598e95dc970b74767f19372d61af8")).toBe(false);
@@ -105,6 +106,22 @@ describe("secret detection", () => {
     expect(kinds("env: PASSWORD=hunter22x")).toEqual([["env-secret", "hunter22x"]]);
     expect(kinds("run: export DB_PASSWORD=hunter22x")).toEqual([["env-secret", "hunter22x"]]);
     expect(kinds("note: TOKEN=abc123def")).toEqual([["env-secret", "abc123def"]]);
+    expect(kinds("PGHOST=db PGPASSWORD=hunter22")).toEqual([["env-secret", "hunter22"]]);
+    expect(scrubText("password: hunter22 # was hunter22")).toBe("password: [redacted: Secret value] # was [redacted: Secret value]");
+    expect(kinds("run: DEBUG=1 DB_PASSWORD=sample42")).toEqual([["env-secret", "sample42"]]);
+    expect(kinds('{"pin": "482913"}')).toEqual([["env-secret", "482913"]]);
+    expect(kinds('{"secretKey": "hunter22x"}')).toEqual([["env-secret", "hunter22x"]]);
+    expect(kinds('  dbPassword: "hunter22x",')).toEqual([["env-secret", "hunter22x"]]);
+  });
+
+  it("reads lines between a private key's BEGIN and END that are not its body with the other rules", () => {
+    const lines = ["-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "DB_PASSWORD=sample42", "-----END PRIVATE KEY-----"];
+    expect(findSecrets(lines).map((s) => [s.line, s.kind])).toEqual([
+      [0, "private-key"],
+      [1, "private-key"],
+      [2, "env-secret"],
+      [3, "private-key"],
+    ]);
   });
 
   it("scrubs secrets from screen text, line by line", () => {
@@ -194,6 +211,8 @@ describe("redaction regions", () => {
     expect(masksAt(r.regions, 4000)).toMatchObject([{ kind: "api-key" }]);
     // A found region that ends sooner does not cover a longer find.
     expect(addFound(r, [{ kind: "api-key", box }], 4000, 8000)).toBe(1);
+    // A card on the same line keeps its own region, so turning the key off leaves the card masked.
+    expect(addFound(r, [{ kind: "card", box }], 4000, 4000)).toBe(1);
   });
 
   it("refuses a PATCH that mixes bad values in, before changing anything", () => {
@@ -203,6 +222,7 @@ describe("redaction regions", () => {
     const ok = { box: { x: 0, y: 0, w: 0.1, h: 0.1 } };
     expect(() => applyPatch(r, { enabled: { [id]: "no" as never }, add: [ok] }, 9000)).toThrow(/true or false/);
     expect(() => applyPatch(r, { add: [{ ...ok, fromMs: 5000, toMs: 1000 }] }, 9000)).toThrow(/before/);
+    expect(() => applyPatch(r, { add: [{ ...ok, fromMs: 12.4, toMs: 12.3 }] }, 9000)).toThrow(/before/);
     expect(() => applyPatch(r, null as never, 9000)).toThrow(/object/);
     expect(r.regions).toHaveLength(1);
   });

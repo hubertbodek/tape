@@ -49,7 +49,7 @@ export function addFound(r: Redactions, found: ReadonlyArray<{ kind: SecretKind;
   for (const f of found) {
     const here = r.regions.filter((g) => covers(g, fromMs));
     const known =
-      here.some((g) => g.enabled && g.source === "auto" && g.toMs >= toMs && contains(g.box, f.box)) ||
+      here.some((g) => g.enabled && g.source === "auto" && g.kind === f.kind && g.toMs >= toMs && contains(g.box, f.box)) ||
       here.some((g) => !g.enabled && g.kind === f.kind && iou(g.box, f.box) >= SAME_SPOT);
     if (known) continue;
     r.regions.push({ id: randomUUID().slice(0, 8), kind: f.kind, box: f.box, fromMs, toMs, enabled: true, source: "auto" });
@@ -157,10 +157,10 @@ export function applyPatch(r: Redactions, patch: RedactionsPatch, durationMs: nu
     if (box.w < MIN_SIDE || box.h < MIN_SIDE) throw bad("box must have a positive size inside the frame");
     if ((a.fromMs !== undefined && !time(a.fromMs)) || (a.toMs !== undefined && !time(a.toMs)))
       throw bad("fromMs and toMs must be times in ms");
+    if (a.toMs !== undefined && a.toMs < (a.fromMs ?? 0)) throw bad("toMs must not be before fromMs");
     const fromMs = Math.round(a.fromMs ?? 0);
-    if (a.toMs !== undefined && a.toMs < fromMs) throw bad("toMs must not be before fromMs");
     // Without an end, the whole recording; before processing measured it, every frame there will be.
-    const toMs = a.toMs !== undefined ? Math.round(a.toMs) : Math.max(fromMs, durationMs || WHOLE);
+    const toMs = a.toMs !== undefined ? Math.max(fromMs, Math.round(a.toMs)) : Math.max(fromMs, durationMs || WHOLE);
     return { box, fromMs, toMs };
   });
   for (const [regionId, on] of Object.entries(enabled)) {
