@@ -257,6 +257,28 @@ describe("player", () => {
     await expect.poll(async () => (await player(browser)).muted).toBe(true);
   });
 
+  test("each arrow on the volume slider steps from the volume the last one set", async ({ browser, screen }) => {
+    await screen.getByRole("slider", "Volume").focus();
+    await expect.poll(async () => (await player(browser)).focus).toBe("Volume");
+
+    // Two presses with no task between them, so the video's volumechange event (a task of its own) has not run for the
+    // first when the second lands: the slider must show the new volume at once, not when that event arrives. Pressed
+    // a click or key apart, the second could otherwise start again from the old volume.
+    const volume = await browser.evaluate(async () => {
+      const slider = document.activeElement!;
+      const press = async () => {
+        slider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+        slider.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+        await Promise.resolve();
+      };
+      await press();
+      await press();
+      return document.querySelector("video")!.volume;
+    });
+
+    expect(volume).toBeCloseTo(0.9, 2);
+  });
+
   test("M unmutes a muted video", async ({ browser }) => {
     await blur(browser);
     await browser.keyboard.press("m");
