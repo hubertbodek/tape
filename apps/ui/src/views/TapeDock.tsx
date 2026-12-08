@@ -209,19 +209,20 @@ export function TapeDock({
   /** True while a press on the canvas seeks: scrolling under the pointer then would push each seek further on. */
   const scrubbing = useRef(false);
   // The playheads move by transform: --x (px) on the canvas, --p (0–1) on the minimap. Following, the view scrolls
-  // in the same frame: the playhead runs to the middle, then the tape moves under it. scrollLeft is read before the
-  // writes, so the frame needs no extra style recalc.
+  // in the same frame: the playhead runs to the middle, then the tape moves under it. The scroll goes before the
+  // style writes, so the frame needs no extra style recalc.
   usePlayhead(
     (ms) => {
-      const el = scroller.current;
-      const left = el?.scrollLeft ?? 0;
       const p = Math.min(1, Math.max(0, ms / total));
+      const el = scroller.current;
+      if (following.current && !scrubbing.current && el && canvasW - viewW >= 1) {
+        const x = p * canvasW;
+        const left = el.scrollLeft;
+        if (x > left + viewW / 2) el.scrollLeft = Math.min(canvasW - viewW, x - viewW / 2);
+        else if (x < left) el.scrollLeft = Math.max(0, x - viewW * 0.2);
+      }
       canvas.current?.style.setProperty("--x", `${Math.round(p * canvasW)}px`);
       mini.current?.style.setProperty("--p", String(p));
-      if (!following.current || scrubbing.current || !el || !viewW) return;
-      const x = p * canvasW;
-      if (x > left + viewW / 2) el.scrollLeft = Math.min(canvasW - viewW, x - viewW / 2);
-      else if (x < left) el.scrollLeft = Math.max(0, x - viewW * 0.2);
     },
     nowMs,
     playing,
@@ -464,7 +465,11 @@ export function TapeDock({
               unfollow();
               miniTo(e.clientX);
             }}
-            onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && miniTo(e.clientX)}
+            onPointerMove={(e) => {
+              if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+              unfollow(); // playback may have started mid-drag
+              miniTo(e.clientX);
+            }}
           >
             {miniContent}
             {canvasW > 0 && (
