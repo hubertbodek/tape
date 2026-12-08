@@ -440,7 +440,12 @@ describe("player", () => {
         await expect.poll(async () => (await layout(browser)).panel).toBe(false);
       }
 
-      await expect.poll(async () => (await player(browser)).t, { timeout: 12_000 }).toBeGreaterThan(14.3);
+      // The viewer's own clock, not the video's: the current event moves with it, so 0:15 means 0:14's row is current.
+      const shown = async () => {
+        const [m, s] = ((await player(browser)).time ?? "0:00").split("/")[0]!.split(":").map(Number);
+        return m! * 60 + s!;
+      };
+      await expect.poll(shown, { timeout: 12_000 }).toBeGreaterThanOrEqual(15);
       if (hidden) {
         // No event after 0:14: only opening the panel can bring that row in now.
         await browser.keyboard.press("p");
