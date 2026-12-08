@@ -758,6 +758,11 @@ try {
     mcp.getServerVersion()?.version === tapeVersion,
     JSON.stringify(mcp.getServerVersion()),
   );
+  check(
+    "MCP instructions ask agents that can rename the conversation to name it after the recording's task",
+    mcp.getInstructions()?.includes("renames the current conversation or thread") === true,
+    mcp.getInstructions(),
+  );
   const call = async (name: string, a: Record<string, unknown>) => {
     const res = (await mcp.callTool({ name, arguments: a })) as {
       content: Array<{ type: string; text?: string; data?: string }>;

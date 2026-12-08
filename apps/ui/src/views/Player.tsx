@@ -140,6 +140,8 @@ type Prefs = {
   lastTape: Record<Mode, Collapsed>;
   captions: boolean;
   zoom: number;
+  /** The expanded tape scrolls with the playhead while it plays. */
+  follow: boolean;
 };
 
 const PREFS: Prefs = {
@@ -148,6 +150,7 @@ const PREFS: Prefs = {
   lastTape: { default: "tracks", theater: "tracks", full: "bar" },
   captions: true,
   zoom: 1,
+  follow: true,
 };
 const PREFS_KEY = "tape.viewer";
 const MODES: Mode[] = ["default", "theater", "full"];
@@ -167,6 +170,7 @@ function loadPrefs(): Prefs {
     lastTape: per("lastTape", (v): v is Collapsed => v === "bar" || v === "tracks"),
     captions: typeof raw.captions === "boolean" ? raw.captions : PREFS.captions,
     zoom: typeof raw.zoom === "number" && raw.zoom >= 1 && raw.zoom <= ZOOM_MAX ? raw.zoom : PREFS.zoom,
+    follow: typeof raw.follow === "boolean" ? raw.follow : PREFS.follow,
   };
 }
 
@@ -244,6 +248,7 @@ export function useView() {
       setPrefs((p) => ({ ...p, zoom: Math.min(ZOOM_MAX, Math.max(1, typeof z === "function" ? z(p.zoom) : z)) })),
     [],
   );
+  const setFollow = useCallback((follow: boolean) => setPrefs((p) => ({ ...p, follow })), []);
 
   return {
     mode,
@@ -251,6 +256,7 @@ export function useView() {
     tape: prefs.tape[mode],
     captions: prefs.captions,
     zoom: prefs.zoom,
+    follow: prefs.follow,
     setMode,
     toggleFull,
     toggleTheater,
@@ -259,6 +265,7 @@ export function useView() {
     toggleTape,
     toggleCaptions,
     setZoom,
+    setFollow,
   };
 }
 
@@ -420,7 +427,7 @@ export function Tip({ label, keys = [], children }: { label: string; keys?: stri
   );
 }
 
-const KEY_BUTTON =
+export const KEY_BUTTON =
   "text-muted-foreground hover:text-foreground aria-checked:bg-muted aria-checked:text-foreground aria-pressed:bg-muted aria-pressed:text-foreground";
 
 export type Stats = { events: number; failed: number; errors: number };

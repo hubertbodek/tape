@@ -7,6 +7,7 @@ Each release's section becomes its notes on GitHub Releases. Write new entries u
 ### Added
 
 - **Connect Agent…** registers Tape with Antigravity too, in `~/.gemini/config/mcp_config.json`.
+- Agent chats get a real title instead of "Inspect Tape reference": once a stopped recording has its title, Tape swaps the copied ref for one that carries it (`tape://42/coupon-returns-422`) if the clipboard still holds the ref, and **Copy Last Tape** copies that one. Agents that can rename their conversation, like T3 Code's, are asked to name it after the recording.
 
 ## [0.1.0] - 2026-12-07
 
