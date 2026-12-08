@@ -1,6 +1,7 @@
-import { chmod, copyFile, writeFile } from "node:fs/promises";
+import { chmod, copyFile, readdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { request } from "node:http";
+import { basename, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -74,12 +75,30 @@ describe("recording → MCP", () => {
   it("lists the tools", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ["get_console", "get_events", "get_frames", "get_network", "get_recording", "get_transcript", "list_recordings"].sort(),
+      [
+        "get_console",
+        "get_events",
+        "get_frames",
+        "get_network",
+        "get_recording",
+        "get_transcript",
+        "list_recordings",
+        "save_frames",
+      ].sort(),
     );
   });
 
   it("asks agents that can rename the conversation to name it after the recording's task", () => {
     expect(client.getInstructions()).toContain("renames the current conversation or thread");
+  });
+
+  // Claude Code's plan mode refuses every tool that is not read-only, so an agent planning from a recording
+  // can only call the ones that say so.
+  it("marks every tool read-only except save_frames", async () => {
+    const { tools } = await client.listTools();
+    const writers = tools.filter((t) => t.annotations?.readOnlyHint !== true);
+    expect(writers.map((t) => t.name)).toEqual(["save_frames"]);
+    expect(writers[0]!.annotations?.readOnlyHint).toBe(false);
   });
 
   it("get_recording returns the merged timeline from tape:// refs, anchors, and legacy links", async () => {
@@ -180,6 +199,35 @@ describe("recording → MCP", () => {
 
     const tooMany = await call("get_frames", { recording: id, mode: "at", at: Array.from({ length: 31 }, (_, i) => i * 100) });
     expect(tooMany.isError).toBe(true);
+  });
+
+  it("save_frames writes JPEGs to disk and get_frames never does", async () => {
+    const dir = join(await tempHome(), "frames");
+    const saved = await call("save_frames", { recording: "tape://1", at: [1500, 3000], size: "small", saveTo: dir });
+    expect(saved.isError).toBeFalsy();
+    expect(saved.content.every((c) => c.type === "text")).toBe(true);
+    const files = [join(dir, `${id}-0001500.jpg`), join(dir, `${id}-0003000.jpg`)];
+    expect(saved.content[0]!.text).toBe(`Saved 2 frames:\n0:01.500 (1500 ms) ${files[0]}\n0:03.000 (3000 ms) ${files[1]}`);
+    expect((await readdir(dir)).sort()).toEqual(files.map((f) => basename(f)));
+    expect(jpegSize(await readFile(files[0]!))).toEqual({ width: 640, height: 360 });
+
+    const cropDir = join(dir, "crop");
+    const cropped = await call("save_frames", { recording: id, at: [1500], region: { x: 0.5, y: 0, w: 0.5, h: 0.5 }, saveTo: cropDir });
+    expect(cropped.content[0]!.text).toContain(join(cropDir, `${id}-0001500-crop.jpg`));
+    expect(await readdir(cropDir)).toEqual([`${id}-0001500-crop.jpg`]);
+
+    const relative = await call("save_frames", { recording: "tape://1", at: [1500], saveTo: "frames" });
+    expect(relative.isError).toBe(true);
+    expect(relative.content[0]!.text).toContain("absolute");
+    const missing = await call("save_frames", { recording: "tape://999", at: [1500], saveTo: dir });
+    expect(missing.isError).toBe(true);
+
+    // get_frames is read-only: a saveTo passed out of habit is not part of its input and writes nothing.
+    const ignoredDir = join(dir, "ignored");
+    const looked = await call("get_frames", { recording: "tape://1", mode: "at", at: [1500], size: "small", saveTo: ignoredDir });
+    expect(looked.content.filter((c) => c.type === "image")).toHaveLength(1);
+    expect(looked.content.some((c) => c.text?.includes("Saved"))).toBe(false);
+    expect(existsSync(ignoredDir)).toBe(false);
   });
 
   it("get_network filters, inherits #event anchors, and shows bodies", async () => {

@@ -4,7 +4,8 @@
 
 - `list_recordings`: newest first, with `tape://` refs (`tape://<n>/<slug>`); optional `query` searches titles, transcripts, URLs, console errors, clicks and typed text.
 - `get_recording`: accepts `tape://<n>`, `tape://<n>/<slug>`, `tape://<n>/@M:SS`, `tape://<n>/@M:SS-M:SS`, `tape://<n>#<index>`, `tape://latest`, an id, or a legacy link; waits briefly while `status: "processing"`; auto-expands focused events (`#index`) or moments (`@time`) above one timeline of voiceover, navigations, tab switches, clicks, typing, API calls and console errors as `[M:SS #index]`.
-- `get_frames`: `overview` grid (12 cells), `at` timestamps, `window` with `count` (inherits `@time`, `@from-to` or `#index` anchors from the ref); `size` small/medium/large/full; `region` crop; `saveTo` writes JPEGs; max 30 frames; refuses while `status: "recording"`.
+- `get_frames`: `overview` grid (12 cells), `at` timestamps, `window` with `count` (inherits `@time`, `@from-to` or `#index` anchors from the ref); `size` small/medium/large/full; `region` crop; max 30 frames; refuses while `status: "recording"`. Read-only (`readOnlyHint: true`), like every tool but `save_frames`: Claude Code's plan mode refuses the rest.
+- `save_frames`: writes the frames at `at` (ms, max 30) as JPEGs into `saveTo` (absolute directory, created if missing) and returns the paths, no images; same `size` and `region`; the only tool with `readOnlyHint: false`.
 - `get_transcript`: `vtt` / `text` / `json`; waits briefly while processing; "still being made" if still pending.
 - `get_network`: filters `statusCode` (`5xx`, `failed`), `method`, `host`, `contentType`, `index`, `fromMs`/`toMs` (inherits `#index` / `@time` anchors); failed requests carry bodies by default; `headers: true`.
 - `get_console`, `get_events`: levels, types, windows, pagination (`More: after=N`), `format: "json"` (inherit anchors).
@@ -28,7 +29,7 @@ $S/mcp.sh "$RUN" get_frames '{"recording":"<id>","mode":"at","at":[1000],"size":
 
 - Both spawn `node apps/daemon/src/mcp/main.ts` over stdio, as agents do, with `TAPE_HOME`, `TAPE_PORT`, `TAPE_URL` of the run.
 - The MCP server reads the store directly; it does not need the daemon running (frames need ffmpeg).
-- `journey.ts` checks: `list_recordings` ids equal the dirs in `$TAPE_HOME/recordings` and every link is on the run port (isolation), `get_recording` has the 500 and the click, `get_network` 5xx has `POST <site>/api/save → 500` and the body, `get_console` has the exception, `get_transcript` has the words, `get_frames` returns and saves 2 JPEGs. Outputs in `$RUN/evidence/mcp/<tool>.txt`.
+- `journey.ts` checks: `list_recordings` ids equal the dirs in `$TAPE_HOME/recordings` and every link is on the run port (isolation), `get_recording` has the 500 and the click, `get_network` 5xx has `POST <site>/api/save → 500` and the body, `get_console` has the exception, `get_transcript` has the words, `get_frames` returns 2 JPEGs, `save_frames` writes 2 into `$RUN/evidence/frames`, and `tools/list` marks every tool but `save_frames` read-only. Outputs in `$RUN/evidence/mcp/<tool>.txt`.
 
 ## Gotchas
 
