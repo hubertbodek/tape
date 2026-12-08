@@ -1,5 +1,5 @@
 // The library at /, and the Local AI titles dialog over it (/titles). Other tests add recordings to the same
-// library at the same time, so each test finds its own card by its link.
+// library at the same time, so each test finds its own card by its link, or asks for a daemon of its own (`own`).
 import { expect } from "e2e";
 import { countStreams, dropped, dropZone, live, stored, streams } from "./page.ts";
 import { describe, test } from "./test.ts";
@@ -66,22 +66,23 @@ describe("library", () => {
     await target.getByRole("button", "Move to Trash").tap();
 
     await expect(browser.locator(card(recording))).toHaveCount(0);
-    expect((await request.get(`/api/recordings/${recording}`)).status).toBe(404);
+    // The card goes at once (an optimistic update), before the daemon has answered the DELETE.
+    await expect.poll(async () => (await request.get(`/api/recordings/${recording}`)).status).toBe(404);
     await expect(browser.locator(card(other))).toHaveCount(1);
   });
 
-  test("dragging a card carries its tape:// ref", async ({ app, browser, request, recording }) => {
-    const { ref } = await stored(request, recording);
-    await app.open("/");
-    await browser.locator(card(recording)).waitFor();
+  test("dragging a card carries its tape:// ref", async ({ browser, own }) => {
+    // A library of its own: on the shared one, a recording another test adds can shift the grid under the pointer
+    // between finding the card and pressing on it.
+    const id = await own.library.add();
+    const { ref } = await stored({ get: (path) => fetch(`${own.url}${path}`) }, id);
+    await browser.goto(`${own.url}/`);
+    await browser.locator(card(id)).waitFor();
     await dropZone(browser);
 
-    // Other tests add recordings to the same library meanwhile: a new card can shift the grid under the pointer
-    // between finding the card and pressing on it, so a drag that picked up a neighbour is tried again.
-    await expect(async () => {
-      await browser.locator(`[data-slot=card]:has(${card(recording)})`).dragTo(browser.locator("#e2e-drop-zone"));
-      expect(await dropped(browser)).toBe(ref);
-    }).toPass({ timeout: 15_000 });
+    await browser.locator(`[data-slot=card]:has(${card(id)})`).dragTo(browser.locator("#e2e-drop-zone"));
+
+    await expect.poll(() => dropped(browser)).toBe(ref);
   });
 });
 
