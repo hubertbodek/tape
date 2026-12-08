@@ -413,6 +413,27 @@ describe("player", () => {
     await expect.poll(async () => (await player(browser)).focus).toMatch(/^Playback speed/);
   });
 
+  test("while playing, the side panel scrolls to keep the current event in view", async ({ browser, screen }) => {
+    // Short enough that the panel scrolls: the last tab switch (0:14) starts below its fold.
+    await browser.setViewport({ width: 1440, height: 420 });
+    const lastTabInView = () =>
+      browser.evaluate(() => {
+        const box = document.querySelector(".v-panel [role=tabpanel]")!.getBoundingClientRect();
+        const row = [...document.querySelectorAll(".v-panel [data-event=tab]")].at(-1)!.getBoundingClientRect();
+        return row.top >= box.top && row.bottom <= box.bottom;
+      });
+    expect(await lastTabInView()).toBe(false);
+
+    await browser.evaluate(() => {
+      document.querySelector("video")!.currentTime = 13.5;
+      return null;
+    });
+    await screen.getByRole("button", "Play").tap();
+
+    await expect.poll(async () => (await player(browser)).t).toBeGreaterThan(14.3);
+    await expect.poll(lastTabInView).toBe(true);
+  });
+
   for (const [field, name] of [
     ["filter", "Filter events"],
     ["title", "Recording title"],
@@ -425,7 +446,10 @@ describe("player", () => {
       await browser.keyboard.type("km ");
 
       const after = await player(browser);
-      expect({ paused: after.paused, muted: after.muted }).toEqual({ paused: before.paused, muted: before.muted });
+      expect({ paused: after.paused, muted: after.muted }).toEqual({
+        paused: before.paused,
+        muted: before.muted,
+      });
       await expect(box).toHaveValue(/km /);
     });
   }

@@ -330,9 +330,8 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
     const frame1 = requestAnimationFrame(() => {
       frame2 = requestAnimationFrame(() => {
         const row = document.querySelector<HTMLElement>(`.v-panel [data-key="${pendingScrollKey}"]`);
-        const box = row?.closest<HTMLElement>("[data-slot=tabs-content]");
-        if (!row || !box) return;
-        box.scrollTop = Math.max(0, row.offsetTop - box.offsetTop - box.clientHeight * 0.25);
+        if (!row?.closest("[role=tabpanel]")) return;
+        scrollRowTo(row, 0.25);
         setPendingScrollKey(null);
       });
     });
@@ -346,10 +345,10 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   useEffect(() => {
     if (player.paused || !currentKey) return;
     const row = document.querySelector<HTMLElement>(`.v-panel [data-key="${currentKey}"]`);
-    const box = row?.closest<HTMLElement>("[data-slot=tabs-content]");
+    const box = row?.closest<HTMLElement>("[role=tabpanel]");
     if (!row || !box) return;
-    const top = row.offsetTop - box.offsetTop;
-    if (top < box.scrollTop + 20 || top > box.scrollTop + box.clientHeight - 80) box.scrollTop = Math.max(0, top - box.clientHeight * 0.3);
+    const top = rowTop(row, box);
+    if (top < box.scrollTop + 20 || top > box.scrollTop + box.clientHeight - 80) return scrollRowTo(row, 0.3);
   }, [currentKey, player.paused]);
 
   const seek = useCallback((e: Row) => {
@@ -620,6 +619,31 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
       <ShortcutSheet open={sheet} onOpenChange={setSheet} />
     </div>
   );
+}
+
+/** Where `row` starts in its panel's scrolled content. */
+function rowTop(row: HTMLElement, box: HTMLElement): number {
+  return row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+}
+
+/**
+ * Scrolls the side panel's list (never the page) so `row` sits `at` (0–1) of the way down it. Rows off screen skip
+ * layout (content-visibility) at a 31px guess, so the row moves once the rows around it render: aim again for a few
+ * frames until it holds still. Returns a cancel.
+ */
+function scrollRowTo(row: HTMLElement, at: number): () => void {
+  const box = row.closest<HTMLElement>("[role=tabpanel]");
+  let frame = 0;
+  let tries = 0;
+  const aim = () => {
+    if (!box || !row.isConnected) return;
+    const want = Math.max(0, rowTop(row, box) - box.clientHeight * at);
+    if (Math.abs(box.scrollTop - want) < 1) return;
+    box.scrollTop = want;
+    if (++tries < 5) frame = requestAnimationFrame(aim);
+  };
+  aim();
+  return () => cancelAnimationFrame(frame);
 }
 
 /** The title field, at its loaded height. */
