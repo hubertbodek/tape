@@ -54,6 +54,37 @@ describe("recording", () => {
     expect(await overflow(browser)).toBeLessThanOrEqual(0);
   });
 
+  test("a WebSocket row opens its messages with time, direction and how it closed", async ({ app, browser, screen }) => {
+    await browser.setViewport({ width: 320, height: 700 });
+    await app.open("/r/w1long?data=worst");
+    await screen.getByRole("tab", /^Network/).tap();
+    const socket = browser.locator("[data-event='network']").filter({ hasText: "realtime" });
+
+    await socket.getByRole("button").first().tap();
+
+    const messages = socket.getByRole("list", "Messages").getByRole("listitem");
+    await expect(socket).toContainText("1,840 messages");
+    await expect(socket).toContainText(/Messages \(1,840, 1,834 past the capture limit not kept\)/i); // the label is upper case
+    await expect(messages).toHaveCount(9);
+    await expect(messages.nth(1)).toHaveAttribute("data-dir", "out"); // connection_init, sent by the page
+    await expect(messages.nth(1)).toContainText("0:03");
+    await expect(messages.nth(5)).toContainText("[binary, 65536 B]");
+    await expect(messages.nth(4)).toContainText("(cut, 48,213 B in all)");
+    await expect(socket).toContainText("Closed 1011 internal error");
+    expect(await overflow(browser)).toBeLessThanOrEqual(0);
+  });
+
+  test("an event stream still open at the end says so", async ({ app, browser, screen }) => {
+    await app.open("/r/w1long?data=worst");
+    await screen.getByRole("tab", /^Network/).tap();
+    const stream = browser.locator("[data-event='network']").filter({ hasText: "notifications/stream" });
+
+    await stream.getByRole("button").first().tap();
+
+    await expect(stream.getByRole("list", "Messages").getByRole("listitem").nth(1)).toContainText("cart-updated");
+    await expect(stream).toContainText("Still open when the recording stopped");
+  });
+
   test("a long title stays on one line that never scrolls", async ({ app, browser, screen }) => {
     await app.open("/r/w1long?data=worst");
     await screen.getByRole("textbox", "Recording title").waitFor();
