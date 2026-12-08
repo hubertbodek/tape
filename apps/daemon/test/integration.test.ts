@@ -13,7 +13,7 @@ import { RecordingStore } from "../src/core/store.ts";
 import { modelPath } from "../src/core/transcribe.ts";
 import { EXTENSION_IDS, startDaemon, type Daemon } from "../src/daemon/server.ts";
 import { createServer } from "../src/mcp/server.ts";
-import { fixtureVideo, jpegSize, sampleEvents, silentVideo, tempHome } from "./helpers.ts";
+import { fixtureVideo, HAS_SPEECH, jpegSize, sampleEvents, silentVideo, tempHome } from "./helpers.ts";
 
 type ToolResult = { content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>; isError?: boolean };
 
@@ -264,7 +264,7 @@ describe("recording → MCP", () => {
     }
   });
 
-  it.skipIf(!existsSync(modelPath()))("transcribes the Polish voiceover locally", async () => {
+  it.skipIf(!HAS_SPEECH || !existsSync(modelPath()))("transcribes the Polish voiceover locally", async () => {
     const res = await call("get_transcript", { recording: id, format: "text" });
     const said = res.content[0]!.text!.toLowerCase();
     expect(said).toMatch(/zapisz/);
