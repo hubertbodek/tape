@@ -215,7 +215,8 @@ describe("view modes", () => {
     test("while playing zoomed in, the playhead runs to the middle of the expanded tape, then the tape moves", async ({ browser }) => {
       await zoomedDock(browser);
 
-      // At full zoom on the 30 s fixture the playhead reaches the middle about 1.25 s in.
+      // At full zoom on the 30 s fixture the playhead reaches the middle 1.25 s of video in. At a quarter speed that
+      // takes 5 s, so even a loaded machine, whose WebKit draws a few frames a second, shows the playhead on its way.
       const follow = await browser.evaluate(async () => {
         const video = document.querySelector("video")!;
         const scroller = document.querySelector("[data-slot=dock-canvas]")!.parentElement!;
@@ -227,13 +228,24 @@ describe("view modes", () => {
         video.muted = true;
         video.currentTime = 0;
         await video.play();
+        // Slowed once its time moves: WebKit on Linux (GStreamer) given a new speed while paused can stall for good.
+        await new Promise<void>((moved) => {
+          const tick = () => (video.currentTime > 0 ? moved() : requestAnimationFrame(tick));
+          tick();
+        });
+        video.playbackRate = 0.25;
+        // Only frames in which the video's time moved count: a stalled video holds the playhead and the tape still.
         const frames: { off: number; left: number }[] = [];
-        const start = performance.now();
+        let t = -1;
         await new Promise<void>((done) => {
           const tick = () => {
-            frames.push({ off: offset(), left: scroller.scrollLeft });
-            if (performance.now() - start < 2500) requestAnimationFrame(tick);
-            else done();
+            if (video.currentTime !== t) {
+              t = video.currentTime;
+              frames.push({ off: offset(), left: scroller.scrollLeft });
+            }
+            // No budget of its own: until the tape has moved in 10 frames, or the video ends without that.
+            if (new Set(frames.map((f) => f.left)).size >= 10 || video.ended) done();
+            else requestAnimationFrame(tick);
           };
           requestAnimationFrame(tick);
         });
@@ -293,7 +305,8 @@ describe("view modes", () => {
       await browser.mouse.move(400, canvas.y + 40);
       await browser.mouse.wheel(0, -100000);
       // The view stays where it was scrolled to while the video plays on.
-      await expect.poll(async () => (await player(browser)).t).toBeGreaterThan(11);
+      // No deadline of its own: a loaded machine can hold the video back for seconds.
+      await expect.poll(async () => (await player(browser)).t, { timeout: 0 }).toBeGreaterThan(11);
 
       await expect(screen.getByRole("button", "Follow playhead")).toHaveAttribute("aria-pressed", "false");
       expect(await browser.evaluate(() => document.querySelector("[data-slot=dock-canvas]")!.parentElement!.scrollLeft)).toBe(0);
@@ -312,7 +325,7 @@ describe("view modes", () => {
 
       await browser.mouse.move(canvas.x + canvas.width / 2, canvas.y + 40);
       await browser.mouse.wheel(0, 300);
-      await expect.poll(async () => (await player(browser)).t).toBeGreaterThan(1);
+      await expect.poll(async () => (await player(browser)).t, { timeout: 0 }).toBeGreaterThan(1);
 
       await expect(screen.getByRole("button", "Follow playhead")).toHaveAttribute("aria-pressed", "true");
     });
@@ -333,11 +346,11 @@ describe("view modes", () => {
         scroller.scrollLeft = 0;
         await video.play();
         seen.observe(canvas, { attributes: true, attributeFilter: ["style"] });
-        const start = performance.now();
         await new Promise<void>((done) => {
           const tick = () => {
             scroller.scrollLeft += 2;
-            if (performance.now() - start < 1500) requestAnimationFrame(tick);
+            // No budget of its own: a loaded machine's WebKit draws a few frames a second, so wait for the writes.
+            if (xs.length < 20 && !video.ended) requestAnimationFrame(tick);
             else done();
           };
           requestAnimationFrame(tick);
