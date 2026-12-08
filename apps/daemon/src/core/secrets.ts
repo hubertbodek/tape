@@ -53,14 +53,14 @@ const URL_PASSWORD = /[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:([^\s@/]+)@/gi;
  */
 const ENV_KEY = String.raw`(?:^|[\s;$#>-])(?:export\s+|set\s+)?([A-Z][A-Z0-9_]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)*)`;
 /**
- * KEY=value (a quoted value, or one word: "A=1 B=2" holds two), then KEY: value (the rest of the line before a
- * comment), so "run: DB_PASSWORD=…" is read as the assignment it holds.
+ * KEY=value (a quoted value, or up to the next KEY=, comment or line end: "A=1 B=2" holds two), then KEY: value
+ * (the rest of the line before a comment), so "run: DB_PASSWORD=…" is read as the assignment it holds.
  */
 const ENV_LINES = [
-  new RegExp(`${ENV_KEY}\\s*(=)\\s*("[^"]*"|'[^']*'|\\S+)`, "d"),
+  new RegExp(`${ENV_KEY}\\s*(=)\\s*("[^"]*"|'[^']*'|.*?)(?=\\s+[A-Za-z_][A-Za-z0-9_]*=|\\s+#|\\s*$)`, "d"),
   new RegExp(`${ENV_KEY}\\s*(:)\\s+(.*?)(?:\\s+#.*)?\\s*$`, "d"),
 ];
-/** How many keys in one line the env rules look past for one that names a secret: PGHOST=db PGPASSWORD=… */
+/** How many keys in one line the env rules read: PGHOST=db PGPASSWORD=… */
 const ENV_KEYS_PER_LINE = 8;
 /** An Authorization header's credentials, in a curl command or a request dump. */
 const BEARER = /\b(?:Bearer|Basic|Token)\s+([A-Za-z0-9._~+/=-]{16,})/g;
@@ -201,7 +201,7 @@ export function findSecrets(lines: readonly string[]): SecretSpan[] {
       if (!placeholder(m[1]!)) add(line, at, at + m[1]!.length, "password");
     }
     for (const rule of ENV_LINES) {
-      // The first key may name nothing secret (PGHOST=db PGPASSWORD=…): look again after it.
+      // Every key on the line: the first may name nothing secret (PGHOST=db PGPASSWORD=…), or there may be two.
       for (let from = 0, n = 0; n < ENV_KEYS_PER_LINE; n++) {
         const env = rule.exec(text.slice(from));
         if (!env) break;
@@ -217,7 +217,6 @@ export function findSecrets(lines: readonly string[]): SecretSpan[] {
           // The same value anywhere else on the line ("# was …"), quoted or not, is the same secret.
           const bare = value.replace(/^(["'])(.*)\1$/, "$2");
           for (let i = text.indexOf(bare); i >= 0; i = text.indexOf(bare, i + bare.length)) add(line, i, i + bare.length, "env-secret");
-          break;
         }
         from += env.indices![1]![1];
       }
