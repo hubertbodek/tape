@@ -8,6 +8,7 @@ import { extractFrame, findTool, type FrameSize } from "../core/media.ts";
 import { createModels, type ModelsOptions, type ModelState } from "../core/models.ts";
 import { diagnosticsText, logFile, readTail } from "../core/diagnostics.ts";
 import { processRecording, type ProcessOptions } from "../core/process.ts";
+import { applyPatch as applyRedactionsPatch } from "../core/redact.ts";
 import { checkoutInfo, extensionHash, type CheckoutInfo } from "../core/checkout.ts";
 import { allowedExtensionOrigins, chromeWebStoreUrl, EXTENSION_IDS, resolveChromeWebStoreId } from "../core/extension.ts";
 import pkg from "../../package.json" with { type: "json" };
@@ -27,6 +28,7 @@ import type {
   CaptureScope,
   CaptureSource,
   RecordingMeta,
+  RedactionsPatch,
   SetupReport,
   TapeSettings,
   TitlePullProgress,
@@ -751,6 +753,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         if (sub === "transcript") return json(res, 200, (await store.readTranscript(id)) ?? []);
         // The text on screen at each keyframe, for the viewer's search; [] without OCR.
         if (sub === "ocr") return json(res, 200, (await store.readOcr(id)) ?? []);
+        // The areas masked in frames sent to agents; the viewer lists them, turns them on or off and adds drawn boxes.
+        if (sub === "redactions" && method === "GET") return json(res, 200, { regions: (await store.readRedactions(id)).regions });
+        if (sub === "redactions" && method === "PATCH") {
+          const patch = (await readBody(req, 64 * 1024)) as RedactionsPatch;
+          const durationMs = (await store.readMeta(id)).durationMs ?? 0;
+          const next = await store.updateRedactions(id, (r) => applyRedactionsPatch(r, patch, durationMs));
+          return json(res, 200, { regions: next.regions });
+        }
         if (sub === "video") return sendFile(req, res, store.file(id, "video.mp4"), "video/mp4");
         if (sub === "transcript.vtt") return sendFile(req, res, store.file(id, "transcript.vtt"));
         if (sub === "poster.jpg") return sendFile(req, res, store.file(id, "poster.jpg"));

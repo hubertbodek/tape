@@ -62,8 +62,13 @@ const SPOKEN = "The save button failed. The server returned an error about a dat
 const VOICE = process.env.TAPE_VERIFY_VOICE ?? "Samantha";
 /** The terminal the video cuts to at TERMINAL_AT_S: text that only OCR can find (no event carries it). */
 const TERMINAL_AT_S = 10;
+/** A Stripe-shaped key the terminal prints: Tape must mask it in frames and scrub it from OCR text (redact.ts). Built from
+ *  parts so the repository never holds a string a secret scanner takes for a live key. */
+const FAKE_KEY_TAIL = "51Hq8Zr2Kd9LwXpT4vN7bQ1mY6dH3sF";
+const FAKE_KEY = ["sk", "live", FAKE_KEY_TAIL].join("_");
 const TERMINAL_LINES = [
   "$ npm run dev",
+  `STRIPE_SECRET_KEY=${FAKE_KEY}`,
   'psql: error: connection to server at "127.0.0.1", port 5432 failed: ECONNREFUSED',
   // Letters Vision reads as their base letter (no Polish model on macOS 15); it misreads ł and ź outright.
   "Nie można zapisać faktury: baza danych nie odpowiada",
@@ -72,6 +77,22 @@ const TERMINAL_LINES = [
 const OCR_EXPECTED = process.env.TAPE_VERIFY_OCR !== "0" && !!(env.TAPE_OCR_HELPER || env.TAPE_VERIFY_APP);
 
 type Check = { name: string; ok: boolean; detail?: string };
+type Box = { x: number; y: number; w: number; h: number };
+type Redactions = {
+  regions: Array<{ id: string; kind: string; box: Box; fromMs: number; toMs: number; enabled: boolean; source: string }>;
+  scanned: number[];
+};
+
+/** The brightest gray level (0..255) inside the middle of `box` in a JPEG: text there is bright, a mask is black. */
+function brightest(jpeg: Buffer, box: Box): number {
+  const inset = { x: box.x + box.w * 0.1, y: box.y + box.h * 0.2, w: box.w * 0.8, h: box.h * 0.6 };
+  const crop = `crop=trunc(iw*${inset.w.toFixed(4)}):trunc(ih*${inset.h.toFixed(4)}):trunc(iw*${inset.x.toFixed(4)}):trunc(ih*${inset.y.toFixed(4)})`;
+  const gray = execFileSync(FFMPEG, ["-v", "error", "-i", "pipe:0", "-vf", `${crop},format=gray`, "-f", "rawvideo", "pipe:1"], {
+    input: jpeg,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return gray.reduce((m, v) => Math.max(m, v), 0);
+}
 const checks: Check[] = [];
 function check(name: string, ok: boolean, detail?: unknown) {
   checks.push({
@@ -677,7 +698,16 @@ try {
       `exit=${metal.status} signal=${metal.signal} (whisper-metal.log)`,
     );
   }
-  for (const f of ["meta.json", "events.jsonl", "poster.jpg", "transcript.json", "transcript.vtt", "keyframes.json", "ocr.json"]) {
+  for (const f of [
+    "meta.json",
+    "events.jsonl",
+    "poster.jpg",
+    "transcript.json",
+    "transcript.vtt",
+    "keyframes.json",
+    "ocr.json",
+    "redactions.json",
+  ]) {
     if (existsSync(join(dir, f))) await copyFile(join(dir, f), join(EVIDENCE, "recording", f));
   }
   check("poster.jpg written", existsSync(join(dir, "poster.jpg")));
@@ -729,6 +759,22 @@ try {
         terminal: termFrame?.text,
         errBlock,
       }),
+    );
+    // The key on the terminal: masked from its keyframe on, stored as a box and a kind, never as text.
+    const redactionsRaw = existsSync(join(dir, "redactions.json")) ? await readFile(join(dir, "redactions.json"), "utf8") : "";
+    const redactions = redactionsRaw ? (JSON.parse(redactionsRaw) as Redactions) : null;
+    const keyRegion = redactions?.regions.find((r) => r.source === "auto" && r.fromMs === keyframes?.[1]);
+    check(
+      "redactions.json: the key the terminal printed is masked from its keyframe to the end, as a box without its text; nothing else is",
+      !!keyRegion &&
+        keyRegion.enabled &&
+        keyRegion.toMs >= (meta.durationMs ?? 0) &&
+        keyRegion.box.y < 0.2 &&
+        redactions!.regions.length === 1 &&
+        !redactionsRaw.includes(FAKE_KEY_TAIL.slice(4)) &&
+        // Processing samples its own frames; only get_frames' exact frames count as read (15000 is read below).
+        !redactions!.scanned.includes(15000),
+      redactionsRaw,
     );
     check(
       "OCR text stays out of the generated title",
@@ -813,6 +859,8 @@ try {
     TAPE_HOME: env.TAPE_HOME!,
     TAPE_PORT: String(PORT),
     TAPE_URL: `http://localhost:${PORT}`,
+    // The launcher hands a checkout daemon's OCR helper to its agents (launcher.ts); a release MCP finds its app's.
+    ...(env.TAPE_OCR_HELPER && { TAPE_OCR_HELPER: env.TAPE_OCR_HELPER }),
   };
   const registered = RES ? (await api<{ server: { command: string; args: string[] } }>("/api/agents")).server : undefined;
   await mcp.connect(
@@ -993,9 +1041,68 @@ try {
     changes.res.content.filter((c) => c.type === "image").length === 2 &&
       changes.text.startsWith("2 screen changes between 0:00–") &&
       changes.text.includes("Frame at 0:00.000 (0 ms), screen changed") &&
-      (!OCR_EXPECTED || /Frame at 0:1\d\.000 \(1\d000 ms\), screen changed\nScreen text: ".*ECONNREFUSED/.test(changes.text)),
+      (!OCR_EXPECTED ||
+        /Frame at 0:1\d\.000 \(1\d000 ms\), screen changed(, masked: [^\n]*)?\nScreen text: ".*ECONNREFUSED/.test(changes.text)),
     changes.text,
   );
+  if (OCR_EXPECTED) {
+    // 9b. Secrets on screen never reach the agent: masked in every frame mode, scrubbed from the screen text.
+    const redactions = JSON.parse(await readFile(join(dir, "redactions.json"), "utf8")) as Redactions;
+    const key = redactions.regions.find((r) => r.source === "auto")!;
+    const overview = await call("get_recording", { recording: "tape://1" }, "get_recording-redacted");
+    check(
+      "MCP screen text never carries the key: get_recording and get_frames 'changes' show [redacted: …] in its place",
+      !overview.text.includes(FAKE_KEY_TAIL) &&
+        !changes.text.includes(FAKE_KEY_TAIL) &&
+        /STRIPE_SECRET_KEY=\[redacted: [^\]]+\]/.test(changes.text) &&
+        /screen changed, masked: /.test(changes.text),
+      `${overview.text}\n---\n${changes.text}`,
+    );
+    const raw = await fetch(`http://127.0.0.1:${PORT}/api/recordings/${created.id}/frame?ms=15000&size=full`).then(async (r) =>
+      Buffer.from(await r.arrayBuffer()),
+    );
+    const at = await call(
+      "get_frames",
+      { recording: "tape://1", mode: "at", at: [15000], size: "full", saveTo: join(EVIDENCE, "frames-redacted") },
+      "get_frames-redacted",
+    );
+    const atImage = Buffer.from(at.res.content.find((c) => c.type === "image")!.data!, "base64");
+    const scannedNow = (JSON.parse(await readFile(join(dir, "redactions.json"), "utf8")) as Redactions).scanned;
+    check(
+      "MCP get_frames reads the exact frame it sends (0:15, between keyframes) and masks the key black; the video itself keeps it",
+      at.text.includes("Frame at 0:15.000 (15000 ms), masked: ") &&
+        scannedNow.includes(15000) &&
+        brightest(raw, key.box) > 150 &&
+        brightest(atImage, key.box) < 60,
+      JSON.stringify({ text: at.text, scanned: scannedNow, raw: brightest(raw, key.box), sent: brightest(atImage, key.box) }),
+    );
+    const top = { x: 0, y: 0, w: 1, h: 0.5 };
+    const cropped = await call(
+      "get_frames",
+      { recording: "tape://1", mode: "at", at: [15000], size: "full", region: top },
+      "get_frames-redacted-region",
+    );
+    const inCrop = { ...key.box, y: key.box.y / top.h, h: key.box.h / top.h };
+    check(
+      "MCP get_frames 'region' masks before it crops",
+      brightest(Buffer.from(cropped.res.content.find((c) => c.type === "image")!.data!, "base64"), inCrop) < 60,
+      cropped.text,
+    );
+    const grid = await call(
+      "get_frames",
+      { recording: "tape://1", saveTo: join(EVIDENCE, "frames-redacted") },
+      "get_frames-overview-redacted",
+    );
+    const cells = [...grid.text.matchAll(/\d+=(\d+:\d+) \((\d+) ms\)( masked: [^,.]*)?/g)].map((m) => ({
+      ms: Number(m[2]),
+      masked: !!m[3],
+    }));
+    check(
+      "MCP overview grid: every cell from the terminal on is masked before tiling, none before it",
+      cells.length === 12 && cells.every((c) => c.masked === c.ms >= key.fromMs),
+      grid.text,
+    );
+  }
   if (OCR_EXPECTED) {
     const onScreen = await call("list_recordings", { query: "ECONNREFUSED" }, "list_recordings-screen");
     const polish = await call("list_recordings", { query: "można zapisać faktury" }, "list_recordings-screen-pl");
@@ -1063,6 +1170,31 @@ try {
   await viewer.waitForTimeout(500);
   await viewer.screenshot({ path: join(EVIDENCE, "ui", "recording.png") });
   if (OCR_EXPECTED) {
+    // What agents do not see is listed in the viewer, where the user can turn it off.
+    const button = viewer.getByRole("button", { name: /^Redacted \d+ regions?$/ });
+    const listed = await button.waitFor({ timeout: 5000 }).then(
+      () => true,
+      () => false,
+    );
+    if (listed) await button.click();
+    const row = viewer.locator("[data-slot=redaction]").first();
+    const rowShown = await row.waitFor({ timeout: 5000 }).then(
+      () => true,
+      () => false,
+    );
+    const redactionRow = rowShown ? await row.textContent() : null;
+    // The dialog fades in: shoot it open, not half drawn.
+    await viewer
+      .getByRole("dialog")
+      .evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {}))))
+      .catch(() => {});
+    await viewer.screenshot({ path: join(EVIDENCE, "ui", "redactions.png") });
+    check(
+      "viewer lists the key hidden from agents: Redacted N regions → 0:1x and its kind",
+      listed && /0:1\d/.test(redactionRow ?? ""),
+      redactionRow,
+    );
+    await viewer.keyboard.press("Escape");
     // The viewer's filter reaches the screen text too: no event carries ECONNREFUSED.
     const filter = viewer.getByRole("textbox", { name: "Filter events" });
     await filter.fill("econnrefused");

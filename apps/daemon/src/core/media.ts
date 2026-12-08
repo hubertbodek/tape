@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BIN_DIR } from "./layout.ts";
+import type { OcrBox } from "./types.ts";
 
 const EXTRA_PATHS = ["/opt/homebrew/bin", "/usr/local/bin"];
 
@@ -101,6 +102,15 @@ function cropFilter(r: Region): string {
   return `crop=trunc(iw*${w}/2)*2:trunc(ih*${h}/2)*2:trunc(iw*${x}):trunc(ih*${y})`;
 }
 
+/** Solid black boxes over the full frame (0..1 fractions), drawn before any crop or scale: what redaction hides. */
+export function maskFilter(boxes: readonly OcrBox[]): string | null {
+  const f = (v: number) => Math.min(1, Math.max(0, v)).toFixed(4);
+  const drawn = boxes
+    .filter((b) => b.w > 0 && b.h > 0)
+    .map((b) => `drawbox=x=floor(iw*${f(b.x)}):y=floor(ih*${f(b.y)}):w=ceil(iw*${f(b.w)}):h=ceil(ih*${f(b.h)}):color=black:t=fill`);
+  return drawn.length ? drawn.join(",") : null;
+}
+
 function scaleFilter(size: FrameSize, region?: Region): string | null {
   if (size === "full") return null;
   const h = HEIGHTS[size];
@@ -108,15 +118,19 @@ function scaleFilter(size: FrameSize, region?: Region): string | null {
   return region ? `scale=-2:'min(${h},ih)'` : `scale=-2:${h}`;
 }
 
-/** One JPEG at `ms` into the video. Seeks past the end clamp to the last frame. */
+/** One JPEG at `ms` into the video. Seeks past the end clamp to the last frame. `masks` are filled black first. */
 export async function extractFrame(
   video: string,
   ms: number,
-  opts: { size?: FrameSize; region?: Region; durationMs?: number; quality?: number } = {},
+  opts: { size?: FrameSize; region?: Region; durationMs?: number; quality?: number; masks?: readonly OcrBox[] } = {},
 ): Promise<Buffer> {
   const max = opts.durationMs !== undefined ? Math.max(0, opts.durationMs - 50) : undefined;
   const at = Math.max(0, max !== undefined ? Math.min(ms, max) : ms);
-  const filters = [opts.region ? cropFilter(opts.region) : null, scaleFilter(opts.size ?? "medium", opts.region)].filter(Boolean);
+  const filters = [
+    opts.masks ? maskFilter(opts.masks) : null,
+    opts.region ? cropFilter(opts.region) : null,
+    scaleFilter(opts.size ?? "medium", opts.region),
+  ].filter(Boolean);
   const args = ["-v", "error", "-ss", (at / 1000).toFixed(3), "-i", video, "-frames:v", "1"];
   if (filters.length) args.push("-vf", filters.join(","));
   args.push("-q:v", String(opts.quality ?? 4), "-f", "image2pipe", "-vcodec", "mjpeg", "-");
@@ -135,25 +149,34 @@ export function evenlySpaced(count: number, fromMs: number, toMs: number): numbe
   return Array.from({ length: count }, (_, i) => Math.round(fromMs + i * step));
 }
 
+export const OVERVIEW_COLS = 4;
+export const OVERVIEW_ROWS = 3;
+
+/** The moments the overview grid shows, in reading order. */
+export function overviewTimes(durationMs: number, cols = OVERVIEW_COLS, rows = OVERVIEW_ROWS): number[] {
+  // Avoid the very first and last frame: they are usually the record button and the stop click.
+  const margin = Math.min(500, durationMs / (cols * rows * 2));
+  return evenlySpaced(cols * rows, margin, Math.max(margin, durationMs - margin));
+}
+
 /**
  * One image with `cols × rows` cells in reading order. Cell timestamps are returned
- * separately because this ffmpeg build has no text rendering.
+ * separately because this ffmpeg build has no text rendering. `masks` gives each cell's redaction boxes, drawn on
+ * the cell's full frame before it is scaled and tiled.
  */
 export async function overviewGrid(
   video: string,
   durationMs: number,
-  opts: { cols?: number; rows?: number; cellHeight?: number } = {},
+  opts: { cols?: number; rows?: number; cellHeight?: number; masks?: (ms: number) => readonly OcrBox[] } = {},
 ): Promise<{ image: Buffer; times: number[]; cols: number; rows: number }> {
-  const cols = opts.cols ?? 4;
-  const rows = opts.rows ?? 3;
+  const cols = opts.cols ?? OVERVIEW_COLS;
+  const rows = opts.rows ?? OVERVIEW_ROWS;
   const cellHeight = opts.cellHeight ?? 270;
-  // Avoid the very first and last frame: they are usually the record button and the stop click.
-  const margin = Math.min(500, durationMs / (cols * rows * 2));
-  const times = evenlySpaced(cols * rows, margin, Math.max(margin, durationMs - margin));
+  const times = overviewTimes(durationMs, cols, rows);
   const dir = await mkdtemp(join(tmpdir(), "tape-grid-"));
   try {
     const frames = await mapLimit(times, 4, (ms) =>
-      extractFrame(video, ms, { durationMs, size: "full", quality: 3 }).then((buf) => ({ ms, buf })),
+      extractFrame(video, ms, { durationMs, size: "full", quality: 3, masks: opts.masks?.(ms) }).then((buf) => ({ ms, buf })),
     );
     for (const [i, f] of frames.entries()) await writeFile(join(dir, `f${String(i).padStart(3, "0")}.jpg`), f.buf);
     const out = join(dir, "grid.jpg");

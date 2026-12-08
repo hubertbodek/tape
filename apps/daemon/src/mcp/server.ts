@@ -5,14 +5,16 @@ import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import pkg from "../../package.json" with { type: "json" };
 import { z } from "zod";
 import { clock, oneLine, quote } from "../core/format.ts";
-import { evenlySpaced, extractFrame, mapLimit, overviewGrid, visualChanges, type FrameSize } from "../core/media.ts";
+import { evenlySpaced, extractFrame, mapLimit, overviewGrid, overviewTimes, visualChanges, type FrameSize } from "../core/media.ts";
 import { filterEvents, paginate, renderEvent, summarize, type EventFilter, type RenderOptions } from "../core/query.ts";
+import { iou, masksAt, masksFor, type FrameMasks } from "../core/redact.ts";
+import { scrubText } from "../core/secrets.ts";
 import { RecordingNotFoundError, recordingRef, RecordingStore, RefError, type ParsedRecordingRef } from "../core/store.ts";
 import { thin } from "../core/screen.ts";
 import { matchScreenText } from "../core/search.ts";
 import { renderOverview, SCREEN_NOTE, screenLine, type ScreenContext } from "../core/timeline.ts";
 import { toPlainText, toVtt } from "../core/transcribe.ts";
-import type { IndexedEvent, RecordingMeta, TranscriptSegment } from "../core/types.ts";
+import type { IndexedEvent, OcrFrame, RecordingMeta, TranscriptSegment } from "../core/types.ts";
 
 const MAX_FRAMES = 30;
 const DEFAULT_CHANGES = 12;
@@ -60,6 +62,40 @@ const networkArgs = {
   assets: z.boolean().optional().describe("Include scripts, images and styles that loaded fine. Default false"),
 };
 
+/**
+ * ocr.json as agents see it: secrets in the text replaced by "[redacted: …]", the lines under a box the user drew
+ * left out, and no boxes.
+ */
+async function readAgentOcr(store: RecordingStore, id: string): Promise<OcrFrame[] | null> {
+  const [ocr, redactions] = await Promise.all([store.readOcr(id), store.readRedactions(id)]);
+  const drawn = redactions.regions.filter((r) => r.source === "manual");
+  return (
+    ocr &&
+    ocr.map((f) => {
+      const hidden = masksAt(drawn, f.ms);
+      if (!hidden.length) return { ms: f.ms, text: scrubText(f.text), blocks: [] };
+      // Scrubbed whole first, so a secret spanning lines (a private key) is found even where a box hides its start.
+      const lines = scrubText(f.blocks.map((b) => b.text).join("\n")).split("\n");
+      const kept: string[] = [];
+      for (const b of f.blocks) {
+        const own = lines.splice(0, b.text.split("\n").length);
+        if (!hidden.some((r) => iou(r.box, b.box) > 0)) kept.push(...own);
+      }
+      return { ms: f.ms, text: kept.join("\n"), blocks: [] };
+    })
+  );
+}
+
+/** What the agent is told about masked frames: once per call, then per frame. */
+function maskSummary(fm: FrameMasks): string {
+  const parts: string[] = [];
+  if (fm.masks.size) parts.push("Black boxes hide secrets found on screen; Tape masked them on this Mac before sending.");
+  if (fm.note) parts.push(fm.note);
+  return parts.length ? ` ${parts.join(" ")}` : "";
+}
+
+const maskLabel = (fm: FrameMasks, ms: number) => (fm.labels.has(ms) ? `, masked: ${fm.labels.get(ms)}` : "");
+
 function eventGroup(e: IndexedEvent): "network" | "console" | "user" {
   return e.kind === "network" ? "network" : e.kind === "console" ? "console" : "user";
 }
@@ -97,7 +133,7 @@ async function findRecordingMatch(store: RecordingStore, meta: RecordingMeta, ne
   const events = await store.readEvents(meta.id, meta);
   const event = matchEvents(events, needle);
   if (event) return event;
-  const [hit] = matchScreenText((await store.readOcr(meta.id)) ?? [], needle);
+  const [hit] = matchScreenText((await readAgentOcr(store, meta.id)) ?? [], needle);
   return hit ? `[${clock(hit.ms)}] Screen: ${quote(oneLine(hit.line, 120))}` : null;
 }
 
@@ -166,7 +202,7 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
   }
 
   async function screenOf(id: string): Promise<ScreenContext> {
-    const [keyframes, ocr] = await Promise.all([store.readKeyframes(id), store.readOcr(id)]);
+    const [keyframes, ocr] = await Promise.all([store.readKeyframes(id), readAgentOcr(store, id)]);
     return { keyframes, ocr };
   }
 
@@ -430,7 +466,7 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
           if (to < from) return fail("toMs must be after fromMs");
           // Processing writes keyframes.json; an older recording gets them now, without text.
           const keyframes = (await store.readKeyframes(id)) ?? (await visualChanges(video, durationMs)).map((k) => k.ms);
-          const ocr = new Map(((await store.readOcr(id)) ?? []).map((f) => [f.ms, f]));
+          const ocr = new Map(((await readAgentOcr(store, id)) ?? []).map((f) => [f.ms, f]));
           const inWindow = keyframes.filter((ms) => ms >= from && ms <= to);
           const range = `${clock(from)}–${clock(to)}`;
           if (!inWindow.length) return text(`No screen changes between ${range}. Try mode 'overview' or 'window'.`);
@@ -443,16 +479,19 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
           const about = ocr.size
             ? `Each frame comes with the text on screen, read locally by OCR. ${SCREEN_NOTE}`
             : "No on-screen text for this recording (OCR runs inside Tape.app).";
+          const fm = await masksFor(store, id, video, times, { durationMs });
           content.push({
             type: "text",
-            text: `${inWindow.length} screen change${inWindow.length === 1 ? "" : "s"} between ${range}${shown}. ${about}`,
+            text: `${inWindow.length} screen change${inWindow.length === 1 ? "" : "s"} between ${range}${shown}. ${about}${maskSummary(fm)}`,
           });
           const size = (args.size ?? "medium") as FrameSize;
-          const frames = await mapLimit(times, 4, (ms) => extractFrame(video, ms, { size, region: args.region, durationMs }));
+          const frames = await mapLimit(times, 4, (ms) =>
+            extractFrame(video, ms, { size, region: args.region, durationMs, masks: fm.masks.get(ms) }),
+          );
           for (const [i, buf] of frames.entries()) {
             const ms = times[i]!;
             const words = ocr.get(ms)?.text.trim();
-            const label = `Frame at ${clock(ms, true)} (${ms} ms), screen changed${args.region ? ", cropped" : ""}`;
+            const label = `Frame at ${clock(ms, true)} (${ms} ms), screen changed${args.region ? ", cropped" : ""}${maskLabel(fm, ms)}`;
             content.push({
               type: "text",
               text: words ? `${label}\nScreen text: ${quote(screenLine(words, 500))}` : label,
@@ -465,11 +504,15 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
             await save(`${id}-${String(ms).padStart(7, "0")}${args.region ? "-crop" : ""}.jpg`, buf);
           }
         } else if (mode === "overview") {
-          const grid = await overviewGrid(video, durationMs);
-          const cells = grid.times.map((ms, i) => `${i + 1}=${clock(ms)} (${ms} ms)`).join(", ");
+          // Each cell is masked on its full frame before the cells are scaled and tiled.
+          const fm = await masksFor(store, id, video, overviewTimes(durationMs), { durationMs });
+          const grid = await overviewGrid(video, durationMs, { masks: (ms) => fm.masks.get(ms) ?? [] });
+          const cells = grid.times
+            .map((ms, i) => `${i + 1}=${clock(ms)} (${ms} ms)${fm.labels.has(ms) ? ` masked: ${fm.labels.get(ms)}` : ""}`)
+            .join(", ");
           content.push({
             type: "text",
-            text: `Overview of ${clock(durationMs)}: ${grid.cols}×${grid.rows} grid, read left to right, top to bottom. Cells: ${cells}. Ask for mode 'at' with those ms for a sharper look.`,
+            text: `Overview of ${clock(durationMs)}: ${grid.cols}×${grid.rows} grid, read left to right, top to bottom. Cells: ${cells}. Ask for mode 'at' with those ms for a sharper look.${maskSummary(fm)}`,
           });
           content.push({ type: "image", data: grid.image.toString("base64"), mimeType: "image/jpeg" });
           await save(`${id}-overview.jpg`, grid.image);
@@ -486,13 +529,21 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
           }
           if (times.length > MAX_FRAMES) return fail(`At most ${MAX_FRAMES} frames a call; got ${times.length}.`);
           const size = (args.size ?? "medium") as FrameSize;
-          const frames = await mapLimit(times, 4, (ms) => extractFrame(video, ms, { size, region: args.region, durationMs }));
+          const fm = await masksFor(store, id, video, times, { durationMs });
+          const frames = await mapLimit(times, 4, (ms) =>
+            extractFrame(video, ms, { size, region: args.region, durationMs, masks: fm.masks.get(ms) }),
+          );
           for (const [i, buf] of frames.entries()) {
             const ms = times[i]!;
-            content.push({ type: "text", text: `Frame at ${clock(ms, true)} (${ms} ms)${args.region ? ", cropped" : ""}` });
+            content.push({
+              type: "text",
+              text: `Frame at ${clock(ms, true)} (${ms} ms)${args.region ? ", cropped" : ""}${maskLabel(fm, ms)}`,
+            });
             content.push({ type: "image", data: buf.toString("base64"), mimeType: "image/jpeg" });
             await save(`${id}-${String(ms).padStart(7, "0")}${args.region ? "-crop" : ""}.jpg`, buf);
           }
+          const summary = maskSummary(fm).trim();
+          if (summary) content.push({ type: "text", text: summary });
         }
         if (saved.length) content.push({ type: "text", text: `Saved: ${saved.join(", ")}` });
         return { content };

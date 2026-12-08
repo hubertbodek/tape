@@ -28,6 +28,26 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
     events: (id) => later(f.events[id] ?? []),
     transcript: (id) => later(f.transcript[id] ?? []),
     ocr: (id) => later(f.ocr?.[id] ?? []),
+    redactions: (id) => later(f.redactions?.[id] ?? []),
+    updateRedactions: (id, patch) => {
+      const list = (f.redactions ??= {})[id] ?? [];
+      for (const r of list) if (patch.enabled && r.id in patch.enabled) r.enabled = patch.enabled[r.id]!;
+      const kept = list.filter((r) => !(r.source === "manual" && patch.remove?.includes(r.id)));
+      for (const [i, a] of (patch.add ?? []).entries()) {
+        const durationMs = find(id)?.durationMs ?? 0;
+        kept.push({
+          id: `m${Date.now()}${i}`,
+          kind: "manual",
+          box: a.box,
+          fromMs: a.fromMs ?? 0,
+          toMs: a.toMs ?? durationMs,
+          enabled: true,
+          source: "manual",
+        });
+      }
+      f.redactions[id] = kept;
+      return later(kept);
+    },
     rename: (id, title) => {
       const r = find(id);
       if (!r) return fail(`recording ${id} not found`);

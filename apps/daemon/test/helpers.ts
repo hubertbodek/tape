@@ -122,8 +122,8 @@ export function screenVideo(): string {
 
 /**
  * A stand-in for `Tape --ocr` (TextRecognizer.swift) with the same output: one JSON entry per image, in order. The
- * sample number in each file name (f00003.jpg) picks how many lines of LINES are "on screen"; other names read
- * "Saved 3 invoices". Every call's arguments are appended to `<dir>/calls.log`.
+ * sample number in each file name (f00003.jpg) picks how many of `lines` are "on screen"; other names (frames read
+ * on demand) read `other`. Every call's arguments are appended to `<dir>/calls.log`.
  */
 export const SCREEN_LINES = [
   "$ npm run dev",
@@ -133,7 +133,7 @@ export const SCREEN_LINES = [
   "Retrying in 5s",
   "Connected",
 ];
-export async function fakeOcrHelper(): Promise<string> {
+export async function fakeOcrHelper(opts: { lines?: string[]; other?: string[] } = {}): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "tape-ocr-helper-"));
   const helper = join(dir, "Tape");
   writeFileSync(
@@ -145,17 +145,28 @@ const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(join(dir, "calls.log"))}, JSON.stringify(args) + "\\n");
 if (args[0] !== "--ocr") process.exit(1);
 const files = args.slice(args.indexOf("--") + 1);
-const LINES = ${JSON.stringify(SCREEN_LINES)};
+const LINES = ${JSON.stringify(opts.lines ?? SCREEN_LINES)};
+const OTHER = ${JSON.stringify(opts.other ?? ["Saved 3 invoices"])};
 console.log(JSON.stringify(files.map((file) => {
   if (!fs.existsSync(file)) return { file, error: "could not decode image " + file };
   const n = /f(\\d+)\\.jpg$/.exec(path.basename(file));
-  const lines = n ? LINES.slice(0, Number(n[1])) : ["Saved 3 invoices"];
+  const lines = n ? LINES.slice(0, Number(n[1])) : OTHER;
   return { file, text: lines.join("\\n"), blocks: lines.map((text, i) => ({ text, box: { x: 0.03, y: 0.14 + i * 0.04, w: 0.4, h: 0.03 } })) };
 })));
 `,
   );
   chmodSync(helper, 0o755);
   return helper;
+}
+
+/** A JPEG's pixels in gray (0..255), decoded by ffmpeg. */
+export function grayPixels(jpeg: Buffer): { width: number; height: number; at: (x: number, y: number) => number } {
+  const { width, height } = jpegSize(jpeg);
+  const data = execFileSync(findTool("ffmpeg"), ["-v", "error", "-i", "pipe:0", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"], {
+    input: jpeg,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return { width, height, at: (x, y) => data[Math.floor(y * height) * width + Math.floor(x * width)]! };
 }
 
 export async function tempHome(): Promise<string> {

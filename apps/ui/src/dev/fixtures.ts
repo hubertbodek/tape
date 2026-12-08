@@ -3,7 +3,7 @@
 // "worst" is the realistic worst case: the longest values the daemon accepts, every status at once, missing optional
 // fields, non-Latin text, a three-hour recording with 1,400 events. It is the regression test for the next layout change.
 import { recordingRef } from "@tape/daemon/refs";
-import type { AgentList, Health, IndexedEvent, OcrFrame, Recording, TranscriptSegment } from "../api.ts";
+import type { AgentList, Health, IndexedEvent, OcrFrame, Recording, RedactionRegion, TranscriptSegment } from "../api.ts";
 
 export const DATASETS = ["demo", "worst", "empty", "one", "huge"] as const;
 export type Dataset = (typeof DATASETS)[number];
@@ -15,6 +15,8 @@ export interface Fixture {
   transcript: Record<string, TranscriptSegment[]>;
   /** The text on screen per recording (ocr.json); none when absent. */
   ocr?: Record<string, OcrFrame[]>;
+  /** The areas masked in frames sent to agents (redactions.json); none when absent. */
+  redactions?: Record<string, RedactionRegion[]>;
   agents: AgentList;
 }
 
@@ -125,6 +127,12 @@ const demoOcr: OcrFrame[] = [
   },
 ];
 
+/** What Tape masks before frames go to an agent: a key the terminal printed, and a token in the page. */
+const demoRedactions: RedactionRegion[] = [
+  { id: "a1", kind: "api-key", box: { x: 0.6, y: 0.68, w: 0.28, h: 0.025 }, fromMs: 14_000, toMs: 16_999, enabled: true, source: "auto" },
+  { id: "a2", kind: "token", box: { x: 0.1, y: 0.3, w: 0.3, h: 0.03 }, fromMs: 3_000, toMs: 3_000, enabled: true, source: "auto" },
+];
+
 const demoHealth: Health = {
   ok: true,
   recording: null,
@@ -216,6 +224,7 @@ const demo: Fixture = {
   events: Object.fromEntries(demoRecordings.map((r) => [r.id, demoEvents])),
   transcript: Object.fromEntries(demoRecordings.map((r) => [r.id, demoTranscript])),
   ocr: Object.fromEntries(demoRecordings.map((r) => [r.id, demoOcr])),
+  redactions: Object.fromEntries(demoRecordings.map((r) => [r.id, structuredClone(demoRedactions)])),
   agents: agents(),
 };
 
