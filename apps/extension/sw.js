@@ -263,6 +263,8 @@ chrome.webNavigation.onHistoryStateUpdated.addListener((d) => {
 const FILTER = { urls: ["<all_urls>"] };
 chrome.webRequest.onBeforeRequest.addListener((d) => {
   if (recording && d.tabId >= 0) requestStarts.set(d.requestId, d.timeStamp);
+  // The tab is leaving its page: what failed to load there says nothing about the next one.
+  if (d.type === "main_frame") recentFailed.delete(d.tabId);
 }, FILTER);
 
 // fetch/XHR are recorded here too, without bodies, as a fallback for pages whose hook did not run

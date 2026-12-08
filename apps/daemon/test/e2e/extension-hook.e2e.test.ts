@@ -71,6 +71,16 @@ async function startStreamSite(): Promise<StreamSite> {
       });
       return;
     }
+    if (req.url === "/fail/endless") {
+      // An error whose body never ends, as a proxy's error page streamed in pieces would be.
+      res.writeHead(500, { "content-type": "text/plain" });
+      const timer = setInterval(() => res.write("x".repeat(4096)), 10);
+      return res.on("close", () => clearInterval(timer));
+    }
+    if (req.url === "/gone.png") {
+      res.writeHead(404);
+      return res.end();
+    }
     if (req.url === "/compat") {
       res.writeHead(200, { "content-type": "text/html" });
       return res.end(compatPage);
@@ -478,5 +488,92 @@ it("leaves the page's own socket code working, idle, while recording and after",
   const sockets = events.filter((e): e is IndexedEvent & NetworkEvent => e.kind === "network" && e.resourceType === "websocket");
   const sent = sockets.flatMap((e) => e.stream!.messages.filter((m) => m.dir === "out").map((m) => m.data));
   expect(sent).toEqual(expect.arrayContaining(["from subclass", "through the patch"]));
+  await page.close();
+}, 60_000);
+
+it("keeps real failures for a screenshot, without running the page's code or reading what it left unread", async () => {
+  const { daemon, context, worker } = session;
+  const page = await context.newPage();
+  await page.goto(streams.url);
+  await page.bringToFront();
+  expect(daemon.active()).toBeNull();
+
+  const seenByPage = await page.evaluate(async (otherSite) => {
+    // Not failures: an opaque response has status 0, and so has a request the page aborted.
+    const opaque = await fetch(`${otherSite}/api/me?opaque`, { mode: "no-cors" });
+    await new Promise((resolve) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("GET", "/sse/endless");
+      xhr.onreadystatechange = () => xhr.readyState === 2 && xhr.abort();
+      xhr.onloadend = resolve;
+      xhr.send();
+    });
+    // A failure the page does not read, and whose body never ends.
+    const failed = await fetch("/fail/endless");
+    // Logging an object must not run its getters or its toJSON.
+    let ran = 0;
+    const state = {
+      code: 500,
+      get live() {
+        ran++;
+        return 1;
+      },
+      toJSON() {
+        ran++;
+        return {};
+      },
+      nested: { deep: true },
+      list: [1, 2, 3],
+      text: "y".repeat(500),
+    };
+    console.warn("Save failed", state);
+    await new Promise((resolve) => {
+      const img = new Image();
+      img.onerror = resolve;
+      img.src = "/gone.png";
+      document.body.append(img);
+    });
+    return { opaque: opaque.type, status: failed.status, ran };
+  }, site.url);
+  expect(seenByPage).toEqual({ opaque: "opaque", status: 500, ran: 0 });
+
+  // The page hook answers the snapshot request with what it keeps; the page itself can ask.
+  await page.waitForFunction(() => {
+    let kept: Array<{ url?: string }> = [];
+    const take = (e: Event) => (kept = JSON.parse((e as CustomEvent<string>).detail));
+    window.addEventListener("__tape_snapshot", take);
+    window.dispatchEvent(new CustomEvent("__tape_snapshot_req"));
+    window.removeEventListener("__tape_snapshot", take);
+    return kept.some((e) => e.url?.endsWith("/fail/endless"));
+  });
+  // recentFailed is a top-level const of the service worker's script, which evaluate reads by name.
+  const loads = () => worker.evaluate<number>("[...recentFailed.values()].flat().filter((e) => e.url.endsWith('/gone.png')).length");
+  await until(async () => (await loads()) === 1, "the failed image to reach the service worker");
+
+  const take = async () => {
+    const res = await fetch(`${daemon.url}/api/screenshots?mode=window&scope=activeTab&capturedAtMs=${Date.now()}`, {
+      method: "POST",
+      headers: { "content-type": "image/png" },
+      body: new Uint8Array(await page.screenshot()),
+    });
+    expect(res.status).toBe(201);
+    const meta = await daemon.processed(((await res.json()) as { id: string }).id);
+    return daemon.store.readEvents(meta.id);
+  };
+  const events = await take();
+  const failed = events.flatMap((e) => (e.kind === "network" ? [e] : []));
+  expect(failed.map((e) => new URL(e.url).pathname + new URL(e.url).search).sort()).toEqual(["/fail/endless", "/gone.png"]);
+  // Only the start of the endless body was read: what a screenshot keeps of it.
+  const endless = failed.find((e) => e.url.endsWith("/fail/endless"));
+  expect(endless).toMatchObject({ status: 500, resourceType: "fetch", responseBodyTruncated: true });
+  expect(endless?.responseBody).toBe("x".repeat(20_000));
+  expect(events.flatMap((e) => (e.kind === "console" ? [`${e.level}: ${e.message}`] : []))).toEqual([
+    `warn: Save failed {"code":500,"live":[getter],"toJSON":[function toJSON],"nested":[Object],"list":[Array(3)],"text":"${"y".repeat(200)}…"}`,
+  ]);
+
+  // The tab moves on to another page: what failed to load on the last one is not this page's context.
+  await page.goto(`${streams.url}/?next`);
+  expect(await loads()).toBe(0);
+  expect((await take()).filter((e) => e.kind === "network")).toEqual([]);
   await page.close();
 }, 60_000);

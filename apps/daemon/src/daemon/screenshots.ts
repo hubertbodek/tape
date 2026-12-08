@@ -6,7 +6,7 @@
 //   PUT  /api/recordings/<id>/image          body: the flattened PNG (annotations and crop applied)
 //   PUT  /api/recordings/<id>/annotations    body: AnnotationsFile
 import { randomBytes } from "node:crypto";
-import { copyFile, readFile, rename, writeFile } from "node:fs/promises";
+import { copyFile, readFile, rename, rm, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { WebSocket } from "ws";
 import {
@@ -94,13 +94,27 @@ export function createScreenshots(deps: ScreenshotDeps) {
     await rename(tmp, target);
   }
 
-  /** The library card's picture: small, and made from image.png, so it never shows what an annotation hides. */
-  async function writePoster(id: string) {
-    try {
-      await writeAtomic(id, "poster.jpg", await scaledImage(store.file(id, "image.png"), { size: "small" }));
-    } catch (err) {
-      log(`screenshot ${id}: no poster (${(err as Error).message.slice(0, 200)})`);
-    }
+  const posters = new Map<string, Promise<void>>();
+
+  /**
+   * The library card's picture: small, and made from image.png, so it never shows what an annotation hides.
+   * One at a time per screenshot, so the poster of an older image.png never lands after a newer one's; and
+   * when it cannot be made, the one on disk goes, because it may show what the picture now hides.
+   */
+  function writePoster(id: string): Promise<void> {
+    const job = (posters.get(id) ?? Promise.resolve()).then(async () => {
+      try {
+        await writeAtomic(id, "poster.jpg", await scaledImage(store.file(id, "image.png"), { size: "small" }));
+      } catch (err) {
+        await rm(store.file(id, "poster.jpg"), { force: true }).catch(() => {});
+        log(`screenshot ${id}: no poster (${(err as Error).message.slice(0, 200)})`);
+      }
+    });
+    posters.set(id, job);
+    void job.then(() => {
+      if (posters.get(id) === job) posters.delete(id);
+    });
+    return job;
   }
 
   /**
@@ -274,7 +288,18 @@ export function createScreenshots(deps: ScreenshotDeps) {
       deps.json(res, 404, { error: `screenshot ${id} not found` });
       return true;
     }
-    if (method === "GET" && (sub === "image.png" || sub === "original.png")) await deps.sendFile(req, res, store.file(id, sub));
+    const reads = method === "GET" || method === "HEAD";
+    if (reads && sub === "original.png") {
+      // This file holds what an annotation hides, and only Tape.app's editor reads it. A page on another
+      // site cannot read a picture's pixels, but it must not get to embed this one either.
+      const site = req.headers["sec-fetch-site"];
+      if (site !== undefined && site !== "same-origin" && site !== "none") {
+        deps.json(res, 403, { error: "forbidden origin" });
+        return true;
+      }
+      res.setHeader("cross-origin-resource-policy", "same-origin");
+    }
+    if (reads && (sub === "image.png" || sub === "original.png")) await deps.sendFile(req, res, store.file(id, sub));
     else if (method === "GET" && sub === "annotations") deps.json(res, 200, await readAnnotations(id, meta));
     else if (method === "PUT" && sub === "image") deps.json(res, 200, deps.withRefs(await saveImage(id, req)));
     else if (method === "PUT" && sub === "annotations") deps.json(res, 200, deps.withRefs(await saveAnnotations(id, await readJson())));

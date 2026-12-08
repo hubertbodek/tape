@@ -35,7 +35,9 @@
     list.push(event);
     if (list.length > RECENT) list.shift();
   };
-  const failedStatus = (status) => status === 0 || status >= 400;
+  // A fetch that resolves with status 0 has not failed: it is an opaque response (no-cors, a manual
+  // redirect). A request that did fail with status 0 carries an error.
+  const failedStatus = (status) => status >= 400;
   const cut = (text) => (typeof text === "string" && text.length > RECENT_BODY ? text.slice(0, RECENT_BODY) : text);
 
   window.addEventListener("__tape_snapshot_req", () => {
@@ -45,8 +47,11 @@
   });
 
   const emit = (event) => {
-    if (event.kind === "console" && (event.level === "error" || event.level === "warn")) remember(recentConsole, event);
-    else if (event.kind === "network" && event.error !== "aborted" && (event.error !== undefined || failedStatus(event.status))) {
+    if (event.kind === "console" && (event.level === "error" || event.level === "warn")) {
+      // A message is at most 16,000 characters; a stack has no limit of its own (Error.stackTraceLimit is the page's).
+      remember(recentConsole, typeof event.stack === "string" ? { ...event, stack: event.stack.slice(0, 16_000) } : event);
+    }
+    if (event.kind === "network" && event.error !== "aborted" && (event.error !== undefined || failedStatus(event.status))) {
       const truncated = (event.responseBody || "").length > RECENT_BODY || event.responseBodyTruncated;
       remember(recentFailed, {
         ...event,
@@ -81,6 +86,24 @@
       if (typeof ReadableStream !== "undefined" && body instanceof ReadableStream) return "[stream]";
     } catch {}
     return String(body).slice(0, MAX_BODY);
+  }
+
+  // Outside a recording only the start of a failed response is kept, so only that much is read. The
+  // rest stays where it was: a body the page does not read is not downloaded on Tape's account.
+  async function readStart(res, max) {
+    if (!res.body) return { text: "" };
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return { text };
+      text += decoder.decode(value, { stream: true });
+      if (text.length > max) {
+        reader.cancel().catch(() => {});
+        return { text: text.slice(0, max), truncated: true };
+      }
+    }
   }
 
   function headersToObject(h) {
@@ -131,6 +154,7 @@
         (res) => {
           if (!enabled && !failedStatus(res.status)) return res;
           describeRequest();
+          const recorded = enabled;
           const durationMs = performance.now() - t0;
           const mimeType = res.headers.get("content-type") || "";
           const event = {
@@ -166,9 +190,15 @@
               let responseBody;
               let responseBodyTruncated;
               try {
-                const text = await copy.text();
-                responseBody = text.slice(0, MAX_BODY);
-                responseBodyTruncated = text.length > MAX_BODY || undefined;
+                if (recorded) {
+                  const text = await copy.text();
+                  responseBody = text.slice(0, MAX_BODY);
+                  responseBodyTruncated = text.length > MAX_BODY || undefined;
+                } else {
+                  const start = await readStart(copy, RECENT_BODY);
+                  responseBody = start.text;
+                  responseBodyTruncated = start.truncated || undefined;
+                }
               } catch {}
               emit({ ...event, responseBody, responseBodyTruncated });
             })();
@@ -616,10 +646,14 @@
         const recorded = enabled;
         info.body = recorded ? bodyToString(body) : undefined;
         const xhr = this;
+        // A request the page itself aborted has not failed.
+        let aborted = false;
+        this.addEventListener("abort", () => (aborted = true), { once: true });
         this.addEventListener(
           "loadend",
           () => {
-            if (xhr.__tape !== info || (!enabled && !failedStatus(xhr.status))) return;
+            const failed = xhr.status === 0 ? !aborted : failedStatus(xhr.status);
+            if (xhr.__tape !== info || (!enabled && !failed)) return;
             if (!recorded) info.body = bodyToString(body);
             const responseHeaders = {};
             try {
@@ -646,7 +680,7 @@
               status: xhr.status,
               statusText: xhr.statusText,
               durationMs: performance.now() - info.t0,
-              error: xhr.status === 0 ? "network error or aborted" : undefined,
+              error: xhr.status === 0 ? (aborted ? "aborted" : "network error or aborted") : undefined,
               requestHeaders: info.headers,
               requestBody: info.body,
               responseHeaders,
@@ -691,6 +725,39 @@
     }
   }
 
+  // Outside a recording this runs on every page at every warning, so it must cost little and run none of
+  // the page's code: JSON.stringify calls getters and toJSON, and serializes a whole store to keep 4,000
+  // characters of it. This reads an object's own data properties only, the first few, one level deep.
+  // (A Proxy's ownKeys and getOwnPropertyDescriptor traps still run; nothing can read a Proxy without them.)
+  const PREVIEW_KEYS = 20;
+  const PREVIEW_TEXT = 200;
+  function previewValue(v) {
+    if (typeof v === "string") return JSON.stringify(v.length > PREVIEW_TEXT ? `${v.slice(0, PREVIEW_TEXT)}…` : v);
+    if (typeof v === "object" && v !== null) return Array.isArray(v) ? `[Array(${v.length})]` : "[Object]";
+    return describe(v, 1);
+  }
+  function preview(v) {
+    if (typeof v !== "object" || v === null) return describe(v, 1);
+    try {
+      if (v instanceof Error || (typeof Element !== "undefined" && v instanceof Element)) return describe(v, 1);
+      const isArray = Array.isArray(v);
+      const keys = isArray ? null : Object.keys(v);
+      const count = isArray ? v.length : keys.length;
+      const parts = [];
+      for (let i = 0; i < count && i < PREVIEW_KEYS; i++) {
+        const key = isArray ? i : keys[i];
+        const own = Object.getOwnPropertyDescriptor(v, key);
+        const value = !own ? "undefined" : "value" in own ? previewValue(own.value) : "[getter]";
+        parts.push(isArray ? value : `${JSON.stringify(key)}:${value}`);
+      }
+      if (count > PREVIEW_KEYS) parts.push("…");
+      return isArray ? `[${parts.join(",")}]` : `{${parts.join(",")}}`;
+    } catch {
+      return "[Object]";
+    }
+  }
+  const show = (v) => (enabled ? describe(v) : preview(v));
+
   for (const level of ["error", "warn", "info", "log", "debug"]) {
     const orig = console[level];
     if (typeof orig !== "function") continue;
@@ -705,7 +772,7 @@
             level,
             origin: "console",
             message: args
-              .map((a) => describe(a))
+              .map((a) => show(a))
               .join(" ")
               .slice(0, 16_000),
             stack: err ? err.stack : level === "error" || level === "warn" ? new Error().stack?.split("\n").slice(2).join("\n") : undefined,
@@ -723,7 +790,7 @@
       t: Date.now(),
       level: "error",
       origin: "exception",
-      message: e.error ? describe(e.error) : e.message,
+      message: e.error ? show(e.error) : e.message,
       stack: (e.error && e.error.stack) || `at ${e.filename}:${e.lineno}:${e.colno}`,
     });
   });
@@ -734,7 +801,7 @@
       t: Date.now(),
       level: "error",
       origin: "exception",
-      message: `Unhandled promise rejection: ${describe(r)}`,
+      message: `Unhandled promise rejection: ${show(r)}`,
       stack: r && r.stack,
     });
   });

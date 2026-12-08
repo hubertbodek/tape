@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { request } from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -412,6 +413,53 @@ describe("screenshot: daemon and MCP", () => {
     const recording = await daemon.store.create({ startedAtMs: Date.now(), status: "ready" });
     expect((await fetch(`${daemon.url}/api/recordings/${recording.id}/image.png`)).status).toBe(404);
     expect((await fetch(`${daemon.url}/api/recordings/${recording.id}/original.png`)).status).toBe(404);
+  });
+
+  it("gives the original to Tape's own readers only, never to a page on another site", async () => {
+    const shot = await take("?mode=screen");
+    await daemon.processed(shot.id);
+    const get = (file: string, headers: Record<string, string> = {}, method = "GET") =>
+      new Promise<{ status: number; policy?: string | string[]; bytes: number }>((resolve, reject) => {
+        const req = request(`${daemon.url}/api/recordings/${shot.id}/${file}`, { method, headers }, (res) => {
+          let bytes = 0;
+          res.on("data", (chunk: Buffer) => (bytes += chunk.length));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, policy: res.headers["cross-origin-resource-policy"], bytes }));
+        });
+        req.on("error", reject);
+        req.end();
+      });
+    // Tape.app's editor sends no Sec-Fetch-Site; the viewer and the address bar say same-origin and none.
+    expect(await get("original.png")).toEqual({ status: 200, policy: "same-origin", bytes: original.length });
+    expect((await get("original.png", { "sec-fetch-site": "same-origin" })).status).toBe(200);
+    expect((await get("original.png", { "sec-fetch-site": "none" })).status).toBe(200);
+    // An <img> on another site, or on another port of localhost, gets nothing of it.
+    for (const site of ["cross-site", "same-site"]) {
+      const refused = await get("original.png", { "sec-fetch-site": site, "sec-fetch-dest": "image" });
+      expect(refused, site).toMatchObject({ status: 403 });
+      expect(refused.bytes, site).toBeLessThan(100);
+    }
+    // The flattened picture is served as before, and both answer HEAD like the daemon's other files.
+    expect((await get("image.png", { "sec-fetch-site": "cross-site" })).status).toBe(200);
+    expect(await get("original.png", {}, "HEAD")).toMatchObject({ status: 200, policy: "same-origin", bytes: 0 });
+    expect((await get("image.png", {}, "HEAD")).status).toBe(200);
+    expect((await get("original.png", { "sec-fetch-site": "cross-site" }, "HEAD")).status).toBe(403);
+  });
+
+  it("never leaves the library a poster of what the picture no longer shows", async () => {
+    // Saved before the context is in: the poster of the picture as taken must not land after the edit's.
+    const shot = await take("?mode=screen");
+    const base = `${daemon.url}/api/recordings/${shot.id}`;
+    const poster = daemon.store.file(shot.id, "poster.jpg");
+    const narrow = solidPng(300, 400, [30, 200, 30]);
+    expect((await fetch(`${base}/image`, { method: "PUT", body: new Uint8Array(narrow) })).status).toBe(200);
+    await daemon.processed(shot.id);
+    expect(jpegSize(await readFile(poster))).toEqual({ width: 270, height: 360 });
+
+    // A picture ffmpeg cannot read (a PNG header and nothing else): no poster can be made of it, and the
+    // one on disk shows the picture from before this save.
+    expect((await fetch(`${base}/image`, { method: "PUT", body: new Uint8Array(narrow.subarray(0, 40)) })).status).toBe(200);
+    expect(existsSync(poster)).toBe(false);
+    expect((await fetch(`${base}/poster.jpg`)).status).toBe(404);
   });
 
   it("list_recordings filters by kind, and search finds a screenshot by its context", async () => {

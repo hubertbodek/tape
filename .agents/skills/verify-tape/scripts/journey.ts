@@ -1203,7 +1203,7 @@ try {
 
   // The rest of the viewer (player, view modes, renames, Copy ref, tape:// deep links, Local AI titles, 320px, the window header) is
   // covered by the e2e suites against an isolated daemon: `npm run daemon -w @tape/e2e` (e2e/daemon/).
-  const failedRow = viewer.locator("[data-event='network']", { hasText: "500" }).first();
+  const failedRow = viewer.locator("[data-event='network']", { hasText: /(^|\D)500(\D|$)/ }).first();
   check("viewer shows the 500 request", (await failedRow.count()) > 0);
   check("viewer shows the tab switch", (await viewer.locator("[data-event='tab']", { hasText: "Switched to" }).count()) > 0);
   // The e2e suites play a fixture clip; this is the clip this run's capture and ffmpeg made, in the browser.
@@ -2593,6 +2593,32 @@ try {
     const shotPage = await context.newPage();
     await shotPage.goto(`${SITE}/?shot=1`);
     await shotPage.bringToFront();
+    // What has not failed: a response the page may not read (no-cors) and a request the page itself aborted,
+    // both with status 0. And a warning that logs an object, whose code must not run on Tape's account.
+    const calm = await shotPage.evaluate(async (daemon) => {
+      const opaque = await fetch(`${daemon}/api/health?opaque=1`, { mode: "no-cors" });
+      await new Promise((resolve) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("GET", "/api/me?aborted=1");
+        xhr.onreadystatechange = () => xhr.readyState === 2 && xhr.abort();
+        xhr.onloadend = resolve;
+        xhr.send();
+      });
+      let ran = 0;
+      const state = {
+        theme: "dark",
+        get live() {
+          ran++;
+          return 1;
+        },
+        toJSON() {
+          ran++;
+          return {};
+        },
+      };
+      console.warn("Theme state", state);
+      return { opaque: opaque.type, ran };
+    }, BASE);
     await shotPage.click("#save");
     await sleep(1500);
     let idle = await api<{ recording: string | null; extensions: unknown[] }>("/api/health");
@@ -2676,6 +2702,16 @@ try {
         shotEvents.some((e) => e.kind === "console" && e.message.includes("Save failed")) &&
         shotEvents.some((e) => e.kind === "console" && e.message.includes("Boom after save")),
       JSON.stringify(shotEvents.map((e) => `${e.kind} ${e.status ?? e.level ?? ""} ${e.url ?? e.message ?? ""}`)),
+    );
+    check(
+      "screenshot: an opaque response and a request the page aborted are not failures, and logging an object ran none of its code",
+      calm.opaque === "opaque" &&
+        calm.ran === 0 &&
+        !shotEvents.some((e) => e.kind === "network" && /opaque=1|aborted=1/.test(e.url)) &&
+        shotEvents.some(
+          (e) => e.kind === "console" && e.message === 'Theme state {"theme":"dark","live":[getter],"toJSON":[function toJSON]}',
+        ),
+      JSON.stringify({ calm, events: shotEvents.map((e) => `${e.kind} ${e.status ?? e.level ?? ""} ${e.url ?? e.message ?? ""}`) }),
     );
     const shotRaw = await readFile(join(shotDir, "events.jsonl"), "utf8");
     check(
@@ -2783,6 +2819,34 @@ try {
     );
     await agent.close();
 
+    // A page on another origin tries to embed both pictures: it may show the flattened one (as it may any
+    // picture of the daemon's), never the one that holds what the pixelate hides. Tape.app's editor, which
+    // sends no Sec-Fetch-Site, still gets it.
+    const embedded = await shotPage.evaluate(
+      (base) =>
+        Promise.all(
+          ["original.png", "image.png"].map(
+            (file) =>
+              new Promise<string>((resolve) => {
+                const img = new Image();
+                img.onload = () => resolve("loaded");
+                img.onerror = () => resolve("refused");
+                img.src = `${base}/${file}`;
+              }),
+          ),
+        ),
+      `${BASE}/api/recordings/${shot.id}`,
+    );
+    const forEditor = await fetch(`${BASE}/api/recordings/${shot.id}/original.png`);
+    check(
+      "screenshot: a page on another origin cannot embed original.png, and Tape.app still reads it",
+      embedded.join(",") === "refused,loaded" &&
+        forEditor.status === 200 &&
+        forEditor.headers.get("cross-origin-resource-policy") === "same-origin" &&
+        Buffer.from(await forEditor.arrayBuffer()).equals(png),
+      JSON.stringify({ embedded, status: forEditor.status, policy: forEditor.headers.get("cross-origin-resource-policy") }),
+    );
+
     // A picture of another app: no browser is asked, so nothing of a page behind it comes along.
     const other = await ready((await post(`mode=window&scale=2&scope=activeTab&app=${encodeURIComponent("Finder")}`)).id);
     const otherEvents = await api<unknown[]>(`/api/recordings/${other.id}/events`);
@@ -2812,12 +2876,12 @@ try {
         shown.src === `/api/recordings/${shot.id}/image.png?v=2` &&
         rowsShown === shotEvents.filter((e) => e.kind === "network" || e.kind === "console").length &&
         pageLine.includes(`${SITE}/?shot=1`) &&
-        (await shotViewer.locator("[data-event='network']", { hasText: "500" }).count()) === 1 &&
+        (await shotViewer.locator("[data-event='network']", { hasText: /(^|\D)500(\D|$)/ }).count()) === 1 &&
         (await shotViewer.locator("[data-event='console']", { hasText: "Save failed" }).count()) === 1 &&
         (await shotViewer.locator("video").count()) === 0,
       JSON.stringify({ shown, rowsShown, pageLine }),
     );
-    await shotViewer.locator("[data-event='network']", { hasText: "500" }).locator("button").first().click();
+    await shotViewer.locator("[data-event='network']", { hasText: /(^|\D)500(\D|$)/ }).locator("button").first().click();
     await shotViewer.screenshot({ path: join(EVIDENCE, "ui", "screenshot.png") });
 
     await shotViewer.goto(`http://localhost:${PORT}/`);
