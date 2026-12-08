@@ -259,11 +259,15 @@ jobs:
 
       - name: Name the browser by its app
         working-directory: apps/daemon
-        run: npx vitest run --config vitest.e2e.config.ts test/e2e/extension.e2e.test.ts -t "names the browser by the app"
+        # A filter that matches no test passes with every test skipped, so check that the one test ran and passed.
+        run: |
+          npx vitest run --config vitest.e2e.config.ts test/e2e/extension.e2e.test.ts -t "names the browser by the app" \
+            --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/naming.json"
+          jq -e '.numPassedTests == 1' "$RUNNER_TEMP/naming.json"
 
   # Single required status check referenced by the main branch ruleset. always(): a skipped gate would count as a pass,
   # so it runs even when a job it needs failed or the run was cancelled, and fails then. A job skipped by `changes`
-  # passes; `changes` itself must succeed, so a failed filter can't skip everything.
+  # passes. `changes` has no `if:`, so it never skips: a failed filter fails the gate instead of skipping everything.
   check:
     name: format, typecheck, test, e2e
     needs: [changes, js, daemon, e2e, macos, naming]
