@@ -169,7 +169,7 @@ jobs:
           cli: e2e-web
           browsers: chromium
 
-      # The daemon serves the built UI. The viewer suite starts its own server.
+      # The daemon serves the built UI. The viewer suite builds and serves its own (e2e/viewer.serve.ts).
       - name: Build the viewer
         if: matrix.suite == 'daemon'
         run: npm run build -w @tape/ui
