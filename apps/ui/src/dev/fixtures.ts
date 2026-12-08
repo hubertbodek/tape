@@ -460,6 +460,21 @@ function worstEvents(): IndexedEvent[] {
     selector:
       'div#root > main.checkout-layout > section.payment-step:nth-child(3) > form#payment-form > div.actions.actions--sticky > button.btn.btn-primary.btn-lg[data-testid="submit-payment"]',
     text: "Zapłać teraz i zaakceptuj regulamin sklepu oraz politykę prywatności",
+    component: {
+      name: "SubmitPaymentButtonWithTermsAcceptanceConfirmation",
+      stack: [
+        "CheckoutLayoutWithStickyOrderSummaryAndPromotions",
+        "PaymentStepContainerForLoggedInAndGuestCustomers",
+        "PaymentForm",
+        "PaymentActions",
+        "SubmitPaymentButtonWithTermsAcceptanceConfirmation",
+      ],
+      source: {
+        file: "/Users/jane.doe-with-a-long-name/Developer/northwind-industries/storefront/apps/checkout/src/features/payment/components/SubmitPaymentButtonWithTermsAcceptanceConfirmation.tsx",
+        line: 1428,
+        column: 17,
+      },
+    },
   });
   add(6500, { kind: "input", selector: "input#password", value: "••••••••" });
   add(7000, {
