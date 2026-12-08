@@ -259,7 +259,7 @@ export function TapeDock({
    * the following at once, before the frames that run until React renders the change.
    */
   const unfollow = () => {
-    if (!following.current || canvasW <= viewW) return; // at Fit there is nothing to scroll
+    if (!following.current || canvasW - viewW < 1) return; // at Fit there is nothing to scroll
     following.current = false;
     onFollow(false);
   };

@@ -264,9 +264,9 @@ describe("view modes", () => {
       });
       const scrollLeft = () => browser.evaluate(() => document.querySelector("[data-slot=dock-canvas]")!.parentElement!.scrollLeft);
 
-      const before = await scrollLeft();
       await browser.mouse.move(view.x + view.w * 0.75, view.y + 40);
       await browser.mouse.down();
+      const before = await scrollLeft();
       for (let i = 1; i <= 5; i++) await browser.mouse.move(view.x + view.w * 0.75 + i, view.y + 40);
       const during = await scrollLeft();
       await browser.mouse.up();
@@ -294,6 +294,24 @@ describe("view modes", () => {
 
       await expect(screen.getByRole("button", "Follow playhead")).toHaveAttribute("aria-pressed", "false");
       expect(await browser.evaluate(() => document.querySelector("[data-slot=dock-canvas]")!.parentElement!.scrollLeft)).toBe(0);
+    });
+
+    test("a wheel over the expanded tape at Fit leaves Follow on", async ({ browser, screen }) => {
+      await key(browser, "e", (l) => l.dock && !!l.range);
+      await browser.evaluate(async () => {
+        const video = document.querySelector("video")!;
+        video.muted = true;
+        await video.play();
+        return null;
+      });
+      const canvas = await browser.locator("[data-slot=dock-canvas]").boundingBox();
+      if (!canvas) throw new Error("the expanded tape has no canvas");
+
+      await browser.mouse.move(canvas.x + canvas.width / 2, canvas.y + 40);
+      await browser.mouse.wheel(0, 300);
+      await expect.poll(async () => (await player(browser)).t).toBeGreaterThan(1);
+
+      await expect(screen.getByRole("button", "Follow playhead")).toHaveAttribute("aria-pressed", "true");
     });
 
     test("a render while playing never steps the playhead back", async ({ browser, screen }) => {
