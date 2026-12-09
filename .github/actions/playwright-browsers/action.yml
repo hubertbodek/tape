@@ -1,0 +1,45 @@
+name: Playwright browsers
+description: >-
+  Playwright's browser builds in its cache folder (~/.cache/ms-playwright, or ~/Library/Caches/ms-playwright on
+  macOS), restored from the cache when the lockfile's Playwright versions are unchanged, downloaded otherwise. Run
+  after node-deps.
+
+inputs:
+  cli:
+    description: >-
+      The installer: `playwright` (the daemon's Playwright, for the extension tests) or `e2e-web` (the Playwright
+      @e2e-dev/web runs, for the e2e suites). Each installs its own version's browsers.
+    default: playwright
+  browsers:
+    description: Arguments for the installer's `install`, such as `chromium --no-shell` (e2e-web takes browser names only).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Every playwright-core in the lockfile: @e2e-dev/web and the daemon's playwright pin their own, and either
+    # moving can change a browser revision.
+    - id: versions
+      shell: bash
+      run: |
+        node -e '
+          const lock = require("./package-lock.json").packages;
+          const v = Object.entries(lock).filter(([k]) => k.endsWith("node_modules/playwright-core")).map(([, p]) => p.version);
+          if (!v.length) throw new Error("no playwright-core in package-lock.json");
+          require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT, `playwright=${[...new Set(v)].sort().join("+")}\n`);
+        '
+
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: cache
+      with:
+        path: ${{ runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
+        key: playwright-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.playwright }}-${{ inputs.cli }}-${{ inputs.browsers }}
+
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CLI: ${{ inputs.cli }}
+        BROWSERS: ${{ inputs.browsers }}
+      run: |
+        # shellcheck disable=SC2086 # BROWSERS holds several arguments.
+        npx --no-install "$CLI" install $BROWSERS

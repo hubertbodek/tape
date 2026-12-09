@@ -36,6 +36,7 @@ export const keys = {
   events: (id: string, phase?: "live" | "final") =>
     phase ? (["recording", id, "events", phase] as const) : (["recording", id, "events"] as const),
   transcript: (id: string) => ["recording", id, "transcript"] as const,
+  ocr: (id: string) => ["recording", id, "ocr"] as const,
   agents: ["agents"] as const,
   setup: ["setup"] as const,
   titles: ["titles"] as const,
@@ -100,6 +101,15 @@ export function useTranscript(id: string) {
   });
 }
 
+/** The text on screen at each keyframe (empty without OCR). Refetched with the recording when processing ends. */
+export function useOcr(id: string) {
+  return useQuery({
+    queryKey: keys.ocr(id),
+    queryFn: ({ signal }) => api.ocr(id, signal),
+    ...bulk,
+  });
+}
+
 /** Agent connections can change outside Tape (a config edited by hand), so each open shows the cache and rechecks. */
 export function useAgents() {
   return useQuery({
@@ -130,7 +140,13 @@ export function useModelDownload() {
   });
 }
 
+/**
+ * Writes newer model states, from the stream or the Download button, into the report. A report poll still out was
+ * sent before them and would answer with older ones (a failed download showing again after Download was pressed), so
+ * it is cancelled first; the next poll asks again.
+ */
 function setModels(qc: QueryClient, models: ModelState[]) {
+  void qc.cancelQueries({ queryKey: keys.setup });
   qc.setQueryData<SetupReport>(keys.setup, (r) => r && { ...r, models });
 }
 

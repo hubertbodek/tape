@@ -1,12 +1,14 @@
 // The expanded tape: a full-width dock at the bottom with labelled events in lanes, zoom (1× fits the whole
 // recording) and a minimap with the visible window. Clicking or dragging the canvas seeks; the wheel scrolls
-// sideways, ⌘/⌃ + wheel zooms; while playing the view follows the playhead.
+// sideways, ⌘/⌃ + wheel zooms. With Follow on, the view scrolls with the playhead once it passes the middle;
+// scrolling by hand while it plays turns Follow off.
 // Only the events inside the visible window are drawn, so a long recording with 100k events stays cheap.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
-import { ChevronDownIcon, MinusIcon, PlusIcon } from "lucide-react";
+import { ArrowRightToLineIcon, ChevronDownIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
+import { Toggle } from "@/components/ui/toggle";
 import { cn } from "@/lib/utils";
 import type { IndexedEvent, TranscriptSegment } from "../api.ts";
 import { clock } from "../format.ts";
@@ -23,6 +25,8 @@ const LANES = [
 type LaneId = (typeof LANES)[number]["id"];
 /** Width of one character of the 11px mono labels, for packing without measuring. */
 const CHAR_PX = 6.7;
+/** Lanes cull to the view in steps this wide, so a view that scrolls every frame re-renders them only per step. */
+const CULL_PX = 256;
 const MAJOR_S = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 const MINOR_DIV: Record<number, number> = {
   1: 2,
@@ -173,6 +177,8 @@ export function TapeDock({
   zoom,
   stats,
   onZoom,
+  follow,
+  onFollow,
   onSeek,
   onCollapse,
 }: {
@@ -186,6 +192,8 @@ export function TapeDock({
   zoom: number;
   stats: Stats;
   onZoom: (z: number | ((z: number) => number)) => void;
+  follow: boolean;
+  onFollow: (follow: boolean) => void;
   onSeek: (ms: number) => void;
   onCollapse: () => void;
 }) {
@@ -198,10 +206,23 @@ export function TapeDock({
   const pps = viewW ? (viewW / (total / 1000)) * zoom : 0;
   const canvasW = Math.round((pps * total) / 1000);
   const X = (ms: number) => (ms / 1000) * pps;
-  // The playheads move by transform: --x (px) on the canvas, --p (0–1) on the minimap.
+  const following = useRef(false);
+  following.current = follow && playing;
+  /** True while a press on the canvas seeks: scrolling under the pointer then would push each seek further on. */
+  const scrubbing = useRef(false);
+  // The playheads move by transform: --x (px) on the canvas, --p (0–1) on the minimap. Following, the view scrolls
+  // in the same frame: the playhead runs to the middle, then the tape moves under it. The scroll goes before the
+  // style writes, so the frame needs no extra style recalc.
   usePlayhead(
     (ms) => {
       const p = Math.min(1, Math.max(0, ms / total));
+      const el = scroller.current;
+      if (following.current && !scrubbing.current && el && canvasW - viewW >= 1) {
+        const x = p * canvasW;
+        const left = el.scrollLeft;
+        if (x > left + viewW / 2) el.scrollLeft = Math.min(canvasW - viewW, x - viewW / 2);
+        else if (x < left) el.scrollLeft = Math.max(0, x - viewW * 0.2);
+      }
       canvas.current?.style.setProperty("--x", `${Math.round(p * canvasW)}px`);
       mini.current?.style.setProperty("--p", String(p));
     },
@@ -228,24 +249,41 @@ export function TapeDock({
     setScrollX(el.scrollLeft);
   }, [pps, canvasW, viewW]);
 
-  // Keep the playhead in view: while playing, and after a seek from anywhere else (keys, rows, the strip).
+  // Following and paused, keep the playhead in view after a seek from anywhere else (keys, rows, the strip).
   useEffect(() => {
     const el = scroller.current;
-    if (!el || !pps) return;
+    if (!el || !pps || !follow || playing) return;
     const x = (nowMs / 1000) * pps;
-    if (x < el.scrollLeft || x > el.scrollLeft + viewW - (playing ? 40 : 0))
-      el.scrollLeft = Math.min(canvasW - viewW, Math.max(0, x - viewW * 0.2));
-  }, [nowMs, playing, pps, viewW, canvasW]);
+    if (x < el.scrollLeft || x > el.scrollLeft + viewW) el.scrollLeft = Math.min(canvasW - viewW, Math.max(0, x - viewW * 0.2));
+  }, [nowMs, playing, follow, pps, viewW, canvasW]);
+
+  /**
+   * Scrolling by hand while the view follows a playing video would fight it, so it turns Follow off. The ref stops
+   * the following at once, before the frames that run until React renders the change.
+   */
+  const unfollow = () => {
+    if (!following.current || canvasW - viewW < 1) return; // at Fit there is nothing to scroll
+    following.current = false;
+    onFollow(false);
+  };
+  const unfollowRef = useRef(unfollow);
+  unfollowRef.current = unfollow;
 
   // The wheel scrolls the tape sideways; with ⌘ or ⌃ held it zooms. Not passive, to keep the page from scrolling.
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
     const wheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+        e.preventDefault();
+        onZoom((z) => z * (e.deltaY < 0 ? 1.15 : 0.87));
+        return;
+      }
+      unfollowRef.current();
       if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
       e.preventDefault();
-      if (e.ctrlKey || e.metaKey) onZoom((z) => z * (e.deltaY < 0 ? 1.15 : 0.87));
-      else el.scrollLeft += e.deltaY;
+      el.scrollLeft += e.deltaY;
     };
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
@@ -304,6 +342,32 @@ export function TapeDock({
     return out;
   }, [events, total]);
 
+  // Built once per recording: following scrolls, and so renders the dock, every frame.
+  const miniContent = useMemo(
+    () => (
+      <>
+        {transcript.map((s, i) => (
+          <i
+            key={i}
+            className="absolute top-[9px] left-(--left) h-1 w-(--w) bg-foreground/35"
+            style={{ "--left": `${(s.startMs / total) * 100}%`, "--w": `${((s.endMs - s.startMs) / total) * 100}%` } as CSSProperties}
+          />
+        ))}
+        {miniMarks.map((m, i) => (
+          <i
+            key={i}
+            className={cn(
+              "absolute top-[5px] left-(--left) z-1 h-3 w-px", // above the window's outline, so edge markers stay visible
+              m.tone === "click" ? "bg-foreground" : m.tone === "bad" ? "bg-destructive" : "bg-muted-foreground/60",
+            )}
+            style={{ "--left": `min(${m.at}%, 100% - 1px)` } as CSSProperties}
+          />
+        ))}
+      </>
+    ),
+    [transcript, miniMarks, total],
+  );
+
   function seekAt(clientX: number) {
     const r = canvas.current?.getBoundingClientRect();
     if (!r || !pps) return;
@@ -312,6 +376,7 @@ export function TapeDock({
   function down(e: PointerEvent<HTMLDivElement>) {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
+    scrubbing.current = true;
     seekAt(e.clientX);
   }
   function move(e: PointerEvent<HTMLDivElement>) {
@@ -324,8 +389,8 @@ export function TapeDock({
     el.scrollLeft = ((clientX - r.left) / r.width) * canvasW - viewW / 2;
   }
 
-  const from = scrollX - 50;
-  const to = scrollX + viewW + 50;
+  const from = Math.floor(scrollX / CULL_PX) * CULL_PX - CULL_PX;
+  const to = from + viewW + 3 * CULL_PX;
   const x = X(nowMs);
   const range =
     zoom <= 1.01
@@ -360,6 +425,11 @@ export function TapeDock({
             <PlusIcon />
           </Button>
         </Tip>
+        <Tip label="Follow playhead">
+          <Toggle size="icon" aria-label="Follow playhead" pressed={follow} onPressedChange={onFollow}>
+            <ArrowRightToLineIcon />
+          </Toggle>
+        </Tip>
         <Tip label="Fit whole recording" keys={["0"]}>
           <Button variant="outline" onClick={() => onZoom(1)}>
             Fit
@@ -387,27 +457,16 @@ export function TapeDock({
             aria-hidden="true"
             onPointerDown={(e) => {
               e.currentTarget.setPointerCapture(e.pointerId);
+              unfollow();
               miniTo(e.clientX);
             }}
-            onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && miniTo(e.clientX)}
+            onPointerMove={(e) => {
+              if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+              unfollow(); // playback may have started mid-drag
+              miniTo(e.clientX);
+            }}
           >
-            {transcript.map((s, i) => (
-              <i
-                key={i}
-                className="absolute top-[9px] left-(--left) h-1 w-(--w) bg-foreground/35"
-                style={{ "--left": `${(s.startMs / total) * 100}%`, "--w": `${((s.endMs - s.startMs) / total) * 100}%` } as CSSProperties}
-              />
-            ))}
-            {miniMarks.map((m, i) => (
-              <i
-                key={i}
-                className={cn(
-                  "absolute top-[5px] left-(--left) z-1 h-3 w-px", // above the window's outline, so edge markers stay visible
-                  m.tone === "click" ? "bg-foreground" : m.tone === "bad" ? "bg-destructive" : "bg-muted-foreground/60",
-                )}
-                style={{ "--left": `min(${m.at}%, 100% - 1px)` } as CSSProperties}
-              />
-            ))}
+            {miniContent}
             {canvasW > 0 && (
               <div
                 className="pointer-events-none absolute inset-y-0 left-(--left) w-(--w) border border-foreground bg-foreground/10"
@@ -429,6 +488,7 @@ export function TapeDock({
               style={{ "--w": canvasW ? `${canvasW}px` : "100%" } as CSSProperties}
               onPointerDown={down}
               onPointerMove={move}
+              onLostPointerCapture={() => (scrubbing.current = false)}
               data-slot="dock-canvas"
             >
               <div className="relative h-6 type-tag">

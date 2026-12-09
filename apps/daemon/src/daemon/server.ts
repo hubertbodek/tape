@@ -1,5 +1,6 @@
-import { createReadStream, existsSync } from "node:fs";
-import { mkdir, rename, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, open, rename } from "node:fs/promises";
+import { pipeline } from "node:stream";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, extname, join } from "node:path";
@@ -22,8 +23,8 @@ import {
   RECOMMENDED_OLLAMA_MODEL,
   type TitleOptions,
 } from "../core/title.ts";
+import { StreamBudget } from "../core/stream.ts";
 import type {
-  CapturedEvent,
   CaptureScope,
   CaptureSource,
   RecordingMeta,
@@ -52,6 +53,8 @@ export interface DaemonOptions {
   process?: ProcessOptions;
   /** How long to wait after stop for the extension's last batch before processing. */
   flushMs?: number;
+  /** Replaces the `flushMs` timer: processing after a stop starts once this settles (tests hold the window open). */
+  flushWindow?: (id: string) => Promise<void>;
   log?: (msg: string) => void;
   /** Where agent configs live and how their CLIs run (tests point these at a temp home). */
   agents?: AgentOptions;
@@ -132,18 +135,28 @@ async function readBody(req: IncomingMessage, max = 8 * 1024 * 1024): Promise<un
 }
 
 async function sendFile(req: IncomingMessage, res: ServerResponse, file: string, type?: string) {
-  let info;
+  // Opened once, then read through that handle: the file can go meanwhile (a recording moved to the Trash while the
+  // library loads its poster), and a file that went before the open is a 404, never an error with no handler, which
+  // would end the daemon.
+  let handle;
   try {
-    info = await stat(file);
+    handle = await open(file);
   } catch {
     return json(res, 404, { error: "not found" });
   }
+  const info = await handle.stat().catch(async (err: Error) => {
+    await handle.close();
+    throw err;
+  });
   const contentType = type ?? MIME[extname(file)] ?? "application/octet-stream";
   const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
+  let start = 0;
+  let end = info.size - 1;
   if (range) {
-    const start = range[1] ? Number(range[1]) : Math.max(0, info.size - Number(range[2]));
-    const end = range[1] && range[2] ? Math.min(Number(range[2]), info.size - 1) : info.size - 1;
+    start = range[1] ? Number(range[1]) : Math.max(0, info.size - Number(range[2]));
+    end = range[1] && range[2] ? Math.min(Number(range[2]), info.size - 1) : info.size - 1;
     if (start >= info.size || start > end) {
+      await handle.close();
       res.writeHead(416, { "content-range": `bytes */${info.size}` });
       return res.end();
     }
@@ -153,11 +166,17 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, file: string,
       "content-range": `bytes ${start}-${end}/${info.size}`,
       "accept-ranges": "bytes",
     });
-    createReadStream(file, { start, end }).pipe(res);
-    return;
+  } else {
+    res.writeHead(200, { "content-type": contentType, "content-length": info.size, "accept-ranges": "bytes", "cache-control": "no-cache" });
   }
-  res.writeHead(200, { "content-type": contentType, "content-length": info.size, "accept-ranges": "bytes", "cache-control": "no-cache" });
-  createReadStream(file).pipe(res);
+  // An empty file: a read stream with end -1 would read it all the same, so send nothing.
+  if (info.size === 0) {
+    await handle.close();
+    return res.end();
+  }
+  // pipeline, not pipe: a client that goes away (a seek drops its range request) closes the file too, and a read that
+  // fails midway ends the response, which the client sees cut short.
+  pipeline(handle.createReadStream({ start, end }), res, () => {});
 }
 
 export { EXTENSION_IDS };
@@ -228,6 +247,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const knownSources = new Map<string, Set<string>>(); // recording -> source ids written to meta
   const frozenEvents = new Set<string>(); // recordings whose events.jsonl is immutable
   const eventWriteChains = new Map<string, Promise<void>>(); // serialized per-recording addEvents writes
+  const streamBudgets = new Map<string, StreamBudget>(); // recording -> caps on each SSE stream and WebSocket
   const stopping = new Set<string>(); // recordings mid-stop before track() takes over
   const processing = new Map<string, Promise<RecordingMeta>>();
   /** Jobs still running (ffprobe, the poster, whisper-cli); /api/health reports how many. */
@@ -402,6 +422,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   async function freezeEvents(recordingId: string): Promise<void> {
     frozenEvents.add(recordingId);
     await (eventWriteChains.get(recordingId) ?? Promise.resolve());
+    streamBudgets.delete(recordingId);
   }
 
   async function addEvents(recordingId: string, raw: unknown[], source?: CaptureSource) {
@@ -413,9 +434,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       // even if a waiting transcript later triggers retranscription.
       if (!meta || meta.status === "ready" || meta.status === "failed" || meta.video) {
         frozenEvents.add(recordingId);
+        streamBudgets.delete(recordingId);
         return;
       }
-      const events: CapturedEvent[] = sanitizeEvents(raw, source?.id);
+      let budget = streamBudgets.get(recordingId);
+      if (!budget) streamBudgets.set(recordingId, (budget = new StreamBudget()));
+      const events = sanitizeEvents(raw, source?.id, budget);
       await store.appendEvents(recordingId, events);
       if (source) {
         const seen = knownSources.get(recordingId) ?? new Set();
@@ -487,7 +511,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       log(`recording ${id} stopped, processing`);
       const job = track(
         id,
-        new Promise<void>((r) => setTimeout(r, flushMs))
+        (opts.flushWindow?.(id) ?? new Promise<void>((r) => setTimeout(r, flushMs)))
           .then(() => freezeEvents(id))
           .then(() => processRecording(store, id, processOpts())),
       );
@@ -505,6 +529,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   async function trash(id: string) {
     frozenEvents.delete(id);
     knownSources.delete(id);
+    streamBudgets.delete(id);
     const dir = store.dir(id);
     if (!existsSync(dir)) return;
     const target = trashRoot && existsSync(trashRoot) ? join(trashRoot, `tape-${id}`) : `${dir}.deleted-${Date.now()}`;
@@ -749,6 +774,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         }
         if (sub === "events") return json(res, 200, await store.readEvents(id));
         if (sub === "transcript") return json(res, 200, (await store.readTranscript(id)) ?? []);
+        // The text on screen at each keyframe, for the viewer's search; [] without OCR.
+        if (sub === "ocr") return json(res, 200, (await store.readOcr(id)) ?? []);
         if (sub === "video") return sendFile(req, res, store.file(id, "video.mp4"), "video/mp4");
         if (sub === "transcript.vtt") return sendFile(req, res, store.file(id, "transcript.vtt"));
         if (sub === "poster.jpg") return sendFile(req, res, store.file(id, "poster.jpg"));
@@ -905,10 +932,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     active: () => activeId,
     extensions: () => [...clients].map((c) => c.source).filter((s): s is CaptureSource => !!s),
     processed: async (id) => {
-      for (let i = 0; i < 100 && !processing.has(id); i++) await new Promise((r) => setTimeout(r, 50));
-      const job = processing.get(id);
-      if (!job) throw new Error(`no processing job for ${id}`);
-      return job;
+      // No budget of its own: on a loaded machine a job can start long after the call (the startup pass lists
+      // the library first), and the caller's test timeout ends a wait for one that never starts.
+      while (!processing.has(id)) {
+        if (closing) throw new Error(`the daemon closed before processing ${id}`);
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return processing.get(id)!;
     },
     applyRetention,
     close: async () => {

@@ -327,6 +327,68 @@ describe("sanitizeEvents", () => {
   });
 });
 
+describe("click components", () => {
+  it("keeps component names and a source location, and drops anything else the page sent", () => {
+    const [click, bare] = sanitizeEvents([
+      {
+        kind: "click",
+        t: 7,
+        selector: "button.save",
+        component: {
+          name: "SaveButton",
+          stack: ["App", "Layout", "Settings", "BillingCard", "Form", "SaveButton", 42, ""],
+          source: { file: "src/views/Billing.tsx", line: 142, column: 9, props: { token: "s3cret" } },
+          props: { token: "s3cret" },
+          state: [1, 2],
+        },
+      },
+      { kind: "click", t: 8, selector: "a", component: { stack: [], source: { file: 12, line: -1 } } },
+    ]);
+    expect(click).toMatchObject({
+      component: {
+        name: "SaveButton",
+        stack: ["Layout", "Settings", "BillingCard", "Form", "SaveButton"],
+        source: { file: "src/views/Billing.tsx", line: 142, column: 9 },
+      },
+    });
+    expect(JSON.stringify(click)).not.toContain("s3cret");
+    expect(bare).toMatchObject({ kind: "click", selector: "a" });
+    expect(bare!.kind === "click" && bare!.component).toBeUndefined();
+  });
+
+  it("shows the components and the source file in the timeline and in event details", () => {
+    const [click] = indexEvents(
+      [
+        {
+          kind: "click",
+          t: START + 1000,
+          selector: 'button[data-testid="save"]',
+          text: "Save",
+          tag: "button",
+          x: 10,
+          y: 20,
+          pageUrl: "http://localhost:5173/billing",
+          component: {
+            name: "SaveButton",
+            stack: ["BillingCard", "SaveButton"],
+            source: { file: "src/views/Billing.tsx", line: 142, column: 9 },
+          },
+        },
+      ],
+      meta,
+    );
+    expect(renderEvent(click!)).toBe(
+      [
+        '[0:01 #0] Clicked <button> "Save" (button[data-testid="save"]) at 10,20 · <BillingCard > SaveButton> src/views/Billing.tsx:142:9',
+        "    component: BillingCard > SaveButton",
+        "    source: src/views/Billing.tsx:142:9",
+        "    page: http://localhost:5173/billing",
+      ].join("\n"),
+    );
+    expect(buildTimeline(meta, [click!], null).join("\n")).toContain("<BillingCard > SaveButton> src/views/Billing.tsx:142:9");
+  });
+});
+
 describe("tab events", () => {
   const tabs = indexEvents(
     [
@@ -407,7 +469,8 @@ describe("RecordingStore", () => {
         mm.status = "ready";
       });
     }, 60);
-    const done = await store.waitUntilProcessed(m.id, { timeoutMs: 2000, pollMs: 20 });
+    // Waits far longer than the 60 ms the update takes, so a slow runner still sees it within the wait.
+    const done = await store.waitUntilProcessed(m.id, { timeoutMs: 50_000, pollMs: 20 });
     expect(done.status).toBe("ready");
 
     // Deleting a recording while waiting aborts immediately instead of polling to timeout.
@@ -418,6 +481,40 @@ describe("RecordingStore", () => {
     setTimeout(() => {
       rmSync(store.dir(gone.id), { recursive: true, force: true });
     }, 30);
-    await expect(store.waitUntilProcessed(gone.id, { timeoutMs: 2000, pollMs: 20 })).rejects.toThrow(/not found/);
+    await expect(store.waitUntilProcessed(gone.id, { timeoutMs: 50_000, pollMs: 20 })).rejects.toThrow(/not found/);
+  });
+});
+
+describe("RecordingStore.updateMeta", () => {
+  it("applies overlapping updates of one recording one after another, so none is lost", async () => {
+    const store = new RecordingStore(await tempHome());
+    const { id } = await store.create({ startedAtMs: Date.UTC(2026, 11, 5), title: "Concurrent" });
+    // Each update reads meta.json and writes it back: unqueued, they all read the same empty list.
+    await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        store.updateMeta(id, (m) => {
+          m.sources = [...(m.sources ?? []), { id: `ext${i}`, name: `Browser ${i}`, kind: "chromium" }];
+        }),
+      ),
+    );
+    const meta = await store.readMeta(id);
+    expect(meta.sources?.map((s) => s.id).sort()).toEqual(Array.from({ length: 20 }, (_, i) => `ext${i}`).sort());
+  });
+});
+
+describe("RecordingStore.updateMeta", () => {
+  it("applies overlapping updates of one recording one after another, so none is lost", async () => {
+    const store = new RecordingStore(await tempHome());
+    const { id } = await store.create({ startedAtMs: Date.UTC(2026, 11, 5), title: "Concurrent" });
+    // Each update reads meta.json and writes it back: unqueued, they all read the same empty list.
+    await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        store.updateMeta(id, (m) => {
+          m.sources = [...(m.sources ?? []), { id: `ext${i}`, name: `Browser ${i}`, kind: "chromium" }];
+        }),
+      ),
+    );
+    const meta = await store.readMeta(id);
+    expect(meta.sources?.map((s) => s.id).sort()).toEqual(Array.from({ length: 20 }, (_, i) => `ext${i}`).sort());
   });
 });

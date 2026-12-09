@@ -22,7 +22,8 @@ const pct = (ms: number, total: number) => `${Math.min(100, Math.max(0, (ms / to
 const span = (ms: number, endMs: number, total: number) =>
   `max(2px, ${(Math.max(0, Math.min(endMs, total) - Math.min(ms, total)) / total) * 100}%)`;
 
-export const isApi = (e: IndexedEvent) => e.kind === "network" && ["fetch", "xhr", "document", "websocket"].includes(e.resourceType);
+export const isApi = (e: IndexedEvent) =>
+  e.kind === "network" && ["fetch", "xhr", "document", "websocket", "eventsource"].includes(e.resourceType);
 export const isFailed = (e: IndexedEvent) => e.kind === "network" && (!!e.error || e.status === 0 || (e.status ?? 0) >= 400);
 
 export function marksFor(events: IndexedEvent[], transcript: TranscriptSegment[]): Record<Track, Mark[]> {

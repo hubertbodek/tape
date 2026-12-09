@@ -2,7 +2,7 @@
 import { expect } from "e2e";
 import { EVENTS, TRANSCRIPT } from "../fixtures/recording.ts";
 import { countStreams, dropped, dropZone, live, refBase, stored, streams } from "./page.ts";
-import { near, player, videoReady } from "./player.ts";
+import { recordSeeks, seekedTo, seeks, videoReady } from "./player.ts";
 import { describe, test } from "./test.ts";
 
 describe("viewer", () => {
@@ -81,8 +81,8 @@ describe("viewer", () => {
 
     await title.press("Enter");
     // The toast comes from the rename's onSuccess, after the mutation has refetched the recording: a stale overwrite
-    // of the field would show by now.
-    await screen.getByText("Title saved").waitFor();
+    // of the field would show by now. The toast itself: a live region announces the same text, at times at once.
+    await screen.getByRole("listitem", "Title saved").waitFor();
 
     await expect(title).toHaveValue(typed);
   });
@@ -107,11 +107,13 @@ describe("viewer", () => {
   test("/open?ref=…/@0:05 opens the recording at 0:05", async ({ app, browser, request, recording }) => {
     const { ref } = await stored(request, recording);
     const moment = `${refBase(ref)}/@0:05`;
+    // Where the viewer seeks, not where the video then reports it is (player.ts recordSeeks).
+    await browser.addInitScript(recordSeeks);
 
     await app.open(`/open?ref=${encodeURIComponent(moment)}`);
 
     expect(await videoReady(browser)).toBe(true);
-    await expect.poll(async () => near((await player(browser)).t, 5)).toBe(true);
+    await seekedTo(browser, 5);
   });
 
   test("/open?ref=…#<index> seeks to that event and expands its row", async ({ app, browser, request, recording }) => {
@@ -119,12 +121,32 @@ describe("viewer", () => {
     await app.open(`/r/${recording}`);
     const index = (await browser.locator("[data-event='network']").filter({ hasText: "500" }).getAttribute("data-key"))?.slice(1);
     await app.open("/");
+    await browser.addInitScript(recordSeeks);
 
     await app.open(`/open?ref=${encodeURIComponent(`${refBase(ref)}#${index}`)}`);
 
     await expect(browser.locator(`[data-key="e${index}"] > button`)).toHaveAttribute("aria-expanded", "true");
     expect(await videoReady(browser)).toBe(true);
     // The save request is at 7.05 s; the viewer lands 0.3 s before it, so the click that sent it shows too.
-    await expect.poll(async () => Math.abs((await player(browser)).t - 6.75) < 0.6).toBe(true);
+    await expect.poll(async () => Math.abs(((await seeks(browser)).at(-1) ?? 0) - 6.75) < 0.6).toBe(true);
+  });
+
+  test("#<index> scrolls the side panel to that event's row", async ({ app, browser, recording }) => {
+    // Short enough that the panel scrolls: the last tab switch (0:14) starts below its fold.
+    await browser.setViewport({ width: 1440, height: 420 });
+    const inView = (k: string) =>
+      browser.evaluate((k: string) => {
+        const box = document.querySelector(".v-panel [role=tabpanel]")!.getBoundingClientRect();
+        const row = document.querySelector(`.v-panel [data-key="${k}"]`)?.getBoundingClientRect();
+        return !!row && row.top >= box.top && row.bottom <= box.bottom;
+      }, k);
+    await app.open(`/r/${recording}`);
+    const key = (await browser.locator("[data-event='tab']").last().getAttribute("data-key"))!;
+    expect(await inView(key)).toBe(false);
+    await app.open("/");
+
+    await app.open(`/r/${recording}#${key.slice(1)}`);
+
+    await expect.poll(() => inView(key)).toBe(true);
   });
 });
