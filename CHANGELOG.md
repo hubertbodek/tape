@@ -4,6 +4,10 @@ Each release's section becomes its notes on GitHub Releases. Write new entries u
 
 ## [Unreleased]
 
+### Changed
+
+- `get_recording` reads shorter on busy pages: successful requests that no click or typing asked for (polling, prefetching, what a page fetches while it loads, including a page a click opens) are counted in one line, `+ 96 successful GET requests to 7 hosts`, instead of one line each. Failures, `POST`/`PUT`/`PATCH`/`DELETE`, page loads and WebSockets keep their lines, and `get_network` and `get_events` still return every request.
+
 ### Added
 
 - Screenshots: press ⌃⌥⌘S and drag over an area (Space picks a window; the menu bar also takes a window or the full screen, and `open tape://capture` works from a script). The picture shows as a thumbnail to copy, drag or edit; the editor draws arrows, rectangles and text, blurs or pixelates, and crops, with undo and redo. A screenshot gets a `tape://` ref like a recording, with the front browser tab's URL, console errors and failed requests from the minutes before. Agents read the annotated picture with `get_recording`, and `list_recordings` takes `kind`; the library filters by kind. Change the shortcut under **Settings…**.
