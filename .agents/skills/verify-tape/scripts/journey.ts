@@ -994,6 +994,14 @@ try {
     mcp.getInstructions()?.includes("renames the current conversation or thread") === true,
     mcp.getInstructions(),
   );
+  // Claude Code's plan mode refuses every tool that is not marked read-only, so a tool an agent
+  // reads a recording with has to say so. Only save_frames writes (JPEGs into a directory).
+  const hints = (await mcp.listTools()).tools.map((t) => `${t.name}=${t.annotations?.readOnlyHint}`).sort();
+  check(
+    "MCP tools/list marks get_frames and every other reading tool readOnlyHint: true; only save_frames writes",
+    hints.includes("get_frames=true") && JSON.stringify(hints.filter((h) => !h.endsWith("=true"))) === '["save_frames=false"]',
+    hints.join(" "),
+  );
   const call = async (name: string, a: Record<string, unknown>, evidence = name) => {
     const res = (await mcp.callTool({ name, arguments: a })) as {
       content: Array<{ type: string; text?: string; data?: string }>;
@@ -1166,28 +1174,42 @@ try {
     anchoredFrame.res.content.filter((c) => c.type === "image").length === 1 && anchoredFrame.text.includes("Frame at 0:01.000 (1000 ms)"),
     anchoredFrame.text,
   );
+  const framesDir = join(EVIDENCE, "frames");
+  const savedFrames = await call("save_frames", { recording: "tape://1", at: [1000, 2500], size: "small", saveTo: framesDir });
+  const jpegs = await Promise.all(
+    [1000, 2500].map(async (ms) => {
+      const p = join(framesDir, `${created.id}-${String(ms).padStart(7, "0")}.jpg`);
+      const head = await readFile(p).catch(() => Buffer.alloc(0));
+      return savedFrames.text.includes(p) && head[0] === 0xff && head[1] === 0xd8;
+    }),
+  );
+  check(
+    "MCP save_frames writes 2 JPEGs into the directory and names them",
+    !savedFrames.res.isError && jpegs.every(Boolean),
+    savedFrames.text,
+  );
   const frames = await call("get_frames", {
     recording: "tape://1",
     mode: "at",
     at: [1000, 2500],
     size: "small",
-    saveTo: join(EVIDENCE, "frames"),
   });
-  check(
-    "MCP get_frames returns 2 JPEGs and saves them",
-    frames.res.content.filter((c) => c.type === "image").length === 2 && frames.text.includes("Saved:"),
-    frames.text,
-  );
+  check("MCP get_frames returns 2 JPEGs", frames.res.content.filter((c) => c.type === "image").length === 2, frames.text);
   const changes = await call(
     "get_frames",
     {
       recording: "tape://1",
       mode: "changes",
       size: "small",
-      saveTo: join(EVIDENCE, "frames-changes"),
     },
     "get_frames-changes",
   );
+  // get_frames is read-only, so the keyframes it names go to disk through save_frames.
+  const changeMs = [...changes.text.matchAll(/\((\d+) ms\), screen changed/g)].map((m) => Number(m[1]));
+  if (changeMs.length) {
+    const changesDir = join(EVIDENCE, "frames-changes");
+    await call("save_frames", { recording: "tape://1", at: changeMs, size: "small", saveTo: changesDir }, "save_frames-changes");
+  }
   check(
     "MCP get_frames mode 'changes' returns only the 2 keyframes (not a 12-frame grid), the terminal's with its screen text",
     changes.res.content.filter((c) => c.type === "image").length === 2 &&
