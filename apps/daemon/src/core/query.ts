@@ -1,6 +1,6 @@
 import { clock, oneLine, quote, truncate } from "./format.ts";
 import { describeStream } from "./stream.ts";
-import type { EventKind, IndexedEvent, NetworkEvent, StreamMessage } from "./types.ts";
+import type { ClickComponent, EventKind, IndexedEvent, NetworkEvent, SourceLocation, StreamMessage } from "./types.ts";
 
 export interface EventFilter {
   types?: Array<"network" | "console" | "user">;
@@ -109,6 +109,16 @@ export interface RenderOptions {
   toMs?: number;
 }
 
+/** "src/views/Billing.tsx:142:9" */
+export function sourceLabel(s: SourceLocation): string {
+  return `${s.file}${s.line ? `:${s.line}${s.column ? `:${s.column}` : ""}` : ""}`;
+}
+
+/** "<BillingCard > SaveButton> src/views/Billing.tsx:142:9": the components above a click and where its JSX is. */
+export function componentLabel(c: ClickComponent): string {
+  const names = c.stack?.length ? c.stack : c.name ? [c.name] : [];
+  return [names.length ? `<${names.join(" > ")}>` : "", c.source ? sourceLabel(c.source) : ""].filter(Boolean).join(" ");
+}
 /** Stream messages listed under one event in text output; `format: "json"` returns all of them. */
 const MESSAGE_LINES = 200;
 const MESSAGE_CHARS = 1000;
@@ -139,7 +149,7 @@ export function summarize(e: IndexedEvent): string {
     case "tab":
       return `${e.initial ? "On tab" : "Switched to tab"}${e.title ? ` ${quote(oneLine(e.title, 120))}` : ""} (${e.url})`;
     case "click":
-      return `Clicked ${e.tag ? `<${e.tag}>` : "element"}${e.text ? ` ${quote(oneLine(e.text, 80))}` : ""} (${e.selector})${e.x !== undefined ? ` at ${e.x},${e.y}` : ""}`;
+      return `Clicked ${e.tag ? `<${e.tag}>` : "element"}${e.text ? ` ${quote(oneLine(e.text, 80))}` : ""} (${e.selector})${e.x !== undefined ? ` at ${e.x},${e.y}` : ""}${e.component ? ` · ${componentLabel(e.component)}` : ""}`;
     case "input":
       return `Typed ${quote(oneLine(e.value, 120))} into ${e.tag ? `<${e.tag}> ` : ""}(${e.selector})`;
   }
@@ -175,6 +185,11 @@ export function renderEvent(e: IndexedEvent, opts: RenderOptions = {}): string {
     if (e.stream && (showBody || (bodies !== "none" && windowed))) lines.push(...renderMessages(e, opts));
   } else if (e.kind === "console") {
     if (e.stack) lines.push(`    ${e.stack.split("\n").slice(0, 12).join("\n    ")}`);
+    if (e.pageUrl) lines.push(`    page: ${e.pageUrl}`);
+  } else if (e.kind === "click" && e.component) {
+    const names = e.component.stack?.length ? e.component.stack : e.component.name ? [e.component.name] : [];
+    if (names.length) lines.push(`    component: ${names.join(" > ")}`);
+    if (e.component.source) lines.push(`    source: ${sourceLabel(e.component.source)}`);
     if (e.pageUrl) lines.push(`    page: ${e.pageUrl}`);
   } else if (e.pageUrl && e.kind !== "navigation" && e.kind !== "tab") {
     lines.push(`    page: ${e.pageUrl}`);

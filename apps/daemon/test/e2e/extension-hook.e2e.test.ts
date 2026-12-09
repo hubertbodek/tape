@@ -258,8 +258,8 @@ it("captures an XHR opened while idle and sent after recording starts", async ()
     await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
   ).json()) as { id: string; videoPath: string; startedAtMs: number };
   await armed(worker, page, second.id);
-  // A last event from the page: once it is stored, so is anything the hook reported before it. A stop drops what the
-  // worker still holds, which would hide a stale report.
+  // A last event from the page: once it is stored, so is anything the hook reported before it. What the worker
+  // still holds at the stop could miss the daemon's flush window, which would hide a stale report.
   await page.evaluate(() => console.log("tape-e2e-last"));
   await stored(daemon, second.id, (e) => e.kind === "console" && e.message.includes("tape-e2e-last"));
   await copyFile(silentVideo(), second.videoPath);

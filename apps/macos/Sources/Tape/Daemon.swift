@@ -220,10 +220,11 @@ final class Daemon {
     static func waitUntilIdle(
         timeout: TimeInterval = 30 * 60,
         poll: UInt64 = 1_000_000_000,
+        now: () -> Date = Date.init,
         processing: () async -> Int?
     ) async {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline, let jobs = await processing(), jobs > 0 {
+        let deadline = now().addingTimeInterval(timeout)
+        while now() < deadline, let jobs = await processing(), jobs > 0 {
             try? await Task.sleep(nanoseconds: poll)
         }
     }
