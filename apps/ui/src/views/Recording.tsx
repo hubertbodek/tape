@@ -11,6 +11,7 @@ import { Item } from "@/components/ui/item";
 import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Toggle } from "@/components/ui/toggle";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -506,14 +507,9 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
             <b className="truncate type-heading">{title}</b>
             {meta && <Facts meta={meta} short className="max-w-1/2 shrink-0 max-md:hidden" />}
             <span className="flex-1" />
-            <button
-              type="button"
-              className="inline-flex shrink-0 items-center gap-2 type-tag text-muted-foreground hover:text-foreground"
-              onMouseDown={noFocusOnPress}
-              onClick={view.toggleFull}
-            >
+            <Button variant="ghost" size="sm" onMouseDown={noFocusOnPress} onClick={view.toggleFull}>
               Exit full screen <Kbd>Esc</Kbd>
-            </button>
+            </Button>
           </div>
           {hud && (
             <div className="v-hud dark type-counter" role="status" data-slot="hud">
@@ -588,15 +584,9 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
               </InputGroupAddon>
             </InputGroup>
             {(stats.failed > 0 || stats.errors > 0) && (
-              <Button
-                variant="outline"
-                aria-pressed={failedOnly}
-                className="type-tag text-destructive hover:text-destructive aria-pressed:border-destructive aria-pressed:bg-destructive/15"
-                onMouseDown={noFocusOnPress}
-                onClick={() => setFailedOnly((f) => !f)}
-              >
+              <Toggle variant="destructive" pressed={failedOnly} onMouseDown={noFocusOnPress} onPressedChange={setFailedOnly}>
                 Failed {count(stats.failed + stats.errors)}
-              </Button>
+              </Toggle>
             )}
           </div>
           {TABS.map((t) => (
@@ -715,6 +705,7 @@ function TitleInput({ meta }: { meta: Meta }) {
           aria-label="Recording title"
           placeholder="Untitled recording"
           dir="auto"
+          // oxlint-disable-next-line shadcn/no-restyle -- the title edits in place: it reads as the heading until hovered or focused
           className="-ml-2 h-[30px] w-[calc(100%+0.5rem)] truncate border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input md:type-title! dark:bg-transparent"
           maxLength={200}
           value={value}
@@ -808,11 +799,10 @@ function EventCopyButton({ text }: { text: string }) {
   return (
     <span className="absolute top-1 right-1.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
       <Button
-        variant="ghost"
         size="icon-xs"
         aria-label={`Copy ${text}`}
         title={`Copy ${text}`}
-        className="bg-muted/90 text-muted-foreground hover:bg-muted hover:text-foreground"
+        variant="secondary"
         onMouseDown={noFocusOnPress}
         onClick={copy}
       >
@@ -851,7 +841,7 @@ const EventRow = memo(function EventRow({
       data-ref={rowRef}
       className={cn(
         "group relative border-b [contain-intrinsic-size:auto_31px] [content-visibility:auto]",
-        now && "bg-record/10 shadow-[inset_2px_0_0_var(--record)]",
+        now && "bg-record/10 before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-record",
       )}
     >
       <Item
@@ -882,6 +872,7 @@ const EventRow = memo(function EventRow({
             }}
           />
         }
+        // oxlint-disable-next-line shadcn/no-restyle -- a dense, borderless event row: three grid columns and room for the copy button
         className="grid grid-cols-[52px_62px_minmax(0,1fr)] items-baseline gap-1.5 border-0 py-1.5 pr-8 pl-2.5 text-left hover:bg-muted"
       >
         <span className="type-tag text-muted-foreground" title={e.index != null ? `#${e.index}` : undefined}>

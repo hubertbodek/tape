@@ -15,6 +15,7 @@ import {
   SettingsIcon,
   SparklesIcon,
 } from "lucide-react";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -286,7 +287,7 @@ function Step({
         <span
           aria-hidden="true"
           className={cn(
-            "inline-flex size-6 shrink-0 items-center justify-center rounded-full border-[1.5px] type-tag",
+            "inline-flex size-6 shrink-0 items-center justify-center rounded-full border-mark type-tag",
             done ? "border-success bg-success text-background" : "text-muted-foreground",
           )}
         >
@@ -528,10 +529,12 @@ function ExtensionStep({ report }: { report: SetupReport }) {
             </Button>
           </div>
           {folder && (
-            <details className="text-muted-foreground">
-              <summary className="cursor-pointer hover:text-foreground">Developer or offline install (Load unpacked)</summary>
-              <div className="mt-2.5 text-foreground">{unpackedSteps}</div>
-            </details>
+            <Accordion>
+              <AccordionItem>
+                <AccordionTrigger>Developer or offline install (Load unpacked)</AccordionTrigger>
+                <AccordionContent>{unpackedSteps}</AccordionContent>
+              </AccordionItem>
+            </Accordion>
           )}
         </div>
       ) : (

@@ -3,7 +3,7 @@
 // recording, under the same /r/<id> address, so the route asks here which of the two to show.
 import { useQueryClient } from "@tanstack/react-query";
 import { PencilIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -113,8 +113,8 @@ function Screenshot({ id, eventIndex }: { id: string; eventIndex?: number }) {
               alt={meta?.title || "Screenshot"}
               width={shot.width}
               height={shot.height}
-              className="h-auto max-h-[72vh] w-auto max-w-full object-contain"
-              style={{ aspectRatio: `${shot.width} / ${shot.height}` }}
+              className="aspect-(--ratio) h-auto max-h-[72vh] w-auto max-w-full object-contain"
+              style={{ "--ratio": `${shot.width} / ${shot.height}` } as CSSProperties}
             />
           ) : (
             <Skeleton className="aspect-video w-full" />
@@ -189,6 +189,7 @@ function ContextRow(props: { e: ContextEvent; beforeMs: number; open: boolean; o
       <Item
         size="xs"
         render={<button type="button" aria-expanded={open} onClick={onToggle} />}
+        // oxlint-disable-next-line shadcn/no-restyle -- a dense, borderless event row in three grid columns, as on the recording page
         className="grid grid-cols-[92px_62px_minmax(0,1fr)] items-baseline gap-1.5 border-0 py-1.5 pr-2.5 pl-2.5 text-left hover:bg-muted"
       >
         <span className="type-tag text-muted-foreground" title={`#${e.index}`}>
@@ -296,6 +297,7 @@ function TitleInput({ meta }: { meta: Meta }) {
       aria-label="Screenshot title"
       placeholder="Untitled screenshot"
       dir="auto"
+      // oxlint-disable-next-line shadcn/no-restyle -- the title edits in place: it reads as the heading until hovered or focused
       className="-ml-2 h-[30px] w-[calc(100%+0.5rem)] truncate border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input md:type-title! dark:bg-transparent"
       maxLength={200}
       value={draft ?? saved}

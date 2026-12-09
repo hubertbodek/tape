@@ -52,6 +52,12 @@ End-to-end tests use e2e; read `.agents/skills/e2e/SKILL.md` before writing or r
 - `npm run explore` and `npm run bugbash` (`e2e/README.md` → Bug bash) spend the user's Claude Code usage: run them only when asked, on their `claude` login, never with an API key.
 - After upgrading e2e, refresh the skill with `npm run skill:update -w @tape/e2e`.
 
+## Viewer components (`apps/ui`)
+
+- Build UI from `src/components/ui`: shadcn components in the `ui-sdk-lyra` style, on `@ui-sdk/react`. Before you write a control, widget or primitive yourself, look for it in shadcn: `npx shadcn view <name>` in `apps/ui`, then `npx shadcn add <name>`. When the registry has none, wrap the `@ui-sdk/react` part in a new `src/components/ui` file (as `segmented-control.tsx` does), using its docs in `node_modules/@ui-sdk/react/docs/`.
+- A new look for a component is a variant in its `src/components/ui` file; call sites pass layout classes only.
+- `npm run lint -w @tape/ui` checks both: shadcn lint, plus `tape-ui/prefer-components` against native controls and hand-written ARIA roles. Run it after viewer changes and fix what it reports. A deliberate exception gets `oxlint-disable-next-line <rule> -- <reason>` on that line.
+
 ## Viewer data (`apps/ui`)
 
 - Read daemon data through the hooks in `apps/ui/src/queries.ts` (TanStack Query). Never fetch in `useEffect`: that path has no cancellation, no deduplication and no shared cache, and an older response can overwrite a newer one.

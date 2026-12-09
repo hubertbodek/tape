@@ -9,11 +9,10 @@ import { native } from "./native.ts";
 
 const SHOWN_MS = 1600;
 
-/** Icon and label swap: a quick blur-crossfade masks the two states overlapping (opacity, scale and filter only). */
-const swap =
-  "col-start-1 row-start-1 transition-[opacity,scale,filter] duration-200 ease-ui motion-reduce:scale-100! motion-reduce:blur-none!";
+/** Icon and label swap: a quick blur-crossfade masks the two states overlapping (only opacity, scale and filter change). */
+const swap = "col-start-1 row-start-1 transition duration-200 ease-ui motion-reduce:scale-100! motion-reduce:blur-none!";
 const shown = "opacity-100 scale-100 blur-none";
-const hidden = "opacity-0 scale-90 blur-[2px]";
+const hidden = "opacity-0 scale-90 blur-2xs";
 
 export function CopyButton({
   text,

@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Field, FieldContent, FieldLabel, FieldTitle } from "@/components/ui/field";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Kbd } from "@/components/ui/kbd";
 import { toast } from "@/components/ui/toast";
-import { cn } from "@/lib/utils";
 import type { Recording, RetentionDays } from "../api.ts";
 import { count, day } from "../format.ts";
 import { Header } from "../Header.tsx";
@@ -22,6 +23,7 @@ const CHOICES: { days: RetentionDays; label: string }[] = [
   { days: null, label: "Never" },
 ];
 const DEFAULT_DAYS: RetentionDays = 14;
+const choiceKey = (days: RetentionDays): string => (days === null ? "never" : String(days));
 
 export const retentionLabel = (days: RetentionDays): string => CHOICES.find((c) => c.days === days)?.label ?? `${days} days`;
 
@@ -90,36 +92,32 @@ export function Settings() {
               section waits for them instead of growing under the reader (the same rule as /setup). */}
           {settings && list ? (
             <>
-              <fieldset className="flex flex-col gap-1" disabled={saving}>
-                <legend className="sr-only">Keep recordings for</legend>
+              <RadioGroup
+                aria-label="Keep recordings for"
+                disabled={saving}
+                value={choice === undefined ? null : choiceKey(choice)}
+                onValueChange={(v) => {
+                  const next = CHOICES.find((c) => choiceKey(c.days) === v);
+                  if (next) setDraft(next.days);
+                }}
+              >
                 {CHOICES.map((c) => (
-                  <label
-                    key={String(c.days)}
-                    data-retention={c.days ?? "never"}
-                    className={cn(
-                      "flex cursor-pointer items-center gap-3 border px-3 py-2 type-body-sm",
-                      choice === c.days ? "border-foreground/40 bg-muted" : "border-transparent hover:bg-muted/60",
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="retention"
-                      className="accent-foreground"
-                      checked={choice === c.days}
-                      onChange={() => setDraft(c.days)}
-                    />
-                    <span className="flex-1">
-                      {c.label}
-                      {c.days === DEFAULT_DAYS && <span className="text-muted-foreground"> (default)</span>}
-                    </span>
-                    {c.days !== null && (
-                      <span className="text-muted-foreground">
-                        {pastLimit(list, c.days) ? `${count(pastLimit(list, c.days))} older than this` : ""}
-                      </span>
-                    )}
-                  </label>
+                  <FieldLabel key={choiceKey(c.days)} data-retention={choiceKey(c.days)}>
+                    <Field orientation="horizontal">
+                      <RadioGroupItem value={choiceKey(c.days)} />
+                      <FieldContent>
+                        <FieldTitle>
+                          {c.label}
+                          {c.days === DEFAULT_DAYS && <span className="text-muted-foreground">(default)</span>}
+                        </FieldTitle>
+                      </FieldContent>
+                      {c.days !== null && pastLimit(list, c.days) > 0 && (
+                        <span className="type-body-sm text-muted-foreground">{count(pastLimit(list, c.days))} older than this</span>
+                      )}
+                    </Field>
+                  </FieldLabel>
                 ))}
-              </fieldset>
+              </RadioGroup>
               {settings.retentionStartsAt && !dirty && (
                 <p data-testid="retention-starts" className="type-body-sm text-muted-foreground">
                   This library is older than the setting, so nothing is moved before {day(settings.retentionStartsAt)}
@@ -185,6 +183,7 @@ function ScreenshotShortcut() {
       <div className="flex flex-wrap items-center gap-3 border-t pt-4">
         <span className="type-body-sm">Shortcut</span>
         {/* The shortcut keeps its place while the app answers, so the buttons do not shift. */}
+        {/* oxlint-disable-next-line shadcn/no-restyle -- also shows "Type a shortcut…" while recording one, so it is wider and in body text */}
         <Kbd data-testid="capture-hotkey" className="h-6 min-w-24 px-2 type-body-sm">
           {recording ? "Type a shortcut…" : (hotkey?.display ?? "")}
         </Kbd>

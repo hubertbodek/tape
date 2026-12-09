@@ -17,6 +17,7 @@ const badgeVariants = cva(
           "bg-secondary text-secondary-foreground [a]:hover:bg-secondary/80",
         record: "bg-record text-record-foreground",
         warning: "bg-warning/12 text-warning",
+        overlay: "bg-black/75 text-white",
         destructive:
           "bg-destructive/10 text-destructive focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:focus-visible:ring-destructive/40 [a]:hover:bg-destructive/20",
         outline:

@@ -16,6 +16,11 @@
  * `record` is the lamp: fills only (dots, playhead, stop button). Red text uses `destructive`, which passes 4.5:1.
  */
 :root {
+  /* Agent logo colours on hover and selection (ConnectAgent). Brand colours, the same in both themes. */
+  --brand-claude: #d97757;
+  --brand-codex: #7a9dff;
+  --brand-antigravity: #3186ff;
+  --brand-vscode: #0098ff;
   --background: #f2f2f2;
   --foreground: #111111;
   --card: #ffffff;
@@ -101,6 +106,9 @@
 @theme inline {
   /* Strong ease-out for UI motion: starts fast, so a press or an opening feels immediate. */
   --ease-ui: cubic-bezier(0.23, 1, 0.32, 1);
+  --blur-2xs: 2px;
+  --text-logo: 1.1875rem;
+  --text-2xs: 0.6875rem;
   --color-record: var(--record);
   --color-record-foreground: var(--record-foreground);
   --color-success: var(--success);
@@ -302,4 +310,14 @@
   font-weight: 600;
   letter-spacing: -0.05em;
   text-transform: lowercase;
+}
+
+/* Space between the mark and "tape": it scales with the wordmark. */
+@utility gap-wordmark {
+  gap: 0.3em;
+}
+
+/* The ring of the mark, the idle lamp and the step markers. */
+@utility border-mark {
+  border-width: 1.5px;
 }

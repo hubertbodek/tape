@@ -2302,7 +2302,7 @@ try {
   await storeLink.waitFor({ timeout: 10_000 });
   const storeHref = await storeLink.getAttribute("href");
   const hasCopyLink = (await storePage.getByRole("button", { name: "Copy link" }).count()) === 1;
-  const hasFallbackSummary = (await storePage.locator("summary", { hasText: /Load unpacked/ }).count()) === 1;
+  const hasFallbackSummary = (await storePage.getByRole("button", { name: /Load unpacked/ }).count()) === 1;
   await storePage.screenshot({
     path: join(EVIDENCE, "ui", "setup-store-link.png"),
     fullPage: true,
@@ -2477,10 +2477,10 @@ try {
   const retention = retPage.getByTestId("settings-retention");
   await retention.waitFor({ timeout: 10_000 }).catch(() => {});
   await retPage
-    .locator("[data-retention='14'] input:checked")
+    .locator("[data-retention='14'] [role=radio][aria-checked=true]")
     .waitFor({ timeout: 5_000 })
     .catch(() => {});
-  const defaultChecked = (await retPage.locator("[data-retention='14'] input:checked").count()) === 1;
+  const defaultChecked = (await retPage.locator("[data-retention='14'] [role=radio][aria-checked=true]").count()) === 1;
   await retPage
     .locator("[data-retention='7']")
     .click({ timeout: 5_000 })

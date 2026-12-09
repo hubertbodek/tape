@@ -15,7 +15,7 @@ export function TapeMark({ className, hub = true }: { className?: string; hub?: 
 /** Mark + lowercase wordmark. The tail of the mark sits on the text baseline. */
 export function TapeLogo({ className }: { className?: string }) {
   return (
-    <span className={cn("inline-flex items-baseline gap-[0.3em] type-wordmark", className)}>
+    <span className={cn("inline-flex items-baseline gap-wordmark type-wordmark", className)}>
       <TapeMark className="h-[0.74em] self-baseline" />
       tape
     </span>
@@ -32,7 +32,7 @@ export function Lamp({ state, className }: { state: "idle" | "rec" | "busy"; cla
       aria-hidden="true"
       className={cn(
         "inline-block size-2 shrink-0 rounded-full",
-        state === "idle" && "border-[1.5px] border-muted-foreground",
+        state === "idle" && "border-mark border-muted-foreground",
         state === "rec" && "bg-record ring-3 ring-record/25 motion-safe:animate-pulse",
         state === "busy" && "bg-warning",
         className,

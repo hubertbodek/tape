@@ -102,6 +102,10 @@ jobs:
       - name: Test scripts
         run: node --test "scripts/*.test.mjs"
 
+      # shadcn lint and the viewer's own rule against native controls (apps/ui/.oxlintrc.json), with that rule's tests.
+      - name: Lint the viewer
+        run: npm run lint -w @tape/ui && npm test -w @tape/ui
+
   daemon:
     name: daemon tests and extension e2e
     needs: changes

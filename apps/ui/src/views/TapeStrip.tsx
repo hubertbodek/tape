@@ -2,7 +2,7 @@
 // "tracks" has one row per source (voice, clicks, network, console); "bar" is one line with clicks, failures and
 // warnings over a progress fill. The playhead is lamp red and carries the time. Clicking or dragging seeks;
 // hovering shows the time and the nearest event; the arrow keys step five seconds, Home and End jump to the ends.
-import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { cn } from "@/lib/utils";
 import type { IndexedEvent, TranscriptSegment } from "../api.ts";
 import { clock } from "../format.ts";
@@ -62,20 +62,25 @@ const TONE_TEXT: Record<Tone, string> = {
 };
 
 function TrackMark({ m, total }: { m: Mark; total: number }) {
-  const left = pct(m.ms, total);
+  const at = { "--left": pct(m.ms, total) } as CSSProperties;
   if (m.endMs != null)
-    return <span className="absolute top-2 h-2.5 bg-foreground/80" style={{ left, width: span(m.ms, m.endMs, total) }} />;
+    return (
+      <span
+        className="absolute top-2 left-(--left) h-2.5 w-(--w) bg-foreground/80"
+        style={{ "--left": pct(m.ms, total), "--w": span(m.ms, m.endMs, total) } as CSSProperties}
+      />
+    );
   switch (m.tone) {
     case "fg":
-      return <span className="absolute top-[9px] -ml-1 size-2 rounded-full bg-foreground" style={{ left }} />;
+      return <span className="absolute top-[9px] left-(--left) -ml-1 size-2 rounded-full bg-foreground" style={at} />;
     case "hollow":
-      return <span className="absolute top-[9px] -ml-1 size-2 rounded-full border-[1.5px] border-muted-foreground" style={{ left }} />;
+      return <span className="absolute top-[9px] left-(--left) -ml-1 size-2 rounded-full border-mark border-muted-foreground" style={at} />;
     case "bad":
-      return <span className="absolute top-[5px] -ml-px h-4 w-1 bg-destructive" style={{ left }} />;
+      return <span className="absolute top-[5px] left-(--left) -ml-px h-4 w-1 bg-destructive" style={at} />;
     case "warn":
-      return <span className="absolute top-[7px] -ml-px h-3 w-1 bg-warning" style={{ left }} />;
+      return <span className="absolute top-[7px] left-(--left) -ml-px h-3 w-1 bg-warning" style={at} />;
     default:
-      return <span className="absolute top-[7px] h-3 w-0.5 bg-muted-foreground/70" style={{ left }} />;
+      return <span className="absolute top-[7px] left-(--left) h-3 w-0.5 bg-muted-foreground/70" style={at} />;
   }
 }
 
@@ -100,8 +105,8 @@ const BarMarks = memo(function BarMarks({ marks, total }: { marks: Record<Track,
       {marks.voice.map((m, i) => (
         <span
           key={`v${i}`}
-          className="absolute bottom-0 h-[3px] bg-foreground/60"
-          style={{ left: pct(m.ms, total), width: span(m.ms, m.endMs ?? m.ms, total) }}
+          className="absolute bottom-0 left-(--left) h-[3px] w-(--w) bg-foreground/60"
+          style={{ "--left": pct(m.ms, total), "--w": span(m.ms, m.endMs ?? m.ms, total) } as CSSProperties}
         />
       ))}
       {[...marks.clicks, ...marks.network, ...marks.console]
@@ -110,10 +115,10 @@ const BarMarks = memo(function BarMarks({ marks, total }: { marks: Record<Track,
           <span
             key={i}
             className={cn(
-              "absolute inset-y-0 -ml-px",
+              "absolute inset-y-0 left-(--left) -ml-px",
               m.tone === "fg" ? "w-0.5 bg-foreground" : m.tone === "bad" ? "w-[3px] bg-destructive" : "w-[3px] bg-warning",
             )}
-            style={{ left: pct(m.ms, total) }}
+            style={{ "--left": pct(m.ms, total) } as CSSProperties}
           />
         ))}
     </>
@@ -221,6 +226,7 @@ export function TapeStrip({
           ))}
         </div>
       )}
+      {/* oxlint-disable-next-line tape-ui/prefer-components -- the strip draws event tracks; a Slider rebuild is a separate task */}
       <div
         ref={area}
         role="slider"
@@ -241,10 +247,7 @@ export function TapeStrip({
       >
         {bar ? (
           <>
-            <div
-              className="pointer-events-none absolute inset-0 origin-left bg-foreground/25"
-              style={{ transform: "scaleX(var(--p, 0))" }}
-            />
+            <div className="pointer-events-none absolute inset-0 origin-left bg-foreground/25 [transform:scaleX(var(--p,0))]" />
             <BarMarks marks={marks} total={total} />
           </>
         ) : (
@@ -253,8 +256,8 @@ export function TapeStrip({
               {ticks.map((t) => (
                 <span
                   key={t}
-                  className="absolute inset-y-0 border-l border-border pl-1.5 type-tag leading-6 text-muted-foreground"
-                  style={{ left: pct(t, total) }}
+                  className="absolute inset-y-0 left-(--left) border-l border-border pl-1.5 type-tag leading-6 text-muted-foreground"
+                  style={{ "--left": pct(t, total) } as CSSProperties}
                 >
                   {(1 - t / total) * (width || 1000) >= LABEL_PX ? clock(t) : ""}
                 </span>
@@ -263,14 +266,18 @@ export function TapeStrip({
             <Tracks marks={marks} total={total} />
           </>
         )}
-        {hover && <div className="pointer-events-none absolute inset-y-0 w-px bg-foreground/45" style={{ left: hover.x }} />}
+        {hover && (
+          <div
+            className="pointer-events-none absolute inset-y-0 left-(--left) w-px bg-foreground/45"
+            style={{ "--left": `${hover.x}px` } as CSSProperties}
+          />
+        )}
         {/* A track as wide as the strip less the playhead, slid by --p, so the playhead stays inside at both ends. */}
         <div
           className={cn(
-            "pointer-events-none absolute left-0 z-[2]",
+            "pointer-events-none absolute left-0 z-[2] [transform:translateX(calc(var(--p,0)*100%))]",
             bar ? "-inset-y-[5px] w-[calc(100%-2px)]" : "inset-y-0 w-[calc(100%-1px)]",
           )}
-          style={{ transform: "translateX(calc(var(--p, 0) * 100%))" }}
         >
           <div className={cn("absolute inset-y-0 left-0 bg-record", bar ? "w-0.5" : "w-px")}>
             {!bar && (
@@ -288,10 +295,16 @@ export function TapeStrip({
         </div>
       </div>
       {hover && (
+        // oxlint-disable-next-line tape-ui/prefer-components -- follows the pointer over the strip; moves to Tooltip with the Slider rebuild
         <div
           role="tooltip"
-          className="pointer-events-none fixed z-40 flex max-w-[420px] -translate-x-1/2 -translate-y-full items-baseline gap-2.5 overflow-hidden border bg-popover px-2 py-1.5 whitespace-nowrap text-popover-foreground"
-          style={{ left: Math.min(window.innerWidth - 120, Math.max(120, hover.clientX)), top: hover.top - 8 }}
+          className="pointer-events-none fixed top-(--top) left-(--left) z-40 flex max-w-[420px] -translate-x-1/2 -translate-y-full items-baseline gap-2.5 overflow-hidden border bg-popover px-2 py-1.5 whitespace-nowrap text-popover-foreground"
+          style={
+            {
+              "--left": `${Math.min(window.innerWidth - 120, Math.max(120, hover.clientX))}px`,
+              "--top": `${hover.top - 8}px`,
+            } as CSSProperties
+          }
         >
           <span className="type-tag">{clock(hover.ms)}</span>
           {near && near.kind !== "voice" && <span className={cn("type-tag", TONE_TEXT[near.tone])}>{near.kind}</span>}
