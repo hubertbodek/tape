@@ -78,6 +78,9 @@ const OCR_EXPECTED = !OCR_OFF && !!(env.TAPE_OCR_HELPER || env.TAPE_VERIFY_APP);
 const OCR_CALLS = join(runDir, "ocr-calls.log");
 
 type Check = { name: string; ok: boolean; detail?: string };
+/** sw.js's buffer, for the code below that runs in the extension's service worker. */
+declare const buffer: Array<{ message?: string }>;
+
 const checks: Check[] = [];
 function check(name: string, ok: boolean, detail?: unknown) {
   checks.push({
@@ -593,6 +596,38 @@ try {
   execFileSync(FFMPEG, ff);
   await copyFile(join(media, "video.mp4"), created.videoPath);
 
+  // The page's last event before the stop. The extension's worker sends its buffer every 300 ms, so its
+  // `push` keeps this event back and it goes into the buffer when the stop reaches `setRecording`: the
+  // worker holds it at the stop on every run. `lastMoment` resolves once the worker has the event, or
+  // after 15 s if it never came; the check below then fails.
+  type WorkerScope = {
+    push(e: { message?: string }): void;
+    setRecording(r: object | null): Promise<void>;
+    lastMoment: Promise<void>;
+  };
+  const worker = context.serviceWorkers()[0]!;
+  await worker.evaluate(() => {
+    const g = globalThis as unknown as WorkerScope;
+    const { push, setRecording } = g;
+    let last: { message?: string } | undefined;
+    g.lastMoment = new Promise((resolve) => {
+      setTimeout(resolve, 15_000);
+      g.push = (e) => {
+        if (e.message !== "last moment before stop") return push(e);
+        last = e;
+        resolve();
+      };
+    });
+    g.setRecording = (r) => {
+      if (r) return setRecording(r);
+      Object.assign(g, { push, setRecording });
+      if (last) buffer.push(last);
+      return setRecording(null);
+    };
+  });
+  await page.evaluate(() => console.warn("last moment before stop"));
+  await worker.evaluate(() => (globalThis as unknown as WorkerScope).lastMoment);
+
   // 6. Stop, like Daemon.swift stop(id:result:).
   await api(`/api/recordings/${created.id}/stop`, {
     method: "POST",
@@ -859,6 +894,11 @@ try {
     "uncaught exception captured",
     events.some((e) => e.kind === "console" && e.origin === "exception" && String(e.message).includes("Boom after save")),
   );
+  // Read from the file itself: the indexed events above keep only what falls inside the video.
+  check(
+    "the page's last event before the stop is stored (the extension sends its buffer when the recording stops)",
+    (await readFile(join(dir, "events.jsonl"), "utf8")).includes('"message":"last moment before stop"'),
+  );
   const click = events.find((e) => e.kind === "click" && e.text === "Save changes");
   check("click captured with selector", click?.selector === 'button[data-testid="save-button"]', JSON.stringify(click));
   check(
@@ -954,6 +994,14 @@ try {
     "MCP instructions ask agents that can rename the conversation to name it after the recording's task",
     mcp.getInstructions()?.includes("renames the current conversation or thread") === true,
     mcp.getInstructions(),
+  );
+  // Claude Code's plan mode refuses every tool that is not marked read-only, so a tool an agent
+  // reads a recording with has to say so. Only save_frames writes (JPEGs into a directory).
+  const hints = (await mcp.listTools()).tools.map((t) => `${t.name}=${t.annotations?.readOnlyHint}`).sort();
+  check(
+    "MCP tools/list marks get_frames and every other reading tool readOnlyHint: true; only save_frames writes",
+    hints.includes("get_frames=true") && JSON.stringify(hints.filter((h) => !h.endsWith("=true"))) === '["save_frames=false"]',
+    hints.join(" "),
   );
   const call = async (name: string, a: Record<string, unknown>, evidence = name) => {
     const res = (await mcp.callTool({ name, arguments: a })) as {
@@ -1127,28 +1175,42 @@ try {
     anchoredFrame.res.content.filter((c) => c.type === "image").length === 1 && anchoredFrame.text.includes("Frame at 0:01.000 (1000 ms)"),
     anchoredFrame.text,
   );
+  const framesDir = join(EVIDENCE, "frames");
+  const savedFrames = await call("save_frames", { recording: "tape://1", at: [1000, 2500], size: "small", saveTo: framesDir });
+  const jpegs = await Promise.all(
+    [1000, 2500].map(async (ms) => {
+      const p = join(framesDir, `${created.id}-${String(ms).padStart(7, "0")}.jpg`);
+      const head = await readFile(p).catch(() => Buffer.alloc(0));
+      return savedFrames.text.includes(p) && head[0] === 0xff && head[1] === 0xd8;
+    }),
+  );
+  check(
+    "MCP save_frames writes 2 JPEGs into the directory and names them",
+    !savedFrames.res.isError && jpegs.every(Boolean),
+    savedFrames.text,
+  );
   const frames = await call("get_frames", {
     recording: "tape://1",
     mode: "at",
     at: [1000, 2500],
     size: "small",
-    saveTo: join(EVIDENCE, "frames"),
   });
-  check(
-    "MCP get_frames returns 2 JPEGs and saves them",
-    frames.res.content.filter((c) => c.type === "image").length === 2 && frames.text.includes("Saved:"),
-    frames.text,
-  );
+  check("MCP get_frames returns 2 JPEGs", frames.res.content.filter((c) => c.type === "image").length === 2, frames.text);
   const changes = await call(
     "get_frames",
     {
       recording: "tape://1",
       mode: "changes",
       size: "small",
-      saveTo: join(EVIDENCE, "frames-changes"),
     },
     "get_frames-changes",
   );
+  // get_frames is read-only, so the keyframes it names go to disk through save_frames.
+  const changeMs = [...changes.text.matchAll(/\((\d+) ms\), screen changed/g)].map((m) => Number(m[1]));
+  if (changeMs.length) {
+    const changesDir = join(EVIDENCE, "frames-changes");
+    await call("save_frames", { recording: "tape://1", at: changeMs, size: "small", saveTo: changesDir }, "save_frames-changes");
+  }
   check(
     "MCP get_frames mode 'changes' returns only the 2 keyframes (not a 12-frame grid), the terminal's with its screen text",
     changes.res.content.filter((c) => c.type === "image").length === 2 &&

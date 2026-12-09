@@ -12,6 +12,14 @@ Each release's section becomes its notes on GitHub Releases. Write new entries u
 - Agent chats get a real title instead of "Inspect Tape reference": once a stopped recording has its title, Tape swaps the copied ref for one that carries it (`tape://42/coupon-returns-422`) if the clipboard still holds the ref, and **Copy Last Tape** copies that one. Agents that can rename their conversation, like T3 Code's, are asked to name it after the recording.
 - The browser extension captures Server-Sent Events (`EventSource` and `fetch` event streams) and WebSocket messages while recording: each connection is one row in the Network tab that opens to its messages with time and direction, and `get_network` / `get_events` list them by index or time window. Each connection keeps its first 500 messages or 256 KB.
 
+### Changed
+
+- `get_frames` no longer takes `saveTo`. Writing frames to disk is its own MCP tool, `save_frames`.
+
+### Fixed
+
+- Agents in Claude Code's plan mode can look at a recording: `get_frames` is now a read-only tool. Plan mode refused it before, so an agent planning from a recording never saw the screen.
+
 ## [0.1.0] - 2026-12-07
 
 The first downloadable build: a self-signed Tape.app on a DMG, for macOS 15 or newer on Apple silicon. macOS blocks it until you allow it once under System Settings → Privacy & Security → **Open Anyway** (README → Install).

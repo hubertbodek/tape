@@ -153,13 +153,17 @@ final class DaemonDrainTests: XCTestCase {
         XCTAssertEqual(answers, [3])
     }
 
+    /// The clock moves only when the daemon is asked, so the count does not depend on the machine's speed.
     func testGivesUpAfterTheTimeout() async {
+        final class Clock { var time = Date(timeIntervalSince1970: 0) }
+        let clock = Clock()
         var asked = 0
-        await Daemon.waitUntilIdle(timeout: 0.05, poll: 10_000_000) {
+        await Daemon.waitUntilIdle(timeout: 0.05, poll: 1_000, now: { clock.time }) {
             asked += 1
+            clock.time.addTimeInterval(0.02)
             return 1
         }
-        XCTAssertGreaterThan(asked, 1)
+        XCTAssertEqual(asked, 3)
     }
 }
 
