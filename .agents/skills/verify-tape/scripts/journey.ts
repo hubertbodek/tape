@@ -77,6 +77,9 @@ const OCR_EXPECTED = !OCR_OFF && !!(env.TAPE_OCR_HELPER || env.TAPE_VERIFY_APP);
 const OCR_CALLS = join(runDir, "ocr-calls.log");
 
 type Check = { name: string; ok: boolean; detail?: string };
+/** sw.js's buffer, for the code below that runs in the extension's service worker. */
+declare const buffer: Array<{ message?: string }>;
+
 const checks: Check[] = [];
 function check(name: string, ok: boolean, detail?: unknown) {
   checks.push({
@@ -592,6 +595,38 @@ try {
   execFileSync(FFMPEG, ff);
   await copyFile(join(media, "video.mp4"), created.videoPath);
 
+  // The page's last event before the stop. The extension's worker sends its buffer every 300 ms, so its
+  // `push` keeps this event back and it goes into the buffer when the stop reaches `setRecording`: the
+  // worker holds it at the stop on every run. `lastMoment` resolves once the worker has the event, or
+  // after 15 s if it never came; the check below then fails.
+  type WorkerScope = {
+    push(e: { message?: string }): void;
+    setRecording(r: object | null): Promise<void>;
+    lastMoment: Promise<void>;
+  };
+  const worker = context.serviceWorkers()[0]!;
+  await worker.evaluate(() => {
+    const g = globalThis as unknown as WorkerScope;
+    const { push, setRecording } = g;
+    let last: { message?: string } | undefined;
+    g.lastMoment = new Promise((resolve) => {
+      setTimeout(resolve, 15_000);
+      g.push = (e) => {
+        if (e.message !== "last moment before stop") return push(e);
+        last = e;
+        resolve();
+      };
+    });
+    g.setRecording = (r) => {
+      if (r) return setRecording(r);
+      Object.assign(g, { push, setRecording });
+      if (last) buffer.push(last);
+      return setRecording(null);
+    };
+  });
+  await page.evaluate(() => console.warn("last moment before stop"));
+  await worker.evaluate(() => (globalThis as unknown as WorkerScope).lastMoment);
+
   // 6. Stop, like Daemon.swift stop(id:result:).
   await api(`/api/recordings/${created.id}/stop`, {
     method: "POST",
@@ -857,6 +892,11 @@ try {
   check(
     "uncaught exception captured",
     events.some((e) => e.kind === "console" && e.origin === "exception" && String(e.message).includes("Boom after save")),
+  );
+  // Read from the file itself: the indexed events above keep only what falls inside the video.
+  check(
+    "the page's last event before the stop is stored (the extension sends its buffer when the recording stops)",
+    (await readFile(join(dir, "events.jsonl"), "utf8")).includes('"message":"last moment before stop"'),
   );
   const click = events.find((e) => e.kind === "click" && e.text === "Save changes");
   check("click captured with selector", click?.selector === 'button[data-testid="save-button"]', JSON.stringify(click));
