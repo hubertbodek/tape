@@ -392,12 +392,6 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
             { type: "text", text: `The screenshot${args.region ? ", cropped to the region" : ""} (${args.size ?? "large"}).` },
             { type: "image", data: image.toString("base64"), mimeType: "image/jpeg" },
           ];
-          if (args.saveTo) {
-            await mkdir(args.saveTo, { recursive: true });
-            const p = join(args.saveTo, `${id}${args.region ? "-crop" : ""}.jpg`);
-            await writeFile(p, image);
-            content.push({ type: "text", text: `Saved: ${p}` });
-          }
           return { content };
         }
         const parsed = resolved.parsed;
@@ -541,7 +535,7 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
       description: [
         "Write still frames of the screen recording to disk as JPEG files, for example to attach one to an issue or compare it with a screenshot.",
         "Look with get_frames first: it prints the ms of every frame it shows. Pass those in `at`.",
-        "`size` and `region` work as in get_frames. Returns the file paths, not the images.",
+        "`size` and `region` work as in get_frames. Returns the file paths, not the images. A screenshot is saved as one file, whatever `at` holds.",
       ].join(" "),
       inputSchema: {
         recording: recordingArg,
@@ -560,6 +554,14 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
         const resolved = await store.resolve(args.recording);
         const meta = resolved.meta.status === "processing" ? await store.waitUntilProcessed(resolved.meta.id, waitOpts) : resolved.meta;
         if (meta.status === "recording") return fail("This recording is still in progress. Try again after the user stops it.");
+        if (meta.kind === "screenshot") {
+          // A screenshot is one picture, so `at` does not matter: it is written once, as get_frames shows it.
+          const image = await scaledImage(store.file(meta.id, "image.png"), { size: args.size ?? "large", region: args.region });
+          await mkdir(args.saveTo, { recursive: true });
+          const path = join(args.saveTo, `${meta.id}${args.region ? "-crop" : ""}.jpg`);
+          await writeFile(path, image);
+          return text(`Saved the screenshot: ${path}`);
+        }
         const video = store.file(meta.id, "video.mp4");
         const opts = { size: (args.size ?? "medium") as FrameSize, region: args.region, durationMs: meta.durationMs ?? 0 };
         const frames = await mapLimit(args.at, 4, (ms) => extractFrame(video, ms, opts));

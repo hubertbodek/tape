@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { request } from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -279,6 +280,20 @@ describe("screenshot: daemon and MCP", () => {
     // A region comes back at full resolution: a quarter of 1200×800.
     const zoom = await call("get_frames", { recording: shot.ref, size: "full", region: { x: 0, y: 0, w: 0.5, h: 0.5 } });
     expect(jpegSize(Buffer.from(zoom.content.find((c) => c.type === "image")!.data!, "base64"))).toEqual({ width: 600, height: 400 });
+
+    // save_frames writes the same picture once, whatever `at` holds; get_frames stays read-only.
+    const dir = join(await tempHome(), "saved");
+    const saved = await call("save_frames", {
+      recording: shot.ref,
+      at: [0, 500],
+      size: "full",
+      region: { x: 0, y: 0, w: 0.5, h: 0.5 },
+      saveTo: dir,
+    });
+    const file = join(dir, `${shot.id}-crop.jpg`);
+    expect(text(saved)).toBe(`Saved the screenshot: ${file}`);
+    expect(await readdir(dir)).toEqual([`${shot.id}-crop.jpg`]);
+    expect(jpegSize(await readFile(file))).toEqual({ width: 600, height: 400 });
     await chrome.close();
   });
 
