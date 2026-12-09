@@ -58,10 +58,10 @@ async function clickAt(browser: Browser, x: number, y: number) {
   await browser.mouse.up();
 }
 
-/** Opens the expanded tape at full zoom, so it scrolls. */
-async function zoomedDock(browser: Browser) {
+/** Opens the expanded tape zoomed in, so it scrolls: at full zoom, or `steps` presses of = in (1.4× each). */
+async function zoomedDock(browser: Browser, steps = 8) {
   await key(browser, "e", (l) => l.dock && !!l.range);
-  for (let i = 0; i < 8; i++) await browser.keyboard.press("=");
+  for (let i = 0; i < steps; i++) await browser.keyboard.press("=");
   await expect.poll(async () => (await layout(browser)).range).toContain(" of ");
 }
 
@@ -213,10 +213,11 @@ describe("view modes", () => {
     });
 
     test("while playing zoomed in, the playhead runs to the middle of the expanded tape, then the tape moves", async ({ browser }) => {
-      await zoomedDock(browser);
+      // Three steps in (2.7×) the 30 s fixture shows 11 s, so the playhead takes 5.5 s to reach the middle: even a
+      // loaded machine, whose WebKit draws a few frames a second, shows it on its way. At normal speed: WebKit on Linux
+      // (GStreamer) given a new speed can stall for good.
+      await zoomedDock(browser, 3);
 
-      // At full zoom on the 30 s fixture the playhead reaches the middle 1.25 s of video in. At a quarter speed that
-      // takes 5 s, so even a loaded machine, whose WebKit draws a few frames a second, shows the playhead on its way.
       const follow = await browser.evaluate(async () => {
         const video = document.querySelector("video")!;
         const scroller = document.querySelector("[data-slot=dock-canvas]")!.parentElement!;
@@ -228,12 +229,6 @@ describe("view modes", () => {
         video.muted = true;
         video.currentTime = 0;
         await video.play();
-        // Slowed once its time moves: WebKit on Linux (GStreamer) given a new speed while paused can stall for good.
-        await new Promise<void>((moved) => {
-          const tick = () => (video.currentTime > 0 ? moved() : requestAnimationFrame(tick));
-          tick();
-        });
-        video.playbackRate = 0.25;
         // Only frames in which the video's time moved count: a stalled video holds the playhead and the tape still.
         const frames: { off: number; left: number }[] = [];
         let t = -1;
