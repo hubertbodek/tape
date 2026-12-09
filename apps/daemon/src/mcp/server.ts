@@ -316,7 +316,7 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
     {
       title: "Get recording",
       description:
-        "Entry point for a Tape recording: what it is, any focused moment (@time) or event (#index) from the ref, and one timeline in time order of the user's voiceover, navigations, tab switches, clicks, typing, API calls and console errors, each as `[M:SS #index]`. Waits briefly if transcription is still finishing. Call this first.",
+        "Entry point for a Tape recording: what it is, any focused moment (@time) or event (#index) from the ref, and one timeline in time order of the user's voiceover, navigations, tab switches, clicks, typing, API calls and console errors, each as `[M:SS #index]`. Successful reads that no click or typing asked for (polling, what a page fetches while it loads, including a page a click opens) are counted in one line; get_network lists them. Waits briefly if transcription is still finishing. Call this first.",
       inputSchema: { recording: recordingArg },
       annotations: { readOnlyHint: true },
     },

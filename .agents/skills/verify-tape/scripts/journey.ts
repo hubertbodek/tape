@@ -140,6 +140,9 @@ const PAGE = `<!doctype html><html><head><title>Settings</title></head><body>
 <button id="save" data-testid="save-button">Save changes</button>
 <img src="/missing.png">
 <script>
+// Polls in the background, as an inbox badge does: nothing the user does asks for these requests.
+let polls = 0;
+const poller = setInterval(() => { if (++polls > 20) return clearInterval(poller); fetch('/api/notifications'); }, 250);
 document.getElementById('save').addEventListener('click', async () => {
   const res = await fetch('/api/save', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer secret-token' }, body: JSON.stringify({ theme: 'dark' }) });
   const body = await res.json();
@@ -162,6 +165,8 @@ document.getElementById('save').addEventListener('click', async () => {
 });
 </script></body></html>`;
 const site = createServer((req, res) => {
+  if (req.url === "/api/notifications")
+    return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ unread: 0 }));
   if (req.url === "/api/save")
     return res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ error: "db timeout" }));
   if (req.url === "/api/me") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: 7, name: "Ada" }));
@@ -551,6 +556,8 @@ try {
   // 4. What the user does on screen: reload to reproduce (document, navigation and the 404 image
   //    now fall inside the recording), then fill the form and press Save.
   await page.reload();
+  // The page polls on its own for a second before the user touches it.
+  await page.waitForTimeout(1000);
   await page.fill("input[name=email]", "ada@example.com");
   await page.fill("input[name=pw]", "hunter22");
   await page.click("#save");
@@ -1089,6 +1096,40 @@ try {
     "MCP get_recording timeline has the tab switch",
     overview.text.includes(`Switched to tab "Settings" (${SITE}/?tab=other)`),
     overview.text,
+  );
+  // Background polling is counted in one line, not listed: every poll is either in that count or in the
+  // "(×N" of the line a click or typing kept, and get_network still returns each of them.
+  await writeFile(join(EVIDENCE, "mcp", "get_recording-timeline.txt"), overview.text + "\n");
+  const polls = events.filter((e) => e.kind === "network" && e.url === `${SITE}/api/notifications`);
+  const summaries = [...overview.text.matchAll(/^\+ (\d+) successful GET requests? to 1 host \(get_network to list them\)$/gm)];
+  const foldedCount = summaries.length === 1 ? Number(summaries[0]![1]) : 0;
+  const listedCount = overview.text
+    .split("\n")
+    .filter((l) => l.includes(`GET ${SITE}/api/notifications → 200`))
+    .reduce((n, l) => n + Number(l.match(/\(×(\d+), last/)?.[1] ?? 1), 0);
+  check(
+    "MCP get_recording folds background polling into one summary line",
+    foldedCount >= 3 && foldedCount + listedCount === polls.length,
+    JSON.stringify({ polls: polls.length, folded: foldedCount, listed: listedCount, summary: overview.text.match(/^\+ .*$/m)?.[0] }),
+  );
+  check(
+    "MCP get_recording still lists the GET /api/me that the Save click caused",
+    overview.text.includes(`GET ${SITE}/api/me → 200`),
+    overview.text,
+  );
+  const allNet = await mcp.callTool({ name: "get_network", arguments: { recording: "tape://1", limit: 1000, format: "json" } });
+  const allNetText = (allNet.content as Array<{ text?: string }>).map((c) => c.text ?? "").join("\n");
+  await writeFile(join(EVIDENCE, "mcp", "get_network-all.json"), allNetText + "\n");
+  const indexesOf = (list: Array<Record<string, any>>) =>
+    list
+      .filter((e) => e.url === `${SITE}/api/notifications`)
+      .map((e) => e.index)
+      .join(",");
+  const netPolls = indexesOf((JSON.parse(allNetText) as { events: Array<Record<string, any>> }).events);
+  check(
+    "MCP get_network still lists every polling request",
+    polls.length > 0 && netPolls === indexesOf(polls),
+    JSON.stringify({ stored: indexesOf(polls), inGetNetwork: netPolls }),
   );
   const overviewLatest = await call("get_recording", {
     recording: "tape://latest",
