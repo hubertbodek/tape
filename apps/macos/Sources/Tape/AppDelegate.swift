@@ -6,6 +6,8 @@ import ScreenCaptureKit
 enum TapeURLRoute: Equatable {
     case start, stop, toggle, library, connect, setup, doctor, settings
     case recording(String)
+    /// tape://capture (an area), tape://capture/window, tape://capture/screen.
+    case capture(CaptureMode)
 
     static func parse(_ raw: String) -> TapeURLRoute? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -27,6 +29,9 @@ enum TapeURLRoute: Equatable {
         case "setup": return .setup
         case "doctor": return .doctor
         case "settings": return .settings
+        case "capture":
+            let mode = tail.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+            return mode.isEmpty ? .capture(.area) : CaptureMode(rawValue: mode).map { .capture($0) }
         case "latest": return .recording(trimmed)
         case "r":
             guard tail.hasPrefix("/"), tail.count > 1 else { return nil }
@@ -39,7 +44,7 @@ enum TapeURLRoute: Equatable {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     private var item: NSStatusItem!
     /// Sparkle, in release builds only (nil in dev builds).
     private var updates: Updates?
@@ -47,6 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private lazy var window = MainWindow(daemonBase: daemon.base)
     private let recorder = Recorder()
     private var hotkey: Hotkey?
+    private var captureHotkey: Hotkey?
+    private lazy var capture = CaptureController(daemon: daemon)
+    private let shortcutRecorder = ShortcutRecorder()
     private var current: CreatedRecording?
     private var startedAt: Date?
     private var tick: Timer?
@@ -87,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         window.diagnostics = { [weak self] in await self?.diagnosticsText() ?? "" }
         MainMenu.install(window: window)
         hotkey = Hotkey.defaultToggle { [weak self] in self?.toggle() }
+        setUpCapture()
         recorder.onStreamError = { [weak self] error in
             DispatchQueue.main.async { self?.fail("Capture stopped: \(error.localizedDescription)") }
         }
@@ -110,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     /// tape://start, tape://stop, tape://toggle, tape://library, tape://connect, tape://setup, tape://doctor, tape://settings,
+    /// tape://capture, tape://capture/window, tape://capture/screen,
     /// and recording refs like tape://42, tape://42/slug, tape://42/@0:09, tape://42#12, tape://latest, tape://r/<id>.
     @objc func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
         guard let s = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue else { return }
@@ -127,8 +137,96 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         case .doctor: openWindow(path: "/doctor")
         case .settings: openWindow(path: "/settings")
         case .recording(let ref): openRecording(ref: ref)
+        case .capture(let mode): capture.capture(mode)
         }
     }
+
+    // MARK: Screenshots
+
+    private func setUpCapture() {
+        capture.activeTabOnly = { [weak self] in self?.activeTabOnly ?? true }
+        capture.onCaptured = { [weak self] shot in
+            guard let self else { return }
+            self.lastRef = shot.agentRef
+            self.lastNumber = shot.number
+            self.lastError = nil
+            self.flash(shot.number.map { "Screenshot #\($0)" } ?? "Screenshot")
+            Task { @MainActor in await self.refresh() }
+        }
+        capture.onFailure = { [weak self] in self?.fail($0) }
+        capture.onNeedsPermission = { [weak self] in
+            self?.fail("Allow Tape in System Settings → Privacy & Security → Screen & System Audio Recording, then quit and reopen Tape.")
+            self?.openWindow(path: "/setup")
+        }
+        capture.onCopyRef = { [weak self] shot in
+            self?.copy(shot.ref)
+            self?.flash(shot.number.map { "Copied #\($0)" } ?? "Copied")
+        }
+        capture.onEdit = { [weak self] shot in self?.editScreenshot(id: shot.id, number: shot.number) }
+        window.onEditScreenshot = { [weak self] id, number in self?.editScreenshot(id: id, number: number) }
+        window.captureHotkey = { [weak self] in self?.captureHotkeyState ?? [:] }
+        window.recordCaptureHotkey = { [weak self] in await self?.recordCaptureHotkey() }
+        window.resetCaptureHotkey = { [weak self] in self?.setCaptureHotkey(nil) }
+        registerCaptureHotkey()
+        if captureHotkey == nil { note("macOS refused the screenshot shortcut \(KeyCombo.capture().display); pick another in Settings.") }
+    }
+
+    private func registerCaptureHotkey() {
+        captureHotkey = Hotkey(KeyCombo.capture()) { [weak self] in self?.capture.capture(.area) }
+    }
+
+    /// What the Settings page shows of the screenshot shortcut (CaptureHotkey in apps/ui/src/native.ts).
+    private var captureHotkeyState: [String: Any] {
+        let combo = KeyCombo.capture()
+        return ["display": combo.display, "isDefault": combo == .defaultCapture, "registered": captureHotkey != nil]
+    }
+
+    /// Takes the next shortcut typed in the window as the screenshot shortcut. Returns why it was refused, or nil.
+    @MainActor private func recordCaptureHotkey() async -> String? {
+        // Released while typing, or pressing the current shortcut would take a screenshot.
+        captureHotkey = nil
+        guard let typed = await shortcutRecorder.record() else {
+            registerCaptureHotkey()
+            return nil
+        }
+        return setCaptureHotkey(typed)
+    }
+
+    /// Makes `combo` the screenshot shortcut; nil goes back to the default. Returns why it was refused, or nil.
+    private func setCaptureHotkey(_ combo: KeyCombo?) -> String? {
+        let wanted = combo ?? .defaultCapture
+        if let problem = wanted.problem {
+            registerCaptureHotkey()
+            return problem
+        }
+        captureHotkey = nil
+        guard let registered = Hotkey(wanted, action: { [weak self] in self?.capture.capture(.area) }) else {
+            registerCaptureHotkey()
+            return "macOS refused \(wanted.display); pick another shortcut."
+        }
+        captureHotkey = registered
+        KeyCombo.setCapture(combo)
+        render()
+        return nil
+    }
+
+    private func editScreenshot(id: String, number: Int?) {
+        capture.dismissThumbnail()
+        Task { @MainActor in
+            do {
+                try await ScreenshotEditor.show(id: id, number: number, daemon: daemon) { [weak self] in
+                    self?.flash(number.map { "Saved #\($0)" } ?? "Saved")
+                    Task { @MainActor in await self?.refresh() }
+                }
+            } catch {
+                fail(error.localizedDescription)
+            }
+        }
+    }
+
+    @objc private func screenshotArea() { capture.capture(.area) }
+    @objc private func screenshotWindow() { capture.capture(.window) }
+    @objc private func screenshotScreen() { capture.capture(.screen) }
 
     // MARK: Recording
 
@@ -234,7 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 throw error
             }
             startedAt = Date()
-            tick = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.render() }
+            tick = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.render() } }
             NSSound(named: "Tink")?.play()
         } catch {
             fail(error.localizedDescription)
@@ -316,8 +414,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         tabs.state = activeTabOnly ? .on : .off
         tabs.target = self
         tabs.isEnabled = current == nil
-        tabs.toolTip = "On: network and console from the browser tab in front. Off: from every open tab."
+        tabs.toolTip = "On: network and console from the browser tab in front. Off: from every open tab. Screenshots follow it too."
         menu.addItem(tabs)
+        menu.addItem(.separator())
+
+        let combo = KeyCombo.capture()
+        let area = NSMenuItem(title: "Screenshot Area", action: #selector(screenshotArea), keyEquivalent: captureHotkey == nil ? "" : combo.menuKey)
+        area.keyEquivalentModifierMask = combo.menuModifiers
+        area.target = self
+        area.toolTip = "Drag over a part of the screen. Space switches to picking a window."
+        menu.addItem(area)
+        let windowItem = NSMenuItem(title: "Screenshot Window", action: #selector(screenshotWindow), keyEquivalent: "")
+        windowItem.target = self
+        menu.addItem(windowItem)
+        let screenItem = NSMenuItem(title: "Screenshot Full Screen", action: #selector(screenshotScreen), keyEquivalent: "")
+        screenItem.target = self
+        screenItem.toolTip = "The display the mouse is on"
+        menu.addItem(screenItem)
         menu.addItem(.separator())
 
         if let lastRef {
@@ -329,7 +442,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if !recent.isEmpty {
             menu.addItem(disabled("Recent"))
             for r in recent {
-                let dur = r.durationMs.map { String(format: "%d:%02d", Int($0 / 1000) / 60, Int($0 / 1000) % 60) } ?? r.status
+                let dur = r.isScreenshot ? "screenshot" : r.durationMs.map { String(format: "%d:%02d", Int($0 / 1000) / 60, Int($0 / 1000) % 60) } ?? r.status
                 let prefix = r.number.map { "#\($0)  " } ?? ""
                 let title = "\(prefix)\(r.title ?? shortDate(r.createdAt))  ·  \(dur)"
                 let mi = NSMenuItem(title: title, action: #selector(openRecent(_:)), keyEquivalent: "")

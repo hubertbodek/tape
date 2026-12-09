@@ -16,6 +16,7 @@ import {
   type TapeSettings,
   type TitleStatus,
 } from "./api.ts";
+import { native, type CaptureHotkey } from "./native.ts";
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -41,6 +42,8 @@ export const keys = {
   setup: ["setup"] as const,
   titles: ["titles"] as const,
   settings: ["settings"] as const,
+  /** Asked of the Tape app, not the daemon. */
+  captureHotkey: ["native", "captureHotkey"] as const,
 };
 
 // Events and transcripts reach 100k rows. Structural sharing would deep-compare them on every refetch,
@@ -243,6 +246,29 @@ export function useSaveSettings() {
   return useMutation({
     mutationFn: (patch: SettingsPatch) => api.saveSettings(patch),
     onSuccess: (settings) => qc.setQueryData(keys.settings, settings),
+  });
+}
+
+/** The app's screenshot shortcut. Only read where the app can answer (canSetCaptureHotkey). */
+export function useCaptureHotkey({ enabled = true } = {}) {
+  return useQuery({
+    queryKey: keys.captureHotkey,
+    queryFn: () => native.captureHotkey(),
+    enabled,
+    // The shortcut only changes through the mutation below.
+    staleTime: Infinity,
+  });
+}
+
+/**
+ * Changes the screenshot shortcut: "record" takes the next shortcut typed in the window (Escape keeps the old
+ * one), "reset" goes back to the default. The app answers with the shortcut in use, or rejects with why.
+ */
+export function useChangeCaptureHotkey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (action: "record" | "reset") => (action === "record" ? native.recordCaptureHotkey() : native.resetCaptureHotkey()),
+    onSuccess: (hotkey) => qc.setQueryData<CaptureHotkey | null>(keys.captureHotkey, hotkey),
   });
 }
 

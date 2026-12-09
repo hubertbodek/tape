@@ -8,7 +8,8 @@ if CommandLine.arguments.dropFirst().first == "--ocr" {
 }
 
 let app = NSApplication.shared
-let delegate = AppDelegate()
+// Top-level code runs on the main thread; Swift 5 mode does not know it.
+let delegate = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
 app.run()

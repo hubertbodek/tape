@@ -1,7 +1,8 @@
 // End-to-end journey against an isolated daemon started by launch.sh:
 // a browser tab with the real extension → recording started and stopped through the same HTTP
 // calls Tape.app makes → processing (ffprobe, poster, whisper) → an agent reads it over stdio MCP
-// → the viewer renders it. Every check is written to <evidence>/summary.json.
+// → the viewer renders it. Every check is written to <evidence>/summary.json. A screenshot goes the same
+// way: the real extension's context, the app's HTTP calls, MCP, the viewer.
 //
 //   node .agents/skills/verify-tape/scripts/journey.ts <run-dir> [--no-speech] [--headed]
 //
@@ -1438,7 +1439,7 @@ try {
 
   // The rest of the viewer (player, view modes, renames, Copy ref, tape:// deep links, Local AI titles, 320px, the window header) is
   // covered by the e2e suites against an isolated daemon: `npm run daemon -w @tape/e2e` (e2e/daemon/).
-  const failedRow = viewer.locator("[data-event='network']", { hasText: "500" }).first();
+  const failedRow = viewer.locator("[data-event='network']", { hasText: /(^|\D)500(\D|$)/ }).first();
   check("viewer shows the 500 request", (await failedRow.count()) > 0);
   check("viewer shows the tab switch", (await viewer.locator("[data-event='tab']", { hasText: "Switched to" }).count()) > 0);
   // The e2e suites play a fixture clip; this is the clip this run's capture and ffmpeg made, in the browser.
@@ -2816,6 +2817,359 @@ try {
   } finally {
     titleProc?.kill("SIGTERM");
     titleOllama?.close();
+  }
+
+  // 13c. A screenshot (#111). Nothing records. The page fails first, as it has before a person reaches for the
+  //      screenshot shortcut: the extension kept those errors in the page's own memory and hands them over
+  //      only now. The PNG arrives the way Tape.app sends it (Daemon.swift createScreenshot); the picture itself
+  //      stands in for ScreenCaptureKit, as the video does above. Then an agent reads it over MCP, the editor's
+  //      save is replayed (Daemon.swift saveScreenshot), and a person opens it in the viewer and the library.
+  {
+    await mkdir(join(EVIDENCE, "screenshot"), { recursive: true });
+    const shotPage = await context.newPage();
+    await shotPage.goto(`${SITE}/?shot=1`);
+    await shotPage.bringToFront();
+    // What has not failed: a response the page may not read (no-cors) and a request the page itself aborted,
+    // both with status 0. And a warning that logs an object, whose code must not run on Tape's account.
+    const calm = await shotPage.evaluate(async (daemon) => {
+      const opaque = await fetch(`${daemon}/api/health?opaque=1`, { mode: "no-cors" });
+      await new Promise((resolve) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("GET", "/api/me?aborted=1");
+        xhr.onreadystatechange = () => xhr.readyState === 2 && xhr.abort();
+        xhr.onloadend = resolve;
+        xhr.send();
+      });
+      let ran = 0;
+      const state = {
+        theme: "dark",
+        get live() {
+          ran++;
+          return 1;
+        },
+        toJSON() {
+          ran++;
+          return {};
+        },
+      };
+      console.warn("Theme state", state);
+      return { opaque: opaque.type, ran };
+    }, BASE);
+    await shotPage.click("#save");
+    await sleep(1500);
+    let idle = await api<{ recording: string | null; extensions: unknown[] }>("/api/health");
+    // The extension's service worker may have slept through the steps above; it reconnects within seconds.
+    for (let end = Date.now() + 30_000; !idle.extensions.length && Date.now() < end; await sleep(500))
+      idle = await api<typeof idle>("/api/health");
+    check(
+      "screenshot: nothing is recording and the extension is connected",
+      idle.recording === null && idle.extensions.length > 0,
+      JSON.stringify(idle),
+    );
+
+    const taken = join(runDir, "media", "screenshot.png");
+    execFileSync(FFMPEG, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=1280x800:rate=1", "-frames:v", "1", taken]);
+    const png = await readFile(taken);
+    type ShotMeta = {
+      id: string;
+      number: number;
+      kind?: string;
+      status: string;
+      ref: string;
+      title?: string;
+      screenshot?: {
+        width: number;
+        height: number;
+        scale?: number;
+        mode?: string;
+        revision: number;
+        annotated?: boolean;
+        page?: { url: string; title?: string };
+      };
+    };
+    const post = (query: string) =>
+      api<ShotMeta>(`/api/screenshots?${query}&capturedAtMs=${Date.now()}`, {
+        method: "POST",
+        headers: { "content-type": "image/png" },
+        body: new Uint8Array(png),
+      });
+    const ready = async (id: string) => {
+      let meta = await api<ShotMeta>(`/api/recordings/${id}`);
+      for (let end = Date.now() + 15_000; meta.status === "processing" && Date.now() < end; await sleep(200))
+        meta = await api<ShotMeta>(`/api/recordings/${id}`);
+      return meta;
+    };
+    // The journey has made more than one recording by now: the screenshot takes the number after the last.
+    const lastNumber = Math.max(...(await api<Array<{ number?: number }>>("/api/recordings")).map((r) => r.number ?? 0));
+    const shot = await post("mode=area&scale=2&scope=activeTab");
+    console.log(`screenshot #${shot.number} (${shot.id})  ${shot.ref}`);
+    check(
+      "screenshot: POST /api/screenshots stores it as its own kind with the next tape:// number",
+      shot.kind === "screenshot" && shot.number === lastNumber + 1 && shot.ref.startsWith(`tape://${shot.number}`),
+      JSON.stringify(shot),
+    );
+    const meta = await ready(shot.id);
+    const shotDir = join(env.TAPE_HOME!, "recordings", shot.id);
+    for (const f of ["meta.json", "events.jsonl", "original.png", "image.png", "poster.jpg"])
+      await copyFile(join(shotDir, f), join(EVIDENCE, "screenshot", f)).catch(() => {});
+    const original = await readFile(join(shotDir, "original.png"));
+    check(
+      "screenshot: original.png is the picture as sent, and image.png and poster.jpg are next to it",
+      original.equals(png) && (await readFile(join(shotDir, "image.png"))).equals(png) && existsSync(join(shotDir, "poster.jpg")),
+      (await readdir(shotDir)).join(", "),
+    );
+    check(
+      "screenshot: ready, with its size, mode and the page in front",
+      meta.status === "ready" &&
+        meta.screenshot?.width === 1280 &&
+        meta.screenshot.height === 800 &&
+        meta.screenshot.scale === 2 &&
+        meta.screenshot.mode === "area" &&
+        meta.screenshot.revision === 1 &&
+        meta.screenshot.page?.url === `${SITE}/?shot=1` &&
+        meta.screenshot.page.title === "Settings",
+      JSON.stringify(meta),
+    );
+    const shotEvents = await api<any[]>(`/api/recordings/${shot.id}/events`);
+    const failedSave = shotEvents.find((e) => e.kind === "network" && e.url.endsWith("/api/save"));
+    check(
+      "screenshot: the context holds what failed before it was taken: the 500 with its body, the 404 image, the console error and the exception",
+      failedSave?.status === 500 &&
+        String(failedSave.responseBody).includes("db timeout") &&
+        shotEvents.some((e) => e.kind === "network" && e.url.endsWith("/missing.png") && e.status === 404) &&
+        shotEvents.some((e) => e.kind === "console" && e.message.includes("Save failed")) &&
+        shotEvents.some((e) => e.kind === "console" && e.message.includes("Boom after save")),
+      JSON.stringify(shotEvents.map((e) => `${e.kind} ${e.status ?? e.level ?? ""} ${e.url ?? e.message ?? ""}`)),
+    );
+    check(
+      "screenshot: an opaque response and a request the page aborted are not failures, and logging an object ran none of its code",
+      calm.opaque === "opaque" &&
+        calm.ran === 0 &&
+        !shotEvents.some((e) => e.kind === "network" && /opaque=1|aborted=1/.test(e.url)) &&
+        shotEvents.some(
+          (e) => e.kind === "console" && e.message === 'Theme state {"theme":"dark","live":[getter],"toJSON":[function toJSON]}',
+        ),
+      JSON.stringify({ calm, events: shotEvents.map((e) => `${e.kind} ${e.status ?? e.level ?? ""} ${e.url ?? e.message ?? ""}`) }),
+    );
+    const shotRaw = await readFile(join(shotDir, "events.jsonl"), "utf8");
+    check(
+      "screenshot: the context is sanitized like a recording's (no bearer token) and holds no request that succeeded",
+      !shotRaw.includes("secret-token") && !shotEvents.some((e) => e.kind === "network" && e.status >= 200 && e.status < 400),
+      shotRaw.slice(0, 300),
+    );
+
+    // An agent reads it: the same tools as for a recording, and no new one.
+    const agent = new Client({ name: "verify-tape-screenshot", version: "1" });
+    await agent.connect(
+      new StdioClientTransport(
+        registered
+          ? {
+              command: "/usr/bin/sandbox-exec",
+              args: ["-f", SANDBOX, registered.command, ...registered.args],
+              env: { ...tapeEnv, PATH: "/usr/bin:/bin" },
+            }
+          : { command: process.execPath, args: [join(REPO, "apps", "daemon", "src", "mcp", "main.ts")], env: tapeEnv },
+      ),
+    );
+    const ask = async (name: string, a: Record<string, unknown>, file: string) => {
+      const res = (await agent.callTool({ name, arguments: a })) as {
+        content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+      };
+      const text = res.content.map((c) => c.text ?? "").join("\n");
+      await writeFile(join(EVIDENCE, "mcp", `${file}.txt`), text + "\n");
+      return { text, images: res.content.filter((c) => c.type === "image") };
+    };
+    const read = await ask("get_recording", { recording: shot.ref }, "screenshot-get_recording");
+    if (read.images[0]?.data) await writeFile(join(EVIDENCE, "frames", "screenshot.jpg"), Buffer.from(read.images[0].data, "base64"));
+    check(
+      "screenshot: MCP get_recording returns the picture with its context, and never names original.png",
+      read.images.length === 1 &&
+        read.images[0]!.mimeType === "image/jpeg" &&
+        read.text.includes("(screenshot)") &&
+        read.text.includes(`${SITE}/?shot=1`) &&
+        read.text.includes("Save failed") &&
+        read.text.includes("500") &&
+        !read.text.includes("original.png"),
+      read.text.slice(0, 400),
+    );
+    const onlyShots = await ask("list_recordings", { kind: "screenshot" }, "screenshot-list_recordings-screenshot");
+    const onlyRecordings = await ask("list_recordings", { kind: "recording" }, "screenshot-list_recordings-recording");
+    check(
+      "screenshot: MCP list_recordings filters by kind",
+      onlyShots.text.includes(`tape://${shot.number}`) &&
+        !onlyShots.text.includes(`tape://${created.number} `) &&
+        onlyRecordings.text.includes(`tape://${created.number}`) &&
+        !onlyRecordings.text.includes(`tape://${shot.number}`),
+      JSON.stringify({ screenshots: onlyShots.text.slice(0, 200), recordings: onlyRecordings.text.slice(0, 200) }),
+    );
+    const body = await ask("get_network", { recording: shot.ref, index: [failedSave?.index ?? 0] }, "screenshot-get_network");
+    check("screenshot: MCP get_network reads the failed request's body", body.text.includes("db timeout"), body.text.slice(0, 300));
+
+    // The editor saves: the annotations it drew, kept aside, then the flattened picture, which publishes both.
+    const flat = join(runDir, "media", "screenshot-annotated.png");
+    execFileSync(FFMPEG, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x400:rate=1", "-frames:v", "1", flat]);
+    const annotations = {
+      version: 1,
+      width: 1280,
+      height: 800,
+      scale: 2,
+      crop: { x: 320, y: 200, width: 640, height: 400 },
+      items: [
+        { type: "arrow", from: { x: 400, y: 300 }, to: { x: 700, y: 420 }, color: "#ff3b30", width: 8 },
+        { type: "pixelate", rect: { x: 340, y: 220, width: 200, height: 40 } },
+      ],
+    };
+    await api(`/api/recordings/${shot.id}/annotations?staged=1`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(annotations),
+    });
+    const waiting = await api<ShotMeta>(`/api/recordings/${shot.id}`);
+    const waitingAnnotations = await api<{ items: unknown[] }>(`/api/recordings/${shot.id}/annotations`);
+    check(
+      "screenshot: annotations sent ahead of their picture publish nothing",
+      waiting.screenshot?.revision === 1 &&
+        waiting.screenshot.annotated === undefined &&
+        waitingAnnotations.items.length === 0 &&
+        (await readFile(join(shotDir, "image.png"))).equals(png),
+      JSON.stringify({ waiting: waiting.screenshot, items: waitingAnnotations.items.length }),
+    );
+    await api(`/api/recordings/${shot.id}/image?annotations=staged`, {
+      method: "PUT",
+      headers: { "content-type": "image/png" },
+      body: new Uint8Array(await readFile(flat)),
+    });
+    const edited = await api<ShotMeta>(`/api/recordings/${shot.id}`);
+    const storedAnnotations = await api<typeof annotations>(`/api/recordings/${shot.id}/annotations`);
+    await copyFile(join(shotDir, "annotations.json"), join(EVIDENCE, "screenshot", "annotations.json")).catch(() => {});
+    await copyFile(join(shotDir, "image.png"), join(EVIDENCE, "screenshot", "image-annotated.png")).catch(() => {});
+    check(
+      "screenshot: the editor's save replaces image.png, keeps the annotations as data and leaves original.png alone",
+      edited.screenshot?.revision === 2 &&
+        edited.screenshot.annotated === true &&
+        edited.screenshot.width === 640 &&
+        edited.screenshot.height === 400 &&
+        JSON.stringify(storedAnnotations) === JSON.stringify(annotations) &&
+        (await readFile(join(shotDir, "original.png"))).equals(png) &&
+        (await readFile(join(shotDir, "image.png"))).equals(await readFile(flat)),
+      JSON.stringify({ edited: edited.screenshot, storedAnnotations }),
+    );
+    const reread = await ask("get_recording", { recording: shot.ref }, "screenshot-get_recording-annotated");
+    if (reread.images[0]?.data)
+      await writeFile(join(EVIDENCE, "frames", "screenshot-annotated.jpg"), Buffer.from(reread.images[0].data, "base64"));
+    check(
+      "screenshot: after the save, an agent gets the annotated picture",
+      reread.images.length === 1 &&
+        reread.text.includes("640×400") &&
+        /annotat/i.test(reread.text) &&
+        !reread.text.includes("original.png"),
+      reread.text.slice(0, 300),
+    );
+    await agent.close();
+
+    // A page on another origin tries to embed both pictures: it may show the flattened one (as it may any
+    // picture of the daemon's), never the one that holds what the pixelate hides. Tape.app's editor, which
+    // sends no Sec-Fetch-Site, still gets it.
+    const embedded = await shotPage.evaluate(
+      (base) =>
+        Promise.all(
+          ["original.png", "image.png"].map(
+            (file) =>
+              new Promise<string>((resolve) => {
+                const img = new Image();
+                img.onload = () => resolve("loaded");
+                img.onerror = () => resolve("refused");
+                img.src = `${base}/${file}`;
+              }),
+          ),
+        ),
+      `${BASE}/api/recordings/${shot.id}`,
+    );
+    const forEditor = await fetch(`${BASE}/api/recordings/${shot.id}/original.png`);
+    check(
+      "screenshot: a page on another origin cannot embed original.png, and Tape.app still reads it",
+      embedded.join(",") === "refused,loaded" &&
+        forEditor.status === 200 &&
+        forEditor.headers.get("cross-origin-resource-policy") === "same-origin" &&
+        Buffer.from(await forEditor.arrayBuffer()).equals(png),
+      JSON.stringify({ embedded, status: forEditor.status, policy: forEditor.headers.get("cross-origin-resource-policy") }),
+    );
+
+    // A picture of another app: no browser is asked, so nothing of a page behind it comes along.
+    const other = await ready((await post(`mode=window&scale=2&scope=activeTab&app=${encodeURIComponent("Finder")}`)).id);
+    const otherEvents = await api<unknown[]>(`/api/recordings/${other.id}/events`);
+    check(
+      "screenshot: with another app in front, the screenshot carries no page and no browser events",
+      other.status === "ready" && other.screenshot?.page === undefined && otherEvents.length === 0,
+      JSON.stringify({ other, events: otherEvents.length }),
+    );
+
+    // A person opens it.
+    const shotViewer = await context.newPage();
+    await shotViewer.setViewportSize({ width: 1440, height: 900 });
+    await shotViewer.goto(`http://localhost:${PORT}/r/${shot.id}`);
+    const picture = shotViewer.locator("[data-testid=screenshot] img");
+    await picture.waitFor({ timeout: 10_000 });
+    await shotViewer.locator("[data-event]").first().waitFor({ timeout: 10_000 });
+    const shown = await picture.evaluate(async (img: HTMLImageElement) => {
+      await img.decode().catch(() => {});
+      return { width: img.naturalWidth, height: img.naturalHeight, src: new URL(img.src).pathname + new URL(img.src).search };
+    });
+    const rowsShown = await shotViewer.locator("[data-event]").count();
+    const pageLine = (await shotViewer.locator("[data-testid=screenshot-page]").textContent()) ?? "";
+    check(
+      "screenshot: the viewer shows the annotated picture with its page, console errors and failed requests, and no player",
+      shown.width === 640 &&
+        shown.height === 400 &&
+        shown.src === `/api/recordings/${shot.id}/image.png?v=2` &&
+        rowsShown === shotEvents.filter((e) => e.kind === "network" || e.kind === "console").length &&
+        pageLine.includes(`${SITE}/?shot=1`) &&
+        (await shotViewer.locator("[data-event='network']", { hasText: /(^|\D)500(\D|$)/ }).count()) === 1 &&
+        (await shotViewer.locator("[data-event='console']", { hasText: "Save failed" }).count()) === 1 &&
+        (await shotViewer.locator("video").count()) === 0,
+      JSON.stringify({ shown, rowsShown, pageLine }),
+    );
+    await shotViewer
+      .locator("[data-event='network']", { hasText: /(^|\D)500(\D|$)/ })
+      .locator("button")
+      .first()
+      .click();
+    await shotViewer.screenshot({ path: join(EVIDENCE, "ui", "screenshot.png") });
+
+    await shotViewer.goto(`http://localhost:${PORT}/`);
+    const cards = shotViewer.locator("[data-slot=card]");
+    await shotViewer.locator(`a[href="/r/${shot.id}"]`).waitFor({ timeout: 10_000 });
+    const before = {
+      screenshots: await shotViewer.locator("[data-slot=card][data-kind=screenshot]").count(),
+      recordings: await shotViewer.locator("[data-slot=card][data-kind=recording]").count(),
+    };
+    await shotViewer.screenshot({ path: join(EVIDENCE, "ui", "library-with-screenshots.png") });
+    await shotViewer.getByRole("button", { name: /^Screenshots/ }).click();
+    const filtered = {
+      screenshots: await shotViewer.locator("[data-slot=card][data-kind=screenshot]").count(),
+      recordings: await shotViewer.locator("[data-slot=card][data-kind=recording]").count(),
+      all: await cards.count(),
+    };
+    await shotViewer.screenshot({ path: join(EVIDENCE, "ui", "library-screenshots-only.png") });
+    await shotViewer.getByRole("button", { name: /^Recordings/ }).click();
+    const recordingsOnly = await shotViewer.locator("[data-slot=card][data-kind=screenshot]").count();
+    check(
+      "screenshot: the library lists screenshots with recordings and filters by kind",
+      before.screenshots === 2 &&
+        before.recordings >= 1 &&
+        filtered.screenshots === 2 &&
+        filtered.recordings === 0 &&
+        filtered.all === 2 &&
+        recordingsOnly === 0,
+      JSON.stringify({ before, filtered, recordingsOnly }),
+    );
+
+    // Move to Trash works on a screenshot as on a recording.
+    await api(`/api/recordings/${other.id}`, { method: "DELETE" });
+    const gone = await fetch(`${BASE}/api/recordings/${other.id}`);
+    check("screenshot: DELETE moves a screenshot to the Trash", gone.status === 404, gone.status);
+    await shotViewer.close();
+    await shotPage.close();
   }
 
   await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${created.ref}\n`);

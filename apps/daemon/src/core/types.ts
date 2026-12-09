@@ -6,24 +6,41 @@
 //   transcript.vtt   the same as WebVTT
 //   keyframes.json   number[]: ms of each sampled frame where the screen visibly changed (screen.ts)
 //   ocr.json         OcrFrame[]: the text on screen at each keyframe, read by Apple Vision (Tape --ocr); only inside Tape.app
+// A screenshot (kind "screenshot") is a directory of the same library with no video:
+//   meta.json         RecordingMeta with `screenshot`
+//   original.png      the picture as it was taken; never sent to an agent
+//   annotations.json  AnnotationsFile: what the editor drew, as data (absent until the first edit)
+//   image.png         the flattened picture (annotations and crop applied): what the viewer, the clipboard and agents get
+//   poster.jpg        a small copy of image.png for the library's card
+//   events.jsonl      the browser's context at capture time: the tab in front, recent console errors, failed requests
 
 export type RecordingStatus = "recording" | "processing" | "ready" | "failed";
 
+/** What a library item is. Recordings carry no `kind`: every item was one before screenshots existed. */
+export type RecordingKind = "recording" | "screenshot";
+
 export interface RecordingMeta {
   id: string;
+  kind?: RecordingKind;
   /** Monotonic local tape number (#1, #2, ...) for human-friendly tape://N refs. Absent on older recordings. */
   number?: number;
   title?: string;
   /** The title came from auto-titling, not the user: processing may replace it with a better one (after a waiting transcript). */
   titleGenerated?: boolean;
   createdAt: string; // ISO
-  /** Epoch ms of video time 0. Every event offset is measured from here. */
+  /**
+   * Epoch ms of video time 0. Every event offset is measured from here. For a screenshot: the time of its
+   * earliest context event (the capture time when it has none), so the context reads as a timeline that
+   * ends with the picture being taken at `endedAtMs`.
+   */
   startedAtMs: number;
   endedAtMs?: number;
   durationMs?: number;
   status: RecordingStatus;
   error?: string;
   video?: { file: string; width?: number; height?: number; hasAudio?: boolean };
+  /** The picture of a screenshot (kind "screenshot"). */
+  screenshot?: ScreenshotInfo;
   transcript?: {
     /** "waiting": the whisper model is not downloaded yet; the daemon transcribes once it is. */
     status: "pending" | "waiting" | "done" | "failed" | "none";
@@ -51,6 +68,63 @@ export interface RecordingMeta {
 }
 
 export type CaptureScope = "activeTab" | "allTabs";
+
+export type ScreenshotMode = "area" | "window" | "screen";
+
+export interface ScreenshotInfo {
+  /** Pixels of image.png, the flattened picture. */
+  width: number;
+  height: number;
+  /** Pixels per point of the display it was taken on (2 on a Retina display). */
+  scale?: number;
+  mode?: ScreenshotMode;
+  /** Epoch ms the picture was taken. */
+  capturedAtMs: number;
+  /** The app in front when it was taken, e.g. "Google Chrome". */
+  app?: string;
+  /** The browser tab in front, when a connected browser was the app in front. */
+  page?: { url: string; title?: string };
+  /** Goes up each time the editor saves a new image.png, so a viewer reloads the picture. Starts at 1. */
+  revision: number;
+  /** annotations.json holds at least one annotation or a crop. */
+  annotated?: boolean;
+}
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * One thing the editor drew, in pixels of original.png with the origin at its top-left corner.
+ * `blur` and `pixelate` hide what is under them: the flattened image.png holds no original pixels there.
+ */
+export type Annotation =
+  | { type: "arrow"; from: Point; to: Point; color: string; width: number }
+  | { type: "rectangle"; rect: Rect; color: string; width: number }
+  | { type: "text"; origin: Point; text: string; color: string; size: number }
+  | { type: "blur"; rect: Rect }
+  | { type: "pixelate"; rect: Rect };
+
+/** annotations.json: what the editor drew on a screenshot. Written by Tape.app (Annotations.swift), validated by the daemon. */
+export interface AnnotationsFile {
+  version: 1;
+  /** Pixels of original.png. */
+  width: number;
+  height: number;
+  /** Pixels per point of the display it was taken on: sizes the blocks of pixelate and the strength of blur. */
+  scale?: number;
+  /** The part of the original that image.png keeps; null for all of it. */
+  crop: Rect | null;
+  items: Annotation[];
+}
 
 export interface CaptureSource {
   id: string;

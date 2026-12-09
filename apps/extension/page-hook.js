@@ -1,6 +1,7 @@
 // Runs in the page's own JavaScript world at document_start, so it sees the page's fetch,
-// XHR, EventSource, WebSocket and console calls. It stays passive until relay.js says a recording
-// is running.
+// XHR, EventSource, WebSocket and console calls. Until relay.js says a recording is running it
+// sends nothing: it only keeps this page's last console errors and failed requests in the page's
+// own memory, which a screenshot taken in Tape asks for (see "recent" below).
 (() => {
   if (window.__tapeHooked) return;
   window.__tapeHooked = true;
@@ -22,7 +23,45 @@
     else stopStreams();
   });
 
+  // ---------- recent errors, for a screenshot ----------
+  // A screenshot carries what the page had just logged and which requests had just failed. Nobody is
+  // recording then, so the page keeps the last few itself. They leave it only when relay.js asks
+  // (__tape_snapshot_req), which happens when the user takes a screenshot with this tab in front.
+  const RECENT = 50;
+  const RECENT_BODY = 20_000;
+  const RECENT_TEXT = 16_000;
+  const RECENT_WAIT_MS = 2000;
+  const recentConsole = [];
+  const recentFailed = [];
+  const remember = (list, event) => {
+    list.push(event);
+    if (list.length > RECENT) list.shift();
+  };
+  // A fetch that resolves with status 0 has not failed: it is an opaque response (no-cors, a manual
+  // redirect). A request that did fail with status 0 carries an error.
+  const failedStatus = (status) => status >= 400;
+  const cut = (text, max = RECENT_BODY) => (typeof text === "string" && text.length > max ? text.slice(0, max) : text);
+
+  window.addEventListener("__tape_snapshot_req", () => {
+    try {
+      window.dispatchEvent(new CustomEvent("__tape_snapshot", { detail: JSON.stringify([...recentConsole, ...recentFailed]) }));
+    } catch {}
+  });
+
   const emit = (event) => {
+    if (event.kind === "console" && (event.level === "error" || event.level === "warn")) {
+      // An uncaught error's message and a stack have no limit of their own (Error.stackTraceLimit is the page's).
+      remember(recentConsole, { ...event, message: cut(event.message, RECENT_TEXT), stack: cut(event.stack, RECENT_TEXT) });
+    }
+    if (event.kind === "network" && event.error !== "aborted" && (event.error !== undefined || failedStatus(event.status))) {
+      const truncated = (event.responseBody || "").length > RECENT_BODY || event.responseBodyTruncated;
+      remember(recentFailed, {
+        ...event,
+        requestBody: cut(event.requestBody),
+        responseBody: cut(event.responseBody),
+        responseBodyTruncated: truncated || undefined,
+      });
+    }
     if (!enabled) return;
     try {
       window.dispatchEvent(new CustomEvent("__tape_event", { detail: JSON.stringify(event) }));
@@ -51,6 +90,34 @@
     return String(body).slice(0, MAX_BODY);
   }
 
+  // Outside a recording only the start of a failed response is kept, so only that much is read. The
+  // rest stays where it was: a body the page does not read is not downloaded on Tape's account. A body
+  // that stalls is given up on after RECENT_WAIT_MS, so the failure is kept with what had arrived.
+  async function readStart(res, max) {
+    if (!res.body) return { text: "" };
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    let stalled = false;
+    const timer = setTimeout(() => {
+      stalled = true;
+      reader.cancel().catch(() => {});
+    }, RECENT_WAIT_MS);
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return { text, truncated: stalled };
+        text += decoder.decode(value, { stream: true });
+        if (text.length > max) {
+          reader.cancel().catch(() => {});
+          return { text: text.slice(0, max), truncated: true };
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   function headersToObject(h) {
     const out = {};
     try {
@@ -71,7 +138,6 @@
   const origFetch = window.fetch;
   if (origFetch) {
     window.fetch = function tapeFetch(input, init) {
-      if (!enabled) return origFetch.apply(this, arguments);
       const t = Date.now();
       const t0 = performance.now();
       const requestId = `f${t}-${++seq}`;
@@ -79,19 +145,28 @@
       let url = "";
       let requestHeaders = {};
       let requestBody;
-      try {
-        const req = typeof Request !== "undefined" && input instanceof Request ? input : null;
-        url = absolute(req ? req.url : input instanceof URL ? input.href : String(input));
-        method = String((init && init.method) || (req && req.method) || "GET").toUpperCase();
-        requestHeaders = headersToObject((init && init.headers) || (req && req.headers));
-        requestBody = bodyToString(init && init.body);
-      } catch {}
+      let described = false;
+      // While recording, read the request before it is sent. Otherwise only once it has failed.
+      const describeRequest = () => {
+        if (described) return;
+        described = true;
+        try {
+          const req = typeof Request !== "undefined" && input instanceof Request ? input : null;
+          url = absolute(req ? req.url : input instanceof URL ? input.href : String(input));
+          method = String((init && init.method) || (req && req.method) || "GET").toUpperCase();
+          requestHeaders = headersToObject((init && init.headers) || (req && req.headers));
+          requestBody = bodyToString(init && init.body);
+        } catch {}
+      };
+      if (enabled) describeRequest();
       const promise = origFetch.apply(this, arguments);
       // The page gets the same Response, except for an event stream: that one it gets through a
       // pass-through stream Tape reads messages from as the page reads them.
       return promise.then(
         (res) => {
-          if (!enabled) return res;
+          if (!enabled && !failedStatus(res.status)) return res;
+          describeRequest();
+          const recorded = enabled;
           const durationMs = performance.now() - t0;
           const mimeType = res.headers.get("content-type") || "";
           const event = {
@@ -110,7 +185,8 @@
             mimeType,
           };
           if (/event-stream/i.test(mimeType)) {
-            const observed = res.body && res.type !== "opaque" ? observeEventStream(res, event) : null;
+            // Only a recording reads a stream's messages; a failed one outside a recording is kept as it is.
+            const observed = enabled && res.body && res.type !== "opaque" ? observeEventStream(res, event) : null;
             if (!observed) emit({ ...event, responseBody: "[event stream, not captured]" });
             return observed || res;
           }
@@ -126,9 +202,15 @@
               let responseBody;
               let responseBodyTruncated;
               try {
-                const text = await copy.text();
-                responseBody = text.slice(0, MAX_BODY);
-                responseBodyTruncated = text.length > MAX_BODY || undefined;
+                if (recorded) {
+                  const text = await copy.text();
+                  responseBody = text.slice(0, MAX_BODY);
+                  responseBodyTruncated = text.length > MAX_BODY || undefined;
+                } else {
+                  const start = await readStart(copy, RECENT_BODY);
+                  responseBody = start.text;
+                  responseBodyTruncated = start.truncated || undefined;
+                }
               } catch {}
               emit({ ...event, responseBody, responseBodyTruncated });
             })();
@@ -136,19 +218,27 @@
           return res;
         },
         (err) => {
-          emit({
-            kind: "network",
-            t,
-            requestId,
-            method,
-            url,
-            resourceType: "fetch",
-            status: 0,
-            durationMs: performance.now() - t0,
-            error: String((err && (err.name === "AbortError" ? "aborted" : err.message)) || err),
-            requestHeaders,
-            requestBody,
-          });
+          // Whatever goes wrong while describing the failure, the page gets its own rejection.
+          try {
+            describeRequest();
+            // An abort with a reason of the page's own rejects with that reason, not with an AbortError.
+            const signal = (init && init.signal) || (typeof Request !== "undefined" && input instanceof Request ? input.signal : null);
+            const byPage = signal && signal.aborted && err === signal.reason && !(err && err.name === "TimeoutError");
+            const aborted = byPage || (err && err.name === "AbortError");
+            emit({
+              kind: "network",
+              t,
+              requestId,
+              method,
+              url,
+              resourceType: "fetch",
+              status: 0,
+              durationMs: performance.now() - t0,
+              error: aborted ? "aborted" : String((err && err.message) || err),
+              requestHeaders,
+              requestBody,
+            });
+          } catch {}
           throw err;
         },
       );
@@ -567,16 +657,25 @@
       return origSetHeader.apply(this, arguments);
     };
     XHR.send = function (body) {
-      const info = enabled ? this.__tape : null;
+      const info = this.__tape;
       if (info) {
         info.t = Date.now();
         info.t0 = performance.now();
-        info.body = bodyToString(body);
+        // While recording, read the body before it is sent. Otherwise only once the request has failed.
+        const recorded = enabled;
+        info.body = recorded ? bodyToString(body) : undefined;
         const xhr = this;
+        // A request the page itself aborted has not failed.
+        let aborted = false;
+        const onAbort = () => (aborted = true);
+        this.addEventListener("abort", onAbort);
         this.addEventListener(
           "loadend",
           () => {
-            if (!enabled || xhr.__tape !== info) return;
+            xhr.removeEventListener("abort", onAbort);
+            const failed = xhr.status === 0 ? !aborted : failedStatus(xhr.status);
+            if (xhr.__tape !== info || (!enabled && !failed)) return;
+            if (!recorded) info.body = bodyToString(body);
             const responseHeaders = {};
             try {
               for (const line of xhr.getAllResponseHeaders().trim().split(/\r?\n/)) {
@@ -602,7 +701,7 @@
               status: xhr.status,
               statusText: xhr.statusText,
               durationMs: performance.now() - info.t0,
-              error: xhr.status === 0 ? "network error or aborted" : undefined,
+              error: xhr.status === 0 ? (aborted ? "aborted" : "network error or aborted") : undefined,
               requestHeaders: info.headers,
               requestBody: info.body,
               responseHeaders,
@@ -647,11 +746,58 @@
     }
   }
 
+  // Outside a recording this runs on every page at every warning, so it must cost little and run none of
+  // the page's code: JSON.stringify calls getters and toJSON, and serializes a whole store to keep 4,000
+  // characters of it. This reads an object's own data properties only, the first few, one level deep.
+  // (A Proxy's ownKeys and getOwnPropertyDescriptor traps still run; nothing can read a Proxy without them.)
+  const PREVIEW_KEYS = 20;
+  const PREVIEW_TEXT = 200;
+  // The built-in getters, so a subclass's own `size`, `length` or Symbol.toStringTag is not what runs.
+  const builtin = (proto, key) => Object.getOwnPropertyDescriptor(proto, key).get;
+  const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
+  const typedName = builtin(typedArray, Symbol.toStringTag);
+  const typedLength = builtin(typedArray, "length");
+  const bufferLength = builtin(ArrayBuffer.prototype, "byteLength");
+  const mapSize = builtin(Map.prototype, "size");
+  const setSize = builtin(Set.prototype, "size");
+  function previewValue(v) {
+    if (typeof v === "string") return JSON.stringify(v.length > PREVIEW_TEXT ? `${v.slice(0, PREVIEW_TEXT)}…` : v);
+    if (typeof v === "object" && v !== null) return Array.isArray(v) ? `[Array(${v.length})]` : "[Object]";
+    return describe(v, 1);
+  }
+  function preview(v) {
+    if (typeof v !== "object" || v === null) return describe(v, 1);
+    try {
+      if (v instanceof Error || (typeof Element !== "undefined" && v instanceof Element)) return describe(v, 1);
+      // Their size, not their contents: Object.keys on a typed array makes a string of every index.
+      if (ArrayBuffer.isView(v)) return typedName.call(v) ? `[${typedName.call(v)}(${typedLength.call(v)})]` : "[DataView]";
+      if (v instanceof ArrayBuffer) return `[ArrayBuffer(${bufferLength.call(v)})]`;
+      if (v instanceof Map) return `[Map(${mapSize.call(v)})]`;
+      if (v instanceof Set) return `[Set(${setSize.call(v)})]`;
+      const isArray = Array.isArray(v);
+      const keys = isArray ? null : Object.keys(v);
+      const count = isArray ? v.length : keys.length;
+      const parts = [];
+      for (let i = 0; i < count && i < PREVIEW_KEYS; i++) {
+        const key = isArray ? i : keys[i];
+        const own = Object.getOwnPropertyDescriptor(v, key);
+        const value = !own ? "undefined" : "value" in own ? previewValue(own.value) : "[getter]";
+        parts.push(isArray ? value : `${JSON.stringify(key)}:${value}`);
+      }
+      if (count > PREVIEW_KEYS) parts.push("…");
+      return isArray ? `[${parts.join(",")}]` : `{${parts.join(",")}}`;
+    } catch {
+      return "[Object]";
+    }
+  }
+  const show = (v) => (enabled ? describe(v) : preview(v));
+
   for (const level of ["error", "warn", "info", "log", "debug"]) {
     const orig = console[level];
     if (typeof orig !== "function") continue;
+    const kept = level === "error" || level === "warn";
     console[level] = function (...args) {
-      if (enabled) {
+      if (enabled || kept) {
         try {
           const err = args.find((a) => a instanceof Error);
           emit({
@@ -660,7 +806,7 @@
             level,
             origin: "console",
             message: args
-              .map((a) => describe(a))
+              .map((a) => show(a))
               .join(" ")
               .slice(0, 16_000),
             stack: err ? err.stack : level === "error" || level === "warn" ? new Error().stack?.split("\n").slice(2).join("\n") : undefined,
@@ -678,8 +824,9 @@
       t: Date.now(),
       level: "error",
       origin: "exception",
-      message: e.error ? describe(e.error) : e.message,
-      stack: (e.error && e.error.stack) || `at ${e.filename}:${e.lineno}:${e.colno}`,
+      message: e.error ? show(e.error) : e.message,
+      // Outside a recording only an Error's stack is read: on another object it may be a getter of the page's.
+      stack: ((enabled || e.error instanceof Error) && e.error && e.error.stack) || `at ${e.filename}:${e.lineno}:${e.colno}`,
     });
   });
   window.addEventListener("unhandledrejection", (e) => {
@@ -689,8 +836,9 @@
       t: Date.now(),
       level: "error",
       origin: "exception",
-      message: `Unhandled promise rejection: ${describe(r)}`,
-      stack: r && r.stack,
+      message: `Unhandled promise rejection: ${show(r)}`,
+      // Outside a recording only an Error's stack is read: on another object it may be a getter of the page's.
+      stack: enabled || r instanceof Error ? r && r.stack : undefined,
     });
   });
 

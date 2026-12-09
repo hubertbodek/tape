@@ -36,6 +36,7 @@ import type {
 import { createAgents, type AgentOptions } from "./agents.ts";
 import { appOwningPort, browserLabel } from "./peer.ts";
 import { sanitizeEvents } from "./sanitize.ts";
+import { createScreenshots } from "./screenshots.ts";
 
 /** The built React UI (apps/ui/dist, or ui/ in the release bundle). TAPE_UI_DIR overrides it. */
 const UI_DIR = process.env.TAPE_UI_DIR ?? BUILT_UI_DIR;
@@ -79,11 +80,15 @@ export interface DaemonOptions {
   now?: () => number;
   /** How often to check whether a day passed since the last retention pass. Default: hourly. */
   retentionCheckMs?: number;
+  /** How long a browser gets to answer a screenshot's snapshot request (tests shorten it). */
+  snapshotWaitMs?: number;
 }
 
 interface ExtensionClient {
   ws: WebSocket;
   source?: CaptureSource;
+  /** The app that owns the connection ("Google Chrome"); a screenshot asks the browser in front for its context. */
+  app?: Promise<string | undefined>;
   /** Settles once the hello's source is named, so events never carry a half-named source. */
   named?: Promise<void>;
   alive: boolean;
@@ -526,6 +531,26 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     }
   }
 
+  const withRefs = (meta: RecordingMeta, slug = true) => ({
+    ...meta,
+    ref: recordingRef(meta, { slug }),
+    link: recordingLink(meta.id, `http://localhost:${port}`),
+  });
+
+  const screenshots = createScreenshots({
+    store,
+    log,
+    clients: () => clients,
+    changed: broadcastUi,
+    track,
+    open: () => !closing,
+    json,
+    sendFile,
+    withRefs,
+    trustedOrigin: (req) => trustedOrigin(req, port, extensions),
+    snapshotWaitMs: opts.snapshotWaitMs,
+  });
+
   async function trash(id: string) {
     frozenEvents.delete(id);
     knownSources.delete(id);
@@ -667,12 +692,6 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           });
         return json(res, 202, initial);
       }
-      const withRefs = (meta: RecordingMeta, slug = true) => ({
-        ...meta,
-        ref: recordingRef(meta, { slug }),
-        link: recordingLink(meta.id, `http://localhost:${port}`),
-      });
-
       if (path === "/api/resolve" && method === "GET") {
         const rawRef = url.searchParams.get("ref") ?? "";
         try {
@@ -723,6 +742,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         });
       }
 
+      if (await screenshots.handle(req, res, url, () => readBody(req, 1024 * 1024))) return;
+
       const m = path.match(/^\/api\/recordings\/([a-z0-9]+)(?:\/([a-z.]+))?$/);
       if (m) {
         const id = m[1]!;
@@ -753,6 +774,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         }
         if (sub === "process" && method === "POST") {
           if (activeId === id) return json(res, 409, { error: "stop the recording first" });
+          if ((await store.readMeta(id)).kind === "screenshot") return json(res, 409, { error: "a screenshot has no video to process" });
           if (stopping.has(id) || busy.has(id)) return json(res, 202, { ok: true });
           track(
             id,
@@ -838,8 +860,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
 
   const browserApp = opts.browserApp ?? appOwningPort;
   wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
-    const client: ExtensionClient = { ws, alive: true };
     const appName = browserApp(req.socket.remotePort ?? 0).catch(() => undefined);
+    const client: ExtensionClient = { ws, alive: true, app: appName };
     clients.add(client);
     ws.send(
       JSON.stringify({
@@ -852,7 +874,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     );
     ws.on("pong", () => (client.alive = true));
     ws.on("message", async (data) => {
-      let msg: { type?: string; source?: CaptureSource; recordingId?: string; events?: unknown[] };
+      let msg: {
+        type?: string;
+        source?: CaptureSource;
+        recordingId?: string;
+        events?: unknown[];
+        snapshotId?: unknown;
+        tab?: unknown;
+        focused?: unknown;
+      };
       try {
         msg = JSON.parse(data.toString());
       } catch {
@@ -878,6 +908,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         } else if (msg.type === "events" && msg.recordingId && Array.isArray(msg.events)) {
           await client.named;
           await addEvents(msg.recordingId, msg.events, client.source);
+        } else if (msg.type === "snapshot") {
+          await client.named;
+          screenshots.onSnapshot(client, msg);
         }
       } catch (err) {
         log(`extension message failed: ${(err as Error).message}`);
