@@ -106,7 +106,7 @@ function Screenshot({ id, eventIndex }: { id: string; eventIndex?: number }) {
           </Alert>
         )}
         {/* The picture's own shape from the start, so the context below does not jump when it loads. */}
-        <figure className="flex justify-center border bg-muted" data-testid="screenshot">
+        <figure className="flex justify-center rounded-lg border bg-muted" data-testid="screenshot">
           {shot ? (
             <img
               src={api.imageUrl(id, shot.revision)}
@@ -210,7 +210,7 @@ function ContextRow(props: { e: ContextEvent; beforeMs: number; open: boolean; o
         </span>
       </Item>
       {open && (
-        <div className="mx-2.5 mb-2 max-h-[340px] overflow-auto border bg-background px-2.5 py-2 type-code whitespace-pre-wrap wrap-anywhere">
+        <div className="mx-2.5 mb-2 max-h-[340px] overflow-auto rounded-md border bg-background px-2.5 py-2 type-code whitespace-pre-wrap wrap-anywhere">
           {e.kind === "console" ? (
             <>
               <Block title="Message">{e.message}</Block>

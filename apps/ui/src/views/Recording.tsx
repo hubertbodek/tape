@@ -472,7 +472,7 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
           </Alert>
         )}
         {meta?.status === "recording" && (
-          <div className="flex min-h-48 items-center justify-center border border-dashed p-6 text-center type-body-sm text-muted-foreground">
+          <div className="flex min-h-48 items-center justify-center rounded-lg border border-dashed p-6 text-center type-body-sm text-muted-foreground">
             Recording in progress. The video appears here when it stops.
           </div>
         )}
@@ -888,7 +888,7 @@ const EventRow = memo(function EventRow({
       </Item>
       {rowRef && <EventCopyButton text={rowRef} />}
       {open && e.kind !== "say" && e.kind !== "screen" && (
-        <div className="mx-2.5 mb-2 max-h-[340px] overflow-auto border bg-background px-2.5 py-2 type-code whitespace-pre-wrap wrap-anywhere">
+        <div className="mx-2.5 mb-2 max-h-[340px] overflow-auto rounded-md border bg-background px-2.5 py-2 type-code whitespace-pre-wrap wrap-anywhere">
           <Detail e={e} />
         </div>
       )}

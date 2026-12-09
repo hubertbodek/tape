@@ -178,7 +178,7 @@ function LocalTitlesBody() {
         </section>
       )}
 
-      <div className="flex items-start gap-2.5 border bg-muted/20 px-3.5 py-2.5 text-muted-foreground">
+      <div className="flex items-start gap-2.5 rounded-lg border bg-muted/20 px-3.5 py-2.5 text-muted-foreground">
         <ShieldCheckIcon className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
         <p>
           Downloading a model fetches public weights only. Your recordings, transcripts, network requests and console logs never leave this
@@ -193,7 +193,7 @@ function LocalTitlesBody() {
             Paste this prompt into Claude Code, Codex or Cursor — it installs the local model and Tape picks it up automatically:
           </p>
           <div className="relative">
-            <pre className="border bg-muted/50 py-2.5 pr-24 pl-3 type-code whitespace-pre-wrap wrap-anywhere">
+            <pre className="rounded-md border bg-muted/50 py-2.5 pr-24 pl-3 type-code whitespace-pre-wrap wrap-anywhere">
               {status.setup.agentPrompt}
             </pre>
             <CopyButton text={status.setup.agentPrompt} variant="outline" size="xs" className="absolute top-1.5 right-1.5">
@@ -206,7 +206,7 @@ function LocalTitlesBody() {
               <AccordionTrigger>Or run in a terminal</AccordionTrigger>
               <AccordionContent>
                 <div className="relative">
-                  <pre className="border bg-muted/50 py-2.5 pr-20 pl-3 type-code whitespace-pre-wrap wrap-anywhere">
+                  <pre className="rounded-md border bg-muted/50 py-2.5 pr-20 pl-3 type-code whitespace-pre-wrap wrap-anywhere">
                     {status.setup.command}
                   </pre>
                   <CopyButton text={status.setup.command} variant="outline" size="xs" className="absolute top-1.5 right-1.5">

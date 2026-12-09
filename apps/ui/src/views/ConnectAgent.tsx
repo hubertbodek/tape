@@ -87,7 +87,7 @@ function ConnectBody() {
       >
         {data.agents.map((a) => (
           <TabsTrigger key={a.id} value={a.id} className="group/agent h-auto flex-none max-md:w-auto">
-            <span className="inline-flex size-6.5 shrink-0 items-center justify-center border bg-muted">
+            <span className="inline-flex size-6.5 shrink-0 items-center justify-center rounded-md border bg-muted">
               <AgentIcon
                 id={a.id}
                 className="size-3.5 group-hover/agent:text-(--agent-brand,currentColor) group-data-[selected]/agent:text-(--agent-brand,currentColor)"
@@ -148,7 +148,7 @@ function AgentSteps({
     <>
       <Step done title="Tape is running">
         <p className="text-muted-foreground">Agents start Tape's MCP server with:</p>
-        <code className="block border bg-muted/50 px-2.5 py-1.5 type-code wrap-anywhere text-muted-foreground">
+        <code className="block rounded-md border bg-muted/50 px-2.5 py-1.5 type-code wrap-anywhere text-muted-foreground">
           {[server.command, ...server.args].join(" ")}
         </code>
       </Step>
@@ -205,7 +205,7 @@ function AgentSteps({
                   )}
                 </p>
                 <div className="relative">
-                  <pre className="border bg-muted/50 py-2.5 pr-20 pl-3 type-code whitespace-pre-wrap wrap-anywhere">
+                  <pre className="rounded-md border bg-muted/50 py-2.5 pr-20 pl-3 type-code whitespace-pre-wrap wrap-anywhere">
                     {agent.manual.text}
                   </pre>
                   <CopyButton text={agent.manual.text} variant="outline" size="xs" className="absolute top-1.5 right-1.5">

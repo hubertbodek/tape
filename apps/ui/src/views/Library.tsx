@@ -92,7 +92,7 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
         {/* The banners sit above the list, so nothing renders under the heading until /api/setup and /api/settings
             have answered: skeletons drawn first would be pushed down by a banner. */}
         {bannersPending ? null : all && !all.length ? (
-          <Empty className="mt-6 border bg-card py-16">
+          <Empty className="mt-6 rounded-lg border bg-card py-16">
             <EmptyHeader>
               <EmptyMedia>
                 <TapeMark className="h-10 text-foreground" />

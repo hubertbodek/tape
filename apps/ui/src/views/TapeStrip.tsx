@@ -213,7 +213,10 @@ export function TapeStrip({
   const flip = nowMs / total > 0.94;
   return (
     <div
-      className={cn("v-tape grid select-none", bar ? "grid-cols-1" : "grid-cols-[76px_minmax(0,1fr)] border bg-card")}
+      className={cn(
+        "v-tape grid select-none",
+        bar ? "grid-cols-1" : "grid-cols-[76px_minmax(0,1fr)] overflow-hidden rounded-lg border bg-card",
+      )}
       data-variant={variant}
     >
       {!bar && (
@@ -298,7 +301,7 @@ export function TapeStrip({
         // oxlint-disable-next-line tape-ui/prefer-components -- follows the pointer over the strip; moves to Tooltip with the Slider rebuild
         <div
           role="tooltip"
-          className="pointer-events-none fixed top-(--top) left-(--left) z-40 flex max-w-[420px] -translate-x-1/2 -translate-y-full items-baseline gap-2.5 overflow-hidden border bg-popover px-2 py-1.5 whitespace-nowrap text-popover-foreground"
+          className="pointer-events-none fixed top-(--top) left-(--left) z-40 flex max-w-[420px] -translate-x-1/2 -translate-y-full items-baseline gap-2.5 overflow-hidden rounded-md border bg-popover px-2 py-1.5 whitespace-nowrap text-popover-foreground"
           style={
             {
               "--left": `${Math.min(window.innerWidth - 120, Math.max(120, hover.clientX))}px`,

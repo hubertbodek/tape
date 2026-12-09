@@ -208,7 +208,7 @@ function TitlesSection({ status }: { status: TitleStatus }) {
   return (
     <section data-testid="setup-titles" data-ai={ai} className="flex flex-col gap-2">
       <h2 className="type-label text-muted-foreground">Optional</h2>
-      <div className="flex flex-col gap-3 border bg-card p-5 type-body-sm">
+      <div className="flex flex-col gap-3 rounded-lg border bg-card p-5 type-body-sm">
         <h3 className="flex items-center gap-3 type-heading">
           <span className="flex-1">Local AI titles</span>
           <Badge variant="outline">{ai ? "On" : "Basic"}</Badge>
@@ -282,7 +282,7 @@ function Step({
   children: ReactNode;
 }) {
   return (
-    <li data-testid={testId} data-done={done} className="flex flex-col gap-3 border bg-card p-5">
+    <li data-testid={testId} data-done={done} className="flex flex-col gap-3 rounded-lg border bg-card p-5">
       <h2 className="flex items-center gap-3 type-heading">
         <span
           aria-hidden="true"
@@ -491,7 +491,7 @@ function ExtensionStep({ report }: { report: SetupReport }) {
         <Kbd>G</Kbd> takes a pasted path):
         {folder ? (
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <code data-testid="extension-folder" className="border bg-muted/50 px-2.5 py-1.5 type-code wrap-anywhere">
+            <code data-testid="extension-folder" className="rounded-md border bg-muted/50 px-2.5 py-1.5 type-code wrap-anywhere">
               {folder}
             </code>
             <Button size="xs" variant="outline" onClick={() => copy(folder, "Path copied")}>
@@ -558,7 +558,7 @@ function Environment({ report }: { report: SetupReport }) {
   return (
     <section data-testid="setup-environment" className="flex flex-col gap-2">
       <h2 className="type-label text-muted-foreground">Environment</h2>
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 border bg-card p-4 type-code">
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 rounded-lg border bg-card p-4 type-code">
         {rows.map(([k, v, bad]) => (
           <div key={k} className="contents">
             <dt className="text-muted-foreground">{k}</dt>

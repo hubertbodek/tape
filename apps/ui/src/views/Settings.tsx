@@ -82,7 +82,7 @@ export function Settings() {
           </Alert>
         )}
 
-        <section data-testid="settings-retention" className="flex flex-col gap-3 border bg-card p-5">
+        <section data-testid="settings-retention" className="flex flex-col gap-3 rounded-lg border bg-card p-5">
           <h2 className="type-heading">Data retention</h2>
           <p className="type-body-sm text-muted-foreground">
             Recordings hold video, your voice and the browser's network and console. Tape moves those older than this to the Trash, the way
@@ -174,7 +174,7 @@ function ScreenshotShortcut() {
       onError: (err) => toast.error(err.message || "The shortcut was not changed"),
     });
   return (
-    <section data-testid="settings-screenshots" className="flex flex-col gap-3 border bg-card p-5">
+    <section data-testid="settings-screenshots" className="flex flex-col gap-3 rounded-lg border bg-card p-5">
       <h2 className="type-heading">Screenshots</h2>
       <p className="type-body-sm text-muted-foreground">
         The shortcut starts a screenshot of an area from any app; Space switches to picking a window. The Tape menu also takes a window or
