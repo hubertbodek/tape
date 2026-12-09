@@ -219,7 +219,9 @@ it("with the active-tab setting, keeps only the tab in front", async () => {
   await back.close();
 }, 60_000);
 
-it("names the browser by the app it runs as, not only by what the extension reports", async () => {
+// Naming the browser by its app bundle is macOS-only (peer.ts asks lsof for the socket's owner); CI runs it in the
+// `browser naming (macOS)` job.
+it.runIf(process.platform === "darwin")("names the browser by the app it runs as, not only by what the extension reports", async () => {
   // Playwright's Chromium reports the "Chromium" brand; its app bundle is named otherwise.
   const app = appNameFromPath(chromium.executablePath());
   expect(app).toBeTruthy();
