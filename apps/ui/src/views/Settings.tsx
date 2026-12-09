@@ -3,11 +3,13 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { Field, FieldContent, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Kbd } from "@/components/ui/kbd";
 import { toast } from "@/components/ui/toast";
 import type { Recording, RetentionDays } from "../api.ts";
 import { count, day } from "../format.ts";
 import { Header } from "../Header.tsx";
-import { useRecordings, useSaveSettings, useSettings } from "../queries.ts";
+import { canSetCaptureHotkey } from "../native.ts";
+import { useCaptureHotkey, useChangeCaptureHotkey, useRecordings, useSaveSettings, useSettings } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
 
 const DAY_MS = 86_400_000;
@@ -154,8 +156,49 @@ export function Settings() {
             )
           )}
         </section>
+        {canSetCaptureHotkey() && <ScreenshotShortcut />}
       </main>
     </>
+  );
+}
+
+/** The global shortcut that takes a screenshot. The Tape app holds it, so the section shows only in its window. */
+function ScreenshotShortcut() {
+  const { data: hotkey } = useCaptureHotkey();
+  const change = useChangeCaptureHotkey();
+  const recording = change.isPending && change.variables === "record";
+  const act = (action: "record" | "reset") =>
+    change.mutate(action, {
+      onSuccess: (next) => next && toast.success(`Screenshot shortcut: ${next.display}`),
+      // WebKit puts the app's refusal in the message of the rejection.
+      onError: (err) => toast.error(err.message || "The shortcut was not changed"),
+    });
+  return (
+    <section data-testid="settings-screenshots" className="flex flex-col gap-3 border bg-card p-5">
+      <h2 className="type-heading">Screenshots</h2>
+      <p className="type-body-sm text-muted-foreground">
+        The shortcut starts a screenshot of an area from any app; Space switches to picking a window. The Tape menu also takes a window or
+        the full screen. A screenshot is stored like a recording, with the browser tab's recent errors, and follows the retention above.
+      </p>
+      <div className="flex flex-wrap items-center gap-3 border-t pt-4">
+        <span className="type-body-sm">Shortcut</span>
+        {/* The shortcut keeps its place while the app answers, so the buttons do not shift. */}
+        {/* oxlint-disable-next-line shadcn/no-restyle -- also shows "Type a shortcut…" while recording one, so it is wider and in body text */}
+        <Kbd data-testid="capture-hotkey" className="h-6 min-w-24 px-2 type-body-sm">
+          {recording ? "Type a shortcut…" : (hotkey?.display ?? "")}
+        </Kbd>
+        {hotkey && !hotkey.registered && !recording && (
+          <span className="type-body-sm text-destructive">macOS refused it; pick another.</span>
+        )}
+        <span className="flex-1" />
+        <Button variant="outline" disabled={change.isPending} onClick={() => act("record")}>
+          {recording ? "Esc to cancel" : "Change…"}
+        </Button>
+        <Button variant="ghost" disabled={change.isPending || !hotkey || hotkey.isDefault} onClick={() => act("reset")}>
+          Reset
+        </Button>
+      </div>
+    </section>
   );
 }
 

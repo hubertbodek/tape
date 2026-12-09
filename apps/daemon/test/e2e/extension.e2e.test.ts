@@ -52,7 +52,7 @@ it("captures network, console, clicks and typing from a real page", async () => 
     created.id,
     (e) => url(e, "/api/save") && e.kind === "network" && e.resourceType === "fetch",
     // webRequest's copy of the same request too (its id starts with "w"): the one-request check below proves they merge,
-    // and a stop would drop a copy the worker still holds.
+    // and a copy the worker still holds at the stop could miss that window.
     (e) => url(e, "/api/save") && e.kind === "network" && e.requestId.startsWith("w"),
     (e) => url(e, "/api/me") && e.kind === "network" && e.responseBody !== undefined,
     (e) => url(e, "/missing.png"),
@@ -184,7 +184,8 @@ it("with the active-tab setting, keeps only the tab in front", async () => {
   await judged("back-after-switch");
   await judged("front-after-switch");
   // A last request from the tab in front: the worker sends what it kept in order, so once this one is stored, so is
-  // anything it kept before it. A stop drops what the worker still holds, which would hide a request it wrongly kept.
+  // anything it kept before it. What the worker still holds at the stop could miss the flush window, which would
+  // hide a request it wrongly kept.
   await back.evaluate(() => fetch("/api/me?from=last"));
   await stored(
     daemon,
@@ -218,6 +219,64 @@ it("with the active-tab setting, keeps only the tab in front", async () => {
   await back.close();
 }, 60_000);
 
+it("gives a screenshot the page's recent errors, though nothing was recording", async () => {
+  const { daemon, context } = session;
+  const front = await context.newPage();
+  await front.goto(`${site.url}/?tab=shot-front`);
+  const back = await context.newPage();
+  await back.goto(`${site.url}/?tab=shot-back`);
+  await back.evaluate(() => console.error("noise from the tab behind"));
+  await front.bringToFront();
+  // No recording runs: the failed POST, the console error and the uncaught exception stay in the page.
+  await front.click("#save");
+  await front.waitForTimeout(800);
+  expect(daemon.active()).toBeNull();
+
+  const take = async (scope: string) => {
+    const res = await fetch(`${daemon.url}/api/screenshots?mode=window&scope=${scope}&capturedAtMs=${Date.now()}`, {
+      method: "POST",
+      headers: { "content-type": "image/png" },
+      body: new Uint8Array(await front.screenshot()),
+    });
+    expect(res.status).toBe(201);
+    const meta = await daemon.processed(((await res.json()) as { id: string }).id);
+    return { meta, events: await daemon.store.readEvents(meta.id) };
+  };
+
+  const { meta, events } = await take("activeTab");
+  expect(meta).toMatchObject({ kind: "screenshot", status: "ready", captureScope: "activeTab" });
+  expect(meta.screenshot?.page?.url).toBe(`${site.url}/?tab=shot-front`);
+  expect(meta.sources).toHaveLength(1);
+  const consoleLines = events.flatMap((e) => (e.kind === "console" ? [`${e.level}: ${e.message}`] : []));
+  expect(consoleLines.some((l) => l.startsWith("error: Save failed: db timeout"))).toBe(true);
+  expect(consoleLines.some((l) => l.includes("Boom after save"))).toBe(true);
+  // Only errors and warnings are context, and only from the tab in front.
+  expect(consoleLines.some((l) => l.includes("me loaded"))).toBe(false);
+  expect(consoleLines.some((l) => l.includes("noise from the tab behind"))).toBe(false);
+  const failed = events.flatMap((e) => (e.kind === "network" ? [e] : []));
+  expect(failed.find((e) => e.url.endsWith("/api/save"))).toMatchObject({
+    method: "POST",
+    status: 500,
+    resourceType: "fetch",
+    requestBody: '{"theme":"dark"}',
+    responseBody: '{"error":"db timeout"}',
+    requestHeaders: { authorization: "[redacted]" },
+  });
+  // The failed image comes from the service worker's own list, one per tab: only the front tab's is here.
+  expect(failed.filter((e) => e.url.endsWith("/missing.png"))).toMatchObject([{ status: 404, resourceType: "image" }]);
+  expect(failed.some((e) => e.url.endsWith("/api/me"))).toBe(false);
+  expect(events.filter((e) => e.kind === "tab")).toMatchObject([{ url: `${site.url}/?tab=shot-front`, initial: true }]);
+  expect(JSON.stringify(events)).not.toContain("secret-token");
+
+  // With Capture Active Tab Only off, the other tabs' errors come along, as in a recording.
+  const all = await take("allTabs");
+  expect(all.events.some((e) => e.kind === "console" && e.message.includes("noise from the tab behind"))).toBe(true);
+  expect(all.events.some((e) => e.kind === "console" && e.message.startsWith("Save failed"))).toBe(true);
+  expect(all.events.filter((e) => e.kind === "network" && e.url.endsWith("/missing.png"))).toHaveLength(2);
+  await front.close();
+  await back.close();
+}, 60_000);
+
 // Naming the browser by its app bundle is macOS-only (peer.ts asks lsof for the socket's owner); CI runs it in the
 // `browser naming (macOS)` job.
 it.runIf(process.platform === "darwin")("names the browser by the app it runs as, not only by what the extension reports", async () => {
@@ -225,6 +284,58 @@ it.runIf(process.platform === "darwin")("names the browser by the app it runs as
   const app = appNameFromPath(chromium.executablePath());
   expect(app).toBeTruthy();
   expect(session.daemon.extensions()[0]!.name).toMatch(new RegExp(`^${app} \\d+$`));
+});
+
+/** sw.js's buffer, for the code below that runs in the service worker. */
+declare const buffer: Array<{ message?: string }>;
+
+it("stores an event the worker still holds when the recording stops", async () => {
+  const { daemon, context, worker } = session;
+  const page = await context.newPage();
+  await page.goto(site.url);
+  const created = (await (
+    await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: JSON.stringify({ captureScope: "allTabs" }) })
+  ).json()) as { id: string; videoPath: string; startedAtMs: number };
+  await armed(worker, page, created.id);
+
+  // sw.js sends its buffer on a 300 ms timer a test cannot stop, so an event that reaches the buffer on its own
+  // is sometimes sent before the stop arrives. The worker's `push` keeps the page's last event back here, and it
+  // goes into the buffer when the stop reaches `setRecording`: the worker holds it at every stop.
+  type WorkerScope = {
+    push(e: { message?: string }): void;
+    setRecording(r: object | null): Promise<void>;
+    lastMoment: Promise<void>;
+  };
+  await worker.evaluate(() => {
+    const g = globalThis as unknown as WorkerScope;
+    const { push, setRecording } = g;
+    let last: { message?: string } | undefined;
+    g.lastMoment = new Promise((resolve) => {
+      g.push = (e) => {
+        if (e.message !== "last moment") return push(e);
+        last = e;
+        resolve();
+      };
+    });
+    g.setRecording = (r) => {
+      if (r) return setRecording(r);
+      Object.assign(g, { push, setRecording });
+      if (last) buffer.push(last);
+      return setRecording(null);
+    };
+  });
+  await copyFile(silentVideo(), created.videoPath);
+  await page.evaluate(() => console.error("last moment"));
+  await worker.evaluate(() => (globalThis as unknown as WorkerScope).lastMoment);
+  await fetch(`${daemon.url}/api/recordings/${created.id}/stop`, {
+    method: "POST",
+    body: JSON.stringify({ startedAtMs: created.startedAtMs }),
+  });
+  await daemon.processed(created.id);
+  // events.jsonl itself: the indexed read keeps only what falls inside the video.
+  const events = await daemon.store.readRawEvents(created.id);
+  expect(events.some((e) => e.kind === "console" && e.message === "last moment")).toBe(true);
+  await page.close();
 });
 
 it("reconnects within seconds when the daemon restarts", async () => {

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineService } from "e2e";
 import { EVENTS, TRANSCRIPT, meta } from "./fixtures/recording.ts";
+import * as shot from "./fixtures/screenshot.ts";
 
 const FIXTURE = join(import.meta.dirname, "fixtures/recording");
 
@@ -16,6 +17,8 @@ export interface Library {
   readonly env: Record<string, string>;
   /** Adds a ready recording (the fixture) and returns its id. */
   add(options?: { title?: string }): Promise<string>;
+  /** Adds a ready screenshot with its browser context (fixtures/screenshot.ts) and returns its id. */
+  addScreenshot(options?: { title?: string }): Promise<string>;
 }
 
 /** A recording id as the daemon makes them: 10 base36 characters. */
@@ -60,6 +63,28 @@ export async function makeLibrary(seed: readonly (string | undefined)[] = []): P
     return id;
   };
 
+  const addScreenshot = async ({ title }: { title?: string } = {}) => {
+    const id = newId();
+    const dir = join(home, "recordings", id);
+    await mkdir(dir);
+    // Taken now, so it is the newest item.
+    const capturedAtMs = (lastStartMs = Math.max(Date.now(), lastStartMs + 1));
+    const picture = shot.png(shot.WIDTH, shot.HEIGHT);
+    await Promise.all([
+      writeFile(join(dir, "original.png"), picture),
+      writeFile(join(dir, "image.png"), picture),
+      writeFile(
+        join(dir, "events.jsonl"),
+        shot
+          .context(capturedAtMs)
+          .map((event) => `${JSON.stringify(event)}\n`)
+          .join(""),
+      ),
+    ]);
+    await writeFile(join(dir, "meta.json"), JSON.stringify(shot.meta(id, capturedAtMs, title), null, 2));
+    return id;
+  };
+
   const value: Library = {
     home,
     env: {
@@ -76,6 +101,7 @@ export async function makeLibrary(seed: readonly (string | undefined)[] = []): P
       TAPE_TITLE_HELPER: join(root, "no-title-helper"),
     },
     add,
+    addScreenshot,
   };
   for (const title of seed) await add({ title });
   return { ...value, dispose: () => rm(root, { recursive: true, force: true }) };

@@ -11,6 +11,8 @@ export type NativeMessage =
   | { type: "discardRecording" }
   /** Discards the running recording and starts a new one. */
   | { type: "restartRecording" }
+  /** Opens the app's annotation editor on a screenshot. */
+  | { type: "editScreenshot"; id: string; number?: number }
   | { type: "copy"; text: string }
   | { type: "openExternal"; url: string }
   /** The header strip the window can be dragged by, minus the controls in it. In CSS px, which are points here. */
@@ -32,7 +34,15 @@ export type NativeQuery =
   /** Quits and reopens Tape, which macOS needs before a new screen recording permission applies. */
   | { type: "relaunch" }
   /** Whether the window can go back or forward now (NativeHistory). */
-  | { type: "history" };
+  | { type: "history" }
+  /** The screenshot shortcut as it is now (CaptureHotkey). */
+  | { type: "captureHotkey" }
+  /** Takes the next shortcut typed in the window; answers with the shortcut in use after it, or rejects with why it was refused. */
+  | { type: "recordCaptureHotkey" }
+  | { type: "resetCaptureHotkey" };
+
+/** The global shortcut that takes a screenshot. `registered` is false when macOS refused it. */
+export type CaptureHotkey = { display: string; isDefault: boolean; registered: boolean };
 
 /** What the window's history allows, from WKWebView's canGoBack / canGoForward. */
 export type NativeHistory = { canGoBack: boolean; canGoForward: boolean };
@@ -82,6 +92,12 @@ export const canQueryNative = (): boolean => isNative() && !!window.webkit?.mess
 /** Whether this app build can discard and restart a running recording. */
 export const canDiscardRecording = (): boolean => isNative() && !!window.tapeNative?.features?.includes("discardRecording");
 
+/** Whether this app build has the screenshot annotation editor. */
+export const canEditScreenshot = (): boolean => isNative() && !!window.tapeNative?.features?.includes("editScreenshot");
+
+/** Whether this app build can show and change the screenshot shortcut. */
+export const canSetCaptureHotkey = (): boolean => canQueryNative() && !!window.tapeNative?.features?.includes("captureHotkey");
+
 export const native = {
   permissions: () => query<Permissions>({ type: "permissions" }),
   requestPermission: (permission: Permission) => query<Permissions>({ type: "requestPermission", permission }),
@@ -92,6 +108,10 @@ export const native = {
   toggleRecording: () => post({ type: "toggleRecording" }),
   discardRecording: () => post({ type: "discardRecording" }),
   restartRecording: () => post({ type: "restartRecording" }),
+  editScreenshot: (id: string, number?: number) => post({ type: "editScreenshot", id, number }),
+  captureHotkey: () => query<CaptureHotkey>({ type: "captureHotkey" }),
+  recordCaptureHotkey: () => query<CaptureHotkey>({ type: "recordCaptureHotkey" }),
+  resetCaptureHotkey: () => query<CaptureHotkey>({ type: "resetCaptureHotkey" }),
   titlebar: (height: number, controls: Rect[]) => post({ type: "titlebar", height, controls }),
 
   /** The app writes to the macOS pasteboard; the browser falls back to the Clipboard API. */

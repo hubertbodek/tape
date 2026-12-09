@@ -44,7 +44,7 @@ function statusMatches(e: NetworkEvent, patterns: string[]): boolean {
   });
 }
 
-function hostOf(url: string): string {
+export function hostOf(url: string): string {
   try {
     return new URL(url).host;
   } catch {

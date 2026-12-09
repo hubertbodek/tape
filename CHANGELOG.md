@@ -4,12 +4,25 @@ Each release's section becomes its notes on GitHub Releases. Write new entries u
 
 ## [Unreleased]
 
+### Changed
+
+- `get_recording` reads shorter on busy pages: successful requests that no click or typing asked for (polling, prefetching, what a page fetches while it loads, including a page a click opens) are counted in one line, `+ 96 successful GET requests to 7 hosts`, instead of one line each. Failures, `POST`/`PUT`/`PATCH`/`DELETE`, page loads and WebSockets keep their lines, and `get_network` and `get_events` still return every request.
+
 ### Added
 
+- Screenshots: press ⌃⌥⌘S and drag over an area (Space picks a window; the menu bar also takes a window or the full screen, and `open tape://capture` works from a script). The picture shows as a thumbnail to copy, drag or edit; the editor draws arrows, rectangles and text, blurs or pixelates, and crops, with undo and redo. A screenshot gets a `tape://` ref like a recording, with the front browser tab's URL, console errors and failed requests from the minutes before. Agents read the annotated picture with `get_recording`, and `list_recordings` takes `kind`; the library filters by kind. Change the shortcut under **Settings…**.
 - **Connect Agent…** registers Tape with Antigravity too, in `~/.gemini/config/mcp_config.json`.
 - Tape reads the screen after each recording, on this Mac: it finds the moments the screen visibly changed and, with Apple Vision, the text on screen then, in terminals, native apps and canvases too. Agents get only those frames with `get_frames` mode `changes`, each with its text; `list_recordings` and the viewer's filter search that text. Nothing is downloaded and nothing leaves the Mac.
 - Agent chats get a real title instead of "Inspect Tape reference": once a stopped recording has its title, Tape swaps the copied ref for one that carries it (`tape://42/coupon-returns-422`) if the clipboard still holds the ref, and **Copy Last Tape** copies that one. Agents that can rename their conversation, like T3 Code's, are asked to name it after the recording.
 - The browser extension captures Server-Sent Events (`EventSource` and `fetch` event streams) and WebSocket messages while recording: each connection is one row in the Network tab that opens to its messages with time and direction, and `get_network` / `get_events` list them by index or time window. Each connection keeps its first 500 messages or 256 KB.
+
+### Changed
+
+- `get_frames` no longer takes `saveTo`. Writing frames to disk is its own MCP tool, `save_frames`.
+
+### Fixed
+
+- Agents in Claude Code's plan mode can look at a recording: `get_frames` is now a read-only tool. Plan mode refused it before, so an agent planning from a recording never saw the screen.
 
 ## [0.1.0] - 2026-12-07
 
