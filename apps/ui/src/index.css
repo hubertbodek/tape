@@ -11,7 +11,7 @@
 @custom-variant titlebar (&:where(html[data-native]:not([data-fullscreen]) *));
 
 /*
- * Tape design system, direction "Deck": true neutrals, one lamp red, hairlines, radius 0.
+ * Tape design system, direction "Deck": true neutrals, one lamp red, hairlines, rounded corners.
  * Source of truth: the "Tape Brand" Paper file, page 03 Design system.
  * `record` is the lamp: fills only (dots, playhead, stop button). Red text uses `destructive`, which passes 4.5:1.
  */
@@ -44,7 +44,8 @@
   --chart-3: #5e5e5e;
   --chart-4: #353535;
   --chart-5: #111111;
-  --radius: 0rem;
+  /* rounded-lg (cards, panels, dialog) = --radius = 10px, the corner of the macOS Tape window. Nothing inside the window rounds more. */
+  --radius: 0.625rem;
   /* Curves for UI motion: ease-out for things that enter or respond, ease-in-out for things moving on screen. */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
