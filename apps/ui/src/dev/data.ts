@@ -28,6 +28,8 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
     events: (id) => later(f.events[id] ?? []),
     transcript: (id) => later(f.transcript[id] ?? []),
     ocr: (id) => later(f.ocr?.[id] ?? []),
+    // A rough stand-in for the daemon's count: an overview line per event, plus the header.
+    tokens: (id) => later({ tokens: 120 + (f.events[id]?.length ?? 0) * 30 }),
     rename: (id, title) => {
       const r = find(id);
       if (!r) return fail(`recording ${id} not found`);

@@ -5,6 +5,14 @@ import { countStreams, dropped, dropZone, live, refBase, stored, streams } from 
 import { recordSeeks, seekedTo, seeks, videoReady } from "./player.ts";
 import { describe, test } from "./test.ts";
 
+const tokensLabel = "[data-testid=ref-tokens]";
+const compactNumber = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+/** The viewer's label for a count, ~1.3k tokens, in any case: the tag style shows it in capitals. */
+const shownTokens = (n: number) => new RegExp(`^~${compactNumber.format(n).toLowerCase().replace(".", "\\.")} tokens$`, "i");
+/** What the daemon counts for the recording's ref. */
+const refTokens = async (request: { get(url: string): Promise<{ json(): Promise<unknown> }> }, id: string) =>
+  ((await (await request.get(`/api/recordings/${id}/tokens`)).json()) as { tokens: number }).tokens;
+
 describe("viewer", () => {
   const titleBox = "Recording title";
 
@@ -60,6 +68,29 @@ describe("viewer", () => {
     await screen.getByDisplayValue(title).waitFor();
 
     expect(await streams(browser)).toBe(1);
+  });
+
+  test("the header shows what the copied ref costs an agent, in tokens", async ({ app, browser, request, recording }) => {
+    const tokens = await refTokens(request, recording);
+
+    await app.open(`/r/${recording}`);
+
+    expect(tokens).toBeGreaterThan(100);
+    await expect(browser.locator(tokensLabel)).toHaveText(shownTokens(tokens));
+  });
+
+  test("the token count follows a rename from outside", async ({ app, browser, request, recording }) => {
+    const before = await refTokens(request, recording);
+    await browser.addInitScript(countStreams);
+    await app.open(`/r/${recording}`);
+    await browser.locator(tokensLabel).waitFor();
+    await live(browser);
+
+    // get_recording starts with the title, so a long one costs more; the stream brings the new count.
+    await request.patch(`/api/recordings/${recording}`, { json: { title: "word ".repeat(150).trim() } });
+
+    await expect.poll(() => refTokens(request, recording)).toBeGreaterThan(before + 20);
+    await expect(browser.locator(tokensLabel)).toHaveText(shownTokens(await refTokens(request, recording)));
   });
 
   test("saves a rename typed in the title", async ({ app, request, screen, recording }) => {

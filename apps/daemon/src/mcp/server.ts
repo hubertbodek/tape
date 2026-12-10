@@ -7,11 +7,12 @@ import { z } from "zod";
 import { clock, oneLine, quote } from "../core/format.ts";
 import { evenlySpaced, extractFrame, mapLimit, overviewGrid, visualChanges, type FrameSize } from "../core/media.ts";
 import { filterEvents, paginate, primaryOrigin, renderEvent, summarize, type EventFilter, type RenderOptions } from "../core/query.ts";
-import { lengthLabel, renderScreenshotOverview, scaledImage } from "../core/screenshot.ts";
+import { lengthLabel, scaledImage } from "../core/screenshot.ts";
 import { RecordingNotFoundError, recordingRef, RecordingStore, RefError, type ParsedRecordingRef } from "../core/store.ts";
 import { bodyLines, freshScreenLines, significantScreenChanges, thin } from "../core/screen.ts";
 import { matchScreenText } from "../core/search.ts";
-import { renderOverview, SCREEN_NOTE, screenLine, type ScreenContext } from "../core/timeline.ts";
+import { SCREEN_NOTE, screenLine } from "../core/timeline.ts";
+import { overviewText } from "../core/tokens.ts";
 import { toPlainText, toVtt } from "../core/transcribe.ts";
 import type { IndexedEvent, RecordingMeta, TranscriptSegment } from "../core/types.ts";
 
@@ -171,18 +172,10 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
     return { meta, events, parsed: resolved.parsed };
   }
 
-  async function screenOf(id: string): Promise<ScreenContext> {
-    const [keyframes, ocr] = await Promise.all([store.readKeyframes(id), store.readOcr(id)]);
-    return { keyframes, ocr };
-  }
-
   async function readOverviewResource(uri: URL) {
     try {
       const { meta, events, parsed } = await load(uri.href, { wait: true });
-      const overview =
-        meta.kind === "screenshot"
-          ? renderScreenshotOverview(meta, events, parsed)
-          : renderOverview(meta, events, await store.readTranscript(meta.id), parsed, await screenOf(meta.id));
+      const overview = await overviewText(store, meta, events, parsed);
       return {
         contents: [{ uri: uri.href, mimeType: "text/markdown", text: overview }],
       };
@@ -331,12 +324,12 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
           const image = await scaledImage(store.file(meta.id, "image.png"));
           return {
             content: [
-              { type: "text" as const, text: renderScreenshotOverview(meta, events, parsed) },
+              { type: "text" as const, text: await overviewText(store, meta, events, parsed) },
               { type: "image" as const, data: image.toString("base64"), mimeType: "image/jpeg" },
             ],
           };
         }
-        return text(renderOverview(meta, events, await store.readTranscript(meta.id), parsed, await screenOf(meta.id)));
+        return text(await overviewText(store, meta, events, parsed));
       } catch (err) {
         return fail((err as Error).message);
       }
