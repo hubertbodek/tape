@@ -308,6 +308,34 @@ final class Daemon {
         return try? JSONDecoder().decode(ResolvedRecording.self, from: data)
     }
 
+    /// Dictation's settings (#98); nil when the daemon does not answer.
+    func dictationStatus() async -> DictationStatus? {
+        guard let (data, response) = try? await session.data(from: base.appendingPathComponent("api/dictation")),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? JSONDecoder().decode(DictationStatus.self, from: data)
+    }
+
+    /// Starts loading the Whisper model while the person speaks. Best effort.
+    func warmDictation() async {
+        var req = URLRequest(url: base.appendingPathComponent("api/dictation/warm"))
+        req.httpMethod = "POST"
+        _ = try? await session.data(for: req)
+    }
+
+    /// Sends one dictation's WAV and returns the text. Long enough for whisper-cli to load the model on a slow day.
+    func dictate(wav: Data) async throws -> DictationResult {
+        var req = URLRequest(url: base.appendingPathComponent("api/dictate"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 120
+        req.setValue("audio/wav", forHTTPHeaderField: "content-type")
+        let (data, response) = try await session.upload(for: req, from: wav)
+        if let http = response as? HTTPURLResponse, http.statusCode >= 300 {
+            let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+            throw NSError(domain: "Tape", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg ?? "HTTP \(http.statusCode)"])
+        }
+        return try JSONDecoder().decode(DictationResult.self, from: data)
+    }
+
     // MARK: Screenshots
 
     /// Stores a screenshot: the daemon numbers it, asks the browser in front for the page's recent

@@ -7,6 +7,8 @@ import { useEffect } from "react";
 import {
   api,
   fixtureMode,
+  type DictationPatch,
+  type DictationStatus,
   type Health,
   type ModelState,
   type Recording,
@@ -42,6 +44,7 @@ export const keys = {
   setup: ["setup"] as const,
   titles: ["titles"] as const,
   settings: ["settings"] as const,
+  dictation: ["dictation"] as const,
   /** Asked of the Tape app, not the daemon. */
   captureHotkey: ["native", "captureHotkey"] as const,
 };
@@ -249,6 +252,23 @@ export function useSaveSettings() {
   });
 }
 
+/** Dictation (#98): the shortcut, pasting, cleanup and vocabulary, and whether the model is loaded. */
+export function useDictation() {
+  return useQuery({
+    queryKey: keys.dictation,
+    queryFn: ({ signal }) => api.dictation(signal),
+  });
+}
+
+/** Saves a dictation change; the daemon answers with the new status, which goes straight into the cache. */
+export function useSaveDictation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: DictationPatch) => api.saveDictation(patch),
+    onSuccess: (status) => qc.setQueryData(keys.dictation, status),
+  });
+}
+
 /** The app's screenshot shortcut. Only read where the app can answer (canSetCaptureHotkey). */
 export function useCaptureHotkey({ enabled = true } = {}) {
   return useQuery({
@@ -296,6 +316,8 @@ const STREAM: Record<string, (data: unknown, qc: QueryClient) => void> = {
   },
   // Settings saved, from this window or another one.
   settings: (data, qc) => qc.setQueryData(keys.settings, data as TapeSettings),
+  // Dictation settings saved, from this window or another one.
+  dictation: (data, qc) => qc.setQueryData(keys.dictation, data as DictationStatus),
 };
 
 /**

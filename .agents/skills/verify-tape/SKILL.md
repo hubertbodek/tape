@@ -62,6 +62,7 @@ node $S/journey.ts "$RUN"                 # add --no-speech to skip whisper, --h
 7. First run: starts a second daemon with an empty home and its model URLs on a local fixture server, records before the model exists, then drives `/setup` through a checksum failure, an interrupted download and a resume; checks `/doctor` with a stand-in for the window's bridge and **Connect agent…** (see [`features/setup.md`](features/setup.md)).
 8. Data retention: a third daemon on a seeded older library (no `settings.json`) proves the upgrade's grace period and notice, Settings → Save moving a recording to the Trash, the start pass, and Never (see [`features/retention.md`](features/retention.md)).
 9. A screenshot: a page fails while nothing records, the journey sends a PNG to `POST /api/screenshots` as the app does, and checks the stored files, the browser context, MCP, the editor's save and the viewer (see [`features/screenshots.md`](features/screenshots.md)).
+10. Dictation: a `say` take posted to `/api/dictate` as the app posts it, with and without the vocabulary, back to back on the resident whisper-server, then with cleanup on; the temp audio gone, the library unchanged, and the server stopped with the daemon (see [`features/dictation.md`](features/dictation.md)).
 
 Every check lands in `$RUN/evidence/summary.json`; exit 0 only when all pass.
 

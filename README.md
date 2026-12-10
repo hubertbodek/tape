@@ -76,6 +76,12 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for manual setup, worktrees, and developm
 - **Open Library** (⌘L in the menu) opens the Tape window. Recent recordings in the menu open there too (⌥-click copies the ref). The same library is available at `http://localhost:47823` in any browser.
 - Recordings older than 2 weeks go to the Trash, checked when Tape starts and about once a day. Choose 1 week, 30 days, 90 days or Never under **Settings…** (⌘, or the gear in the window's header, `tape://settings`). A recording that is still recording or processing is never moved.
 
+## Dictation
+
+- Hold **⌃⌥Space**, speak, and let go: Tape types what you said into the app in front, transcribed on your Mac with the same Whisper model. A quick tap keeps listening until you press it again; Esc cancels. Nothing is added to the library, and the audio is deleted once transcribed.
+- Pasting needs the optional Accessibility permission (**Settings… → Dictation → Allow…**); without it Tape copies the text and you press ⌘V. Tape puts your clipboard back after pasting.
+- Under **Settings…** choose the shortcut, hold-to-talk or press-to-toggle, a vocabulary of names and jargon for Whisper, and an optional cleanup by the local AI model that titles recordings. **Copy Last Dictation** in the menu bar copies the last one again.
+
 ## Screenshots
 
 - Press **⌃⌥⌘S** (or menu bar → **Screenshot Area**) and drag over the part of the screen that shows the problem. Space switches to picking a window, Esc cancels. **Screenshot Window** and **Screenshot Full Screen** are in the menu bar, and `open tape://capture`, `tape://capture/window` and `tape://capture/screen` do the same from a script. Change the shortcut under **Settings…** → **Screenshots**.

@@ -1,5 +1,6 @@
 import { chmod, copyFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { processRecording } from "../src/core/process.ts";
@@ -10,6 +11,7 @@ import {
   generateTitle,
   getTitleStatus,
   isLoopbackUrl,
+  ollamaChat,
   pickOllamaModel,
   pullOllamaModel,
   sanitizeTitle,
@@ -176,6 +178,12 @@ describe("local-only guards & Ollama model selection", () => {
     ).toBe("llama3.2:3b");
 
     expect(pickOllamaModel([{ name: "nomic-embed-text:latest", size: 274_000_000 }])).toBeNull();
+    expect(
+      pickOllamaModel([
+        { name: "gpt-oss:120b-cloud", size: 384 },
+        { name: "qwen3-coder:480b", remote_host: "https://ollama.com:443" },
+      ]),
+    ).toBeNull();
   });
 });
 
@@ -257,6 +265,24 @@ describe("generateTitle cascade", () => {
       expect(seen[1]?.think).toBe(false);
     } finally {
       await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+
+  it("never sends text to an Ollama Cloud model, even one set by hand", async () => {
+    let chats = 0;
+    const server = createServer((req, res) => {
+      if (req.url === "/api/chat") chats++;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ message: { content: "ok" } }));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      expect(await ollamaChat("s", "u", { ollamaUrl: url, ollamaModel: "gpt-oss:120b-cloud" }, { numPredict: 8 })).toBeNull();
+      expect(await ollamaChat("s", "u", { ollamaUrl: url, ollamaModel: "gemma3:4b" }, { numPredict: 8 })).toBe("ok");
+      expect(chats).toBe(1);
+    } finally {
+      server.close();
     }
   });
 

@@ -1,5 +1,9 @@
 import AppKit
 
+// The daemon passes both flags for a cleanup, so a build that predates --polish-dictation generates a title instead.
+if CommandLine.arguments.contains("--polish-dictation") {
+    TitleGenerator.runCLI(polish: true)
+}
 if CommandLine.arguments.contains("--generate-title") {
     TitleGenerator.runCLI()
 }

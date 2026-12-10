@@ -22,7 +22,7 @@ jobs:
   build:
     name: build Tape.app without release credentials
     runs-on: macos-15
-    # Every run builds ffmpeg and whisper-cli from source (media-tools.sh).
+    # Every run builds ffmpeg, whisper-cli and whisper-server from source (media-tools.sh).
     timeout-minutes: 45
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -58,7 +58,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       # Only downloads that are checked against a pinned SHA-256 on every use: the Node tarball and the
-      # media tools' source tarballs. ffmpeg, ffprobe and whisper-cli are compiled on every run, because
+      # media tools' source tarballs. ffmpeg, ffprobe, whisper-cli and whisper-server are compiled on every run, because
       # this job signs them and nothing could tell a tampered cached binary from a good one. A tag sees
       # only its own caches and main's. No restore-keys: an older cache would carry every superseded
       # download along.
@@ -189,7 +189,7 @@ jobs:
           if [[ "$NOTARIZE" == true ]]; then
             grep -Fq 'identifier "app.tape.recorder"' "$RUNNER_TEMP/out/designated-requirement.txt"
             SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
-            for CODE in "$APP" "$APP"/Contents/Helpers/{node,ffmpeg,ffprobe,whisper-cli} \
+            for CODE in "$APP" "$APP"/Contents/Helpers/{node,ffmpeg,ffprobe,whisper-cli,whisper-server} \
                 "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "$SPARKLE"; do
               codesign --verify --strict --test-requirement "=anchor apple generic and $LEAF" "$CODE"
               DETAILS="$(codesign -dv --verbose=4 "$CODE" 2>&1)"
@@ -214,7 +214,7 @@ jobs:
             [[ "$(cat "$RUNNER_TEMP/out/designated-requirement.txt")" == "$WANT" ]] ||
               { echo "::error::designated requirement is not: $WANT"; exit 1; }
             # Node keeps its upstream signature on the self-signed path.
-            for t in ffmpeg ffprobe whisper-cli; do
+            for t in ffmpeg ffprobe whisper-cli whisper-server; do
               TOOL="$APP/Contents/Helpers/$t"
               WANT_T="identifier \"app.tape.recorder.$t\" and $LEAF"
               GOT_T="$(codesign -d -r- "$TOOL" 2>/dev/null | sed -n 's/^designated => //p')"

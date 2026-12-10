@@ -1,9 +1,10 @@
 #!/bin/zsh
-# Builds the media tools the release Tape.app ships: ffmpeg and ffprobe (LGPL build) and whisper-cli
-# (whisper.cpp with Metal), arm64, from pinned source tarballs checked against pinned SHA-256s.
+# Builds the media tools the release Tape.app ships: ffmpeg and ffprobe (LGPL build), and whisper-cli and
+# whisper-server (whisper.cpp with Metal; the server keeps the model loaded between dictations), arm64,
+# from pinned source tarballs checked against pinned SHA-256s.
 #
 #   media-tools.sh    build, or reuse the cached build, and print its directory:
-#                     <dir>/bin/{ffmpeg,ffprobe,whisper-cli}  <dir>/licenses/*
+#                     <dir>/bin/{ffmpeg,ffprobe,whisper-cli,whisper-server}  <dir>/licenses/*
 #   media-tools.sh --verify <dir>
 #                     only check a built <dir> the way every build is checked (media-tools.test.sh)
 #
@@ -39,7 +40,7 @@ FFMPEG_FLAGS=(
   --disable-muxers --enable-muxer=image2,image2pipe,wav,rawvideo
 )
 
-# Static libraries and the Metal shaders embedded, so whisper-cli is one file. OpenMP off: Apple's
+# Static libraries and the Metal shaders embedded, so whisper-cli and whisper-server are one file each. OpenMP off: Apple's
 # clang has none and would pick up Homebrew's libomp. GGML_NATIVE off: built for any Apple silicon
 # (clang's arm64 macOS default, apple-m1), not just the build machine's CPU. The rest pins options
 # that are off by default today but would change what gets linked or licensed.
@@ -47,13 +48,13 @@ WHISPER_FLAGS=(
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$MACOS_MIN
   -DWHISPER_BUILD_IS_DEV=OFF -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF
   -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_BLAS=ON -DGGML_ACCELERATE=ON
-  -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF -DWHISPER_COREML=OFF
+  -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=ON -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF -DWHISPER_COREML=OFF
   -DWHISPER_COMMON_FFMPEG=OFF -DGGML_LLAMAFILE=OFF -DGGML_CPU_KLEIDIAI=OFF "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local"
 )
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CACHE="${${TAPE_MEDIA_CACHE:-$HOME/Library/Caches/Tape/media-tools}:a}" # absolute: the build changes directory
-TOOLS=(ffmpeg ffprobe whisper-cli)
+TOOLS=(ffmpeg ffprobe whisper-cli whisper-server)
 LICENSES=(ffmpeg-COPYING.LGPLv2.1 ffmpeg-LICENSE.md ffmpeg-NOTICE.txt whisper.cpp-LICENSE media-tools.sh)
 
 [[ "$(uname -m)" == arm64 ]] || { echo "error: the media tools are built for arm64; build them on Apple silicon" >&2; exit 1; }
@@ -74,7 +75,8 @@ OUT="$CACHE/$({
 } | shasum -a 256 | cut -c1-16)"
 
 # verify <dir>: complete, arm64, system libraries and frameworks only (it must run on a Mac with
-# nothing installed), an LGPL ffmpeg and a whisper-cli with --vad. Run on fresh and cached builds.
+# nothing installed), an LGPL ffmpeg, a whisper-cli with --vad and a whisper-server that listens on a unix socket
+# under a request path (how the daemon runs it). Run on fresh and cached builds.
 # Every probe's exit status is checked: callers run it in a condition, where set -e does not apply.
 verify() {
   local f t libs foreign text
@@ -97,6 +99,10 @@ verify() {
   [[ "$text" == *" rawvideo "* ]] || { echo "ffmpeg has no rawvideo muxer"; return 1; }
   text="$("$1/bin/whisper-cli" --help 2>&1)" || { echo "whisper-cli --help failed"; return 1; }
   [[ "$text" == *--vad* ]] || { echo "whisper-cli has no --vad"; return 1; }
+  text="$("$1/bin/whisper-server" --help 2>&1)" || { echo "whisper-server --help failed"; return 1; }
+  [[ "$text" == *--vad* && "$text" == *--request-path* && "$text" == *"unix socket"* ]] ||
+    { echo "whisper-server lacks --vad, --request-path or unix sockets"; return 1; }
+  grep -q "Yuji Hirose" "$1/licenses/whisper.cpp-LICENSE" || { echo "whisper.cpp-LICENSE lacks the cpp-httplib notice"; return 1; }
 }
 
 # media-tools.sh --verify <dir>: only run verify on a built folder (media-tools.test.sh).
@@ -174,14 +180,23 @@ NOTICE
 
 tar -xzf "$WHISPER_SRC" -C "$WORK"
 step whisper-configure "$CMAKE" -G "Unix Makefiles" -S "$WORK/whisper.cpp-$WHISPER_VERSION" -B "$WORK/whisper-build" "${WHISPER_FLAGS[@]}"
-step whisper-build "$CMAKE" --build "$WORK/whisper-build" --config Release -j "$JOBS" --target whisper-cli
-cp "$WORK/whisper-build/bin/whisper-cli" "$STAGE/bin/"
-strip -x "$STAGE/bin/whisper-cli"
+step whisper-build "$CMAKE" --build "$WORK/whisper-build" --config Release -j "$JOBS" --target whisper-cli whisper-server
+for t in whisper-cli whisper-server; do
+  cp "$WORK/whisper-build/bin/$t" "$STAGE/bin/"
+  strip -x "$STAGE/bin/$t"
+done
 cp "$WORK/whisper.cpp-$WHISPER_VERSION/LICENSE" "$STAGE/licenses/whisper.cpp-LICENSE"
 # YaRN code (ggml/src/ggml-cpu/ops.cpp, ggml/src/ggml-metal/kernels/rope.metal) carries a notice of its own.
 YARN="$(grep -h "Quesnelle" "$WORK/whisper.cpp-$WHISPER_VERSION/ggml/src/ggml-metal/kernels/rope.metal" | sed 's|^// *||')" ||
   { echo "error: the YaRN notice is no longer in rope.metal; update media-tools.sh" >&2; exit 1; }
 print "\nYaRN (ggml/src/ggml-cpu/ops.cpp, ggml/src/ggml-metal/kernels/rope.metal):\n$YARN" >>"$STAGE/licenses/whisper.cpp-LICENSE"
+# whisper-server compiles in cpp-httplib and nlohmann/json, both MIT, whose notices travel with it.
+HTTPLIB="$(sed -n '2,6p' "$WORK/whisper.cpp-$WHISPER_VERSION/examples/server/httplib.h" | sed 's|^// *||')"
+[[ "$HTTPLIB" == *"Yuji Hirose"* && "$HTTPLIB" == *"MIT License"* ]] ||
+  { echo "error: the cpp-httplib notice moved in httplib.h; update media-tools.sh" >&2; exit 1; }
+JSON="$(grep -m1 "SPDX-FileCopyrightText" "$WORK/whisper.cpp-$WHISPER_VERSION/examples/json.hpp" | sed 's|^// *SPDX-FileCopyrightText: *||')"
+[[ "$JSON" == *"Niels Lohmann"* ]] || { echo "error: the nlohmann/json notice moved in json.hpp; update media-tools.sh" >&2; exit 1; }
+print "\ncpp-httplib (examples/server/httplib.h, in whisper-server):\n$HTTPLIB\n\nnlohmann/json (examples/json.hpp, in whisper-server): MIT License, Copyright (c) $JSON" >>"$STAGE/licenses/whisper.cpp-LICENSE"
 
 problem="$(verify "$STAGE")" || { echo "error: $problem" >&2; exit 1; }
 # rename(2) publishes the whole folder at once and fails when another build published first; that

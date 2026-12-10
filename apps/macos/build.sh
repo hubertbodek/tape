@@ -6,7 +6,7 @@
 #   build.sh --hash [dir]          print the dev build's fingerprint and exit (`tape:use` skips a
 #                                  build when the installed app already has it)
 #   build.sh --release [dest-dir]  self-contained build with Node, the daemon, the UI, the extension,
-#                                  ffmpeg and whisper-cli inside (layout: RELEASE.md), written to
+#                                  ffmpeg, whisper-cli and whisper-server inside (layout: RELEASE.md), written to
 #                                  dest-dir/Tape.app (default: <repo>/dist); installs nothing
 #
 # The dev build starts the Node daemon from TapeRoot: a stable link that `npm run tape:use` points
@@ -125,10 +125,10 @@ if [[ "$MODE" == release ]]; then
   cp "$STAGE/node/bin/node" "$HELPERS/node"
   cp "$STAGE/node/LICENSE" "$RES/licenses/node-LICENSE"
 
-  # ffmpeg, ffprobe and whisper-cli: built from pinned sources by media-tools.sh (cached after the
-  # first build), signed with the app's identity. The daemon prefers them to anything on PATH.
+  # ffmpeg, ffprobe, whisper-cli and whisper-server: built from pinned sources by media-tools.sh (cached
+  # after the first build), signed with the app's identity. The daemon prefers them to anything on PATH.
   MEDIA="$("$HERE/media-tools.sh")"
-  for t in ffmpeg ffprobe whisper-cli; do
+  for t in ffmpeg ffprobe whisper-cli whisper-server; do
     cp "$MEDIA/bin/$t" "$HELPERS/$t"
   done
   cp "$MEDIA"/licenses/* "$RES/licenses/"

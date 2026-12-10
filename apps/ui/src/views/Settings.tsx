@@ -11,6 +11,7 @@ import { Header } from "../Header.tsx";
 import { canSetCaptureHotkey } from "../native.ts";
 import { useCaptureHotkey, useChangeCaptureHotkey, useRecordings, useSaveSettings, useSettings } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
+import { DictationSection } from "./Dictation.tsx";
 
 const DAY_MS = 86_400_000;
 
@@ -157,6 +158,9 @@ export function Settings() {
           )}
         </section>
         {canSetCaptureHotkey() && <ScreenshotShortcut />}
+
+        {/* Below retention, which grows when its data arrives: shown once that has happened, so it is never pushed down. */}
+        {settings && list && <DictationSection />}
       </main>
     </>
   );

@@ -22,6 +22,7 @@ import { cp, copyFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { createServer as createNetServer } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -233,6 +234,8 @@ let fresh: ChildProcess | undefined;
 let watchBrowser: import("playwright").Browser | undefined;
 let storeDaemonProc: ChildProcess | undefined;
 let retentionProc: ChildProcess | undefined;
+/** whisper-server processes the dictation check saw (pids); none may outlive the daemon. */
+let dictationServers: string[] = [];
 let models: ReturnType<typeof createServer> | undefined;
 let viteDev: ChildProcess | undefined;
 try {
@@ -1111,14 +1114,22 @@ try {
   check(
     "MCP get_recording folds background polling into one summary line",
     foldedCount >= 3 && foldedCount + listedCount === polls.length,
-    JSON.stringify({ polls: polls.length, folded: foldedCount, listed: listedCount, summary: overview.text.match(/^\+ .*$/m)?.[0] }),
+    JSON.stringify({
+      polls: polls.length,
+      folded: foldedCount,
+      listed: listedCount,
+      summary: overview.text.match(/^\+ .*$/m)?.[0],
+    }),
   );
   check(
     "MCP get_recording still lists the GET /api/me that the Save click caused",
     overview.text.includes(`GET ${SITE}/api/me → 200`),
     overview.text,
   );
-  const allNet = await mcp.callTool({ name: "get_network", arguments: { recording: "tape://1", limit: 1000, format: "json" } });
+  const allNet = await mcp.callTool({
+    name: "get_network",
+    arguments: { recording: "tape://1", limit: 1000, format: "json" },
+  });
   const allNetText = (allNet.content as Array<{ text?: string }>).map((c) => c.text ?? "").join("\n");
   await writeFile(join(EVIDENCE, "mcp", "get_network-all.json"), allNetText + "\n");
   const indexesOf = (list: Array<Record<string, any>>) =>
@@ -1217,7 +1228,12 @@ try {
     anchoredFrame.text,
   );
   const framesDir = join(EVIDENCE, "frames");
-  const savedFrames = await call("save_frames", { recording: "tape://1", at: [1000, 2500], size: "small", saveTo: framesDir });
+  const savedFrames = await call("save_frames", {
+    recording: "tape://1",
+    at: [1000, 2500],
+    size: "small",
+    saveTo: framesDir,
+  });
   const jpegs = await Promise.all(
     [1000, 2500].map(async (ms) => {
       const p = join(framesDir, `${created.id}-${String(ms).padStart(7, "0")}.jpg`);
@@ -1250,7 +1266,16 @@ try {
   const changeMs = [...changes.text.matchAll(/\((\d+) ms\), screen changed/g)].map((m) => Number(m[1]));
   if (changeMs.length) {
     const changesDir = join(EVIDENCE, "frames-changes");
-    await call("save_frames", { recording: "tape://1", at: changeMs, size: "small", saveTo: changesDir }, "save_frames-changes");
+    await call(
+      "save_frames",
+      {
+        recording: "tape://1",
+        at: changeMs,
+        size: "small",
+        saveTo: changesDir,
+      },
+      "save_frames-changes",
+    );
   }
   check(
     "MCP get_frames mode 'changes' returns only the 2 keyframes (not a 12-frame grid), the terminal's with its screen text",
@@ -1306,7 +1331,11 @@ try {
       {
         cwd: join(REPO, "apps", "ui"),
         // Its own pre-bundle cache, never apps/ui's (a developer's `npm run dev` may share it); /api goes to this run.
-        env: { ...process.env, TAPE_PORT: String(PORT), E2E_VITE_CACHE: join(runDir, "vite-cache") },
+        env: {
+          ...process.env,
+          TAPE_PORT: String(PORT),
+          E2E_VITE_CACHE: join(runDir, "vite-cache"),
+        },
         stdio: "ignore",
       },
     );
@@ -1324,7 +1353,12 @@ try {
     const logo = ui.getByRole("link", { name: "Tape, all recordings" });
     await logo.waitFor({ timeout: 30_000 });
     await ui.bringToFront();
-    const reactRec = await api<{ id: string; videoPath: string; startedAtMs: number; ref: string }>("/api/recordings", {
+    const reactRec = await api<{
+      id: string;
+      videoPath: string;
+      startedAtMs: number;
+      ref: string;
+    }>("/api/recordings", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ captureScope: "activeTab" }),
@@ -1332,7 +1366,9 @@ try {
     await sleep(600);
     await logo.click();
     await ui.waitForTimeout(1500);
-    await ui.screenshot({ path: join(EVIDENCE, "ui", "react-dev-viewer-during-recording.png") });
+    await ui.screenshot({
+      path: join(EVIDENCE, "ui", "react-dev-viewer-during-recording.png"),
+    });
     // The last click before stop: the worker's fetch of the clicked button's module (its source map) is held open, and
     // the recording stops while it waits. The click must still be stored, with its components.
     let heldLookup: (() => void) | undefined;
@@ -1390,7 +1426,10 @@ try {
       at.file === "src/router.tsx" &&
         typeof at.line === "number" &&
         !!routerLines[at.line - 1]?.slice((at.column ?? 1) - 1).startsWith("<a "),
-      JSON.stringify({ source: at, line: at.line ? routerLines[at.line - 1] : null }),
+      JSON.stringify({
+        source: at,
+        line: at.line ? routerLines[at.line - 1] : null,
+      }),
     );
     check(
       "the source-map lookups never appear as the page's network traffic",
@@ -1406,7 +1445,10 @@ try {
         typeof lastClick.component?.source?.file === "string",
       JSON.stringify({ lookupHeldAtStop: held, click: lastClick ?? null }),
     );
-    const reactOverview = (await mcp.callTool({ name: "get_recording", arguments: { recording: reactRec.ref } })) as {
+    const reactOverview = (await mcp.callTool({
+      name: "get_recording",
+      arguments: { recording: reactRec.ref },
+    })) as {
       content: Array<{ type: string; text?: string }>;
     };
     const reactText = reactOverview.content.map((c) => c.text ?? "").join("\n");
@@ -1854,7 +1896,9 @@ try {
   await setup.getByRole("button", { name: /^Download/ }).click();
   // The total shows once the server has answered: wait for it, not just for the row to say downloading.
   const progressShown = await setup
-    .locator("[data-model='whisper'][data-status='downloading']", { hasText: /of 2\.1 MB/ })
+    .locator("[data-model='whisper'][data-status='downloading']", {
+      hasText: /of 2\.1 MB/,
+    })
     .locator("[data-slot='progress']")
     .waitFor({ timeout: 10_000 })
     .then(
@@ -2494,8 +2538,8 @@ try {
     path: join(EVIDENCE, "ui", "settings-retention.png"),
     fullPage: true,
   });
-  await retPage
-    .getByRole("button", { name: "Save" })
+  await retention
+    .getByRole("button", { name: "Save", exact: true })
     .click({ timeout: 5_000 })
     .catch(() => {});
   const movedOnSave = await waitFor(async () => (await retTrashed("retold30")) && !(await retIds()).includes("retold30"));
@@ -2636,7 +2680,8 @@ try {
     .click({ timeout: 10_000 })
     .catch(() => {});
   await neverPage
-    .getByRole("button", { name: "Save" })
+    .getByTestId("settings-retention")
+    .getByRole("button", { name: "Save", exact: true })
     .click({ timeout: 5_000 })
     .catch(() => {});
   const neverSaved = await waitFor(async () => (await retSettings())?.retentionDays === null);
@@ -2832,7 +2877,9 @@ try {
     // What has not failed: a response the page may not read (no-cors) and a request the page itself aborted,
     // both with status 0. And a warning that logs an object, whose code must not run on Tape's account.
     const calm = await shotPage.evaluate(async (daemon) => {
-      const opaque = await fetch(`${daemon}/api/health?opaque=1`, { mode: "no-cors" });
+      const opaque = await fetch(`${daemon}/api/health?opaque=1`, {
+        mode: "no-cors",
+      });
       await new Promise((resolve) => {
         const xhr = new XMLHttpRequest();
         xhr.open("GET", "/api/me?aborted=1");
@@ -2949,7 +2996,10 @@ try {
         shotEvents.some(
           (e) => e.kind === "console" && e.message === 'Theme state {"theme":"dark","live":[getter],"toJSON":[function toJSON]}',
         ),
-      JSON.stringify({ calm, events: shotEvents.map((e) => `${e.kind} ${e.status ?? e.level ?? ""} ${e.url ?? e.message ?? ""}`) }),
+      JSON.stringify({
+        calm,
+        events: shotEvents.map((e) => `${e.kind} ${e.status ?? e.level ?? ""} ${e.url ?? e.message ?? ""}`),
+      }),
     );
     const shotRaw = await readFile(join(shotDir, "events.jsonl"), "utf8");
     check(
@@ -2968,12 +3018,21 @@ try {
               args: ["-f", SANDBOX, registered.command, ...registered.args],
               env: { ...tapeEnv, PATH: "/usr/bin:/bin" },
             }
-          : { command: process.execPath, args: [join(REPO, "apps", "daemon", "src", "mcp", "main.ts")], env: tapeEnv },
+          : {
+              command: process.execPath,
+              args: [join(REPO, "apps", "daemon", "src", "mcp", "main.ts")],
+              env: tapeEnv,
+            },
       ),
     );
     const ask = async (name: string, a: Record<string, unknown>, file: string) => {
       const res = (await agent.callTool({ name, arguments: a })) as {
-        content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+        content: Array<{
+          type: string;
+          text?: string;
+          data?: string;
+          mimeType?: string;
+        }>;
       };
       const text = res.content.map((c) => c.text ?? "").join("\n");
       await writeFile(join(EVIDENCE, "mcp", `${file}.txt`), text + "\n");
@@ -3000,7 +3059,10 @@ try {
         !onlyShots.text.includes(`tape://${created.number} `) &&
         onlyRecordings.text.includes(`tape://${created.number}`) &&
         !onlyRecordings.text.includes(`tape://${shot.number}`),
-      JSON.stringify({ screenshots: onlyShots.text.slice(0, 200), recordings: onlyRecordings.text.slice(0, 200) }),
+      JSON.stringify({
+        screenshots: onlyShots.text.slice(0, 200),
+        recordings: onlyRecordings.text.slice(0, 200),
+      }),
     );
     const body = await ask("get_network", { recording: shot.ref, index: [failedSave?.index ?? 0] }, "screenshot-get_network");
     check("screenshot: MCP get_network reads the failed request's body", body.text.includes("db timeout"), body.text.slice(0, 300));
@@ -3015,7 +3077,13 @@ try {
       scale: 2,
       crop: { x: 320, y: 200, width: 640, height: 400 },
       items: [
-        { type: "arrow", from: { x: 400, y: 300 }, to: { x: 700, y: 420 }, color: "#ff3b30", width: 8 },
+        {
+          type: "arrow",
+          from: { x: 400, y: 300 },
+          to: { x: 700, y: 420 },
+          color: "#ff3b30",
+          width: 8,
+        },
         { type: "pixelate", rect: { x: 340, y: 220, width: 200, height: 40 } },
       ],
     };
@@ -3032,7 +3100,10 @@ try {
         waiting.screenshot.annotated === undefined &&
         waitingAnnotations.items.length === 0 &&
         (await readFile(join(shotDir, "image.png"))).equals(png),
-      JSON.stringify({ waiting: waiting.screenshot, items: waitingAnnotations.items.length }),
+      JSON.stringify({
+        waiting: waiting.screenshot,
+        items: waitingAnnotations.items.length,
+      }),
     );
     await api(`/api/recordings/${shot.id}/image?annotations=staged`, {
       method: "PUT",
@@ -3092,7 +3163,11 @@ try {
         forEditor.status === 200 &&
         forEditor.headers.get("cross-origin-resource-policy") === "same-origin" &&
         Buffer.from(await forEditor.arrayBuffer()).equals(png),
-      JSON.stringify({ embedded, status: forEditor.status, policy: forEditor.headers.get("cross-origin-resource-policy") }),
+      JSON.stringify({
+        embedded,
+        status: forEditor.status,
+        policy: forEditor.headers.get("cross-origin-resource-policy"),
+      }),
     );
 
     // A picture of another app: no browser is asked, so nothing of a page behind it comes along.
@@ -3113,7 +3188,11 @@ try {
     await shotViewer.locator("[data-event]").first().waitFor({ timeout: 10_000 });
     const shown = await picture.evaluate(async (img: HTMLImageElement) => {
       await img.decode().catch(() => {});
-      return { width: img.naturalWidth, height: img.naturalHeight, src: new URL(img.src).pathname + new URL(img.src).search };
+      return {
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+        src: new URL(img.src).pathname + new URL(img.src).search,
+      };
     });
     const rowsShown = await shotViewer.locator("[data-event]").count();
     const pageLine = (await shotViewer.locator("[data-testid=screenshot-page]").textContent()) ?? "";
@@ -3134,7 +3213,9 @@ try {
       .locator("button")
       .first()
       .click();
-    await shotViewer.screenshot({ path: join(EVIDENCE, "ui", "screenshot.png") });
+    await shotViewer.screenshot({
+      path: join(EVIDENCE, "ui", "screenshot.png"),
+    });
 
     await shotViewer.goto(`http://localhost:${PORT}/`);
     const cards = shotViewer.locator("[data-slot=card]");
@@ -3143,14 +3224,18 @@ try {
       screenshots: await shotViewer.locator("[data-slot=card][data-kind=screenshot]").count(),
       recordings: await shotViewer.locator("[data-slot=card][data-kind=recording]").count(),
     };
-    await shotViewer.screenshot({ path: join(EVIDENCE, "ui", "library-with-screenshots.png") });
+    await shotViewer.screenshot({
+      path: join(EVIDENCE, "ui", "library-with-screenshots.png"),
+    });
     await shotViewer.getByRole("button", { name: /^Screenshots/ }).click();
     const filtered = {
       screenshots: await shotViewer.locator("[data-slot=card][data-kind=screenshot]").count(),
       recordings: await shotViewer.locator("[data-slot=card][data-kind=recording]").count(),
       all: await cards.count(),
     };
-    await shotViewer.screenshot({ path: join(EVIDENCE, "ui", "library-screenshots-only.png") });
+    await shotViewer.screenshot({
+      path: join(EVIDENCE, "ui", "library-screenshots-only.png"),
+    });
     await shotViewer.getByRole("button", { name: /^Recordings/ }).click();
     const recordingsOnly = await shotViewer.locator("[data-slot=card][data-kind=screenshot]").count();
     check(
@@ -3173,6 +3258,220 @@ try {
   }
 
   await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${created.ref}\n`);
+
+  // 14d. Dictation (#98), as Tape.app drives it: the shortcut posts a 16 kHz mono WAV of the microphone to
+  //      /api/dictate (no Origin) and pastes the text. A `say` voice stands in for the microphone; the shortcut,
+  //      the pill and the paste are the app's (human steps). The audio must be gone afterwards, the library must not
+  //      grow, and back-to-back dictations must reuse the loaded model when whisper-server is there. The vocabulary is
+  //      proven on a name Whisper misspells without it: the same audio gives "Kubrick's" with no vocabulary, "Kubrix" with it.
+  await mkdir(join(EVIDENCE, "dictation"), { recursive: true });
+  const dictTemp = async () => (await readdir(tmpdir())).filter((f) => f.startsWith("tape-dictate-"));
+  const dictStatus = () =>
+    api<{
+      settings: Record<string, unknown> & { vocabulary: string[] };
+      engine: { kind: string; loaded: boolean };
+    }>("/api/dictation");
+  const libraryBefore = (await api<{ id: string }[]>("/api/recordings")).length;
+  const defaults = await dictStatus();
+  check(
+    "dictation: GET /api/dictation answers the defaults (on, hold ⌃⌥Space, paste, no cleanup)",
+    defaults.settings.enabled === true &&
+      defaults.settings.hotkey === "ctrl-opt-space" &&
+      defaults.settings.mode === "hold" &&
+      defaults.settings.autoPaste === true &&
+      defaults.settings.polish === false,
+    JSON.stringify(defaults),
+  );
+  const dictPost = (body: Uint8Array, headers: Record<string, string> = {}) =>
+    fetch(`${BASE}/api/dictate`, {
+      method: "POST",
+      headers: { "content-type": "audio/wav", ...headers },
+      body,
+    });
+  const refused = await dictPost(new TextEncoder().encode("RIFF....WAVEfmt "), {
+    origin: BASE,
+  });
+  const notWav = await dictPost(new TextEncoder().encode("hello"));
+  check(
+    "dictation: /api/dictate takes audio only from the app (a page's Origin → 403, not a WAV → 400)",
+    refused.status === 403 && notWav.status === 400,
+    JSON.stringify({ origin: refused.status, notWav: notWav.status }),
+  );
+  const VOCAB = ["Kubrix", "GitHub"];
+  await api("/api/dictation", {
+    method: "PUT",
+    body: JSON.stringify({ vocabulary: VOCAB }),
+  });
+  const stored = JSON.parse(await readFile(join(env.TAPE_HOME!, "settings.json"), "utf8")) as { dictation?: { vocabulary?: string[] } };
+  check(
+    "dictation: the vocabulary is saved under `dictation` in settings.json",
+    JSON.stringify(stored.dictation?.vocabulary) === JSON.stringify(VOCAB),
+    JSON.stringify(stored.dictation),
+  );
+  // A custom shortcut, as Settings records it (`ctrl+opt+…+<KeyboardEvent.code>`): saved as written, one that
+  // matches a preset saved as the preset, and keys people type with or app shortcuts refused with the reason.
+  const putHotkey = (hotkey: string) =>
+    fetch(`${BASE}/api/dictation`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ hotkey }),
+    });
+  const customRes = await putHotkey("ctrl+opt+KeyK");
+  const customStored = JSON.parse(await readFile(join(env.TAPE_HOME!, "settings.json"), "utf8")) as { dictation?: { hotkey?: string } };
+  const asPreset = (await (await putHotkey("ctrl+shift+Space")).json()) as {
+    settings: { hotkey: string };
+  };
+  const typesText = await putHotkey("shift+KeyK");
+  const appShortcut = await putHotkey("cmd+KeyC");
+  const typesTextError = ((await typesText.json()) as { error?: string }).error ?? "";
+  const appShortcutError = ((await appShortcut.json()) as { error?: string }).error ?? "";
+  check(
+    "dictation: a custom shortcut is saved in settings.json; ⇧K and ⌘C are refused with the reason",
+    customRes.status === 200 &&
+      customStored.dictation?.hotkey === "ctrl+opt+KeyK" &&
+      asPreset.settings.hotkey === "ctrl-shift-space" &&
+      typesText.status === 400 &&
+      typesTextError.includes("types text") &&
+      appShortcut.status === 400 &&
+      appShortcutError.includes("app shortcut"),
+    JSON.stringify({
+      custom: customRes.status,
+      stored: customStored.dictation?.hotkey,
+      asPreset: asPreset.settings.hotkey,
+      typesText: [typesText.status, typesTextError],
+      appShortcut: [appShortcut.status, appShortcutError],
+    }),
+  );
+  await putHotkey("ctrl-opt-space");
+  if (speech) {
+    const aiff = join(runDir, "media", "dictation.aiff");
+    const dwav = join(runDir, "media", "dictation.wav");
+    execFileSync("say", ["-v", VOICE, "-o", aiff, "Um, please ask Kubrix to review the pull request for Tape on GitHub."]);
+    execFileSync(FFMPEG, ["-v", "error", "-y", "-i", aiff, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", dwav]);
+    const audio = new Uint8Array(await readFile(dwav));
+    type Dictated = {
+      text: string;
+      raw: string;
+      engine: string;
+      polished: string | null;
+      ms: { transcribe: number; polish: number };
+    };
+    const tempBefore = await dictTemp();
+    const takes: Dictated[] = [];
+    let servers: string[] = [];
+    // The control: the same audio with no vocabulary.
+    await api("/api/dictation", {
+      method: "PUT",
+      body: JSON.stringify({ vocabulary: [] }),
+    });
+    const control = (await (await dictPost(audio)).json()) as Dictated;
+    await api("/api/dictation", {
+      method: "PUT",
+      body: JSON.stringify({ vocabulary: VOCAB }),
+    });
+    for (let i = 0; i < 2; i++) {
+      const t0 = Date.now();
+      const res = await dictPost(audio);
+      const body = (await res.json()) as Dictated;
+      takes.push({
+        ...body,
+        ms: { ...body.ms, total: Date.now() - t0 } as Dictated["ms"],
+      });
+      if (i === 0) {
+        // Only this run's: the daemon → its /bin/sh watchdog → whisper-server. The user's own Tape may run one too.
+        const procs = execFileSync("ps", ["-axo", "pid=,ppid=,command="], {
+          encoding: "utf8",
+        })
+          .split("\n")
+          .map((l) => l.trim().split(/\s+/))
+          .map(([pid, ppid, ...cmd]) => ({
+            pid: pid!,
+            ppid: ppid!,
+            cmd: cmd.join(" "),
+          }));
+        const watchdogs = new Set(procs.filter((p) => p.ppid === env.TAPE_DAEMON_PID).map((p) => p.pid));
+        servers = procs
+          .filter(
+            (p) =>
+              watchdogs.has(p.ppid) && p.cmd.includes("whisper-server") && p.cmd.includes("--request-path") && !p.cmd.startsWith("/bin/sh"),
+          )
+          .map((p) => p.pid);
+      }
+    }
+    await writeFile(join(EVIDENCE, "dictation", "takes.json"), JSON.stringify({ control, takes }, null, 2) + "\n");
+    const [first, second] = takes;
+    const heard = (t?: Dictated) => !!t && /review the pull request for tape on GitHub/i.test(t.text) && /\bKubrix\b/.test(t.text);
+    check(
+      "dictation: two back-to-back dictations come back as the spoken text, spelled with the vocabulary (Kubrix, which the same audio misses without it)",
+      heard(first) && heard(second) && !/\bKubrix\b/.test(control.text),
+      JSON.stringify({
+        withoutVocabulary: control.text,
+        withVocabulary: takes.map((t) => t.text),
+      }),
+    );
+    const status = await dictStatus();
+    check(
+      "dictation: with whisper-server installed, both use it and the model stays loaded between them",
+      defaults.engine.kind !== "server" || (first?.engine === "server" && second?.engine === "server" && status.engine.loaded),
+      JSON.stringify({
+        kind: defaults.engine.kind,
+        engines: takes.map((t) => t.engine),
+        loaded: status.engine.loaded,
+        ms: takes.map((t) => t.ms),
+      }),
+    );
+    check(
+      "dictation: the audio is deleted once transcribed (no tape-dictate-* left in the daemon's temp folder)",
+      JSON.stringify(await dictTemp()) === JSON.stringify(tempBefore),
+      JSON.stringify({
+        before: tempBefore,
+        after: await dictTemp(),
+        tmp: tmpdir(),
+      }),
+    );
+    check(
+      "dictation: nothing is added to the library",
+      (await api<{ id: string }[]>("/api/recordings")).length === libraryBefore,
+      String(libraryBefore),
+    );
+    await api("/api/dictation", {
+      method: "PUT",
+      body: JSON.stringify({ polish: true }),
+    });
+    const polished = (await (await dictPost(audio)).json()) as Dictated;
+    await writeFile(join(EVIDENCE, "dictation", "polished.json"), JSON.stringify(polished, null, 2) + "\n");
+    check(
+      "dictation: with cleanup on, the local engine (or the filler rules) drops the 'um' and keeps every other word",
+      ["apple", "ollama", "rules"].includes(polished.polished ?? "") &&
+        !/^um\b/i.test(polished.text) &&
+        /^please ask Kubrix to review the pull request for tape on GitHub\.?$/i.test(polished.text),
+      JSON.stringify({
+        polished: polished.polished,
+        raw: polished.raw,
+        text: polished.text,
+        ms: polished.ms,
+      }),
+    );
+    await api("/api/dictation", {
+      method: "PUT",
+      body: JSON.stringify({ polish: false }),
+    });
+    dictationServers = servers;
+  }
+  const settingsPage = await context.newPage();
+  await settingsPage.goto(`${BASE}/settings`);
+  const dictSection = settingsPage.getByTestId("settings-dictation");
+  await dictSection.getByLabel("Vocabulary").waitFor({ timeout: 10_000 });
+  const vocabShown = await dictSection.getByLabel("Vocabulary").inputValue();
+  await dictSection.screenshot({
+    path: join(EVIDENCE, "ui", "settings-dictation.png"),
+  });
+  check(
+    "dictation: Settings shows the dictation section with the saved vocabulary",
+    vocabShown === VOCAB.join("\n"),
+    JSON.stringify(vocabShown),
+  );
+  await settingsPage.close();
 
   // 14. Against a release app: Connect Agent → Add, then the person moves Tape.app to another folder
   //     and opens it. The agent's registration must keep working without registering again.
@@ -3249,6 +3548,16 @@ try {
     bye.status === 202 && !answers,
     JSON.stringify({ status: bye.status, answers }),
   );
+  if (dictationServers.length) {
+    const alive = (pid: string) => spawnSync("kill", ["-0", pid]).status === 0;
+    let left = dictationServers.filter(alive);
+    for (let end = Date.now() + 10_000; left.length && Date.now() < end; await sleep(200)) left = dictationServers.filter(alive);
+    check(
+      "dictation: the daemon's whisper-server stops with it, so no model stays loaded",
+      left.length === 0,
+      JSON.stringify({ dictationServers, left }),
+    );
+  }
 } catch (err) {
   check("journey ran without throwing", false, (err as Error).stack ?? err);
 } finally {
