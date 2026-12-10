@@ -257,10 +257,11 @@ describe("screenshot: daemon and MCP", () => {
     const overview = text(got);
     expect(overview).toContain(`# Tape #${shot.number} (screenshot): Settings — Acme`);
     expect(overview).toContain("Screenshot of a window, 1200×800 px (2× display)");
-    expect(overview).toContain('Page in front: "Settings — Acme" http://localhost:3000/settings');
-    expect(overview).toContain("The picture has no annotations.");
+    expect(overview).toContain('Page: "Settings — Acme" http://localhost:3000/settings');
+    expect(overview).not.toContain("Annotated:");
     expect(overview).toMatch(/\[0:00 #0\] console\.error: Save failed: db timeout/);
-    expect(overview).toMatch(/\[0:03 #1\] POST http:\/\/localhost:3000\/api\/save → 500/);
+    expect(overview).toContain("Origin: http://localhost:3000");
+    expect(overview).toMatch(/\[0:03 #1\] POST \/api\/save → 500/);
     expect(overview).toContain('response body: {"error":"db timeout"}');
     expect(overview).toContain("[0:12] Screenshot taken");
     expect(overview).not.toContain("secret-token");
@@ -403,7 +404,7 @@ describe("screenshot: daemon and MCP", () => {
 
     // An agent gets the flattened picture: 600×400 and green, where the original is 1200×800 and red.
     const got = await call("get_recording", { recording: shot.ref });
-    expect(text(got)).toContain("The user annotated this picture");
+    expect(text(got)).toContain("Annotated:");
     expect(text(got)).toContain("600×400 px");
     const jpeg = Buffer.from(got.content.find((c) => c.type === "image")!.data!, "base64");
     expect(jpegSize(jpeg)).toEqual({ width: 600, height: 400 });
@@ -567,12 +568,12 @@ describe("screenshot: daemon and MCP", () => {
 
   it("list_recordings filters by kind, and search finds a screenshot by its context", async () => {
     const all = text(await call("list_recordings", {}));
-    expect(all).toMatch(/tape:\/\/\d+\S*\s+\S+ \S+\s+screenshot\s+ready/);
+    expect(all).toMatch(/tape:\/\/\d+\s+\S+ \S+\s+screenshot\b/);
     const shots = text(await call("list_recordings", { kind: "screenshot" }));
-    expect(shots.split("\n").every((l) => /\sscreenshot\s/.test(l))).toBe(true);
+    expect(shots.split("\n").every((l) => /\sscreenshot\b/.test(l))).toBe(true);
     const recordings = text(await call("list_recordings", { kind: "recording" }));
-    expect(recordings).not.toMatch(/\sscreenshot\s/);
-    expect(recordings).toMatch(/\(id: [a-z0-9]+\)/);
+    expect(recordings).not.toMatch(/\sscreenshot\b/);
+    expect(recordings).toMatch(/^tape:\/\/\d+\s/m);
     const found = text(await call("list_recordings", { query: "db timeout", kind: "screenshot" }));
     expect(found).toContain("match: [0:00 #0] console.error: Save failed: db timeout");
   });
@@ -618,8 +619,8 @@ describe("screenshot: the store", () => {
     const overview = renderScreenshotOverview({ ...meta, startedAtMs: at }, []);
     expect(overview).toContain("# Tape #7 (screenshot)");
     expect(overview).toContain("Screenshot of the whole display, 400×300 px");
-    expect(overview).toContain("App in front: Finder.");
-    expect(overview).toContain("Browser context: none (no connected browser was in front).");
-    expect(overview).not.toContain("## Context at capture time");
+    expect(overview).toContain("Finder");
+    expect(overview).not.toContain("Browser:");
+    expect(overview).not.toContain("## Context");
   });
 });

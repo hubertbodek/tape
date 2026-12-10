@@ -128,16 +128,158 @@ export async function ocrAt(
 
 const sameText = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
 
+const WORD_RE = /[\p{L}\p{N}]{3,}/gu;
+const NON_ALNUM_RE = /[^\p{L}\p{N}]+/gu;
+const NOISE_ONLY_RE = /^[\W\d:.,/%•·°*<>+=-]+$/;
+const STOP_TIMER_RE = /^[•·.\s]*stop\s+\d+[:.]\s*\d+/i;
+
+const norm = (s: string) => s.toLowerCase().replace(NON_ALNUM_RE, "");
+
+function trigrams(s: string): Set<string> {
+  const n = norm(s);
+  if (n.length < 3) return n ? new Set([n]) : new Set();
+  const out = new Set<string>();
+  for (let i = 0; i <= n.length - 3; i++) out.add(n.slice(i, i + 3));
+  return out;
+}
+
+function wordsOf(lines: readonly string[]): Set<string> {
+  const out = new Set<string>();
+  for (const l of lines) {
+    for (const m of l.toLowerCase().matchAll(WORD_RE)) out.add(m[0]!);
+  }
+  return out;
+}
+
+function isNoiseLine(line: string): boolean {
+  const t = line.trim();
+  if (norm(t).length < 3) return true;
+  if (NOISE_ONLY_RE.test(t) || STOP_TIMER_RE.test(t)) return true;
+  return false;
+}
+
 /**
- * Drops keyframes whose text matches the keyframe kept before them and whose picture barely changed: a moving
- * pointer or a hover. The first keyframe and large visual changes always stay.
+ * OCR lines of a frame, excluding the macOS menu bar band (top 2.5% of a full-display capture, where
+ * Tape's own recording timer ticks every second and Vision jitters on menu titles).
  */
-export function dedupeByText<T extends { changed: number; text: string }>(frames: T[]): T[] {
+export function bodyLines(frame: Pick<OcrFrame, "text"> & { blocks?: OcrBlock[] }): string[] {
+  const blocks = frame.blocks;
+  if (blocks?.length) {
+    const hasMenuBar = blocks.some((b) => b.box.y < 0.02 && b.box.y + b.box.h < 0.032);
+    const yCut = hasMenuBar ? 0.025 : 0;
+    return blocks
+      .filter((b) => b.box.y >= yCut)
+      .map((b) => b.text.trim())
+      .filter(Boolean);
+  }
+  return frame.text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+}
+
+/** Lines in `curr` that are genuinely new vs `prev` (not OCR jitter, not noise, not re-grouped words already on screen). */
+export function freshScreenLines(curr: readonly string[], prev: readonly string[]): string[] {
+  const prevExact = new Set(prev);
+  const prevInfo = prev.map((pl) => ({ n: norm(pl), t: trigrams(pl) })).filter((p) => p.n.length > 0);
+  const prevWords = wordsOf(prev);
+  const out: string[] = [];
+  for (const line of curr) {
+    if (prevExact.has(line) || isNoiseLine(line)) continue;
+    const nl = norm(line);
+    const tl = trigrams(line);
+    if (!tl.size) continue;
+    let matched = false;
+    for (const p of prevInfo) {
+      if ((nl.includes(p.n) || p.n.includes(nl)) && Math.min(nl.length, p.n.length) >= Math.max(nl.length, p.n.length) * 0.55) {
+        matched = true;
+        break;
+      }
+      let inter = 0;
+      for (const g of tl) if (p.t.has(g)) inter++;
+      if (inter / Math.max(tl.size, p.t.size) >= 0.45) {
+        matched = true;
+        break;
+      }
+    }
+    if (matched) continue;
+    // Vision often merges/splits a row of browser tabs into one line when a modal dims it: drop if most words were already on screen.
+    const lineWords = [...line.toLowerCase().matchAll(WORD_RE)].map((m) => m[0]!);
+    if (lineWords.length >= 3) {
+      const seen = lineWords.filter((w) => prevWords.has(w)).length;
+      if (seen / lineWords.length >= 0.65) continue;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+export interface ScreenChange {
+  frame: OcrFrame;
+  /** Lines in this frame that were not on screen at the previous kept change (empty for the first frame). */
+  fresh: string[];
+}
+
+/**
+ * Picks the OCR keyframes where the screen genuinely changed (a modal/tab/view switch, or clean new text
+ * appended to a stable screen like a terminal error), dropping frames caused only by the macOS menu bar
+ * timer or small Vision OCR jitter.
+ */
+export function significantScreenChanges(frames: readonly OcrFrame[]): ScreenChange[] {
+  if (!frames.length) return [];
+  const first = frames[0]!;
+  let anchorLines = bodyLines(first);
+  let anchorWords = wordsOf(anchorLines);
+  const out: ScreenChange[] = [{ frame: first, fresh: [] }];
+
+  for (let i = 1; i < frames.length; i++) {
+    const f = frames[i]!;
+    const lines = bodyLines(f);
+    const words = wordsOf(lines);
+    let shared = 0;
+    for (const w of words) if (anchorWords.has(w)) shared++;
+    const union = words.size + anchorWords.size - shared;
+    const sim = union ? shared / union : 1;
+    const fresh = freshScreenLines(lines, anchorLines);
+    const lineSet = new Set(lines);
+    const exactRetained = anchorLines.length ? anchorLines.filter((l) => lineSet.has(l)).length / anchorLines.length : 0;
+
+    const isMajor = sim < 0.72 && fresh.length > 0;
+    const isCleanAppend = fresh.length > 0 && exactRetained >= 0.9 && fresh.reduce((n, l) => n + norm(l).length, 0) >= 12;
+    if (isMajor || isCleanAppend) {
+      out.push({ frame: f, fresh });
+      anchorLines = lines;
+      anchorWords = words;
+    }
+  }
+  return out;
+}
+
+/**
+ * Drops keyframes whose body text stayed the same as the keyframe kept before them and whose picture barely
+ * changed (a moving pointer, hover, or the macOS menu bar timer ticking). The first keyframe and large visual
+ * changes always stay.
+ */
+export function dedupeByText<T extends { changed: number; text: string; blocks?: OcrBlock[] }>(frames: T[]): T[] {
   const kept: T[] = [];
+  let prevLines: string[] = [];
+  let prevWords = new Set<string>();
   for (const f of frames) {
+    const lines = bodyLines(f);
+    const words = wordsOf(lines);
     const prev = kept[kept.length - 1];
-    if (prev && f.changed < MAJOR_CHANGE && sameText(prev.text, f.text)) continue;
+    if (prev && f.changed < MAJOR_CHANGE) {
+      if (sameText(prevLines.join(" "), lines.join(" "))) continue;
+      if (prevWords.size >= 8 && words.size >= 8) {
+        let shared = 0;
+        for (const w of words) if (prevWords.has(w)) shared++;
+        const sim = shared / (words.size + prevWords.size - shared);
+        if (sim >= 0.85 && freshScreenLines(lines, prevLines).length === 0) continue;
+      }
+    }
     kept.push(f);
+    prevLines = lines;
+    prevWords = words;
   }
   return kept;
 }

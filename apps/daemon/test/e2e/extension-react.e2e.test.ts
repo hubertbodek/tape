@@ -227,8 +227,9 @@ it("records the React component stack and source file of a click, once, and neve
   expect(overview).toContain(`<App > BillingCard > SaveButton> app.jsx:${buttonLine}:`);
   expect(overview).toContain("<CheckoutPage > PaymentForm > PayButton> /Users/dev/shop/src/Checkout.jsx:30:7");
   const user = await text("get_events", { types: ["user"] });
-  expect(user).toContain("component: App > BillingCard > SaveButton");
-  expect(user).toContain(`source: app.jsx:${buttonLine}:`);
+  expect(user).toContain(`<App > BillingCard > SaveButton> app.jsx:${buttonLine}:`);
+  expect(user).toContain("<CheckoutPage > PaymentForm > PayButton> /Users/dev/shop/src/Checkout.jsx:30:7");
+  expect(user).not.toMatch(/^\s*(component|source):/m);
   await client.close();
   await page.close();
 }, 60_000);
