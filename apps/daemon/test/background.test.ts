@@ -183,6 +183,24 @@ describe("backgroundRequests", () => {
     expect(folded(raw)).toEqual(["https://embed.test/widget.html"]);
   });
 
+  it("folds page-load reads after a reload on the same path, and _rsc prefetches on navigation", () => {
+    const reload = [
+      click(1000, { pageUrl: `${SITE}/ads/live` }),
+      navigation(1100, "/ads/live", { transition: "reload" } as Partial<CapturedEvent>),
+      get(1200, "/api/auth/session"),
+      get(1250, "/api/sets"),
+    ];
+    expect(folded(reload)).toEqual(["/api/auth/session", "/api/sets"]);
+
+    const rsc = [
+      click(1000, { pageUrl: `${SITE}/composer` }),
+      get(1010, "/notifications?_rsc=abc123"),
+      get(1015, "/api/validate"),
+      navigation(1050, "/recents"),
+    ];
+    expect(folded(rsc)).toEqual(["/notifications?_rsc=abc123"]);
+  });
+
   it("leaves out assets, which the timeline never listed", () => {
     expect(folded([get(1000, "/logo.png", { resourceType: "image" }), get(1100, "/app.js", { resourceType: "script" })])).toEqual([]);
   });
@@ -221,7 +239,8 @@ describe("timeline with background requests", () => {
   it("still lists every request of a focused moment", () => {
     const focused = renderOverview(meta, events, null, { atMs: 5500 });
     const moment = focused.slice(focused.indexOf("## Focused moment"), focused.indexOf("## Timeline"));
-    expect(moment).toContain("GET https://app.test/api/poll → 200");
+    expect(focused).toContain("Origin: https://app.test");
+    expect(moment).toContain("GET /api/poll → 200");
     expect(moment).toContain("HEAD https://cdn.test/flags.json → 200");
   });
 });
@@ -261,14 +280,16 @@ describe("a busy single-page app (fixtures/github-pr-triage.json)", async () => 
     expect(lines).toContain(`+ ${backgroundRequests(events).length} successful GET requests to 3 hosts (get_network to list them)`);
   });
 
-  it("keeps every failure, mutation, navigation and WebSocket line", () => {
+  it("keeps every failure, mutation, distinct navigation and WebSocket line", () => {
     const failures = events.filter((e) => e.kind === "network" && isFailure(e));
     const mutations = events.filter((e) => e.kind === "network" && e.method !== "GET");
     const navigations = events.filter((e) => e.kind === "navigation");
+    const distinctNavs = navigations.filter((n, i) => i === 0 || n.url !== navigations[i - 1]!.url || n.transition !== "history");
     const sockets = events.filter((e) => e.kind === "network" && e.resourceType === "websocket");
     expect([failures.length, mutations.length, navigations.length, sockets.length]).toEqual([2, 1, 14, 1]);
-    expect([...failures, ...mutations, ...navigations, ...sockets].filter((e) => !hasLine(e))).toEqual([]);
-    expect(overview).toContain("GET https://github.com/example-org/tape/pulls → 200 HTTP/1.1 200 (document, 765 ms)");
+    expect([...failures, ...mutations, ...distinctNavs, ...sockets].filter((e) => !hasLine(e))).toEqual([]);
+    expect(overview).toContain("Origin: https://github.com");
+    expect(overview).toContain("GET /example-org/tape/pulls → 200 (document, 765 ms)");
   });
 
   it("keeps the GET a click on a button caused", () => {

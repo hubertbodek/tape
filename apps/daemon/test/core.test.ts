@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { clock, vttTime } from "../src/core/format.ts";
-import { filterEvents, paginate, renderEvent } from "../src/core/query.ts";
+import { compactSelector, filterEvents, formatUrl, paginate, primaryOrigin, renderEvent, summarize } from "../src/core/query.ts";
 import { dropFallbackDuplicates, indexEvents, parseRecordingRef, recordingRef, RecordingStore, slugifyTitle } from "../src/core/store.ts";
 import { findTool } from "../src/core/media.ts";
 import { buildTimeline, renderOverview } from "../src/core/timeline.ts";
@@ -197,17 +197,54 @@ describe("filterEvents", () => {
 describe("renderEvent", () => {
   const failed = events.find((e) => e.kind === "network" && e.status === 500)!;
   const ok = events.find((e) => e.kind === "network" && e.status === 200)!;
-  it("shows bodies of failed requests by default", () => {
+  it("shows bodies of failed requests by default and strips standard statusText", () => {
     const text = renderEvent(failed);
-    expect(text).toMatch(/^\[0:01 #\d+\] POST http:\/\/localhost:3000\/api\/settings → 500 Internal Server Error \(fetch, 42 ms\)/);
+    expect(text).toMatch(/^\[0:01 #\d+\] POST http:\/\/localhost:3000\/api\/settings → 500 \(fetch, 42 ms\)/);
     expect(text).toContain('response body (application/json): {"error":"db timeout"}');
     expect(text).toContain('request body: {"theme":"dark"}');
     expect(renderEvent(ok)).not.toContain("response body");
   });
-  it("adds headers and every body on request", () => {
-    const text = renderEvent(ok, { bodies: "all", headers: true });
-    expect(text).toContain('response body (application/json): {"id":1}');
-    expect(text).toContain("response headers:");
+  it("adds headers when present, omits empty header blocks, and deduplicates page URLs", () => {
+    const withHeaders = renderEvent(failed, { bodies: "all", headers: true });
+    expect(withHeaders).toContain("request headers:\n      content-type: application/json");
+    expect(withHeaders).toContain("response headers:\n      content-type: application/json");
+    // Empty headers on `ok` emit no `(none)` noise.
+    const noHeaders = renderEvent(ok, { bodies: "all", headers: true });
+    expect(noHeaders).toContain('response body (application/json): {"id":1}');
+    expect(noHeaders).not.toContain("(none)");
+    expect(noHeaders).not.toContain("headers:");
+    // Repeated page URLs are omitted when prevPageUrl matches (including origin with or without trailing slash).
+    const click = events.find((e) => e.kind === "click")!;
+    expect(renderEvent(click, { prevPageUrl: "http://localhost:3000/settings" })).not.toContain("page:");
+    expect(renderEvent(click, { prevPageUrl: "http://localhost:3000/other", origin: "http://localhost:3000" })).toContain(
+      "    page: /settings",
+    );
+    expect(
+      renderEvent({ ...ok, pageUrl: "http://localhost:3000" }, { prevPageUrl: "http://localhost:3000/", origin: "http://localhost:3000" }),
+    ).not.toContain("page:");
+  });
+  it("compacts noisy CSS selector chains while preserving semantic hooks and origin factoring", () => {
+    expect(
+      compactSelector("aside.flex.min-h-0:nth-of-type(2) > div.gap-2 > button.group\\/button.inline-flex:nth-of-type(1)", {
+        hasLabel: true,
+        tag: "button",
+      }),
+    ).toBeUndefined();
+    expect(compactSelector("div.flex > button#save:nth-of-type(1)", { hasLabel: true, tag: "button" })).toBe("button#save");
+    expect(compactSelector('div.flex > button[data-testid="save"]', { hasLabel: true, tag: "button" })).toBe('button[data-testid="save"]');
+    expect(compactSelector("html.h-full > body.bg-background > div.fixed.inset-0:nth-of-type(3)", { hasLabel: false, tag: "div" })).toBe(
+      "div.fixed.inset-0",
+    );
+    expect(primaryOrigin(events)).toBe("http://localhost:3000");
+    expect(formatUrl("http://localhost:3000/api/settings?a=1", { origin: "http://localhost:3000" })).toBe("/api/settings?a=1");
+    expect(formatUrl("wss://localhost:3000/ws", { origin: "http://localhost:3000" })).toBe("wss://localhost:3000/ws");
+    expect(formatUrl(`https://yt.test/qoe?${"a=1&".repeat(100)}`, { maxUrl: 50 })).toMatch(/^https:\/\/yt\.test\/qoe\?.*…$/);
+    expect(
+      summarize(
+        events.find((e) => e.kind === "click")!,
+        { compact: true },
+      ),
+    ).toBe('Clicked <button> "Save" (button#save)');
   });
 });
 
@@ -228,16 +265,57 @@ describe("timeline", () => {
     expect(lines.some((l) => l.includes("rendered settings"))).toBe(false);
     expect(lines.some((l) => l.includes("console.error: Save failed"))).toBe(true);
   });
-  it("renders an overview with a tape:// ref, focused anchors, and guide", () => {
+  it("collapses failed asset directory floods, consecutive identical clicks, and duplicate history navigations", () => {
+    const noisy = indexEvents(
+      [
+        { kind: "navigation", t: START + 100, url: "http://localhost:3000/ads", transition: "reload" },
+        { kind: "navigation", t: START + 150, url: "http://localhost:3000/ads", transition: "history" },
+        { kind: "click", t: START + 500, selector: "div.flex > button.btn", text: "Next", tag: "button", x: 10, y: 20 },
+        { kind: "click", t: START + 600, selector: "div.flex > button.btn", text: "Next", tag: "button", x: 12, y: 22 },
+        {
+          kind: "network",
+          t: START + 800,
+          requestId: "i1",
+          method: "GET",
+          url: "https://cdn.test/thumbs/a1.webp",
+          resourceType: "image",
+          status: 404,
+          statusText: "HTTP/1.1 404",
+          durationMs: 10,
+        },
+        {
+          kind: "network",
+          t: START + 820,
+          requestId: "i2",
+          method: "GET",
+          url: "https://cdn.test/thumbs/b2.webp",
+          resourceType: "image",
+          status: 404,
+          statusText: "HTTP/1.1 404",
+          durationMs: 12,
+        },
+      ],
+      meta,
+    );
+    const lines = buildTimeline(meta, noisy, null, undefined, { origin: "http://localhost:3000" });
+    expect(lines.filter((l) => l.includes("Navigated to"))).toEqual(["[0:00 #0] Navigated to /ads (reload)"]);
+    expect(lines.filter((l) => l.includes("Clicked"))).toEqual(['[0:00 #2] Clicked <button> "Next" (×2, last [0:00 #3])']);
+    expect(lines.filter((l) => l.includes("cdn.test/thumbs/"))).toEqual([
+      "[0:00 #4] GET https://cdn.test/thumbs/a1.webp → 404 (image, 10 ms) (×2 similar, last [0:00 #5])",
+    ]);
+  });
+  it("renders a compact overview with tape:// ref, Origin factoring, and focused anchors", () => {
     const numbered = { ...meta, number: 7, title: "Save failed" };
     const text = renderOverview(numbered, events, transcript);
     expect(text).toContain("# Tape #7: Save failed");
-    expect(text).toContain("Ref: tape://7/save-failed (id: abc123def0)");
+    expect(text).toContain("tape://7 (id: abc123def0)");
+    expect(text).toContain("Origin: http://localhost:3000");
     expect(text).toContain("## Timeline");
-    expect(text).toContain("get_frames");
+    expect(text).toContain("POST /api/settings → 500 (fetch, 42 ms)");
+    expect(text).not.toContain("## Reading more");
     expect(
       renderOverview({ ...meta, captureScope: "activeTab", sources: [{ id: "s", name: "Helium", kind: "chromium" }] }, events, null),
-    ).toContain("Browser capture: Helium (chromium), the active tab only.");
+    ).toContain("Helium (active tab)");
 
     const failed = events.find((e) => e.kind === "network" && e.status === 500)!;
     const focusedEvent = renderOverview(numbered, events, transcript, { eventIndex: failed.index });
@@ -380,8 +458,6 @@ describe("click components", () => {
     expect(renderEvent(click!)).toBe(
       [
         '[0:01 #0] Clicked <button> "Save" (button[data-testid="save"]) at 10,20 · <BillingCard > SaveButton> src/views/Billing.tsx:142:9',
-        "    component: BillingCard > SaveButton",
-        "    source: src/views/Billing.tsx:142:9",
         "    page: http://localhost:5173/billing",
       ].join("\n"),
     );

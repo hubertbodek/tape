@@ -28,10 +28,11 @@ function pageOf(url: string): string {
   }
 }
 
-/** Whether a read fetches `page` itself or something under its path, as a router does before it shows the page. */
+/** Whether a read fetches `page` itself, something under its path, or a Next.js RSC route prefetch. */
 function loads(url: string, page: string): boolean {
   const read = pageOf(url);
   if (read === page) return true;
+  if (/[?&]_rsc=/.test(url)) return true;
   const under = page.endsWith("/") ? page : page + "/";
   // The root is a prefix of every path on its origin, so it claims only itself.
   return URL.parse(under)?.pathname !== "/" && read.startsWith(under);
@@ -87,8 +88,12 @@ export function backgroundRequests(events: IndexedEvent[]): Request[] {
     } else if (e.kind === "navigation") {
       const page = pageOf(e.url);
       tab.page = page;
-      // Without a known page to compare with, the navigation claims nothing and the reads stay listed.
-      if (tab.action?.page !== undefined && page !== tab.action.page) {
+      // A full reload resets the page even when the path stays the same: reads after it are page load, not an earlier click's answer.
+      if (e.transition === "reload") {
+        tab.action = undefined;
+        tab.answers = [];
+      } else if (tab.action?.page !== undefined && page !== tab.action.page) {
+        // Without a known page to compare with, the navigation claims nothing and the reads stay listed.
         if (inWindow) background.push(...tab.answers.filter((read) => loads(read.url, page)));
         tab.action = undefined;
         tab.answers = [];
