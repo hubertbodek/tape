@@ -18,6 +18,7 @@ import {
   type TapeSettings,
   type TitleStatus,
 } from "./api.ts";
+import { native, type CaptureHotkey } from "./native.ts";
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -38,11 +39,14 @@ export const keys = {
   events: (id: string, phase?: "live" | "final") =>
     phase ? (["recording", id, "events", phase] as const) : (["recording", id, "events"] as const),
   transcript: (id: string) => ["recording", id, "transcript"] as const,
+  ocr: (id: string) => ["recording", id, "ocr"] as const,
   agents: ["agents"] as const,
   setup: ["setup"] as const,
   titles: ["titles"] as const,
   settings: ["settings"] as const,
   dictation: ["dictation"] as const,
+  /** Asked of the Tape app, not the daemon. */
+  captureHotkey: ["native", "captureHotkey"] as const,
 };
 
 // Events and transcripts reach 100k rows. Structural sharing would deep-compare them on every refetch,
@@ -103,6 +107,15 @@ export function useTranscript(id: string) {
   });
 }
 
+/** The text on screen at each keyframe (empty without OCR). Refetched with the recording when processing ends. */
+export function useOcr(id: string) {
+  return useQuery({
+    queryKey: keys.ocr(id),
+    queryFn: ({ signal }) => api.ocr(id, signal),
+    ...bulk,
+  });
+}
+
 /** Agent connections can change outside Tape (a config edited by hand), so each open shows the cache and rechecks. */
 export function useAgents() {
   return useQuery({
@@ -133,7 +146,13 @@ export function useModelDownload() {
   });
 }
 
+/**
+ * Writes newer model states, from the stream or the Download button, into the report. A report poll still out was
+ * sent before them and would answer with older ones (a failed download showing again after Download was pressed), so
+ * it is cancelled first; the next poll asks again.
+ */
 function setModels(qc: QueryClient, models: ModelState[]) {
+  void qc.cancelQueries({ queryKey: keys.setup });
   qc.setQueryData<SetupReport>(keys.setup, (r) => r && { ...r, models });
 }
 
@@ -247,6 +266,29 @@ export function useSaveDictation() {
   return useMutation({
     mutationFn: (patch: DictationPatch) => api.saveDictation(patch),
     onSuccess: (status) => qc.setQueryData(keys.dictation, status),
+  });
+}
+
+/** The app's screenshot shortcut. Only read where the app can answer (canSetCaptureHotkey). */
+export function useCaptureHotkey({ enabled = true } = {}) {
+  return useQuery({
+    queryKey: keys.captureHotkey,
+    queryFn: () => native.captureHotkey(),
+    enabled,
+    // The shortcut only changes through the mutation below.
+    staleTime: Infinity,
+  });
+}
+
+/**
+ * Changes the screenshot shortcut: "record" takes the next shortcut typed in the window (Escape keeps the old
+ * one), "reset" goes back to the default. The app answers with the shortcut in use, or rejects with why.
+ */
+export function useChangeCaptureHotkey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (action: "record" | "reset") => (action === "record" ? native.recordCaptureHotkey() : native.resetCaptureHotkey()),
+    onSuccess: (hotkey) => qc.setQueryData<CaptureHotkey | null>(keys.captureHotkey, hotkey),
   });
 }
 

@@ -1,12 +1,15 @@
 import { useState } from "react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Field, FieldContent, FieldLabel, FieldTitle } from "@/components/ui/field";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Kbd } from "@/components/ui/kbd";
 import { toast } from "@/components/ui/toast";
-import { cn } from "@/lib/utils";
 import type { Recording, RetentionDays } from "../api.ts";
 import { count, day } from "../format.ts";
 import { Header } from "../Header.tsx";
-import { useRecordings, useSaveSettings, useSettings } from "../queries.ts";
+import { canSetCaptureHotkey } from "../native.ts";
+import { useCaptureHotkey, useChangeCaptureHotkey, useRecordings, useSaveSettings, useSettings } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
 import { DictationSection } from "./Dictation.tsx";
 
@@ -21,6 +24,7 @@ const CHOICES: { days: RetentionDays; label: string }[] = [
   { days: null, label: "Never" },
 ];
 const DEFAULT_DAYS: RetentionDays = 14;
+const choiceKey = (days: RetentionDays): string => (days === null ? "never" : String(days));
 
 export const retentionLabel = (days: RetentionDays): string => CHOICES.find((c) => c.days === days)?.label ?? `${days} days`;
 
@@ -79,7 +83,7 @@ export function Settings() {
           </Alert>
         )}
 
-        <section data-testid="settings-retention" className="flex flex-col gap-3 border bg-card p-5">
+        <section data-testid="settings-retention" className="flex flex-col gap-3 rounded-lg border bg-card p-5">
           <h2 className="type-heading">Data retention</h2>
           <p className="type-body-sm text-muted-foreground">
             Recordings hold video, your voice and the browser's network and console. Tape moves those older than this to the Trash, the way
@@ -89,36 +93,32 @@ export function Settings() {
               section waits for them instead of growing under the reader (the same rule as /setup). */}
           {settings && list ? (
             <>
-              <fieldset className="flex flex-col gap-1" disabled={saving}>
-                <legend className="sr-only">Keep recordings for</legend>
+              <RadioGroup
+                aria-label="Keep recordings for"
+                disabled={saving}
+                value={choice === undefined ? null : choiceKey(choice)}
+                onValueChange={(v) => {
+                  const next = CHOICES.find((c) => choiceKey(c.days) === v);
+                  if (next) setDraft(next.days);
+                }}
+              >
                 {CHOICES.map((c) => (
-                  <label
-                    key={String(c.days)}
-                    data-retention={c.days ?? "never"}
-                    className={cn(
-                      "flex cursor-pointer items-center gap-3 border px-3 py-2 type-body-sm",
-                      choice === c.days ? "border-foreground/40 bg-muted" : "border-transparent hover:bg-muted/60",
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="retention"
-                      className="accent-foreground"
-                      checked={choice === c.days}
-                      onChange={() => setDraft(c.days)}
-                    />
-                    <span className="flex-1">
-                      {c.label}
-                      {c.days === DEFAULT_DAYS && <span className="text-muted-foreground"> (default)</span>}
-                    </span>
-                    {c.days !== null && (
-                      <span className="text-muted-foreground">
-                        {pastLimit(list, c.days) ? `${count(pastLimit(list, c.days))} older than this` : ""}
-                      </span>
-                    )}
-                  </label>
+                  <FieldLabel key={choiceKey(c.days)} data-retention={choiceKey(c.days)}>
+                    <Field orientation="horizontal">
+                      <RadioGroupItem value={choiceKey(c.days)} />
+                      <FieldContent>
+                        <FieldTitle>
+                          {c.label}
+                          {c.days === DEFAULT_DAYS && <span className="text-muted-foreground">(default)</span>}
+                        </FieldTitle>
+                      </FieldContent>
+                      {c.days !== null && pastLimit(list, c.days) > 0 && (
+                        <span className="type-body-sm text-muted-foreground">{count(pastLimit(list, c.days))} older than this</span>
+                      )}
+                    </Field>
+                  </FieldLabel>
                 ))}
-              </fieldset>
+              </RadioGroup>
               {settings.retentionStartsAt && !dirty && (
                 <p data-testid="retention-starts" className="type-body-sm text-muted-foreground">
                   This library is older than the setting, so nothing is moved before {day(settings.retentionStartsAt)}
@@ -157,11 +157,52 @@ export function Settings() {
             )
           )}
         </section>
+        {canSetCaptureHotkey() && <ScreenshotShortcut />}
 
         {/* Below retention, which grows when its data arrives: shown once that has happened, so it is never pushed down. */}
         {settings && list && <DictationSection />}
       </main>
     </>
+  );
+}
+
+/** The global shortcut that takes a screenshot. The Tape app holds it, so the section shows only in its window. */
+function ScreenshotShortcut() {
+  const { data: hotkey } = useCaptureHotkey();
+  const change = useChangeCaptureHotkey();
+  const recording = change.isPending && change.variables === "record";
+  const act = (action: "record" | "reset") =>
+    change.mutate(action, {
+      onSuccess: (next) => next && toast.success(`Screenshot shortcut: ${next.display}`),
+      // WebKit puts the app's refusal in the message of the rejection.
+      onError: (err) => toast.error(err.message || "The shortcut was not changed"),
+    });
+  return (
+    <section data-testid="settings-screenshots" className="flex flex-col gap-3 rounded-lg border bg-card p-5">
+      <h2 className="type-heading">Screenshots</h2>
+      <p className="type-body-sm text-muted-foreground">
+        The shortcut starts a screenshot of an area from any app; Space switches to picking a window. The Tape menu also takes a window or
+        the full screen. A screenshot is stored like a recording, with the browser tab's recent errors, and follows the retention above.
+      </p>
+      <div className="flex flex-wrap items-center gap-3 border-t pt-4">
+        <span className="type-body-sm">Shortcut</span>
+        {/* The shortcut keeps its place while the app answers, so the buttons do not shift. */}
+        {/* oxlint-disable-next-line shadcn/no-restyle -- also shows "Type a shortcut…" while recording one, so it is wider and in body text */}
+        <Kbd data-testid="capture-hotkey" className="h-6 min-w-24 px-2 type-body-sm">
+          {recording ? "Type a shortcut…" : (hotkey?.display ?? "")}
+        </Kbd>
+        {hotkey && !hotkey.registered && !recording && (
+          <span className="type-body-sm text-destructive">macOS refused it; pick another.</span>
+        )}
+        <span className="flex-1" />
+        <Button variant="outline" disabled={change.isPending} onClick={() => act("record")}>
+          {recording ? "Esc to cancel" : "Change…"}
+        </Button>
+        <Button variant="ghost" disabled={change.isPending || !hotkey || hotkey.isDefault} onClick={() => act("reset")}>
+          Reset
+        </Button>
+      </div>
+    </section>
   );
 }
 

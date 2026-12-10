@@ -1,17 +1,7 @@
 // The viewer's player: state mirrored from a bare <video>, the view modes around it (default, theater, full screen,
 // side panel, tape size, captions), the keyboard map, the transport bar and the shortcut sheet.
 // Design: docs/design/viewer-player on t3/design-player-view-modes (issue #9).
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent,
-  type ReactElement,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactElement, type ReactNode, type RefObject } from "react";
 import {
   CaptionsIcon,
   CheckIcon,
@@ -40,7 +30,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
+import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
+import { Toggle } from "@/components/ui/toggle";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { clock, count, durationClock } from "../format.ts";
@@ -68,13 +61,16 @@ export function usePlayer(video: RefObject<HTMLVideoElement | null>) {
   const [volume, setVolume] = useState(1);
   const [rate, setRate] = useState(1);
 
+  // Also called right where the player sets the volume: volumechange comes as a task of its own, and a second key or
+  // click on the slider before it arrives would step from the old volume.
+  const mirrorVolume = useCallback((v: HTMLVideoElement) => {
+    setMuted(v.muted);
+    setVolume(v.volume);
+  }, []);
   const videoProps = {
     onPlay: () => setPaused(false),
     onPause: () => setPaused(true),
-    onVolumeChange: (e: { currentTarget: HTMLVideoElement }) => {
-      setMuted(e.currentTarget.muted);
-      setVolume(e.currentTarget.volume);
-    },
+    onVolumeChange: (e: { currentTarget: HTMLVideoElement }) => mirrorVolume(e.currentTarget),
     onRateChange: (e: { currentTarget: HTMLVideoElement }) => setRate(e.currentTarget.playbackRate),
   };
 
@@ -90,15 +86,17 @@ export function usePlayer(video: RefObject<HTMLVideoElement | null>) {
     if (!v) return;
     v.muted = !v.muted;
     if (!v.muted && v.volume === 0) v.volume = 1;
-  }, [video]);
+    mirrorVolume(v);
+  }, [video, mirrorVolume]);
   const changeVolume = useCallback(
     (to: number) => {
       const v = video.current;
       if (!v) return;
       v.volume = Math.min(1, Math.max(0, Math.round(to * 100) / 100));
       v.muted = v.volume === 0;
+      mirrorVolume(v);
     },
-    [video],
+    [video, mirrorVolume],
   );
   const changeRate = useCallback(
     (to: number) => {
@@ -135,6 +133,8 @@ type Prefs = {
   lastTape: Record<Mode, Collapsed>;
   captions: boolean;
   zoom: number;
+  /** The expanded tape scrolls with the playhead while it plays. */
+  follow: boolean;
 };
 
 const PREFS: Prefs = {
@@ -143,6 +143,7 @@ const PREFS: Prefs = {
   lastTape: { default: "tracks", theater: "tracks", full: "bar" },
   captions: true,
   zoom: 1,
+  follow: true,
 };
 const PREFS_KEY = "tape.viewer";
 const MODES: Mode[] = ["default", "theater", "full"];
@@ -162,6 +163,7 @@ function loadPrefs(): Prefs {
     lastTape: per("lastTape", (v): v is Collapsed => v === "bar" || v === "tracks"),
     captions: typeof raw.captions === "boolean" ? raw.captions : PREFS.captions,
     zoom: typeof raw.zoom === "number" && raw.zoom >= 1 && raw.zoom <= ZOOM_MAX ? raw.zoom : PREFS.zoom,
+    follow: typeof raw.follow === "boolean" ? raw.follow : PREFS.follow,
   };
 }
 
@@ -239,6 +241,7 @@ export function useView() {
       setPrefs((p) => ({ ...p, zoom: Math.min(ZOOM_MAX, Math.max(1, typeof z === "function" ? z(p.zoom) : z)) })),
     [],
   );
+  const setFollow = useCallback((follow: boolean) => setPrefs((p) => ({ ...p, follow })), []);
 
   return {
     mode,
@@ -246,6 +249,7 @@ export function useView() {
     tape: prefs.tape[mode],
     captions: prefs.captions,
     zoom: prefs.zoom,
+    follow: prefs.follow,
     setMode,
     toggleFull,
     toggleTheater,
@@ -254,6 +258,7 @@ export function useView() {
     toggleTape,
     toggleCaptions,
     setZoom,
+    setFollow,
   };
 }
 
@@ -415,9 +420,6 @@ export function Tip({ label, keys = [], children }: { label: string; keys?: stri
   );
 }
 
-const KEY_BUTTON =
-  "text-muted-foreground hover:text-foreground aria-checked:bg-muted aria-checked:text-foreground aria-pressed:bg-muted aria-pressed:text-foreground";
-
 export type Stats = { events: number; failed: number; errors: number };
 
 export function StatLine({ stats, className }: { stats: Stats; className?: string }) {
@@ -484,7 +486,7 @@ export function Transport({
       </span>
       {onCopyMoment && (
         <Tip label={momentRef ? `Copy ${momentRef}` : "Copy moment ref"} keys={["⇧", "C"]}>
-          <Button variant="ghost" size="icon-sm" aria-label="Copy moment ref" className={cn(KEY_BUTTON, "mr-1")} onClick={copyMoment}>
+          <Button variant="ghost" size="icon-sm" aria-label="Copy moment ref" className="mr-1" onClick={copyMoment}>
             {copiedMoment ? <CheckIcon className="text-success" /> : <CopyIcon />}
           </Button>
         </Tip>
@@ -492,16 +494,9 @@ export function Transport({
       <span className="flex-1" />
       <StatLine stats={stats} className="v-stats mr-3" />
       <Tip label={view.captions ? "Hide captions" : "Show captions"} keys={["C"]}>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Captions"
-          aria-pressed={view.captions}
-          className={KEY_BUTTON}
-          onClick={view.toggleCaptions}
-        >
+        <Toggle size="icon" aria-label="Captions" pressed={view.captions} onPressedChange={view.toggleCaptions}>
           <CaptionsIcon />
-        </Button>
+        </Toggle>
       </Tip>
       <SpeedMenu rate={rate} onRate={player.changeRate} />
       <Tip label={!hasAudio ? "No audio" : silent ? "Unmute" : "Mute"} keys={hasAudio ? ["M"] : []}>
@@ -510,7 +505,6 @@ export function Transport({
           size="icon"
           aria-label={silent ? "Unmute" : "Mute"}
           aria-disabled={!hasAudio || undefined}
-          className={cn(KEY_BUTTON, !hasAudio && "opacity-50")}
           onClick={() => hasAudio && player.toggleMute()}
         >
           {silent ? <VolumeXIcon /> : <Volume2Icon />}
@@ -526,63 +520,33 @@ export function Transport({
         value={[silent ? 0 : Math.round(volume * 100)]}
         onValueChange={(v) => player.changeVolume((Array.isArray(v) ? v[0]! : v) / 100)}
       />
-      <span className="mx-1.5 h-5 w-px shrink-0 bg-border" />
-      <div role="radiogroup" aria-label="Tape size" className="flex gap-0.5" onKeyDown={radioKeys(view)}>
+      <Separator orientation="vertical" className="mx-1.5 h-5 data-vertical:self-center" />
+      <SegmentedControl aria-label="Tape size" value={view.tape} onValueChange={(size) => size && view.setTape(size as TapeSize)}>
         {SIZE_BUTTONS.map((b) => (
           <Tip key={b.size} label={b.label} keys={b.keys}>
-            <Button
-              variant="ghost"
-              size="icon"
-              role="radio"
-              aria-label={b.label}
-              aria-checked={view.tape === b.size}
-              tabIndex={view.tape === b.size ? 0 : -1}
-              className={KEY_BUTTON}
-              onClick={() => view.setTape(b.size)}
-            >
+            <SegmentedControlItem size="icon" value={b.size} aria-label={b.label}>
               {b.icon}
-            </Button>
+            </SegmentedControlItem>
           </Tip>
         ))}
-      </div>
-      <span className="mx-1.5 h-5 w-px shrink-0 bg-border" />
+      </SegmentedControl>
+      <Separator orientation="vertical" className="mx-1.5 h-5 data-vertical:self-center" />
       <Tip label={view.panel ? "Hide side panel" : "Show side panel"} keys={["P"]}>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Side panel"
-          aria-pressed={view.panel}
-          className={KEY_BUTTON}
-          onClick={view.togglePanel}
-        >
+        <Toggle size="icon" aria-label="Side panel" pressed={view.panel} onPressedChange={view.togglePanel}>
           <PanelRightIcon />
-        </Button>
+        </Toggle>
       </Tip>
       {!full && (
         <Tip label="Theater mode" keys={["T"]}>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Theater mode"
-            aria-pressed={view.mode === "theater"}
-            className={KEY_BUTTON}
-            onClick={view.toggleTheater}
-          >
+          <Toggle size="icon" aria-label="Theater mode" pressed={view.mode === "theater"} onPressedChange={view.toggleTheater}>
             <RectangleHorizontalIcon />
-          </Button>
+          </Toggle>
         </Tip>
       )}
       <Tip label={full ? "Exit full screen" : "Full screen"} keys={["F"]}>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={full ? "Exit full screen" : "Full screen"}
-          aria-pressed={full}
-          className={KEY_BUTTON}
-          onClick={view.toggleFull}
-        >
+        <Toggle size="icon" aria-label={full ? "Exit full screen" : "Full screen"} pressed={full} onPressedChange={view.toggleFull}>
           {full ? <MinimizeIcon /> : <MaximizeIcon />}
-        </Button>
+        </Toggle>
       </Tip>
     </div>
   );
@@ -628,13 +592,7 @@ function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => v
     >
       <Tooltip delay={400}>
         <TooltipTrigger
-          render={
-            <DropdownMenuTrigger
-              render={
-                <Button variant="ghost" size="sm" aria-label={`Playback speed ${rate}×`} className={cn(KEY_BUTTON, "h-8 px-2 type-tag")} />
-              }
-            />
-          }
+          render={<DropdownMenuTrigger render={<Button variant="ghost" size="sm" aria-label={`Playback speed ${rate}×`} />} />}
         >
           {rate}×
         </TooltipTrigger>
@@ -650,10 +608,10 @@ function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => v
         className="w-36 duration-150 ease-(--ease-out) data-closed:animate-none!"
       >
         <DropdownMenuGroup>
-          <DropdownMenuLabel className="type-label">Speed</DropdownMenuLabel>
+          <DropdownMenuLabel>Speed</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={String(rate)} onValueChange={(v) => onRate(Number(v))}>
             {RATES.map((r) => (
-              <DropdownMenuRadioItem key={r} value={String(r)} closeOnSelect className="type-code">
+              <DropdownMenuRadioItem key={r} value={String(r)} closeOnSelect>
                 {r}×
               </DropdownMenuRadioItem>
             ))}
@@ -662,19 +620,4 @@ function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => v
       </DropdownMenuContent>
     </DropdownMenu>
   );
-}
-
-/** Arrow keys move between the tape sizes, as in any radio group, instead of seeking the video. */
-function radioKeys(view: View) {
-  return (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    const by = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
-    if (!by || e.shiftKey) return;
-    e.preventDefault();
-    const sizes = SIZE_BUTTONS.map((b) => b.size);
-    const radios = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=radio]")];
-    const from = radios.indexOf(document.activeElement as HTMLElement);
-    const next = sizes[((from < 0 ? sizes.indexOf(view.tape) : from) + by + sizes.length) % sizes.length]!;
-    view.setTape(next);
-    radios[sizes.indexOf(next)]?.focus();
-  };
 }

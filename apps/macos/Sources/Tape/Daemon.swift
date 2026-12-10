@@ -19,8 +19,26 @@ struct RecordingSummary: Decodable {
     let status: String
     let link: String
     let ref: String?
+    /// "screenshot" for a screenshot; absent on recordings made before screenshots existed.
+    let kind: String?
 
     var agentRef: String { ref ?? link }
+    var isScreenshot: Bool { kind == "screenshot" }
+}
+
+/// What POST /api/screenshots answers with.
+struct CreatedScreenshot: Decodable {
+    let id: String
+    let number: Int?
+    let link: String
+    let ref: String?
+
+    var agentRef: String { ref ?? link }
+}
+
+/// How a screenshot was framed (ScreenshotMode in apps/daemon/src/core/types.ts).
+enum CaptureMode: String {
+    case area, window, screen
 }
 
 struct ResolvedRecording: Decodable {
@@ -167,6 +185,8 @@ final class Daemon {
         env["PATH"] = launch.path + ":" + (env["PATH"] ?? "")
         // The stable link to the live checkout; the daemon registers MCP servers with paths under it.
         env["TAPE_ROOT"] = launch.root
+        // This binary reads screen text for the daemon (`Tape --ocr`, TextRecognizer.swift); it is the same build, so it knows the flag.
+        if let binary = Bundle.main.executablePath { env["TAPE_APP_BINARY"] = binary }
         p.environment = env
         p.standardOutput = log
         p.standardError = log
@@ -218,10 +238,11 @@ final class Daemon {
     static func waitUntilIdle(
         timeout: TimeInterval = 30 * 60,
         poll: UInt64 = 1_000_000_000,
+        now: () -> Date = Date.init,
         processing: () async -> Int?
     ) async {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline, let jobs = await processing(), jobs > 0 {
+        let deadline = now().addingTimeInterval(timeout)
+        while now() < deadline, let jobs = await processing(), jobs > 0 {
             try? await Task.sleep(nanoseconds: poll)
         }
     }
@@ -267,6 +288,16 @@ final class Daemon {
         return Array(all.prefix(limit))
     }
 
+    /// One recording, with its ref named after its title once processing gave it one. nil when the daemon does not
+    /// answer; throws when the recording is gone (404).
+    func recording(id: String) async throws -> RecordingSummary? {
+        guard let (data, response) = try? await session.data(from: base.appendingPathComponent("api/recordings/\(id)")) else { return nil }
+        let status = (response as? HTTPURLResponse)?.statusCode
+        if status == 404 { throw NSError(domain: "Tape", code: 404) }
+        guard status == 200 else { return nil }
+        return try? JSONDecoder().decode(RecordingSummary.self, from: data)
+    }
+
     /// Resolves a tape:// ref (number, slug, @time, #event, latest, id) through the daemon into a viewer path.
     func resolve(ref: String) async -> ResolvedRecording? {
         var comps = URLComponents(url: base.appendingPathComponent("api/resolve"), resolvingAgainstBaseURL: false)
@@ -305,17 +336,65 @@ final class Daemon {
         return try JSONDecoder().decode(DictationResult.self, from: data)
     }
 
+    // MARK: Screenshots
+
+    /// Stores a screenshot: the daemon numbers it, asks the browser in front for the page's recent
+    /// errors and failed requests, and answers at once. `app` is the application in front, which says
+    /// which browser to ask.
+    func createScreenshot(png: Data, mode: CaptureMode, scale: Double, activeTabOnly: Bool, app: String?, capturedAtMs: Double) async throws -> CreatedScreenshot {
+        var query = [
+            URLQueryItem(name: "mode", value: mode.rawValue),
+            URLQueryItem(name: "scale", value: String(scale)),
+            URLQueryItem(name: "scope", value: activeTabOnly ? "activeTab" : "allTabs"),
+            URLQueryItem(name: "capturedAtMs", value: String(Int(capturedAtMs))),
+        ]
+        if let app { query.append(URLQueryItem(name: "app", value: app)) }
+        let data = try await send("POST", "api/screenshots", query: query, body: png, contentType: "image/png")
+        return try JSONDecoder().decode(CreatedScreenshot.self, from: data)
+    }
+
+    /// The screenshot as it was taken, before any annotation.
+    func screenshotOriginal(id: String) async throws -> Data {
+        try await send("GET", "api/recordings/\(id)/original.png")
+    }
+
+    func screenshotAnnotations(id: String) async throws -> AnnotationDocument {
+        try JSONDecoder().decode(AnnotationDocument.self, from: try await send("GET", "api/recordings/\(id)/annotations"))
+    }
+
+    /// Saves what the editor made. The annotations go first and wait at the daemon; the flattened picture
+    /// then publishes both. A save that fails halfway changes nothing, so the annotations the editor opens
+    /// next time are always the ones the stored picture was drawn from.
+    func saveScreenshot(id: String, image: Data, annotations: AnnotationDocument) async throws {
+        _ = try await send(
+            "PUT", "api/recordings/\(id)/annotations", query: [URLQueryItem(name: "staged", value: "1")],
+            body: try JSONEncoder().encode(annotations), contentType: "application/json")
+        _ = try await send(
+            "PUT", "api/recordings/\(id)/image", query: [URLQueryItem(name: "annotations", value: "staged")],
+            body: image, contentType: "image/png")
+    }
+
     private func post<T: Decodable>(_ path: String, body: [String: Any]) async throws -> T {
-        var req = URLRequest(url: base.appendingPathComponent(path))
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "content-type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let data = try await send("POST", path, body: try JSONSerialization.data(withJSONObject: body), contentType: "application/json", timeout: 5)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    /// One request to the daemon. An answer of 300 or above throws, with the daemon's `error` as the message.
+    private func send(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil, contentType: String? = nil, timeout: TimeInterval = 30) async throws -> Data {
+        var components = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)
+        if !query.isEmpty { components?.queryItems = query }
+        guard let url = components?.url else { throw URLError(.badURL) }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.timeoutInterval = timeout
+        if let contentType { req.setValue(contentType, forHTTPHeaderField: "content-type") }
+        req.httpBody = body
         let (data, response) = try await session.data(for: req)
         if let http = response as? HTTPURLResponse, http.statusCode >= 300 {
             let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
             throw NSError(domain: "Tape", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg ?? "HTTP \(http.statusCode)"])
         }
-        return try JSONDecoder().decode(T.self, from: data)
+        return data
     }
 }
 

@@ -1,10 +1,12 @@
-import { useState } from "react";
-import { DownloadIcon, MinusIcon, PlusIcon, RefreshCwIcon, ShieldCheckIcon } from "lucide-react";
+import { DownloadIcon, RefreshCwIcon, ShieldCheckIcon } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Field, FieldContent, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
+import { Progress } from "@/components/ui/progress";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import type { TitleStatus } from "../api.ts";
@@ -40,6 +42,9 @@ export function LocalTitles({ open, onClose }: { open: boolean; onClose: () => v
   );
 }
 
+// The radio value for "no model chosen". Ollama model names cannot contain parentheses.
+const AUTO_MODEL = "(auto)";
+
 function hasRecommendedModel(models: string[], recommended: string): boolean {
   const target = recommended.toLowerCase();
   return models.some((m) => {
@@ -52,7 +57,6 @@ function LocalTitlesBody() {
   const titles = useTitles();
   const pull = useTitleModelPull();
   const selectModel = useSelectTitleModel();
-  const [terminalOpen, setTerminalOpen] = useState(false);
   const status = titles.data;
   const error = pull.error?.message ?? selectModel.error?.message ?? (titles.isRefetchError ? titles.error.message : null);
 
@@ -82,9 +86,9 @@ function LocalTitlesBody() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-auto px-6 py-5 type-body-sm">
-      <Item variant="outline" className="flex-wrap bg-muted/30">
-        <ItemContent className="min-w-48 gap-1">
-          <ItemTitle className="flex items-center gap-2 line-clamp-none">
+      <Item variant="outline" className="flex-wrap">
+        <ItemContent className="min-w-48">
+          <ItemTitle className="line-clamp-none">
             <span
               className={cn(
                 "size-2 shrink-0 rounded-full",
@@ -103,12 +107,7 @@ function LocalTitlesBody() {
                 </span>
                 {pullPct !== null && <span>{pullPct}%</span>}
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                <div
-                  className={cn("h-full bg-foreground transition-[width] duration-200", pullPct === null && "w-1/3 animate-pulse")}
-                  style={pullPct !== null ? { width: `${pullPct}%` } : undefined}
-                />
-              </div>
+              <Progress value={pullPct} aria-label={`${pulling.model} download`} />
             </div>
           )}
           {pulling?.error && <ItemDescription className="line-clamp-none text-destructive">{pulling.error}</ItemDescription>}
@@ -140,64 +139,46 @@ function LocalTitlesBody() {
             <h3 className="type-heading">Ollama model</h3>
             {status.ollama.modelLocked && <span className="type-code text-muted-foreground">Locked by TAPE_OLLAMA_MODEL</span>}
           </div>
-          <fieldset className="flex flex-col gap-1" disabled={selectModel.isPending || status.ollama.modelLocked}>
-            <legend className="sr-only">Ollama model for local titles</legend>
-            <label
-              data-title-model="auto"
-              className={cn(
-                "flex cursor-pointer items-center gap-3 border px-3 py-2 type-body-sm",
-                !status.ollama.modelLocked && selectedModel === null
-                  ? "border-foreground/40 bg-muted"
-                  : "border-transparent hover:bg-muted/60",
-                status.ollama.modelLocked && "cursor-not-allowed opacity-60",
-              )}
-            >
-              <input
-                type="radio"
-                name="title-model"
-                className="accent-foreground"
-                checked={!status.ollama.modelLocked && selectedModel === null}
-                onChange={() => selectModel.mutate(null)}
-              />
-              <span className="flex-1">
-                Auto
-                {autoModel && <span className="text-muted-foreground"> ({autoModel})</span>}
-              </span>
-            </label>
+          <RadioGroup
+            aria-label="Ollama model for local titles"
+            disabled={selectModel.isPending || status.ollama.modelLocked}
+            value={status.ollama.modelLocked ? status.model : (selectedModel ?? AUTO_MODEL)}
+            onValueChange={(v) => selectModel.mutate(v === AUTO_MODEL ? null : v)}
+          >
+            <FieldLabel data-title-model="auto">
+              <Field orientation="horizontal">
+                <RadioGroupItem value={AUTO_MODEL} />
+                <FieldContent>
+                  <FieldTitle>
+                    Auto
+                    {autoModel && <span className="text-muted-foreground">({autoModel})</span>}
+                  </FieldTitle>
+                </FieldContent>
+              </Field>
+            </FieldLabel>
             {status.ollama.models.map((m) => {
-              const checked = status.ollama.modelLocked ? status.model === m : selectedModel === m;
               const recommended =
                 m.toLowerCase() === status.ollama.recommendedModel.toLowerCase() ||
                 (status.ollama.recommendedModel.toLowerCase() === "gemma3:4b" && m.toLowerCase() === "gemma3:latest");
               return (
-                <label
-                  key={m}
-                  data-title-model={m}
-                  className={cn(
-                    "flex cursor-pointer items-center gap-3 border px-3 py-2 type-body-sm",
-                    checked ? "border-foreground/40 bg-muted" : "border-transparent hover:bg-muted/60",
-                    status.ollama.modelLocked && "cursor-not-allowed opacity-60",
-                  )}
-                >
-                  <input
-                    type="radio"
-                    name="title-model"
-                    className="accent-foreground"
-                    checked={checked}
-                    onChange={() => selectModel.mutate(m)}
-                  />
-                  <span className="flex-1 type-code">
-                    {m}
-                    {recommended && <span className="font-sans text-muted-foreground"> (recommended)</span>}
-                  </span>
-                </label>
+                <FieldLabel key={m} data-title-model={m}>
+                  <Field orientation="horizontal">
+                    <RadioGroupItem value={m} />
+                    <FieldContent>
+                      <FieldTitle>
+                        <span className="type-code">{m}</span>
+                        {recommended && <span className="text-muted-foreground">(recommended)</span>}
+                      </FieldTitle>
+                    </FieldContent>
+                  </Field>
+                </FieldLabel>
               );
             })}
-          </fieldset>
+          </RadioGroup>
         </section>
       )}
 
-      <div className="flex items-start gap-2.5 border bg-muted/20 px-3.5 py-2.5 text-muted-foreground">
+      <div className="flex items-start gap-2.5 rounded-lg border bg-muted/20 px-3.5 py-2.5 text-muted-foreground">
         <ShieldCheckIcon className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
         <p>
           Downloading a model fetches public weights only. Your recordings, transcripts, network requests and console logs never leave this
@@ -212,7 +193,7 @@ function LocalTitlesBody() {
             Paste this prompt into Claude Code, Codex or Cursor — it installs the local model and Tape picks it up automatically:
           </p>
           <div className="relative">
-            <pre className="border bg-muted/50 py-2.5 pr-24 pl-3 type-code whitespace-pre-wrap wrap-anywhere">
+            <pre className="rounded-md border bg-muted/50 py-2.5 pr-24 pl-3 type-code whitespace-pre-wrap wrap-anywhere">
               {status.setup.agentPrompt}
             </pre>
             <CopyButton text={status.setup.agentPrompt} variant="outline" size="xs" className="absolute top-1.5 right-1.5">
@@ -220,22 +201,21 @@ function LocalTitlesBody() {
             </CopyButton>
           </div>
 
-          <Collapsible open={terminalOpen} onOpenChange={setTerminalOpen} className="border">
-            <CollapsibleTrigger render={<Button variant="ghost" className="h-10 w-full justify-between px-4 text-muted-foreground" />}>
-              Or run in a terminal
-              {terminalOpen ? <MinusIcon data-icon="inline-end" /> : <PlusIcon data-icon="inline-end" />}
-            </CollapsibleTrigger>
-            <CollapsibleContent className="px-4 pb-3.5">
-              <div className="relative">
-                <pre className="border bg-muted/50 py-2.5 pr-20 pl-3 type-code whitespace-pre-wrap wrap-anywhere">
-                  {status.setup.command}
-                </pre>
-                <CopyButton text={status.setup.command} variant="outline" size="xs" className="absolute top-1.5 right-1.5">
-                  Copy
-                </CopyButton>
-              </div>
-            </CollapsibleContent>
-          </Collapsible>
+          <Accordion>
+            <AccordionItem>
+              <AccordionTrigger>Or run in a terminal</AccordionTrigger>
+              <AccordionContent>
+                <div className="relative">
+                  <pre className="rounded-md border bg-muted/50 py-2.5 pr-20 pl-3 type-code whitespace-pre-wrap wrap-anywhere">
+                    {status.setup.command}
+                  </pre>
+                  <CopyButton text={status.setup.command} variant="outline" size="xs" className="absolute top-1.5 right-1.5">
+                    Copy
+                  </CopyButton>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
+          </Accordion>
         </section>
       )}
     </div>

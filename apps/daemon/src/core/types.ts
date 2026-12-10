@@ -4,29 +4,60 @@
 //   events.jsonl     one CapturedEvent per line, as received from capture sources
 //   transcript.json  TranscriptSegment[] (whisper output, ms relative to video start)
 //   transcript.vtt   the same as WebVTT
+//   keyframes.json   number[]: ms of each sampled frame where the screen visibly changed (screen.ts)
+//   ocr.json         OcrFrame[]: the text on screen at each keyframe, read by Apple Vision (Tape --ocr); only inside Tape.app
+// A screenshot (kind "screenshot") is a directory of the same library with no video:
+//   meta.json         RecordingMeta with `screenshot`
+//   original.png      the picture as it was taken; never sent to an agent
+//   annotations.json  AnnotationsFile: what the editor drew, as data (absent until the first edit)
+//   image.png         the flattened picture (annotations and crop applied): what the viewer, the clipboard and agents get
+//   poster.jpg        a small copy of image.png for the library's card
+//   events.jsonl      the browser's context at capture time: the tab in front, recent console errors, failed requests
 
 export type RecordingStatus = "recording" | "processing" | "ready" | "failed";
 
+/** What a library item is. Recordings carry no `kind`: every item was one before screenshots existed. */
+export type RecordingKind = "recording" | "screenshot";
+
 export interface RecordingMeta {
   id: string;
+  kind?: RecordingKind;
   /** Monotonic local tape number (#1, #2, ...) for human-friendly tape://N refs. Absent on older recordings. */
   number?: number;
   title?: string;
   /** The title came from auto-titling, not the user: processing may replace it with a better one (after a waiting transcript). */
   titleGenerated?: boolean;
   createdAt: string; // ISO
-  /** Epoch ms of video time 0. Every event offset is measured from here. */
+  /**
+   * Epoch ms of video time 0. Every event offset is measured from here. For a screenshot: the time of its
+   * earliest context event (the capture time when it has none), so the context reads as a timeline that
+   * ends with the picture being taken at `endedAtMs`.
+   */
   startedAtMs: number;
   endedAtMs?: number;
   durationMs?: number;
   status: RecordingStatus;
   error?: string;
   video?: { file: string; width?: number; height?: number; hasAudio?: boolean };
+  /** The picture of a screenshot (kind "screenshot"). */
+  screenshot?: ScreenshotInfo;
   transcript?: {
     /** "waiting": the whisper model is not downloaded yet; the daemon transcribes once it is. */
     status: "pending" | "waiting" | "done" | "failed" | "none";
     language?: string;
     model?: string;
+    error?: string;
+  };
+  /** Visual-change keyframes and on-screen text (keyframes.json, ocr.json). Absent before processing reaches it. */
+  screen?: {
+    /** "failed": no keyframes (see error); OCR failing alone still counts as "done", with the error. */
+    status: "done" | "failed";
+    /** How many keyframes keyframes.json holds. */
+    keyframes?: number;
+    /** "vision" when Apple Vision read the keyframes' text into ocr.json; absent when no OCR helper ran (outside Tape.app). */
+    ocr?: "vision";
+    /** Wall time of sampling plus OCR. */
+    tookMs?: number;
     error?: string;
   };
   /** Capture sources that sent events (browser extension instances). */
@@ -37,6 +68,63 @@ export interface RecordingMeta {
 }
 
 export type CaptureScope = "activeTab" | "allTabs";
+
+export type ScreenshotMode = "area" | "window" | "screen";
+
+export interface ScreenshotInfo {
+  /** Pixels of image.png, the flattened picture. */
+  width: number;
+  height: number;
+  /** Pixels per point of the display it was taken on (2 on a Retina display). */
+  scale?: number;
+  mode?: ScreenshotMode;
+  /** Epoch ms the picture was taken. */
+  capturedAtMs: number;
+  /** The app in front when it was taken, e.g. "Google Chrome". */
+  app?: string;
+  /** The browser tab in front, when a connected browser was the app in front. */
+  page?: { url: string; title?: string };
+  /** Goes up each time the editor saves a new image.png, so a viewer reloads the picture. Starts at 1. */
+  revision: number;
+  /** annotations.json holds at least one annotation or a crop. */
+  annotated?: boolean;
+}
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * One thing the editor drew, in pixels of original.png with the origin at its top-left corner.
+ * `blur` and `pixelate` hide what is under them: the flattened image.png holds no original pixels there.
+ */
+export type Annotation =
+  | { type: "arrow"; from: Point; to: Point; color: string; width: number }
+  | { type: "rectangle"; rect: Rect; color: string; width: number }
+  | { type: "text"; origin: Point; text: string; color: string; size: number }
+  | { type: "blur"; rect: Rect }
+  | { type: "pixelate"; rect: Rect };
+
+/** annotations.json: what the editor drew on a screenshot. Written by Tape.app (Annotations.swift), validated by the daemon. */
+export interface AnnotationsFile {
+  version: 1;
+  /** Pixels of original.png. */
+  width: number;
+  height: number;
+  /** Pixels per point of the display it was taken on: sizes the blocks of pixelate and the strength of blur. */
+  scale?: number;
+  /** The part of the original that image.png keeps; null for all of it. */
+  crop: Rect | null;
+  items: Annotation[];
+}
 
 export interface CaptureSource {
   id: string;
@@ -72,6 +160,58 @@ export interface NetworkEvent extends EventBase {
   responseBody?: string;
   responseBodyTruncated?: boolean;
   mimeType?: string;
+  /** Server-Sent Events (fetch or EventSource) and WebSocket traffic, merged from the "stream" records on read. */
+  stream?: StreamLog;
+}
+
+/** One message on a long-lived connection, or a lifecycle note on it. */
+export interface StreamMessage {
+  /** Epoch ms. */
+  t: number;
+  /** "in": from the server; "out": sent by the page (WebSocket); "info": opened, error, reconnecting, closed. */
+  dir: "in" | "out" | "info";
+  /** SSE event name ("message" when unnamed); for "info": open | error | close. */
+  event?: string;
+  /** SSE `id:` field. */
+  id?: string;
+  /** Text payload, cut at the capture limit; binary frames read "[binary, N B]". */
+  data: string;
+  /** Payload size in bytes, when `data` is cut or binary. */
+  size?: number;
+  truncated?: boolean;
+  binary?: boolean;
+}
+
+/** The messages of one SSE stream or WebSocket, as the reader assembles them. */
+export interface StreamLog {
+  messages: StreamMessage[];
+  /** Messages the page saw, including those over the capture limits. */
+  total: number;
+  /** Payload bytes the page saw. */
+  bytes: number;
+  /** Messages counted but not kept: the connection passed its message or byte cap. */
+  dropped?: number;
+  /** Epoch ms the connection closed or failed; absent while it was still open when the recording stopped. */
+  closedAt?: number;
+  closeCode?: number;
+  closeReason?: string;
+}
+
+/**
+ * Stored in events.jsonl only: a batch of messages for the network event with the same requestId.
+ * The page hook sends them while the connection is open, so a recording keeps what arrived before it stopped.
+ */
+export interface StreamRecord extends EventBase {
+  kind: "stream";
+  requestId: string;
+  messages?: StreamMessage[];
+  /** Running totals at this record: messages and payload bytes seen so far, kept or not. */
+  total?: number;
+  bytes?: number;
+  /** The connection's status once known (101 for an open WebSocket, 200 for an open EventSource). */
+  status?: number;
+  error?: string;
+  closed?: { t: number; code?: number; reason?: string };
 }
 
 export interface ConsoleEvent extends EventBase {
@@ -97,6 +237,25 @@ export interface TabEvent extends EventBase {
   initial?: boolean;
 }
 
+/** Where a clicked element's JSX was written, in a development build: the file as the project names it, 1-based. */
+export interface SourceLocation {
+  file: string;
+  line?: number;
+  column?: number;
+}
+
+/**
+ * The React components above a clicked element. Names and source locations only: props and state are never read.
+ * Absent on pages without React, and on older recordings.
+ */
+export interface ClickComponent {
+  /** The nearest component, e.g. "SaveButton". */
+  name?: string;
+  /** Up to 5 components, outermost first, e.g. ["BillingCard", "SaveButton"]. */
+  stack?: string[];
+  source?: SourceLocation;
+}
+
 export interface ClickEvent extends EventBase {
   kind: "click";
   selector: string;
@@ -104,6 +263,7 @@ export interface ClickEvent extends EventBase {
   tag?: string;
   x?: number;
   y?: number;
+  component?: ClickComponent;
 }
 
 export interface InputEvent extends EventBase {
@@ -115,6 +275,8 @@ export interface InputEvent extends EventBase {
 
 export type CapturedEvent = NetworkEvent | ConsoleEvent | NavigationEvent | TabEvent | ClickEvent | InputEvent;
 export type EventKind = CapturedEvent["kind"];
+/** What events.jsonl holds: events, plus stream records that the reader folds into their network event. */
+export type StoredEvent = CapturedEvent | StreamRecord;
 
 /** An event placed on the recording's clock. `index` is stable for one recording. */
 export type IndexedEvent = CapturedEvent & { index: number; ms: number };
@@ -178,7 +340,11 @@ export interface SetupReport {
   };
   /** Command-line tools processing needs; path null when not found. */
   tools: { name: string; path: string | null }[];
-  daemon: { url: string; home: string; checkout?: { path: string; branch?: string; commit?: string } };
+  daemon: {
+    url: string;
+    home: string;
+    checkout?: { path: string; branch?: string; commit?: string };
+  };
 }
 
 export type TitleEngine = "apple" | "ollama" | "deterministic" | "disabled";
@@ -290,4 +456,25 @@ export interface DictationResult {
   /** Whether the app should paste the text (the setting); the app still copies when Accessibility is off. */
   autoPaste: boolean;
   ms: { transcribe: number; polish: number };
+}
+
+/** A box on the frame as 0..1 fractions from the top left, like get_frames' `region`. */
+export interface OcrBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** One line or run of text Apple Vision found on screen. */
+export interface OcrBlock {
+  text: string;
+  box: OcrBox;
+}
+
+/** The text on screen at one keyframe. `text` is every block's text, one per line, in reading order. */
+export interface OcrFrame {
+  ms: number;
+  text: string;
+  blocks: OcrBlock[];
 }

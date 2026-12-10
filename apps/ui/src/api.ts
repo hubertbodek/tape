@@ -7,10 +7,12 @@ import type {
   DictationStatus,
   IndexedEvent,
   ModelState,
+  OcrFrame,
   RecordingMeta,
   RetentionDays,
   SettingsPatch,
   SetupReport,
+  StreamLog,
   TapeSettings,
   TitleStatus,
   TranscriptSegment,
@@ -23,10 +25,12 @@ export type {
   DictationStatus,
   IndexedEvent,
   ModelState,
+  OcrFrame,
   RecordingMeta,
   RetentionDays,
   SettingsPatch,
   SetupReport,
+  StreamLog,
   TapeSettings,
   TitleStatus,
   TranscriptSegment,
@@ -61,6 +65,7 @@ const daemonApi = {
   recording: (id: string, signal?: AbortSignal) => get<Recording>(`/api/recordings/${id}`, { signal }),
   events: (id: string, signal?: AbortSignal) => get<IndexedEvent[]>(`/api/recordings/${id}/events`, { signal }),
   transcript: (id: string, signal?: AbortSignal) => get<TranscriptSegment[]>(`/api/recordings/${id}/transcript`, { signal }),
+  ocr: (id: string, signal?: AbortSignal) => get<OcrFrame[]>(`/api/recordings/${id}/ocr`, { signal }),
   rename: (id: string, title: string) =>
     get<RecordingMeta>(`/api/recordings/${id}`, {
       method: "PATCH",
@@ -108,7 +113,10 @@ const daemonApi = {
       body: JSON.stringify(model ? { model } : {}),
     }),
   videoUrl: (id: string) => `/api/recordings/${id}/video`,
-  posterUrl: (id: string) => `/api/recordings/${id}/poster.jpg`,
+  /** A screenshot's poster is made again with each save: its `revision` makes an open library fetch the new one. */
+  posterUrl: (id: string, revision?: number) => `/api/recordings/${id}/poster.jpg${revision === undefined ? "" : `?v=${revision}`}`,
+  /** A screenshot's picture with its annotations. `revision` grows with each save, so an edited picture is fetched again. */
+  imageUrl: (id: string, revision = 1) => `/api/recordings/${id}/image.png?v=${revision}`,
 };
 
 // On the dev server, `?data=<name>` swaps the daemon for a fixture (src/dev). The branch is dropped from production builds.

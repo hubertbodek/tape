@@ -5,6 +5,8 @@
 #
 #   media-tools.sh    build, or reuse the cached build, and print its directory:
 #                     <dir>/bin/{ffmpeg,ffprobe,whisper-cli,whisper-server}  <dir>/licenses/*
+#   media-tools.sh --verify <dir>
+#                     only check a built <dir> the way every build is checked (media-tools.test.sh)
 #
 # The cache is ${TAPE_MEDIA_CACHE:-~/Library/Caches/Tape/media-tools}/<key>, where <key> hashes this
 # file and the toolchain (SDK, clang, cmake): changing a version or a flag here, or updating Xcode,
@@ -26,15 +28,16 @@ MACOS_MIN=15.0
 
 # LGPL v2.1+: no --enable-gpl, --enable-version3 or --enable-nonfree. Autodetection is off, so
 # nothing from Homebrew (or anything else installed on the build machine) gets linked in. The
-# daemon only reads videos (probe, JPEG frames, 16 kHz WAV for whisper); the app encodes them.
+# daemon only reads videos (probe, JPEG frames, 16 kHz WAV for whisper, small raw grayscale frames for the
+# visual-change keyframes); the app encodes them.
 FFMPEG_FLAGS=(
   --cc=clang --arch=arm64 --target-os=darwin
   --extra-cflags=-mmacosx-version-min=$MACOS_MIN --extra-ldflags=-mmacosx-version-min=$MACOS_MIN
   --disable-autodetect --pkg-config=false --enable-zlib
   --disable-doc --disable-debug --disable-ffplay
   --disable-network --disable-devices --disable-protocols --enable-protocol=file,pipe
-  --disable-encoders --enable-encoder=mjpeg,pcm_s16le
-  --disable-muxers --enable-muxer=image2,image2pipe,wav
+  --disable-encoders --enable-encoder=mjpeg,pcm_s16le,rawvideo
+  --disable-muxers --enable-muxer=image2,image2pipe,wav,rawvideo
 )
 
 # Static libraries and the Metal shaders embedded, so whisper-cli and whisper-server are one file each. OpenMP off: Apple's
@@ -88,6 +91,12 @@ verify() {
   done
   text="$("$1/bin/ffmpeg" -hide_banner -L)" || { echo "ffmpeg -L failed"; return 1; }
   [[ "$text" == *"Lesser General Public License"* && "$text" == *"version 2.1"* ]] || { echo "ffmpeg is not an LGPL 2.1 build"; return 1; }
+  # The keyframe sampler (apps/daemon/src/core/media.ts visualChanges) encodes raw grayscale frames
+  # and pipes them out: it needs the rawvideo encoder and muxer, which --disable-encoders/-muxers drop.
+  text="$("$1/bin/ffmpeg" -hide_banner -encoders)" || { echo "ffmpeg -encoders failed"; return 1; }
+  [[ "$text" == *" rawvideo "* ]] || { echo "ffmpeg has no rawvideo encoder"; return 1; }
+  text="$("$1/bin/ffmpeg" -hide_banner -muxers)" || { echo "ffmpeg -muxers failed"; return 1; }
+  [[ "$text" == *" rawvideo "* ]] || { echo "ffmpeg has no rawvideo muxer"; return 1; }
   text="$("$1/bin/whisper-cli" --help 2>&1)" || { echo "whisper-cli --help failed"; return 1; }
   [[ "$text" == *--vad* ]] || { echo "whisper-cli has no --vad"; return 1; }
   text="$("$1/bin/whisper-server" --help 2>&1)" || { echo "whisper-server --help failed"; return 1; }
@@ -95,6 +104,12 @@ verify() {
     { echo "whisper-server lacks --vad, --request-path or unix sockets"; return 1; }
   grep -q "Yuji Hirose" "$1/licenses/whisper.cpp-LICENSE" || { echo "whisper.cpp-LICENSE lacks the cpp-httplib notice"; return 1; }
 }
+
+# media-tools.sh --verify <dir>: only run verify on a built folder (media-tools.test.sh).
+if [[ "${1:-}" == --verify ]]; then
+  problem="$(verify "$2")" || { echo "error: $problem" >&2; exit 1; }
+  exit 0
+fi
 
 if [[ -e "$OUT" ]]; then
   if problem="$(verify "$OUT")"; then

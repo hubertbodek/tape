@@ -2,8 +2,9 @@
 // the Failed filter and full screen. Each mode keeps its own panel and tape size.
 import type { Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { EVENTS, TRANSCRIPT } from "../fixtures/recording.ts";
 import { countStreams, live } from "./page.ts";
-import { blur, layout, player, videoReady, type Layout } from "./player.ts";
+import { blur, layout, player, recordSeeks, seeks, videoReady, type Layout } from "./player.ts";
 import { describe, test } from "./test.ts";
 
 /** Presses a page shortcut, then waits until the layout shows what it should. */
@@ -55,6 +56,13 @@ async function clickAt(browser: Browser, x: number, y: number) {
   await browser.mouse.move(x, y);
   await browser.mouse.down();
   await browser.mouse.up();
+}
+
+/** Opens the expanded tape zoomed in, so it scrolls: at full zoom, or `steps` presses of = in (1.4× each). */
+async function zoomedDock(browser: Browser, steps = 8) {
+  await key(browser, "e", (l) => l.dock && !!l.range);
+  for (let i = 0; i < steps; i++) await browser.keyboard.press("=");
+  await expect.poll(async () => (await layout(browser)).range).toContain(" of ");
 }
 
 const THEATER = (l: Layout) => l.mode === "theater";
@@ -151,12 +159,12 @@ describe("view modes", () => {
       await tracks.tap();
       await expect.poll(async () => (await layout(browser)).tape).toBe("tracks");
       await tracks.focus();
-      const before = (await player(browser)).t;
+      await browser.evaluate(recordSeeks);
 
       await browser.keyboard.press("ArrowLeft");
 
       await expect.poll(async () => (await layout(browser)).tape).toBe("bar");
-      expect((await player(browser)).t).toBe(before);
+      expect(await seeks(browser)).toEqual([]);
     });
 
     test("each mode remembers its own tape size", async ({ browser, screen }) => {
@@ -196,10 +204,162 @@ describe("view modes", () => {
       const canvas = await browser.locator("[data-slot=dock-canvas]").boundingBox();
       if (!canvas) throw new Error("the expanded tape has no canvas");
       const duration = (await player(browser)).duration;
+      // Where the click seeks, not where the video then reports it is (player.ts recordSeeks).
+      await browser.evaluate(recordSeeks);
 
       await clickAt(browser, canvas.x + canvas.width * 0.75, canvas.y + canvas.height - 10);
 
-      await expect.poll(async () => Math.abs((await player(browser)).t - duration * 0.75)).toBeLessThan(0.5);
+      await expect.poll(async () => Math.abs(((await seeks(browser)).at(-1) ?? 0) - duration * 0.75) < 0.5).toBe(true);
+    });
+
+    test("while playing zoomed in, the playhead runs to the middle of the expanded tape, then the tape moves", async ({ browser }) => {
+      // Three steps in (2.7×) the 30 s fixture shows 11 s, so the playhead takes 5.5 s to reach the middle: even a
+      // loaded machine, whose WebKit draws a few frames a second, shows it on its way. At normal speed: WebKit on Linux
+      // (GStreamer) given a new speed can stall for good.
+      await zoomedDock(browser, 3);
+
+      const follow = await browser.evaluate(async () => {
+        const video = document.querySelector("video")!;
+        const scroller = document.querySelector("[data-slot=dock-canvas]")!.parentElement!;
+        const head = document.querySelector("[data-slot=dock-canvas] > .bg-record")!;
+        const offset = () => {
+          const view = scroller.getBoundingClientRect();
+          return head.getBoundingClientRect().left - (view.left + view.width / 2);
+        };
+        video.muted = true;
+        video.currentTime = 0;
+        await video.play();
+        // Only frames in which the video's time moved count: a stalled video holds the playhead and the tape still.
+        const frames: { off: number; left: number }[] = [];
+        let t = -1;
+        await new Promise<void>((done) => {
+          const tick = () => {
+            if (video.currentTime !== t) {
+              t = video.currentTime;
+              frames.push({ off: offset(), left: scroller.scrollLeft });
+            }
+            // No budget of its own: until the tape has moved in 10 frames, or the video ends without that.
+            if (new Set(frames.map((f) => f.left)).size >= 10 || video.ended) done();
+            else requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+        const off = offset();
+        video.pause();
+        const before = frames.filter((f) => f.off < -4);
+        return {
+          approach: before.length,
+          scrolledEarly: before.filter((f) => f.left > 0).length,
+          scrolls: new Set(frames.map((f) => f.left)).size,
+          off: Math.abs(off),
+        };
+      });
+
+      expect(follow.approach).toBeGreaterThanOrEqual(10);
+      expect(follow.scrolledEarly).toBe(0);
+      expect(follow.scrolls).toBeGreaterThanOrEqual(10);
+      expect(follow.off).toBeLessThanOrEqual(4);
+    });
+
+    test("dragging on the expanded tape while it follows seeks without running away", async ({ browser }) => {
+      await zoomedDock(browser);
+      const view = await browser.evaluate(async () => {
+        const video = document.querySelector("video")!;
+        video.muted = true;
+        video.currentTime = 10;
+        await video.play();
+        await new Promise((r) => setTimeout(r, 300));
+        const r = document.querySelector("[data-slot=dock-canvas]")!.parentElement!.getBoundingClientRect();
+        return { x: r.left, y: r.top, w: r.width };
+      });
+      const scrollLeft = () => browser.evaluate(() => document.querySelector("[data-slot=dock-canvas]")!.parentElement!.scrollLeft);
+
+      await browser.mouse.move(view.x + view.w * 0.75, view.y + 40);
+      await browser.mouse.down();
+      const before = await scrollLeft();
+      for (let i = 1; i <= 5; i++) await browser.mouse.move(view.x + view.w * 0.75 + i, view.y + 40);
+      const during = await scrollLeft();
+      await browser.mouse.up();
+
+      expect(Math.abs(during - before)).toBeLessThan(view.w * 0.1);
+    });
+
+    test("scrolling the expanded tape by hand while playing turns Follow off", async ({ browser, screen }) => {
+      await zoomedDock(browser);
+      await browser.evaluate(async () => {
+        const video = document.querySelector("video")!;
+        video.muted = true;
+        video.currentTime = 10;
+        await video.play();
+        return null;
+      });
+      // The zoomed canvas runs far off screen: point at its visible part, under the time ruler.
+      const canvas = await browser.locator("[data-slot=dock-canvas]").boundingBox();
+      if (!canvas) throw new Error("the expanded tape has no canvas");
+
+      await browser.mouse.move(400, canvas.y + 40);
+      await browser.mouse.wheel(0, -100000);
+      // The view stays where it was scrolled to while the video plays on.
+      // No deadline of its own: a loaded machine can hold the video back for seconds.
+      await expect.poll(async () => (await player(browser)).t, { timeout: 0 }).toBeGreaterThan(11);
+
+      await expect(screen.getByRole("button", "Follow playhead")).toHaveAttribute("aria-pressed", "false");
+      expect(await browser.evaluate(() => document.querySelector("[data-slot=dock-canvas]")!.parentElement!.scrollLeft)).toBe(0);
+    });
+
+    test("a wheel over the expanded tape at Fit leaves Follow on", async ({ browser, screen }) => {
+      await key(browser, "e", (l) => l.dock && !!l.range);
+      await browser.evaluate(async () => {
+        const video = document.querySelector("video")!;
+        video.muted = true;
+        await video.play();
+        return null;
+      });
+      const canvas = await browser.locator("[data-slot=dock-canvas]").boundingBox();
+      if (!canvas) throw new Error("the expanded tape has no canvas");
+
+      await browser.mouse.move(canvas.x + canvas.width / 2, canvas.y + 40);
+      await browser.mouse.wheel(0, 300);
+      await expect.poll(async () => (await player(browser)).t, { timeout: 0 }).toBeGreaterThan(1);
+
+      await expect(screen.getByRole("button", "Follow playhead")).toHaveAttribute("aria-pressed", "true");
+    });
+
+    test("a render while playing never steps the playhead back", async ({ browser, screen }) => {
+      await zoomedDock(browser);
+      await screen.getByRole("button", "Follow playhead").tap();
+
+      // Scrolling re-renders the tape every frame; each write of the playhead's --x must be at or after the last.
+      const steps = await browser.evaluate(async () => {
+        const video = document.querySelector("video")!;
+        const canvas = document.querySelector<HTMLElement>("[data-slot=dock-canvas]")!;
+        const scroller = canvas.parentElement!;
+        const xs: number[] = [];
+        const seen = new MutationObserver(() => xs.push(parseFloat(canvas.style.getPropertyValue("--x"))));
+        video.muted = true;
+        video.currentTime = 10;
+        scroller.scrollLeft = 0;
+        await video.play();
+        seen.observe(canvas, { attributes: true, attributeFilter: ["style"] });
+        await new Promise<void>((done) => {
+          const tick = () => {
+            scroller.scrollLeft += 2;
+            // No budget of its own: a loaded machine's WebKit draws a few frames a second, so wait for the writes.
+            if (xs.length < 20 && !video.ended) requestAnimationFrame(tick);
+            else done();
+          };
+          requestAnimationFrame(tick);
+        });
+        seen.disconnect();
+        video.pause();
+        return {
+          writes: xs.length,
+          back: xs.filter((x, i) => i > 0 && x < xs[i - 1]!).length,
+        };
+      });
+
+      expect(steps.writes).toBeGreaterThanOrEqual(20);
+      expect(steps.back).toBe(0);
     });
 
     test("E collapses the expanded tape again", async ({ browser, screen }) => {
@@ -302,8 +462,10 @@ describe("view modes", () => {
       const chip = screen.getByRole("button", /^Failed \d+$/);
       const failed = Number((await chip.textContent())?.match(/\d+/)?.[0]);
       const rows = browser.locator("[data-event]");
-      await expect.poll(() => rows.count()).toBeGreaterThan(failed);
-      const all = await rows.count();
+      // Every event and voiceover line. Events and transcript load apart, so a count taken once some rows show can
+      // miss the transcript's.
+      const all = EVENTS.length + TRANSCRIPT.length;
+      await rows.nth(all - 1).waitFor();
       await chip.tap();
       await expect(rows).toHaveCount(failed);
 
@@ -363,12 +525,21 @@ describe("view modes", () => {
       await browser.keyboard.press("Space");
       await expect.poll(async () => isIdle(await controls(browser)), { timeout: 6_000 }).toBe(true);
 
-      await browser.keyboard.press("ArrowRight");
-      const opacity = await browser.evaluate(
-        () => new Promise<string>((done) => requestAnimationFrame(() => done(getComputedStyle(document.querySelector(".v-ctl")!).opacity))),
-      );
+      // The controls' opacity at the moment the viewer leaves idle, where a fade in would still read 0. Read then, not
+      // a frame later: a loaded machine can hold the next frame back past the 2.6 s that hide the controls again.
+      await browser.evaluate(() => {
+        const viewer = document.querySelector<HTMLElement>(".viewer")!;
+        new MutationObserver((_, observer) => {
+          if ("idle" in viewer.dataset) return;
+          (window as unknown as { __wakeOpacity: string }).__wakeOpacity = getComputedStyle(document.querySelector(".v-ctl")!).opacity;
+          observer.disconnect();
+        }).observe(viewer, { attributes: true, attributeFilter: ["data-idle"] });
+        return null;
+      });
 
-      expect(opacity).toBe("1");
+      await browser.keyboard.press("ArrowRight");
+
+      await expect.poll(() => browser.evaluate(() => (window as unknown as { __wakeOpacity?: string }).__wakeOpacity ?? null)).toBe("1");
     });
 
     test("with the expanded tape the controls keep the theme background, not the black stage", async ({ browser }) => {

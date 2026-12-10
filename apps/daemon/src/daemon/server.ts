@@ -1,5 +1,6 @@
-import { createReadStream, existsSync } from "node:fs";
-import { mkdir, rename, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, open, rename } from "node:fs/promises";
+import { pipeline } from "node:stream";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, extname, join } from "node:path";
@@ -31,8 +32,8 @@ import {
   RECOMMENDED_OLLAMA_MODEL,
   type TitleOptions,
 } from "../core/title.ts";
+import { StreamBudget } from "../core/stream.ts";
 import type {
-  CapturedEvent,
   CaptureScope,
   CaptureSource,
   DictationStatus,
@@ -45,6 +46,7 @@ import type {
 import { createAgents, type AgentOptions } from "./agents.ts";
 import { appOwningPort, browserLabel } from "./peer.ts";
 import { sanitizeEvents } from "./sanitize.ts";
+import { createScreenshots } from "./screenshots.ts";
 
 /** The built React UI (apps/ui/dist, or ui/ in the release bundle). TAPE_UI_DIR overrides it. */
 const UI_DIR = process.env.TAPE_UI_DIR ?? BUILT_UI_DIR;
@@ -62,6 +64,8 @@ export interface DaemonOptions {
   process?: ProcessOptions;
   /** How long to wait after stop for the extension's last batch before processing. */
   flushMs?: number;
+  /** Replaces the `flushMs` timer: processing after a stop starts once this settles (tests hold the window open). */
+  flushWindow?: (id: string) => Promise<void>;
   log?: (msg: string) => void;
   /** Where agent configs live and how their CLIs run (tests point these at a temp home). */
   agents?: AgentOptions;
@@ -87,12 +91,20 @@ export interface DaemonOptions {
   /** How often to check whether a day passed since the last retention pass. Default: hourly. */
   retentionCheckMs?: number;
   /** Dictation (#98): the whisper engine or its options (tests stand in whisper-server), and where audio waits. */
-  dictation?: { engine?: WhisperEngine; whisper?: Partial<WhisperEngineOptions>; tmpDir?: string };
+  dictation?: {
+    engine?: WhisperEngine;
+    whisper?: Partial<WhisperEngineOptions>;
+    tmpDir?: string;
+  };
+  /** How long a browser gets to answer a screenshot's snapshot request (tests shorten it). */
+  snapshotWaitMs?: number;
 }
 
 interface ExtensionClient {
   ws: WebSocket;
   source?: CaptureSource;
+  /** The app that owns the connection ("Google Chrome"); a screenshot asks the browser in front for its context. */
+  app?: Promise<string | undefined>;
   /** Settles once the hello's source is named, so events never carry a half-named source. */
   named?: Promise<void>;
   alive: boolean;
@@ -127,7 +139,10 @@ const MIME: Record<string, string> = {
 };
 
 function json(res: ServerResponse, status: number, body: unknown) {
-  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  res.writeHead(status, {
+    "content-type": "application/json",
+    "cache-control": "no-store",
+  });
   res.end(JSON.stringify(body));
 }
 
@@ -158,18 +173,28 @@ async function readRaw(req: IncomingMessage, max: number): Promise<Buffer> {
 }
 
 async function sendFile(req: IncomingMessage, res: ServerResponse, file: string, type?: string) {
-  let info;
+  // Opened once, then read through that handle: the file can go meanwhile (a recording moved to the Trash while the
+  // library loads its poster), and a file that went before the open is a 404, never an error with no handler, which
+  // would end the daemon.
+  let handle;
   try {
-    info = await stat(file);
+    handle = await open(file);
   } catch {
     return json(res, 404, { error: "not found" });
   }
+  const info = await handle.stat().catch(async (err: Error) => {
+    await handle.close();
+    throw err;
+  });
   const contentType = type ?? MIME[extname(file)] ?? "application/octet-stream";
   const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
+  let start = 0;
+  let end = info.size - 1;
   if (range) {
-    const start = range[1] ? Number(range[1]) : Math.max(0, info.size - Number(range[2]));
-    const end = range[1] && range[2] ? Math.min(Number(range[2]), info.size - 1) : info.size - 1;
+    start = range[1] ? Number(range[1]) : Math.max(0, info.size - Number(range[2]));
+    end = range[1] && range[2] ? Math.min(Number(range[2]), info.size - 1) : info.size - 1;
     if (start >= info.size || start > end) {
+      await handle.close();
       res.writeHead(416, { "content-range": `bytes */${info.size}` });
       return res.end();
     }
@@ -179,11 +204,22 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, file: string,
       "content-range": `bytes ${start}-${end}/${info.size}`,
       "accept-ranges": "bytes",
     });
-    createReadStream(file, { start, end }).pipe(res);
-    return;
+  } else {
+    res.writeHead(200, {
+      "content-type": contentType,
+      "content-length": info.size,
+      "accept-ranges": "bytes",
+      "cache-control": "no-cache",
+    });
   }
-  res.writeHead(200, { "content-type": contentType, "content-length": info.size, "accept-ranges": "bytes", "cache-control": "no-cache" });
-  createReadStream(file).pipe(res);
+  // An empty file: a read stream with end -1 would read it all the same, so send nothing.
+  if (info.size === 0) {
+    await handle.close();
+    return res.end();
+  }
+  // pipeline, not pipe: a client that goes away (a seek drops its range request) closes the file too, and a read that
+  // fails midway ends the response, which the client sees cut short.
+  pipeline(handle.createReadStream({ start, end }), res, () => {});
 }
 
 export { EXTENSION_IDS };
@@ -224,7 +260,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   await mkdir(store.root, { recursive: true });
   const home = dirname(store.root);
   const extensionFolder = opts.extensionFolder ?? join(home, "extension");
-  const models = createModels({ dir: join(home, "models"), ...opts.models, onChange: broadcastModels });
+  const models = createModels({
+    dir: join(home, "models"),
+    ...opts.models,
+    onChange: broadcastModels,
+  });
   const titleOpts = (): TitleOptions => ({
     preferredOllamaModel: settings.titleModel ?? null,
     ...opts.process?.title,
@@ -254,7 +294,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   let dictating: Promise<unknown> = Promise.resolve();
   const dictationStatus = (): DictationStatus => ({
     settings: dictationSettings(),
-    engine: { kind: whisper.kind, loaded: whisper.loaded(), idleMinutes: Math.round(whisper.idleMs / 60_000) },
+    engine: {
+      kind: whisper.kind,
+      loaded: whisper.loaded(),
+      idleMinutes: Math.round(whisper.idleMs / 60_000),
+    },
   });
   /** When the last retention pass ran; about once a day after that. */
   let lastRetention = 0;
@@ -269,6 +313,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   const knownSources = new Map<string, Set<string>>(); // recording -> source ids written to meta
   const frozenEvents = new Set<string>(); // recordings whose events.jsonl is immutable
   const eventWriteChains = new Map<string, Promise<void>>(); // serialized per-recording addEvents writes
+  const streamBudgets = new Map<string, StreamBudget>(); // recording -> caps on each SSE stream and WebSocket
   const stopping = new Set<string>(); // recordings mid-stop before track() takes over
   const processing = new Map<string, Promise<RecordingMeta>>();
   /** Jobs still running (ffprobe, the poster, whisper-cli); /api/health reports how many. */
@@ -442,12 +487,20 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   /** Copy Diagnostics: the setup report, health and the log's tail, redacted (core/diagnostics.ts). */
   async function diagnostics(): Promise<string> {
     const [setup, log] = await Promise.all([setupReport(), readTail(logFile())]);
-    return diagnosticsText({ health: health(), setup, release: RELEASE, node: process.version, logPath: logFile(), log });
+    return diagnosticsText({
+      health: health(),
+      setup,
+      release: RELEASE,
+      node: process.version,
+      logPath: logFile(),
+      log,
+    });
   }
 
   async function freezeEvents(recordingId: string): Promise<void> {
     frozenEvents.add(recordingId);
     await (eventWriteChains.get(recordingId) ?? Promise.resolve());
+    streamBudgets.delete(recordingId);
   }
 
   async function addEvents(recordingId: string, raw: unknown[], source?: CaptureSource) {
@@ -459,9 +512,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       // even if a waiting transcript later triggers retranscription.
       if (!meta || meta.status === "ready" || meta.status === "failed" || meta.video) {
         frozenEvents.add(recordingId);
+        streamBudgets.delete(recordingId);
         return;
       }
-      const events: CapturedEvent[] = sanitizeEvents(raw, source?.id);
+      let budget = streamBudgets.get(recordingId);
+      if (!budget) streamBudgets.set(recordingId, (budget = new StreamBudget()));
+      const events = sanitizeEvents(raw, source?.id, budget);
       await store.appendEvents(recordingId, events);
       if (source) {
         const seen = knownSources.get(recordingId) ?? new Set();
@@ -484,7 +540,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   }
 
   async function startRecording(body: { title?: string; startedAtMs?: number; captureScope?: string }): Promise<RecordingMeta> {
-    if (closing) throw Object.assign(new Error("Tape's daemon is shutting down"), { status: 503 });
+    if (closing)
+      throw Object.assign(new Error("Tape's daemon is shutting down"), {
+        status: 503,
+      });
     if (activeId || starting) throw Object.assign(new Error(`Recording ${activeId ?? ""} is already running`.trim()), { status: 409 });
     const captureScope: CaptureScope = body.captureScope === "allTabs" ? "allTabs" : "activeTab";
     starting = true;
@@ -503,7 +562,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     activeId = meta.id;
     activeStartedAt = meta.startedAtMs;
     activeScope = captureScope;
-    broadcastExt({ type: "start", recordingId: meta.id, startedAtMs: meta.startedAtMs, scope: captureScope });
+    broadcastExt({
+      type: "start",
+      recordingId: meta.id,
+      startedAtMs: meta.startedAtMs,
+      scope: captureScope,
+    });
     broadcastUi(meta);
     log(`recording ${meta.id} started`);
     return meta;
@@ -511,7 +575,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
 
   async function stopRecording(
     id: string,
-    body: { startedAtMs?: number; endedAtMs?: number; width?: number; height?: number; hasAudio?: boolean; discard?: boolean },
+    body: {
+      startedAtMs?: number;
+      endedAtMs?: number;
+      width?: number;
+      height?: number;
+      hasAudio?: boolean;
+      discard?: boolean;
+    },
   ): Promise<RecordingMeta> {
     stopping.add(id);
     try {
@@ -521,7 +592,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         await trash(id);
         broadcastRemoved([id]);
         log(`recording ${id} discarded`);
-        return { id, startedAtMs: 0, createdAt: "", status: "failed", error: "discarded" };
+        return {
+          id,
+          startedAtMs: 0,
+          createdAt: "",
+          status: "failed",
+          error: "discarded",
+        };
       }
       const meta = await store.updateMeta(id, (m) => {
         // The app knows the exact wall-clock time of the first video frame; prefer it.
@@ -533,7 +610,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       log(`recording ${id} stopped, processing`);
       const job = track(
         id,
-        new Promise<void>((r) => setTimeout(r, flushMs))
+        (opts.flushWindow?.(id) ?? new Promise<void>((r) => setTimeout(r, flushMs)))
           .then(() => freezeEvents(id))
           .then(() => processRecording(store, id, processOpts())),
       );
@@ -548,9 +625,30 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     }
   }
 
+  const withRefs = (meta: RecordingMeta, slug = true) => ({
+    ...meta,
+    ref: recordingRef(meta, { slug }),
+    link: recordingLink(meta.id, `http://localhost:${port}`),
+  });
+
+  const screenshots = createScreenshots({
+    store,
+    log,
+    clients: () => clients,
+    changed: broadcastUi,
+    track,
+    open: () => !closing,
+    json,
+    sendFile,
+    withRefs,
+    trustedOrigin: (req) => trustedOrigin(req, port, extensions),
+    snapshotWaitMs: opts.snapshotWaitMs,
+  });
+
   async function trash(id: string) {
     frozenEvents.delete(id);
     knownSources.delete(id);
+    streamBudgets.delete(id);
     const dir = store.dir(id);
     if (!existsSync(dir)) return;
     const target = trashRoot && existsSync(trashRoot) ? join(trashRoot, `tape-${id}`) : `${dir}.deleted-${Date.now()}`;
@@ -570,7 +668,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       if (path === "/api/health") return json(res, 200, health());
       if (path === "/api/diagnostics" && method === "GET") {
         const text = await diagnostics();
-        res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+        res.writeHead(200, {
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "no-store",
+        });
         return res.end(text);
       }
       // How that app stops it: only an idle daemon stops, and it finishes processing first (close()).
@@ -583,7 +684,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         return;
       }
       if (path === "/api/stream") {
-        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+        res.writeHead(200, {
+          "content-type": "text/event-stream",
+          "cache-control": "no-store",
+          connection: "keep-alive",
+        });
         res.write(": hi\n\n");
         sseClients.add(res);
         req.on("close", () => sseClients.delete(res));
@@ -625,10 +730,18 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       }
       if (path === "/api/dictate" && method === "POST") {
         if (closing) return json(res, 503, { error: "Tape's daemon is shutting down" });
-        if (activeId || starting) return json(res, 409, { error: "A recording is running; dictate after it stops" });
+        if (activeId || starting)
+          return json(res, 409, {
+            error: "A recording is running; dictate after it stops",
+          });
         const audio = await readRaw(req, MAX_DICTATION_BYTES);
         const job = dictating.then(() =>
-          dictate(audio, { engine: whisper, settings: dictationSettings(), title: titleOpts(), tmpDir: opts.dictation?.tmpDir }),
+          dictate(audio, {
+            engine: whisper,
+            settings: dictationSettings(),
+            title: titleOpts(),
+            tmpDir: opts.dictation?.tmpDir,
+          }),
         );
         dictating = job.catch(() => {});
         const result = await job;
@@ -646,7 +759,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         return json(res, 200, await models.states());
       }
       if (path === "/api/agents" && method === "GET") {
-        return json(res, 200, { server: agents.server, agents: await agents.list() });
+        return json(res, 200, {
+          server: agents.server,
+          agents: await agents.list(),
+        });
       }
       const agentMatch = path.match(/^\/api\/agents\/([a-z-]+)\/install$/);
       if (agentMatch && method === "POST") {
@@ -684,10 +800,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         if (titlePullJob) return json(res, 202, await getTitleStatus(titleOpts(), titlePull));
         const current = await getTitleStatus(titleOpts());
         if (!current.ollama.running) {
-          return json(res, 400, { error: `Local Ollama is not running at ${current.ollama.url}` });
+          return json(res, 400, {
+            error: `Local Ollama is not running at ${current.ollama.url}`,
+          });
         }
         titlePull = { model, status: "starting" };
-        const initial: TitleStatus = { ...current, ollama: { ...current.ollama, pulling: titlePull } };
+        const initial: TitleStatus = {
+          ...current,
+          ollama: { ...current.ollama, pulling: titlePull },
+        };
         broadcastTitles(initial);
         log(`pulling local Ollama title model: ${model}`);
         let lastBroadcast = 0;
@@ -696,7 +817,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           const now = Date.now();
           if (now - lastBroadcast >= 150 || p.status === "success") {
             lastBroadcast = now;
-            broadcastTitles({ ...current, ollama: { ...current.ollama, pulling: titlePull } });
+            broadcastTitles({
+              ...current,
+              ollama: { ...current.ollama, pulling: titlePull },
+            });
           }
         })
           .then(async () => {
@@ -721,12 +845,6 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           });
         return json(res, 202, initial);
       }
-      const withRefs = (meta: RecordingMeta, slug = true) => ({
-        ...meta,
-        ref: recordingRef(meta, { slug }),
-        link: recordingLink(meta.id, `http://localhost:${port}`),
-      });
-
       if (path === "/api/resolve" && method === "GET") {
         const rawRef = url.searchParams.get("ref") ?? "";
         try {
@@ -737,26 +855,36 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
             ref: recordingRef(meta, { slug: true }),
             ...(parsed.atMs !== undefined && { atMs: parsed.atMs }),
             ...(parsed.toMs !== undefined && { toMs: parsed.toMs }),
-            ...(parsed.eventIndex !== undefined && { eventIndex: parsed.eventIndex }),
+            ...(parsed.eventIndex !== undefined && {
+              eventIndex: parsed.eventIndex,
+            }),
             viewerPath: viewerPathFor(meta.id, parsed),
           });
         } catch (err) {
           const status = (err as { status?: number }).status;
           if (status === 400 || status === 404) return json(res, status, { error: (err as Error).message });
           log(`error GET /api/resolve: ${(err as Error).stack ?? err}`);
-          return json(res, 500, { error: "Failed to resolve recording reference" });
+          return json(res, 500, {
+            error: "Failed to resolve recording reference",
+          });
         }
       }
       if (path === "/open" && method === "GET") {
         const rawRef = url.searchParams.get("ref") ?? "";
         try {
           const { meta, parsed } = await store.resolve(rawRef);
-          res.writeHead(302, { location: viewerPathFor(meta.id, parsed), "cache-control": "no-store" });
+          res.writeHead(302, {
+            location: viewerPathFor(meta.id, parsed),
+            "cache-control": "no-store",
+          });
           return res.end();
         } catch {
           const index = join(UI_DIR, "index.html");
           if (existsSync(index)) return sendFile(req, res, index);
-          res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+          res.writeHead(200, {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store",
+          });
           return res.end(UI_MISSING);
         }
       }
@@ -769,13 +897,21 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         );
       }
       if (path === "/api/recordings" && method === "POST") {
-        const meta = await startRecording((await readBody(req)) as { title?: string; startedAtMs?: number; captureScope?: string });
+        const meta = await startRecording(
+          (await readBody(req)) as {
+            title?: string;
+            startedAtMs?: number;
+            captureScope?: string;
+          },
+        );
         return json(res, 201, {
           ...withRefs(meta, false),
           dir: store.dir(meta.id),
           videoPath: store.file(meta.id, "video.mp4"),
         });
       }
+
+      if (await screenshots.handle(req, res, url, () => readBody(req, 1024 * 1024))) return;
 
       const m = path.match(/^\/api\/recordings\/([a-z0-9]+)(?:\/([a-z.]+))?$/);
       if (m) {
@@ -801,12 +937,19 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         }
         if (sub === "stop" && method === "POST") return json(res, 200, await stopRecording(id, (await readBody(req)) as never));
         if (sub === "events" && method === "POST") {
-          const body = (await readBody(req)) as { events?: unknown[]; source?: CaptureSource };
+          const body = (await readBody(req)) as {
+            events?: unknown[];
+            source?: CaptureSource;
+          };
           await addEvents(id, body.events ?? [], body.source);
           return json(res, 200, { ok: true });
         }
         if (sub === "process" && method === "POST") {
           if (activeId === id) return json(res, 409, { error: "stop the recording first" });
+          if ((await store.readMeta(id)).kind === "screenshot")
+            return json(res, 409, {
+              error: "a screenshot has no video to process",
+            });
           if (stopping.has(id) || busy.has(id)) return json(res, 202, { ok: true });
           track(
             id,
@@ -818,16 +961,24 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           const current = await store.readMeta(id);
           const [events, transcript] = await Promise.all([store.readEvents(id, current), store.readTranscript(id)]);
           const generated = await generateTitle({ transcript, language: current.transcript?.language, events }, titleOpts());
-          if (!generated) return json(res, 422, { error: "Could not generate a title for this recording" });
+          if (!generated)
+            return json(res, 422, {
+              error: "Could not generate a title for this recording",
+            });
           const meta = await store.updateMeta(id, (mm) => {
             mm.title = generated.title;
             mm.titleGenerated = true;
           });
           broadcastUi(meta);
-          return json(res, 200, { ...withRefs(meta), source: generated.source });
+          return json(res, 200, {
+            ...withRefs(meta),
+            source: generated.source,
+          });
         }
         if (sub === "events") return json(res, 200, await store.readEvents(id));
         if (sub === "transcript") return json(res, 200, (await store.readTranscript(id)) ?? []);
+        // The text on screen at each keyframe, for the viewer's search; [] without OCR.
+        if (sub === "ocr") return json(res, 200, (await store.readOcr(id)) ?? []);
         if (sub === "video") return sendFile(req, res, store.file(id, "video.mp4"), "video/mp4");
         if (sub === "transcript.vtt") return sendFile(req, res, store.file(id, "transcript.vtt"));
         if (sub === "poster.jpg") return sendFile(req, res, store.file(id, "poster.jpg"));
@@ -835,8 +986,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           const meta = await store.readMeta(id);
           const ms = Number(url.searchParams.get("ms") ?? 0);
           const size = (url.searchParams.get("size") ?? "medium") as FrameSize;
-          const buf = await extractFrame(store.file(id, "video.mp4"), ms, { size, durationMs: meta.durationMs });
-          res.writeHead(200, { "content-type": "image/jpeg", "cache-control": "max-age=3600" });
+          const buf = await extractFrame(store.file(id, "video.mp4"), ms, {
+            size,
+            durationMs: meta.durationMs,
+          });
+          res.writeHead(200, {
+            "content-type": "image/jpeg",
+            "cache-control": "max-age=3600",
+          });
           return res.end(buf);
         }
         return json(res, 404, { error: "unknown endpoint" });
@@ -849,7 +1006,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       ) {
         const index = join(UI_DIR, "index.html");
         if (existsSync(index)) return sendFile(req, res, index);
-        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+        res.writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+        });
         return res.end(UI_MISSING);
       }
       if (path.startsWith("/assets/")) {
@@ -866,7 +1026,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     }
   });
 
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 32 * 1024 * 1024,
+  });
   const refusedOrigins = new Set<string>();
   server.on("upgrade", (req, socket, head) => {
     // Node drops its own error handler on upgrade; a client that hangs up mid-reply must not crash us.
@@ -890,8 +1053,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
 
   const browserApp = opts.browserApp ?? appOwningPort;
   wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
-    const client: ExtensionClient = { ws, alive: true };
     const appName = browserApp(req.socket.remotePort ?? 0).catch(() => undefined);
+    const client: ExtensionClient = { ws, alive: true, app: appName };
     clients.add(client);
     ws.send(
       JSON.stringify({
@@ -904,7 +1067,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     );
     ws.on("pong", () => (client.alive = true));
     ws.on("message", async (data) => {
-      let msg: { type?: string; source?: CaptureSource; recordingId?: string; events?: unknown[] };
+      let msg: {
+        type?: string;
+        source?: CaptureSource;
+        recordingId?: string;
+        events?: unknown[];
+        snapshotId?: unknown;
+        tab?: unknown;
+        focused?: unknown;
+      };
       try {
         msg = JSON.parse(data.toString());
       } catch {
@@ -921,7 +1092,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
               id: String(source.id).slice(0, 64),
               name: app ? browserLabel(app, reported).slice(0, 80) : reported,
               kind: String(source.kind ?? "chromium").slice(0, 20),
-              ...(typeof version === "string" && { version: version.slice(0, 40) }),
+              ...(typeof version === "string" && {
+                version: version.slice(0, 40),
+              }),
               ...(typeof build === "string" && { build: build.slice(0, 40) }),
             };
           })();
@@ -930,6 +1103,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         } else if (msg.type === "events" && msg.recordingId && Array.isArray(msg.events)) {
           await client.named;
           await addEvents(msg.recordingId, msg.events, client.source);
+        } else if (msg.type === "snapshot") {
+          await client.named;
+          screenshots.onSnapshot(client, msg);
         }
       } catch (err) {
         log(`extension message failed: ${(err as Error).message}`);
@@ -958,7 +1134,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       c.alive = false;
       c.ws.ping();
       if (c.ws.readyState === c.ws.OPEN)
-        c.ws.send(JSON.stringify({ type: "ping", recordingId: activeId, startedAtMs: activeStartedAt, scope: activeScope }));
+        c.ws.send(
+          JSON.stringify({
+            type: "ping",
+            recordingId: activeId,
+            startedAtMs: activeStartedAt,
+            scope: activeScope,
+          }),
+        );
     }
   }, 20_000);
 
@@ -984,10 +1167,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     active: () => activeId,
     extensions: () => [...clients].map((c) => c.source).filter((s): s is CaptureSource => !!s),
     processed: async (id) => {
-      for (let i = 0; i < 100 && !processing.has(id); i++) await new Promise((r) => setTimeout(r, 50));
-      const job = processing.get(id);
-      if (!job) throw new Error(`no processing job for ${id}`);
-      return job;
+      // No budget of its own: on a loaded machine a job can start long after the call (the startup pass lists
+      // the library first), and the caller's test timeout ends a wait for one that never starts.
+      while (!processing.has(id)) {
+        if (closing) throw new Error(`the daemon closed before processing ${id}`);
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return processing.get(id)!;
     },
     applyRetention,
     close: async () => {

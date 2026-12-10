@@ -1,4 +1,5 @@
 import { PlugIcon, SparklesIcon, Trash2Icon } from "lucide-react";
+import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,7 +11,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { api, type Recording } from "../api.ts";
 import { TapeMark } from "../brand.tsx";
 import { CopyButton } from "../CopyButton.tsx";
-import { clock, language, when } from "../format.ts";
+import { clock, count, language, when } from "../format.ts";
 import { Header, RecordButton } from "../Header.tsx";
 import { useDeleteRecording, useHealth, useRecordings, useSettings, useSetupReport } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
@@ -19,8 +20,20 @@ import { LocalTitles } from "./LocalTitles.tsx";
 import { RetentionNotice } from "./Settings.tsx";
 import { SetupBanner } from "./Setup.tsx";
 
+type Kind = "all" | "recording" | "screenshot";
+const isScreenshot = (r: Recording) => r.kind === "screenshot";
+const KINDS: { id: Kind; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "recording", label: "Recordings" },
+  { id: "screenshot", label: "Screenshots" },
+];
+
 export function Library({ connect = false, titles = false }: { connect?: boolean; titles?: boolean }) {
-  const list = useRecordings();
+  const all = useRecordings();
+  const [kind, setKind] = useState<Kind>("all");
+  // The filter exists once there is a screenshot to filter; a library of recordings only looks as it always did.
+  const mixed = !!all?.some(isScreenshot);
+  const list = all && mixed && kind !== "all" ? all.filter((r) => isScreenshot(r) === (kind === "screenshot")) : all;
   const health = useHealth();
   // The setup banner and the retention notice sit above the list, so it waits for both of their sources.
   const setupPending = useSetupReport().isPending;
@@ -57,13 +70,32 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
         </p>
         <SetupBanner />
         <RetentionNotice />
+        {all && mixed && !bannersPending && (
+          // Pressed buttons, not tabs: they filter one list and there is no panel to switch.
+          <div role="group" aria-label="Show" data-testid="library-kind" className="mt-4 flex gap-1">
+            {KINDS.map((k) => (
+              <Button
+                key={k.id}
+                size="sm"
+                variant={kind === k.id ? "secondary" : "ghost"}
+                aria-pressed={kind === k.id}
+                onClick={() => setKind(k.id)}
+              >
+                {k.label}
+                <span className="text-muted-foreground">
+                  {count(k.id === "all" ? all.length : all.filter((r) => isScreenshot(r) === (k.id === "screenshot")).length)}
+                </span>
+              </Button>
+            ))}
+          </div>
+        )}
         {/* The banners sit above the list, so nothing renders under the heading until /api/setup and /api/settings
             have answered: skeletons drawn first would be pushed down by a banner. */}
-        {bannersPending ? null : list && !list.length ? (
-          <Empty className="mt-6 border bg-card py-16">
+        {bannersPending ? null : all && !all.length ? (
+          <Empty className="mt-6 rounded-lg border bg-card py-16">
             <EmptyHeader>
-              <EmptyMedia className="text-[40px] text-foreground">
-                <TapeMark />
+              <EmptyMedia>
+                <TapeMark className="h-10 text-foreground" />
               </EmptyMedia>
               <EmptyTitle>Nothing on tape yet</EmptyTitle>
               <EmptyDescription>
@@ -81,6 +113,9 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
         ) : (
           <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-4">
             {list ? list.map((r) => <RecordingCard key={r.id} r={r} />) : [0, 1, 2].map((i) => <CardSkeleton key={i} />)}
+            {list && !list.length && (
+              <p className="type-body-sm text-muted-foreground">No recordings yet: the library holds screenshots only.</p>
+            )}
           </div>
         )}
       </main>
@@ -99,25 +134,29 @@ const STATUS_VARIANT = {
 
 function RecordingCard({ r }: { r: Recording }) {
   const ready = r.status === "ready";
-  const title = r.title || "Untitled recording";
+  const shot = isScreenshot(r);
+  const title = r.title || (shot ? "Untitled screenshot" : "Untitled recording");
   const transcript = r.transcript?.status === "done" ? `${language(r.transcript.language)} transcript`.trim() : null;
   return (
     <Card
       size="sm"
       draggable
       data-ref={r.ref}
+      data-kind={shot ? "screenshot" : "recording"}
       onDragStart={(e) => {
         e.dataTransfer.setData("text/plain", r.ref);
         e.dataTransfer.setData("text/uri-list", r.ref);
         e.dataTransfer.effectAllowed = "copy";
       }}
-      className="relative pt-0 transition-shadow hover:ring-foreground/25"
+      className="relative"
     >
-      <div className="relative aspect-video bg-muted">
+      <div data-slot="card-media" className="relative aspect-video bg-muted">
         {/* Lazy, so a library of a thousand recordings does not fetch a thousand posters at once. A missing poster leaves the muted box. */}
         {ready && (
           <img
-            src={api.posterUrl(r.id)}
+            // A new element per poster: the one that failed to load hid itself.
+            key={r.screenshot?.revision}
+            src={api.posterUrl(r.id, r.screenshot?.revision)}
             alt=""
             loading="lazy"
             decoding="async"
@@ -126,7 +165,17 @@ function RecordingCard({ r }: { r: Recording }) {
             onError={(e) => (e.currentTarget.hidden = true)}
           />
         )}
-        {r.durationMs != null && <Badge className="absolute right-2 bottom-2 bg-black/75 text-white">{clock(r.durationMs)}</Badge>}
+        {shot ? (
+          <Badge variant="overlay" className="absolute right-2 bottom-2">
+            Screenshot
+          </Badge>
+        ) : (
+          r.durationMs != null && (
+            <Badge variant="overlay" className="absolute right-2 bottom-2">
+              {clock(r.durationMs)}
+            </Badge>
+          )
+        )}
         {(ready || r.status === "failed") && <DeleteButton id={r.id} />}
       </div>
       <CardHeader>
@@ -171,34 +220,35 @@ function RecordingCard({ r }: { r: Recording }) {
 function DeleteButton({ id }: { id: string }) {
   const remove = useDeleteRecording();
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Move to Trash"
-            className="absolute top-2 right-2 z-10 bg-black/75 text-white opacity-0 group-focus-within/card:opacity-100 group-hover/card:opacity-100 hover:bg-destructive hover:text-white [@media(hover:none)]:opacity-100"
-            onClick={() =>
-              remove.mutate(id, {
-                onSuccess: () => toast.success("Moved to the Trash"),
-                onError: (err) => toast.error(`Could not delete: ${err.message}`),
-              })
-            }
-          />
-        }
-      >
-        <Trash2Icon />
-      </TooltipTrigger>
-      <TooltipContent side="bottom">Move to Trash</TooltipContent>
-    </Tooltip>
+    <span className="absolute top-2 right-2 z-10 opacity-0 group-focus-within/card:opacity-100 group-hover/card:opacity-100 [@media(hover:none)]:opacity-100">
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant="overlay-destructive"
+              size="icon-sm"
+              aria-label="Move to Trash"
+              onClick={() =>
+                remove.mutate(id, {
+                  onSuccess: () => toast.success("Moved to the Trash"),
+                  onError: (err) => toast.error(`Could not delete: ${err.message}`),
+                })
+              }
+            />
+          }
+        >
+          <Trash2Icon />
+        </TooltipTrigger>
+        <TooltipContent side="bottom">Move to Trash</TooltipContent>
+      </Tooltip>
+    </span>
   );
 }
 
 function CardSkeleton() {
   return (
-    <Card size="sm" className="pt-0">
-      <Skeleton className="aspect-video" />
+    <Card size="sm">
+      <Skeleton data-slot="card-media" className="aspect-video" />
       {/* Line boxes at the loaded card's heights (title 20px, date 18px), so the grid does not grow when cards arrive. */}
       <CardHeader>
         <div className="flex h-5 items-center">

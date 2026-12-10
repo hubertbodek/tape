@@ -2,12 +2,12 @@
 
 End-to-end tests of the viewer (`apps/ui`), written with [e2e](https://github.com/e2e-inc/e2e). Every test runs in Chromium and WebKit with fixed locators and no model.
 
-| Suite    | Config             | App under test                                                                                                | Tests                                                                                                                                        |
-| -------- | ------------------ | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `viewer` | `viewer.config.ts` | Vite dev server in fixture mode (`?data=demo`, `worst`, `empty`, `huge`); no daemon                           | `viewer/`: library, recording, 320px worst case, light and dark screenshots                                                                  |
-| `daemon` | `daemon.config.ts` | The built UI served by an isolated daemon from this checkout, one per browser, each with its own temp library | `daemon/`: player, view modes, renames, live updates, one stream, Copy ref and tape:// deep links, Local AI titles, 320px, the window header |
+| Suite    | Config             | App under test                                                                                                                        | Tests                                                                                                                                        |
+| -------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `viewer` | `viewer.config.ts` | A production build of the UI that keeps its fixtures (`?data=demo`, `worst`, `empty`, `huge`), served by `viewer.serve.ts`; no daemon | `viewer/`: library, recording, 320px worst case, light and dark screenshots                                                                  |
+| `daemon` | `daemon.config.ts` | The built UI served by an isolated daemon from this checkout, one per browser, each with its own temp library                         | `daemon/`: player, view modes, renames, live updates, one stream, Copy ref and tape:// deep links, Local AI titles, 320px, the window header |
 
-Every app starts on a free port. The daemon suite never touches the Tape on :47823 or its library: `library.ts` makes a temp `TAPE_HOME` and `HOME` per browser, with stand-ins for the models and tools, and `fixtures/recording` holds a ready 30 s recording that tests copy in.
+Every app starts on a free port. Tests run four at a time, any test beside any other (`fullyParallel`), in CI too, where the runner would otherwise use one worker. CI runs the daemon suite in three jobs at once: Chromium in one, WebKit in two (`--target webkit --shard 1/2` and `2/2`). There are no retries (a test that needs one is flaky), and a failed test keeps its trace (`trace.md` under `.e2e/<suite>/results/`). The daemon suite never touches the Tape on :47823 or its library: `library.ts` makes a temp `TAPE_HOME` and `HOME` per browser, with stand-ins for the models and tools, and `fixtures/recording` holds a ready 30 s recording that tests copy in.
 
 ## Run
 
@@ -18,7 +18,7 @@ npm run daemon -w @tape/e2e -- daemon/player.e2e.ts --target chromium   # one fi
 npm run viewer -w @tape/e2e -- --headed
 ```
 
-The root `npm run test:e2e` builds first and runs these suites and the extension's. Browsers come from Playwright's cache; on a fresh machine run `npx e2e-web install chromium webkit`. Results, traces and logs land in `e2e/.e2e/`.
+The root `npm run test:e2e` builds first and runs these suites and the extension's. `viewer.serve.ts` builds the viewer suite's own copy of the UI each run (a few seconds), so it never tests a stale build. Browsers come from Playwright's cache; on a fresh machine run `npx e2e-web install chromium webkit`. Results, traces and logs land in `e2e/.e2e/`.
 
 ## Screenshots
 
@@ -53,8 +53,9 @@ Findings are leads, not bugs. Prove each one as the e2e skill's `references/bug-
 
 ## Writing a test
 
-- Viewer behaviour that needs no daemon (layout, empty or worst-case data) goes in `viewer/` on a fixture dataset; anything that reads or writes the daemon (renames, the stream, the clipboard link, the player's video) goes in `daemon/`. Use the `recording` fixture from `daemon/test.ts`: it adds a fresh recording to the browser's library, so tests never share state.
+- Viewer behaviour that needs no daemon (layout, empty or worst-case data) goes in `viewer/` on a fixture dataset; anything that reads or writes the daemon (renames, the stream, the clipboard link, the player's video) goes in `daemon/`. Use the `recording` fixture from `daemon/test.ts`: it adds a fresh recording to the browser's library, so tests never share state. Other tests add and rename recordings in that library while yours runs, and the library page shows them live: a test that depends on where cards sit (a scroll position, a drag) asks for `own` instead, a daemon with a library of its own (`daemon/own.ts`).
 - Find elements by role and name (`screen.getByRole("button", "Play")`). Read what no role shows (the video's state, data attributes) with the helpers in `daemon/player.ts` and `daemon/page.ts`, and wait on them with `expect.poll`.
+- Never read a value once where the page sets it a moment later (an observer, a stream event, a clipboard write): poll it. A check on how long something takes runs on the page's clock (`browser.clock`), never the machine's, which a loaded CI runner slows.
 - `verify-tape`'s `journey.ts` keeps what these suites cannot drive: the real extension's capture, MCP over stdio, transcription, first-run setup, a daemon restart, CLS on Slow 4G, retention and diagnostics.
 
 `E2E_TELEMETRY_DISABLED=1` is set by every script here and in CI.
