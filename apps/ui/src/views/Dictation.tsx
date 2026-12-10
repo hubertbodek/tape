@@ -13,10 +13,12 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field, FieldContent, FieldDescription, FieldLabel, FieldLegend, FieldSet, FieldTitle } from "@/components/ui/field";
 import { Kbd } from "@/components/ui/kbd";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import { cn } from "@/lib/utils";
 import type { DictationPatch, DictationSettings, TitleStatus } from "../api.ts";
 import { canDictate, native } from "../native.ts";
 import { useDictation, useSaveDictation, useTitles } from "../queries.ts";
@@ -44,7 +46,7 @@ function CustomShortcut({
 }: {
   hotkey: DictationSettings["hotkey"];
   disabled: boolean;
-  /** Owned by the section, so the presets look unchosen while a new shortcut is being recorded. */
+  /** Owned by the section, so the presets look unchosen while a new shortcut is being recorded. Choosing the radio starts it. */
   listening: boolean;
   setListening: (listening: boolean) => void;
   onSave: (hotkey: string) => void;
@@ -82,28 +84,19 @@ function CustomShortcut({
 
   return (
     <div className="flex flex-col gap-1">
+      {/* Not a label: it holds its own buttons. Styled like the FieldLabel rows above it. */}
       <div
         data-hotkey="custom"
-        className={cn(
-          "flex items-center gap-2 border px-3 py-2 type-body-sm",
-          custom || listening ? "border-foreground/40 bg-muted" : "border-transparent",
-        )}
+        className="flex items-center gap-2 rounded-md border p-2 type-body-sm has-data-checked:border-primary/30 has-data-checked:bg-primary/5 dark:has-data-checked:border-primary/20 dark:has-data-checked:bg-primary/10"
       >
-        <input
-          type="radio"
-          name="dictation-hotkey"
-          className="accent-foreground"
-          checked={custom || listening}
-          disabled={disabled}
-          onChange={() => setListening(true)}
-          aria-label="Custom shortcut"
-        />
+        <RadioGroupItem value="custom" aria-label="Custom shortcut" />
         {listening ? (
-          <button
-            type="button"
+          <Button
+            variant="outline"
+            size="sm"
             autoFocus
             data-testid="dictation-hotkey-recorder"
-            className="flex min-w-40 items-center gap-1 border border-dashed border-foreground/40 bg-background px-2 py-0.5 text-left outline-none"
+            className="min-w-40 justify-start"
             onKeyDown={keyDown}
             onKeyUp={(e) => setHeld(heldModifiers(e))}
             onBlur={stop}
@@ -113,7 +106,7 @@ function CustomShortcut({
             ) : (
               <span className="text-muted-foreground">Press the keys… Esc cancels</span>
             )}
-          </button>
+          </Button>
         ) : (
           <>
             {custom ? (
@@ -211,44 +204,38 @@ export function DictationSection() {
       {error && <p className="type-body-sm text-destructive">Cannot load dictation settings: {error.message}</p>}
       {settings ? (
         <>
-          <label className="flex cursor-pointer items-center gap-3 type-body-sm">
-            <input
-              type="checkbox"
+          <Field orientation="horizontal">
+            <Checkbox
+              id="dictation-enabled"
               name="dictation-enabled"
-              className="accent-foreground"
               checked={settings.enabled}
               disabled={save.isPending}
-              onChange={(e) => change({ enabled: e.target.checked })}
+              onCheckedChange={(checked) => change({ enabled: checked === true })}
             />
-            <span className="flex-1">Dictate with a shortcut</span>
-          </label>
+            <FieldLabel htmlFor="dictation-enabled">Dictate with a shortcut</FieldLabel>
+          </Field>
 
-          <fieldset className="flex flex-col gap-1" disabled={!settings.enabled || save.isPending}>
-            <legend className="mb-1 type-body-sm font-medium">Shortcut</legend>
-            <div className="flex flex-wrap items-start gap-2">
+          <FieldSet disabled={!settings.enabled || save.isPending}>
+            <FieldLegend>Shortcut</FieldLegend>
+            <RadioGroup
+              aria-label="Shortcut"
+              value={recording || !isPreset(settings.hotkey) ? "custom" : settings.hotkey}
+              onValueChange={(v) => {
+                if (v === "custom") setRecording(true);
+                else if (v && isPreset(v)) change({ hotkey: v });
+              }}
+            >
               {DICTATION_PRESETS.map((id) => (
-                <label
-                  key={id}
-                  data-hotkey={id}
-                  className={cn(
-                    "flex cursor-pointer items-center gap-2 border px-3 py-2 type-body-sm",
-                    settings.hotkey === id && !recording ? "border-foreground/40 bg-muted" : "border-transparent hover:bg-muted/60",
-                  )}
-                >
-                  <input
-                    type="radio"
-                    name="dictation-hotkey"
-                    className="accent-foreground"
-                    checked={settings.hotkey === id && !recording}
-                    onChange={() => change({ hotkey: id })}
-                    aria-label={hotkeyKeys(id).join(" ")}
-                  />
-                  <span className="flex gap-1">
-                    {hotkeyKeys(id).map((k) => (
-                      <Kbd key={k}>{k}</Kbd>
-                    ))}
-                  </span>
-                </label>
+                <FieldLabel key={id} data-hotkey={id}>
+                  <Field orientation="horizontal">
+                    <RadioGroupItem value={id} aria-label={hotkeyKeys(id).join(" ")} />
+                    <span className="flex gap-1">
+                      {hotkeyKeys(id).map((k) => (
+                        <Kbd key={k}>{k}</Kbd>
+                      ))}
+                    </span>
+                  </Field>
+                </FieldLabel>
               ))}
               <CustomShortcut
                 hotkey={settings.hotkey}
@@ -257,51 +244,48 @@ export function DictationSection() {
                 setListening={setRecording}
                 onSave={(hotkey) => change({ hotkey }, "Shortcut saved")}
               />
-            </div>
-          </fieldset>
+            </RadioGroup>
+          </FieldSet>
 
-          <fieldset className="flex flex-col gap-1" disabled={!settings.enabled || save.isPending}>
-            <legend className="mb-1 type-body-sm font-medium">Listening</legend>
-            {MODES.map((m) => (
-              <label
-                key={m.id}
-                data-mode={m.id}
-                className={cn(
-                  "flex cursor-pointer items-start gap-3 border px-3 py-2 type-body-sm",
-                  settings.mode === m.id ? "border-foreground/40 bg-muted" : "border-transparent hover:bg-muted/60",
-                )}
-              >
-                <input
-                  type="radio"
-                  name="dictation-mode"
-                  className="mt-1 accent-foreground"
-                  checked={settings.mode === m.id}
-                  onChange={() => change({ mode: m.id })}
-                />
-                <span className="flex flex-col">
-                  {m.label}
-                  <span className="text-muted-foreground">{m.detail}</span>
-                </span>
-              </label>
-            ))}
+          <FieldSet disabled={!settings.enabled || save.isPending}>
+            <FieldLegend>Listening</FieldLegend>
+            <RadioGroup
+              aria-label="Listening"
+              value={settings.mode}
+              onValueChange={(v) => {
+                const mode = MODES.find((m) => m.id === v)?.id;
+                if (mode) change({ mode });
+              }}
+            >
+              {MODES.map((m) => (
+                <FieldLabel key={m.id} data-mode={m.id}>
+                  <Field orientation="horizontal">
+                    <RadioGroupItem value={m.id} />
+                    <FieldContent>
+                      <FieldTitle>{m.label}</FieldTitle>
+                      <FieldDescription>{m.detail}</FieldDescription>
+                    </FieldContent>
+                  </Field>
+                </FieldLabel>
+              ))}
+            </RadioGroup>
             <p className="type-body-sm text-muted-foreground">Esc cancels a dictation, while listening or transcribing.</p>
-          </fieldset>
+          </FieldSet>
 
           <div className="flex flex-col gap-1">
-            <label className="flex cursor-pointer items-center gap-3 type-body-sm">
-              <input
-                type="checkbox"
+            <Field orientation="horizontal">
+              <Checkbox
+                id="dictation-paste"
                 name="dictation-paste"
-                className="accent-foreground"
                 checked={settings.autoPaste}
                 disabled={save.isPending}
-                onChange={(e) => change({ autoPaste: e.target.checked })}
+                onCheckedChange={(checked) => change({ autoPaste: checked === true })}
               />
-              <span className="flex-1">Paste into the app in front</span>
-            </label>
+              <FieldLabel htmlFor="dictation-paste">Paste into the app in front</FieldLabel>
+            </Field>
             <div
               data-testid="dictation-accessibility"
-              className="flex flex-wrap items-center gap-3 pl-7 type-body-sm text-muted-foreground"
+              className="flex flex-wrap items-center gap-3 pl-6 type-body-sm text-muted-foreground"
             >
               {!settings.autoPaste ? (
                 <span>Off: the text is copied, and you paste it with ⌘V.</span>
@@ -324,18 +308,17 @@ export function DictationSection() {
           </div>
 
           <div className="flex flex-col gap-1">
-            <label className="flex cursor-pointer items-center gap-3 type-body-sm">
-              <input
-                type="checkbox"
+            <Field orientation="horizontal">
+              <Checkbox
+                id="dictation-polish"
                 name="dictation-polish"
-                className="accent-foreground"
                 checked={settings.polish}
                 disabled={save.isPending}
-                onChange={(e) => change({ polish: e.target.checked })}
+                onCheckedChange={(checked) => change({ polish: checked === true })}
               />
-              <span className="flex-1">Clean up the text with the local AI model</span>
-            </label>
-            <p data-testid="dictation-polish" className="pl-7 type-body-sm text-muted-foreground">
+              <FieldLabel htmlFor="dictation-polish">Clean up the text with the local AI model</FieldLabel>
+            </Field>
+            <p data-testid="dictation-polish" className="pl-6 type-body-sm text-muted-foreground">
               {settings.polish
                 ? `Removes hesitations, keeps your corrections and fixes punctuation, on this Mac. ${titles.data ? polishEngine(titles.data) : ""}`
                 : "Off: Whisper's text as it heard it, the fastest."}
@@ -351,7 +334,7 @@ export function DictationSection() {
             </p>
             <Textarea
               id="dictation-vocabulary"
-              className="min-h-24 font-mono type-body-sm"
+              className="min-h-24"
               placeholder={"Tape\nGitHub\nClaude Code"}
               value={vocabulary}
               onChange={(e) => setDraft(e.target.value)}

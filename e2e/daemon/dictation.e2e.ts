@@ -4,15 +4,18 @@ import { expect } from "e2e";
 import type { DictationStatus } from "@tape/daemon/types";
 import { describe, test } from "./test.ts";
 
+// Every test that saves a setting asks for a daemon of its own (`own`): on the shared one, tests running at the same
+// time would save over each other's shortcut.
+
 describe("Settings: dictation", () => {
   const section = "settings-dictation";
 
-  test("saves the shortcut, the listening mode and the cleanup as they are chosen", async ({ app, request, screen }) => {
+  test("saves the shortcut, the listening mode and the cleanup as they are chosen", async ({ browser, own, screen }) => {
     const dictation = screen.getByTestId(section);
     const shortcut = dictation.getByRole("radio", "⌃ ⌥ D");
     const toggle = dictation.getByRole("radio", /^Press to start and stop/);
     const polish = dictation.getByRole("checkbox", "Clean up the text with the local AI model");
-    await app.open("/settings");
+    await browser.goto(`${own.url}/settings`);
 
     await shortcut.check();
     await expect(shortcut).toBeChecked();
@@ -20,36 +23,36 @@ describe("Settings: dictation", () => {
     await expect(toggle).toBeChecked();
     await polish.check();
     await expect(dictation.getByTestId("dictation-polish")).toContainText("Removes hesitations");
-    await app.open("/settings");
+    await browser.goto(`${own.url}/settings`);
 
     await expect(shortcut).toBeChecked();
     await expect(toggle).toBeChecked();
     await expect(polish).toBeChecked();
-    const status = (await (await request.get("/api/dictation")).json()) as DictationStatus;
+    const status = (await (await fetch(`${own.url}/api/dictation`)).json()) as DictationStatus;
     expect(status.settings).toMatchObject({ hotkey: "ctrl-opt-d", mode: "toggle", polish: true });
   });
 
-  test("records a custom shortcut from the keys pressed", async ({ app, browser, request, screen }) => {
+  test("records a custom shortcut from the keys pressed", async ({ browser, own, screen }) => {
     const dictation = screen.getByTestId(section);
     const custom = dictation.getByRole("radio", "Custom shortcut");
-    await app.open("/settings");
+    await browser.goto(`${own.url}/settings`);
 
     await custom.check();
     await expect(dictation.getByTestId("dictation-hotkey-recorder")).toBeFocused();
     await browser.keyboard.press("Control+Alt+KeyK");
 
     await expect(dictation.getByTestId("dictation-hotkey-custom")).toHaveText("⌃ ⌥ K");
-    await app.open("/settings");
+    await browser.goto(`${own.url}/settings`);
     await expect(custom).toBeChecked();
     await expect(dictation.getByTestId("dictation-hotkey-custom")).toHaveText("⌃ ⌥ K");
-    const status = (await (await request.get("/api/dictation")).json()) as DictationStatus;
+    const status = (await (await fetch(`${own.url}/api/dictation`)).json()) as DictationStatus;
     expect(status.settings.hotkey).toBe("ctrl+opt+KeyK");
   });
 
-  test("refuses a custom shortcut that types text, and Esc keeps the one before", async ({ app, browser, request, screen }) => {
+  test("refuses a custom shortcut that types text, and Esc keeps the one before", async ({ browser, own, screen }) => {
     const dictation = screen.getByTestId(section);
     const preset = dictation.getByRole("radio", "⌃ ⌥ Space");
-    await app.open("/settings");
+    await browser.goto(`${own.url}/settings`);
     await preset.check();
     await expect(preset).toBeChecked();
 
@@ -61,24 +64,24 @@ describe("Settings: dictation", () => {
 
     await expect(dictation.getByTestId("dictation-hotkey-recorder")).toHaveCount(0);
     await expect(preset).toBeChecked();
-    const status = (await (await request.get("/api/dictation")).json()) as DictationStatus;
+    const status = (await (await fetch(`${own.url}/api/dictation`)).json()) as DictationStatus;
     expect(status.settings.hotkey).toBe("ctrl-opt-space");
   });
 
-  test("saves the vocabulary with its button, one term per line", async ({ app, request, screen }) => {
+  test("saves the vocabulary with its button, one term per line", async ({ browser, own, screen }) => {
     const dictation = screen.getByTestId(section);
     const vocabulary = dictation.getByLabel("Vocabulary");
     const save = dictation.getByRole("button", "Save vocabulary");
-    await app.open("/settings");
+    await browser.goto(`${own.url}/settings`);
     await expect(save).toBeDisabled();
 
     await vocabulary.fill("Tape\n GitHub \ntape\n\nClaude Code");
     await save.tap();
     await expect(save).toBeDisabled();
-    await app.open("/settings");
+    await browser.goto(`${own.url}/settings`);
 
     await expect(vocabulary).toHaveValue("Tape\nGitHub\nClaude Code");
-    const status = (await (await request.get("/api/dictation")).json()) as DictationStatus;
+    const status = (await (await fetch(`${own.url}/api/dictation`)).json()) as DictationStatus;
     expect(status.settings.vocabulary).toEqual(["Tape", "GitHub", "Claude Code"]);
   });
 
