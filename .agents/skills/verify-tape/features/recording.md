@@ -11,7 +11,7 @@
 
 ## How to get to it (user POV)
 
-1. `npm run app:build`, `open ~/Applications/Tape.app`, allow Microphone and Screen & System Audio Recording, reopen.
+1. `bun run app:build`, `open ~/Applications/Tape.app`, allow Microphone and Screen & System Audio Recording, reopen.
 2. Press ⌃⌥⌘R, talk and click through the problem, press ⌃⌥⌘R again.
 3. Paste the copied link to an agent, or open it in the browser.
 
@@ -32,14 +32,14 @@ curl -s $B/api/recordings/$ID | jq '{status, durationMs, video, transcript}'
 
 - A second `POST /api/recordings` while one runs → 409. `DELETE` on the running one → 409.
 - `journey.ts` runs this path with the extension attached and checks `status: "ready"`, `captureScope`, `sources`, `poster.jpg`.
-- Swift-only logic without the UI: `swift test` in `apps/macos` (part of `npm test`; `CapturePlanTests` covers capture sizing). `swift build` is `npm run typecheck` for the app.
+- Swift-only logic without the UI: `swift test` in `apps/macos` (part of `bun run test`; `CapturePlanTests` covers capture sizing). `swift build` is `bun run typecheck` for the app.
 
 The app capture itself is a **human step** (SKILL.md → Human steps): ScreenCaptureKit and the microphone need TCC grants a script cannot give, and the app cannot be pointed at an isolated daemon.
 
 ## Gotchas
 
 - Tape.app hard-codes `http://127.0.0.1:47823` and the default library. Any automated use of the app, `tape://` URLs or ⌃⌥⌘R records into the user's real library.
-- `npm run app:build` replaces `~/Applications/Tape.app` with this checkout's build and re-triggers the TCC prompts (ad hoc signature). Do it only with the user's go-ahead.
+- `bun run app:build` replaces `~/Applications/Tape.app` with this checkout's build and re-triggers the TCC prompts (ad hoc signature). Do it only with the user's go-ahead.
 - The app's Info.plist pins `TapeRoot` to the checkout it was built from. The running app may start a daemon from another worktree; `ps` shows which `main.ts` owns :47823.
-- If a daemon already holds :47823, a second `npm run daemon` exits 0 with "port … is taken": a silent no-op, not a start.
+- If a daemon already holds :47823, a second `bun run daemon` exits 0 with "port … is taken": a silent no-op, not a start.
 - The stop body's `startedAtMs` overrides the create time; it sets the event window. A wrong value shifts or drops every browser event.

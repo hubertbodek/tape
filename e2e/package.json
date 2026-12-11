@@ -5,7 +5,7 @@
   "type": "module",
   "description": "End-to-end tests of the viewer (apps/ui), written with e2e.",
   "scripts": {
-    "test:e2e": "npm run viewer && npm run daemon",
+    "test:e2e": "bun run viewer && bun run daemon",
     "viewer": "E2E_TELEMETRY_DISABLED=1 e2e run --config viewer.config.ts",
     "daemon": "E2E_TELEMETRY_DISABLED=1 e2e run --config daemon.config.ts",
     "explore": "E2E_TELEMETRY_DISABLED=1 e2e explore --config explore.config.ts",

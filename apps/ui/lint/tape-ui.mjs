@@ -1,7 +1,7 @@
 // Oxlint JS plugin: native form controls and hand-rolled ARIA widgets in app code, where a component
 // from src/components/ui (shadcn, ui-sdk-lyra style) already does the job with keyboard, focus and styles.
 
-const ADD = "Add it with `npx shadcn add <name>` in apps/ui if src/components/ui does not have it yet.";
+const ADD = "Add it with `bunx shadcn add <name>` in apps/ui if src/components/ui does not have it yet.";
 
 const ELEMENTS = {
   select: "Use Select from @/components/ui/select.",

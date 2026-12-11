@@ -34,9 +34,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
 
-      - run: npm ci
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - run: bun install --frozen-lockfile
 
       # A tag must be v<version>, every file must carry that version, and CHANGELOG.md needs its section.
       - name: Check the version and write the notes
@@ -92,7 +95,7 @@ jobs:
           path: ${{ runner.temp }}/out/
           if-no-files-found: error
 
-  # Release credentials live on a fresh runner that never runs npm or the built app.
+  # Release credentials live on a fresh runner that never installs npm packages or runs the built app.
   sign:
     name: sign and pack the DMG
     needs: build

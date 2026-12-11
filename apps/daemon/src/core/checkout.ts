@@ -1,5 +1,5 @@
 // Which checkout a daemon runs from, and a fingerprint of its browser extension.
-// With several git worktrees, `npm run tape:use` points the installed Tape at one of them: it copies
+// With several git worktrees, `bun run tape:use` points the installed Tape at one of them: it copies
 // that checkout's extension to one stable folder (loaded unpacked once) and stamps the copy with
 // `version.json`. The daemon sends its own fingerprint to the extension, which reloads itself when
 // the two differ, so switching worktrees never needs a trip to chrome://extensions.
