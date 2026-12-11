@@ -46,7 +46,7 @@ const UI_DIR = process.env.TAPE_UI_DIR ?? BUILT_UI_DIR;
 const UI_MISSING = `<!doctype html><meta charset="utf-8"><title>Tape</title>
 <body style="font:15px -apple-system,system-ui,sans-serif;max-width:520px;margin:80px auto;padding:0 20px;color-scheme:light dark">
 <h1 style="font-size:20px">The Tape UI is not built</h1>
-<p>Run <code>npm run build</code> in the repo root, then reload. For development, <code>npm run dev</code> serves it with hot reload on port 5173.</p>`;
+<p>Run <code>bun run build</code> in the repo root, then reload. For development, <code>bun run dev</code> serves it with hot reload on port 5173.</p>`;
 
 export interface DaemonOptions {
   store?: RecordingStore;

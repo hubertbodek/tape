@@ -21,7 +21,7 @@ function portTaken(): Promise<boolean> {
 // The browser loads the extension unpacked from <TAPE_HOME>/extension, the folder the setup screen shows.
 // Release: the app ships it in the bundle; after an app update the copy is replaced and stamped with the
 // new hash, and the extension reloads itself when the daemon's hello carries that hash.
-// Checkout: `npm run tape:use` keeps the copy in sync; the daemon only creates it when it is missing
+// Checkout: `bun run tape:use` keeps the copy in sync; the daemon only creates it when it is missing
 // (a fresh home, an isolated run).
 // The copy is complete before the daemon listens, so no hello can make the extension reload into
 // half-copied files; when another daemon holds the port, its copy is left alone.

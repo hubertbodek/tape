@@ -1,4 +1,4 @@
-// `npm run bugbash -w @tape/e2e [-- <slug>...]`: a bug bash on the viewer. One `e2e explore` per charter, four at a
+// `bun run --cwd e2e bugbash [-- <slug>...]`: a bug bash on the viewer. One `e2e explore` per charter, four at a
 // time, each on its own isolated daemon and library, through Claude Code on your own login (explore.config.ts).
 // Findings are leads: triage and prove them as e2e/README.md → Bug bash says.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -70,7 +70,7 @@ try {
   require.resolve("@e2e-dev/acp");
 } catch {
   console.error(
-    "The explorer's adapter is not installed. From the repo root:\n  npm i --no-save -w @tape/e2e @e2e-dev/acp@0.1.5 @agentclientprotocol/claude-agent-acp@0.115.0",
+    "The explorer's adapter is not installed. From the repo root:\n  bun add --cwd e2e --no-save @e2e-dev/acp@0.1.5 @agentclientprotocol/claude-agent-acp@0.115.0",
   );
   process.exit(2);
 }
@@ -119,7 +119,7 @@ const queue = CHARTERS.filter((c) => wanted.length === 0 || wanted.includes(c.sl
 // Installed before the fetch and the build, so a Ctrl-C there still releases the lock.
 // Charters run in process groups of their own, so a Ctrl-C reaches each one once, from here: e2e takes a second
 // signal as "force" and a third as "exit now", which skips closing the browser and Claude Code and writing the report.
-// The copies npm and the terminal send with the first one are dropped; a Ctrl-C a second later forces. e2e handles
+// The copies bun and the terminal send with the first one are dropped; a Ctrl-C a second later forces. e2e handles
 // only SIGINT and SIGTERM, so a closed terminal's SIGHUP goes on as SIGTERM.
 const running = new Set<ChildProcess>();
 let stopping = false;
@@ -146,8 +146,8 @@ if (queue.some((c) => c.changedSince) && spawnSync("git", ["fetch", "--quiet", "
   for (const c of queue.filter((c) => c.changedSince)) results.push({ slug: c.slug, code: "not run: could not fetch origin/main" });
   queue.splice(0, queue.length, ...queue.filter((c) => !c.changedSince));
 }
-// The daemon serves the built UI: build this checkout's, as `npm run test:e2e` does, so the bash walks the code under review.
-const build = spawnSync("npm", ["run", "build", "-w", "@tape/ui"], { cwd: "..", stdio: "inherit" });
+// The daemon serves the built UI: build this checkout's, as `bun run test:e2e` does, so the bash walks the code under review.
+const build = spawnSync("bun", ["run", "--cwd", "apps/ui", "build"], { cwd: "..", stdio: "inherit" });
 if (stopping) process.exit(130);
 if (build.status !== 0) process.exit(2);
 

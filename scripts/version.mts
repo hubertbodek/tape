@@ -18,7 +18,7 @@ const read = (file: string) => readFileSync(join(root, file), "utf8");
 // and CFBundleShortVersionString takes nothing else either.
 const valid = (v: string) =>
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(v) && v !== "0.0.0" && v.split(".").every((n) => Number(n) <= 65535);
-// A top-level "version" key, as npm and oxfmt write it (two-space indent): what `set` replaces.
+// A top-level "version" key, as bun and oxfmt write it (two-space indent): what `set` replaces.
 const TOP_LEVEL = /^ {2}"version": "([^"]*)"/m;
 const FILES = [
   "package.json",
@@ -29,6 +29,9 @@ const FILES = [
   "apps/extension/manifest.json",
 ];
 const WORKSPACES = ["apps/daemon", "apps/extension", "apps/macos", "apps/ui"];
+// A workspace's entry in bun.lock: its key, then its name, then the version line this matches.
+const lockVersion = (workspace: string) =>
+  new RegExp(`^( {4}"${workspace}": \\{\\n {6}"name": "[^"]+",\\n {6}"version": ")([^"]*)(")`, "m");
 
 function current(): string {
   return JSON.parse(read("package.json")).version;
@@ -36,9 +39,8 @@ function current(): string {
 
 function found(): Array<[string, string | undefined]> {
   const out: Array<[string, string | undefined]> = FILES.map((f) => [f, JSON.parse(read(f)).version]);
-  const lock = JSON.parse(read("package-lock.json"));
-  out.push(["package-lock.json", lock.version], ['package-lock.json packages[""]', lock.packages[""]?.version]);
-  for (const w of WORKSPACES) out.push([`package-lock.json packages["${w}"]`, lock.packages[w]?.version]);
+  const lock = read("bun.lock");
+  for (const w of WORKSPACES) out.push([`bun.lock workspaces["${w}"]`, lock.match(lockVersion(w))?.[2]]);
   return out;
 }
 
@@ -52,16 +54,15 @@ function set(version: string): void {
     if (JSON.parse(next).version !== version) fail(`${f}: the top-level "version" is not the one JSON reads`);
     return [f, next];
   });
-  // npm writes the lockfile as JSON.stringify(lock, null, 2) plus a newline.
-  const lock = JSON.parse(read("package-lock.json"));
-  lock.version = version;
-  for (const key of ["", ...WORKSPACES]) {
-    if (!lock.packages[key]) fail(`package-lock.json has no packages["${key}"]`);
-    lock.packages[key].version = version;
+  // bun.lock is not JSON (trailing commas): replace the version lines in place, as bun writes them.
+  let lock = read("bun.lock");
+  for (const w of WORKSPACES) {
+    if (!lockVersion(w).test(lock)) fail(`bun.lock has no "version" for workspace ${w}`);
+    lock = lock.replace(lockVersion(w), `$1${version}$3`);
   }
-  writes.push(["package-lock.json", JSON.stringify(lock, null, 2) + "\n"]);
+  writes.push(["bun.lock", lock]);
   for (const [f, text] of writes) writeFileSync(join(root, f), text);
-  console.log(`version ${version}: ${FILES.length} files and package-lock.json`);
+  console.log(`version ${version}: ${FILES.length} files and bun.lock`);
 }
 
 function notes(label: string): string {
@@ -80,7 +81,7 @@ function check(tag: string | undefined): void {
   const problems: string[] = [];
   if (!valid(version)) problems.push(`package.json has "${version}", not x.y.z (each 0-65535, not 0.0.0)`);
   for (const [where, v] of found()) if (v !== version) problems.push(`${where} has ${v ?? "no version"}, expected ${version}`);
-  if (problems.length) problems.push("Run `npm run version:set -- <x.y.z>` to write one version everywhere.");
+  if (problems.length) problems.push("Run `bun run version:set <x.y.z>` to write one version everywhere.");
   if (tag !== undefined) {
     if (tag !== `v${version}`) problems.push(`tag ${tag} does not match version ${version} (expected v${version})`);
     if (!notes(version)) problems.push(`CHANGELOG.md has no "## [${version}]" section with notes`);

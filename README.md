@@ -59,7 +59,7 @@ Quit Tape, drag the new version onto Applications and replace the old one, then 
 
 ### Install from source
 
-If you prefer to build and run from a checkout (requires Xcode Command Line Tools with Swift 6+, Node.js 22.18+, and Homebrew):
+If you prefer to build and run from a checkout (requires Xcode Command Line Tools with Swift 6+, Node.js 22.18+, Bun, and Homebrew):
 
 ```sh
 git clone https://github.com/hubertbodek/tape.git && cd tape && ./scripts/install.sh

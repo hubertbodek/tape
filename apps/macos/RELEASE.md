@@ -1,8 +1,8 @@
 # Release Tape.app
 
-`apps/macos/build.sh --release [dest-dir]` builds a Tape.app that runs without the repo, Homebrew or `TapeRoot`. It writes `dest-dir/Tape.app` (default `<repo>/dist/Tape.app`) and installs nothing. It needs Apple silicon, `npm ci` in the repo, the Xcode command line tools and cmake (for the media tools, below).
+`apps/macos/build.sh --release [dest-dir]` builds a Tape.app that runs without the repo, Homebrew or `TapeRoot`. It writes `dest-dir/Tape.app` (default `<repo>/dist/Tape.app`) and installs nothing. It needs Apple silicon, `bun install` in the repo, the Xcode command line tools and cmake (for the media tools, below).
 
-The dev build (`build.sh`, `npm run tape:use`) is unchanged: it writes `TapeNode` and `TapeRoot` into `Info.plist` and runs the daemon from the checkout.
+The dev build (`build.sh`, `bun run tape:use`) is unchanged: it writes `TapeNode` and `TapeRoot` into `Info.plist` and runs the daemon from the checkout.
 
 ## Layout
 
@@ -124,7 +124,7 @@ $S/cleanup.sh "$RUN"
 
 ## Version
 
-The root `package.json` holds Tape's version. `npm run version:set -- <x.y.z>` writes it into the other `package.json` files, `package-lock.json` and `apps/extension/manifest.json`; `build.sh` reads it for `Info.plist`, the MCP server reads `apps/daemon/package.json`. `npm run version:check` (also in CI) fails when any of them differs. Versions are three numbers: Chrome's manifest takes no pre-release suffix.
+The root `package.json` holds Tape's version. `bun run version:set -- <x.y.z>` writes it into the other `package.json` files, `bun.lock` and `apps/extension/manifest.json`; `build.sh` reads it for `Info.plist`, the MCP server reads `apps/daemon/package.json`. `bun run version:check` (also in CI) fails when any of them differs. Versions are three numbers: Chrome's manifest takes no pre-release suffix.
 
 ## Cutting a release
 
@@ -139,7 +139,7 @@ The root `package.json` holds Tape's version. `npm run version:set -- <x.y.z>` w
 
 To release:
 
-1. In a PR: `npm run version:set -- 0.2.0` (skip when the version is already the one to release), and in `CHANGELOG.md` rename `## [Unreleased]` to `## [0.2.0] - <date>` above a new empty `## [Unreleased]`.
+1. In a PR: `bun run version:set -- 0.2.0` (skip when the version is already the one to release), and in `CHANGELOG.md` rename `## [Unreleased]` to `## [0.2.0] - <date>` above a new empty `## [Unreleased]`.
 2. After it merges, tag the merge commit: `git tag v0.2.0 <commit> && git push origin v0.2.0`.
 3. Check the draft on GitHub Releases and publish it: the release job passed, the DMG, `ffmpeg-<version>.tar.xz`, `SHA256SUMS` and `appcast.xml` are attached, `shasum -a 256 -c SHA256SUMS` passes on the downloaded files, and the notes read right. Publishing is what offers the update to installed apps (within a day, or at once from **Check for Updates…**).
 

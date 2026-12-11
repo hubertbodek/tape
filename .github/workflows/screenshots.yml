@@ -23,15 +23,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/node-deps
         with:
-          node-version: 22
-          cache: npm
-
-      - run: npm ci --prefer-offline --no-audit --no-fund
+          workspaces: e2e apps/ui apps/daemon
 
       # The viewer suite builds and serves the UI itself (e2e/viewer.serve.ts).
-      - run: npm run viewer -w @tape/e2e -- viewer/visual.e2e.ts --update-snapshots
+      - run: bun run --cwd e2e viewer viewer/visual.e2e.ts --update-snapshots
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
