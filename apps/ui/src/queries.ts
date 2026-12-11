@@ -38,6 +38,7 @@ export const keys = {
     phase ? (["recording", id, "events", phase] as const) : (["recording", id, "events"] as const),
   transcript: (id: string) => ["recording", id, "transcript"] as const,
   ocr: (id: string) => ["recording", id, "ocr"] as const,
+  tokens: (id: string) => ["recording", id, "tokens"] as const,
   agents: ["agents"] as const,
   setup: ["setup"] as const,
   titles: ["titles"] as const,
@@ -110,6 +111,19 @@ export function useOcr(id: string) {
     queryKey: keys.ocr(id),
     queryFn: ({ signal }) => api.ocr(id, signal),
     ...bulk,
+  });
+}
+
+/**
+ * What get_recording answers for the recording's ref, in estimated tokens. Counted once the recording is processed:
+ * before that its overview still changes. Refetched with the recording.
+ */
+export function useRefTokens(id: string, status?: RecordingMeta["status"]) {
+  return useQuery({
+    queryKey: keys.tokens(id),
+    queryFn: ({ signal }) => api.tokens(id, signal),
+    enabled: status === "ready",
+    select: (d) => d.tokens,
   });
 }
 

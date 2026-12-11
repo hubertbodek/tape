@@ -21,6 +21,7 @@ import { CopyButton } from "../CopyButton.tsx";
 import { clock, count, durationClock } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { native } from "../native.ts";
+import { RefTokens } from "../RefTokens.tsx";
 import { useEvents, useOcr, useRecording, useTranscript, useRename } from "../queries.ts";
 import {
   noFocusOnPress,
@@ -451,6 +452,7 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
               {meta.status}
             </Badge>
           )}
+          {meta && <RefTokens meta={meta} />}
           <CopyButton text={meta?.ref ?? ""} title={meta?.ref} disabled={!meta} onMouseDown={noFocusOnPress}>
             Copy ref<span className="max-sm:hidden"> for agent</span>
           </CopyButton>

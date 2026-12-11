@@ -24,6 +24,7 @@ import {
   type TitleOptions,
 } from "../core/title.ts";
 import { StreamBudget } from "../core/stream.ts";
+import { refTokens } from "../core/tokens.ts";
 import type {
   CaptureScope,
   CaptureSource,
@@ -795,6 +796,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           return json(res, 200, { ...withRefs(meta), source: generated.source });
         }
         if (sub === "events") return json(res, 200, await store.readEvents(id));
+        // What the copied ref costs an agent: get_recording's answer, in estimated tokens.
+        if (sub === "tokens") return json(res, 200, { tokens: await refTokens(store, await store.readMeta(id)) });
         if (sub === "transcript") return json(res, 200, (await store.readTranscript(id)) ?? []);
         // The text on screen at each keyframe, for the viewer's search; [] without OCR.
         if (sub === "ocr") return json(res, 200, (await store.readOcr(id)) ?? []);

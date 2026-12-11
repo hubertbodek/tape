@@ -60,6 +60,8 @@ const daemonApi = {
   events: (id: string, signal?: AbortSignal) => get<IndexedEvent[]>(`/api/recordings/${id}/events`, { signal }),
   transcript: (id: string, signal?: AbortSignal) => get<TranscriptSegment[]>(`/api/recordings/${id}/transcript`, { signal }),
   ocr: (id: string, signal?: AbortSignal) => get<OcrFrame[]>(`/api/recordings/${id}/ocr`, { signal }),
+  /** What get_recording answers for the recording's ref, in estimated tokens. */
+  tokens: (id: string, signal?: AbortSignal) => get<{ tokens: number }>(`/api/recordings/${id}/tokens`, { signal }),
   rename: (id: string, title: string) =>
     get<RecordingMeta>(`/api/recordings/${id}`, {
       method: "PATCH",

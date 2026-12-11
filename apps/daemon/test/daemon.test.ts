@@ -126,6 +126,11 @@ describe("daemon", () => {
     const events = (await (await fetch(`${daemon.url}/api/recordings/${created.id}/events`)).json()) as unknown[];
     expect(events).toHaveLength(9);
 
+    // What the copied ref costs an agent: get_recording's overview of 9 events and a header, in tokens.
+    const { tokens } = (await (await fetch(`${daemon.url}/api/recordings/${created.id}/tokens`)).json()) as { tokens: number };
+    expect(tokens).toBeGreaterThan(50);
+    expect(tokens).toBeLessThan(5000);
+
     // Late event writes after finalization are ignored so #index refs stay stable.
     await fetch(`${daemon.url}/api/recordings/${created.id}/events`, {
       method: "POST",

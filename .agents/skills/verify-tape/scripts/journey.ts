@@ -28,6 +28,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { chromium } from "playwright";
 import { WebSocketServer } from "ws";
 import { extensionHash } from "../../../../apps/daemon/src/core/checkout.ts";
+import { estimateTokens, imageTokens } from "../../../../apps/daemon/src/core/tokens.ts";
 import { EXTENSION_IDS } from "../../../../apps/daemon/src/daemon/server.ts";
 import { DEFAULT_EXTENSION_SRC, packExtension } from "../../../../scripts/pack-extension.mts";
 
@@ -1114,6 +1115,13 @@ try {
     overview.text.includes(`GET /api/me → 200`),
     overview.text,
   );
+  // The viewer's token count next to Copy ref is what this agent just read: the count of get_recording's text.
+  const refCount = await api<{ tokens: number }>(`/api/recordings/${created.id}/tokens`);
+  check(
+    "token count: /api/recordings/<id>/tokens counts the get_recording text the MCP server returned",
+    refCount.tokens === estimateTokens(overview.text) && refCount.tokens > 100,
+    JSON.stringify({ daemon: refCount.tokens, ofMcpText: estimateTokens(overview.text), chars: overview.text.length }),
+  );
   const allNetText = await call("get_network", { recording: "tape://1", limit: 1000 }, "get_network-text");
   const pageLinesInNet = allNetText.text.split("\n").filter((l) => l.startsWith("    page: "));
   check(
@@ -1437,6 +1445,18 @@ try {
   await viewer.locator("[data-event]").first().waitFor({ timeout: 10_000 });
   const rows = await viewer.locator("[data-event]").count();
   check("viewer /r/<id> renders event rows", rows > 0, rows);
+  const tokensShown = viewer.locator("[data-testid=ref-tokens]");
+  await tokensShown.waitFor({ timeout: 10_000 }).catch(() => {});
+  const tokensText = ((await tokensShown.textContent().catch(() => null)) ?? "").trim();
+  const viewerCount = await api<{ tokens: number }>(`/api/recordings/${created.id}/tokens`);
+  const compactCount = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 })
+    .format(viewerCount.tokens)
+    .toLowerCase();
+  check(
+    "viewer /r/<id> shows the ref's token count next to Copy ref",
+    tokensText === `~${compactCount} tokens`,
+    JSON.stringify({ shown: tokensText, tokens: viewerCount.tokens }),
+  );
   await viewer.waitForTimeout(1000);
   check("viewer /r/<id> opens one /api/stream connection", streams === 1, `${streams} stream requests`);
 
@@ -3067,6 +3087,13 @@ try {
         /annotat/i.test(reread.text) &&
         !reread.text.includes("original.png"),
       reread.text.slice(0, 300),
+    );
+    // A screenshot's count is its text plus its picture, as get_recording sends both.
+    const shotCount = await api<{ tokens: number }>(`/api/recordings/${shot.id}/tokens`);
+    check(
+      "token count: a screenshot's count is get_recording's text plus its picture",
+      shotCount.tokens === estimateTokens(reread.text) + imageTokens(640, 400),
+      JSON.stringify({ daemon: shotCount.tokens, text: estimateTokens(reread.text), picture: imageTokens(640, 400) }),
     );
     await agent.close();
 

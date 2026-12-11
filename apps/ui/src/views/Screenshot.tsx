@@ -17,6 +17,7 @@ import { api, type IndexedEvent, type Recording as Meta } from "../api.ts";
 import { CopyButton } from "../CopyButton.tsx";
 import { count } from "../format.ts";
 import { Header } from "../Header.tsx";
+import { RefTokens } from "../RefTokens.tsx";
 import { canEditScreenshot, native } from "../native.ts";
 import { keys, useEvents, useRecording, useRename } from "../queries.ts";
 import { Recording } from "./Recording.tsx";
@@ -93,6 +94,7 @@ function Screenshot({ id, eventIndex }: { id: string; eventIndex?: number }) {
             Edit
           </Button>
         )}
+        {meta && <RefTokens meta={meta} />}
         <CopyButton text={meta?.ref ?? ""} title={meta?.ref} disabled={!meta}>
           Copy ref<span className="max-sm:hidden"> for agent</span>
         </CopyButton>
