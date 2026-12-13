@@ -57,6 +57,29 @@ describe("library", () => {
     expect(await overflow(browser)).toBeLessThanOrEqual(0);
   });
 
+  // A status badge beside the ref, a download error on the setup page, a screenshot's browser context: each pushed
+  // Settings or text past a 320px screen before.
+  // Each page with what shows once its data is in.
+  const narrow = [
+    ["/r/w3untitled", "input[aria-label='Recording title']"],
+    ["/r/w2url", "input[aria-label='Recording title']"],
+    ["/r/s4busy", "input[aria-label='Screenshot title']"],
+    ["/r/s1wide", "[data-testid=screenshot-context-summary]"],
+    ["/setup", "[data-model=vad]"],
+    ["/settings", "[data-retention]"],
+  ] as const;
+  for (const [path, ready] of narrow) {
+    test(`the worst case of ${path} fits a 320px screen`, async ({ app, browser }) => {
+      await browser.setViewport({ width: 320, height: 700 });
+      await app.open(`${path}?data=worst`);
+      await browser.locator(ready).first().waitFor();
+
+      expect(await overflow(browser)).toBeLessThanOrEqual(0);
+      const settings = await browser.evaluate(() => document.querySelector("a[aria-label=Settings]")!.getBoundingClientRect().right);
+      expect(settings).toBeLessThanOrEqual(320);
+    });
+  }
+
   test("Connect agent lists every agent", async ({ app, browser, screen }) => {
     await app.open("/connect?data=demo");
 

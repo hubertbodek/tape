@@ -3,7 +3,6 @@ import { recordingRef } from "@tape/daemon/refs";
 import { matchScreenText } from "@tape/daemon/search";
 import { CheckIcon, CopyIcon, SearchIcon, XIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -20,6 +19,7 @@ import { api, type IndexedEvent, type OcrFrame, type Recording as Meta, type Str
 import { CopyButton } from "../CopyButton.tsx";
 import { clock, count, durationClock } from "../format.ts";
 import { Header } from "../Header.tsx";
+import { StatusBadge } from "../StatusBadge.tsx";
 import { native } from "../native.ts";
 import { RefTokens } from "../RefTokens.tsx";
 import { useEvents, useOcr, useRecording, useTranscript, useRename } from "../queries.ts";
@@ -440,18 +440,14 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
           ) : (
             // The recording's ref and its facts: what it is, when it was made and how. The title row below stays the title's.
             <span className="flex min-w-0 items-baseline gap-3">
-              <span className="shrink-0 type-code text-muted-foreground" title={meta?.ref}>
+              <span className="min-w-0 truncate type-code text-muted-foreground max-sm:hidden" title={meta?.ref}>
                 {meta ? (meta.number != null ? `tape://${meta.number}` : `tape://r/${id}`) : id}
               </span>
               {meta && <Facts meta={meta} className="min-w-0 max-md:hidden" />}
             </span>
           )}
           <span className="flex-1" />
-          {meta && meta.status !== "ready" && (
-            <Badge variant={meta.status === "processing" ? "warning" : meta.status === "recording" ? "record" : "destructive"}>
-              {meta.status}
-            </Badge>
-          )}
+          {meta && meta.status !== "ready" && <StatusBadge status={meta.status} compact />}
           {meta && <RefTokens meta={meta} />}
           <CopyButton text={meta?.ref ?? ""} title={meta?.ref} disabled={!meta} onMouseDown={noFocusOnPress}>
             Copy ref<span className="max-sm:hidden"> for agent</span>
@@ -665,7 +661,7 @@ function scrollRowTo(row: HTMLElement, at: number): () => void {
 /** The title field, at its loaded height. */
 function TitleSkeleton() {
   return (
-    <div className="flex h-[30px] items-center" aria-hidden="true">
+    <div className="flex h-[calc(1.5rem+6px)] items-center" aria-hidden="true">
       <Skeleton className="h-5 w-2/3 max-w-96" />
     </div>
   );
@@ -708,7 +704,7 @@ function TitleInput({ meta }: { meta: Meta }) {
           placeholder="Untitled recording"
           dir="auto"
           // oxlint-disable-next-line shadcn/no-restyle -- the title edits in place: it reads as the heading until hovered or focused
-          className="-ml-2 h-[30px] w-[calc(100%+0.5rem)] truncate border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input md:type-title! dark:bg-transparent"
+          className="-ml-2 h-auto w-[calc(100%+0.5rem)] truncate border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input md:type-title! dark:bg-transparent"
           maxLength={200}
           value={value}
           onFocus={() => setDraft((d) => d ?? saved)}
@@ -899,7 +895,7 @@ const EventRow = memo(function EventRow({
 });
 
 // Chrome's resource types run up to 18 characters ("cspviolationreport"); the kind column fits about eight.
-const RESOURCE_LABEL: Record<string, string> = {
+export const RESOURCE_LABEL: Record<string, string> = {
   document: "page",
   stylesheet: "css",
   eventsource: "sse",

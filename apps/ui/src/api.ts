@@ -47,8 +47,12 @@ export interface AgentList {
 
 async function get<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
-  const body = await res.json();
-  if (!res.ok) throw new Error((body as { error?: string }).error ?? `HTTP ${res.status}`);
+  // A proxy or a crashed handler can answer with an empty or HTML body: say what failed, not "Unexpected end of JSON input".
+  const body: unknown = await res.json().catch(() => {
+    if (res.ok) throw new Error(`The daemon sent a response that is not JSON (${path})`);
+    return {};
+  });
+  if (!res.ok) throw new Error((body as { error?: string }).error ?? `HTTP ${res.status} ${res.statusText}`.trim());
   return body as T;
 }
 

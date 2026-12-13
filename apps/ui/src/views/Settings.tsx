@@ -106,13 +106,15 @@ export function Settings() {
                     <Field orientation="horizontal">
                       <RadioGroupItem value={choiceKey(c.days)} />
                       <FieldContent>
-                        <FieldTitle>
-                          {c.label}
+                        <FieldTitle className="flex-wrap">
+                          <span className="whitespace-nowrap">{c.label}</span>
                           {c.days === DEFAULT_DAYS && <span className="text-muted-foreground">(default)</span>}
                         </FieldTitle>
                       </FieldContent>
                       {c.days !== null && pastLimit(list, c.days) > 0 && (
-                        <span className="type-body-sm text-muted-foreground">{count(pastLimit(list, c.days))} older than this</span>
+                        <span className="shrink-0 type-body-sm text-muted-foreground">
+                          {count(pastLimit(list, c.days))} older than this
+                        </span>
                       )}
                     </Field>
                   </FieldLabel>
