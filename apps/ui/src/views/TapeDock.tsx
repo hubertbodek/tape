@@ -200,6 +200,8 @@ export function TapeDock({
   const scroller = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const mini = useRef<HTMLDivElement>(null);
+  const canvasHead = useRef<HTMLDivElement>(null);
+  const miniHead = useRef<HTMLDivElement>(null);
   const [viewW, setViewW] = useState(0);
   const [scrollX, setScrollX] = useState(0);
   const total = Math.max(1000, durationMs);
@@ -210,9 +212,9 @@ export function TapeDock({
   following.current = follow && playing;
   /** True while a press on the canvas seeks: scrolling under the pointer then would push each seek further on. */
   const scrubbing = useRef(false);
-  // The playheads move by transform: --x (px) on the canvas, --p (0–1) on the minimap. Following, the view scrolls
-  // in the same frame: the playhead runs to the middle, then the tape moves under it. The scroll goes before the
-  // style writes, so the frame needs no extra style recalc.
+  // The playheads move by transform, written on the playheads themselves: a custom property on the canvas would
+  // restyle every mark under it each frame. Following, the view scrolls in the same frame: the playhead runs to the
+  // middle, then the tape moves under it. The scroll goes before the style writes, so the frame needs no extra recalc.
   usePlayhead(
     (ms) => {
       const p = Math.min(1, Math.max(0, ms / total));
@@ -223,8 +225,9 @@ export function TapeDock({
         if (x > left + viewW / 2) el.scrollLeft = Math.min(canvasW - viewW, x - viewW / 2);
         else if (x < left) el.scrollLeft = Math.max(0, x - viewW * 0.2);
       }
-      canvas.current?.style.setProperty("--x", `${Math.round(p * canvasW)}px`);
-      mini.current?.style.setProperty("--p", String(p));
+      if (canvasHead.current) canvasHead.current.style.transform = `translateX(${Math.round(p * canvasW)}px)`;
+      // Percent of its own width: the minimap's playhead track is the minimap less the playhead.
+      if (miniHead.current) miniHead.current.style.transform = `translateX(${p * 100}%)`;
     },
     nowMs,
     playing,
@@ -473,7 +476,7 @@ export function TapeDock({
                 style={{ "--left": `${(scrollX / canvasW) * 100}%`, "--w": `${Math.min(100, (viewW / canvasW) * 100)}%` } as CSSProperties}
               />
             )}
-            <div className="absolute inset-y-0 left-0 w-[calc(100%-1px)] [transform:translateX(calc(var(--p,0)*100%))]">
+            <div ref={miniHead} className="absolute inset-y-0 left-0 w-[calc(100%-1px)]">
               <div className="absolute inset-y-0 left-0 w-px bg-record" />
             </div>
           </div>
@@ -536,7 +539,7 @@ export function TapeDock({
                   <Lane items={lanes.console} h={LANES[3].h} from={from} to={to} />
                 </>
               )}
-              <div className="pointer-events-none absolute inset-y-0 left-0 z-[2] w-px bg-record [transform:translateX(var(--x,0))]">
+              <div ref={canvasHead} className="pointer-events-none absolute inset-y-0 left-0 z-[2] w-px bg-record">
                 <span
                   className={cn(
                     "absolute top-1 bg-record px-1.5 type-tag whitespace-nowrap text-record-foreground",

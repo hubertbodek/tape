@@ -100,7 +100,7 @@ function Screenshot({ id, eventIndex }: { id: string; eventIndex?: number }) {
         </CopyButton>
       </Header>
       <main className="mx-auto flex w-full max-w-[1180px] flex-col gap-4 px-5 pt-4 pb-16">
-        {meta ? <TitleInput meta={meta} /> : <Skeleton className="h-[calc(1.5rem+6px)] w-2/3 max-w-96" />}
+        {meta ? <TitleInput meta={meta} /> : <Skeleton className="h-[calc(1.75rem+2px)] w-2/3 max-w-96" />}
         {meta?.status === "failed" && (
           <Alert variant="destructive">
             <AlertTitle>This screenshot failed</AlertTitle>
@@ -304,7 +304,7 @@ function TitleInput({ meta }: { meta: Meta }) {
       placeholder="Untitled screenshot"
       dir="auto"
       // oxlint-disable-next-line shadcn/no-restyle -- the title edits in place: it reads as the heading until hovered or focused
-      className="-ml-2 h-auto w-[calc(100%+0.5rem)] truncate border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input md:type-title! dark:bg-transparent"
+      className="-ml-2 h-[calc(1lh+0.25rem+2px)] w-[calc(100%+0.5rem)] truncate border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input md:type-title! dark:bg-transparent"
       maxLength={200}
       value={draft ?? saved}
       onFocus={() => setDraft((d) => d ?? saved)}

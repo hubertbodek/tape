@@ -161,9 +161,22 @@ export function TapeStrip({
   onSeek: (ms: number) => void;
 }) {
   const area = useRef<HTMLDivElement>(null);
+  const fill = useRef<HTMLDivElement>(null);
+  const head = useRef<HTMLDivElement>(null);
   const total = Math.max(1000, durationMs);
-  // The playhead and the fill read --p (0–1) through transforms.
-  usePlayhead((ms) => area.current?.style.setProperty("--p", String(Math.min(1, Math.max(0, ms / total)))), nowMs, playing, readNow);
+  // The playhead and the fill move by transforms written on them, not by a custom property on the strip: that would
+  // restyle every mark in the tracks each frame while the video plays.
+  usePlayhead(
+    (ms) => {
+      const p = Math.min(1, Math.max(0, ms / total));
+      if (fill.current) fill.current.style.transform = `scaleX(${p})`;
+      // Percent of its own width: the playhead's track is the strip less the playhead.
+      if (head.current) head.current.style.transform = `translateX(${p * 100}%)`;
+    },
+    nowMs,
+    playing,
+    readNow,
+  );
   const marks = useMemo(() => marksFor(events, transcript), [events, transcript]);
   const [width, setWidth] = useState(0);
   const [hover, setHover] = useState<{ x: number; top: number; clientX: number; ms: number } | null>(null);
@@ -250,7 +263,7 @@ export function TapeStrip({
       >
         {bar ? (
           <>
-            <div className="pointer-events-none absolute inset-0 origin-left bg-foreground/25 [transform:scaleX(var(--p,0))]" />
+            <div ref={fill} className="pointer-events-none absolute inset-0 origin-left bg-foreground/25 [transform:scaleX(0)]" />
             <BarMarks marks={marks} total={total} />
           </>
         ) : (
@@ -275,10 +288,11 @@ export function TapeStrip({
             style={{ "--left": `${hover.x}px` } as CSSProperties}
           />
         )}
-        {/* A track as wide as the strip less the playhead, slid by --p, so the playhead stays inside at both ends. */}
+        {/* A track as wide as the strip less the playhead, slid along it, so the playhead stays inside at both ends. */}
         <div
+          ref={head}
           className={cn(
-            "pointer-events-none absolute left-0 z-[2] [transform:translateX(calc(var(--p,0)*100%))]",
+            "pointer-events-none absolute left-0 z-[2]",
             bar ? "-inset-y-[5px] w-[calc(100%-2px)]" : "inset-y-0 w-[calc(100%-1px)]",
           )}
         >
