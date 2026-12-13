@@ -539,7 +539,11 @@ export function TapeDock({
                   <Lane items={lanes.console} h={LANES[3].h} from={from} to={to} />
                 </>
               )}
-              <div ref={canvasHead} className="pointer-events-none absolute inset-y-0 left-0 z-[2] w-px bg-record">
+              <div
+                ref={canvasHead}
+                data-slot="dock-playhead"
+                className="pointer-events-none absolute inset-y-0 left-0 z-[2] w-px bg-record"
+              >
                 <span
                   className={cn(
                     "absolute top-1 bg-record px-1.5 type-tag whitespace-nowrap text-record-foreground",
