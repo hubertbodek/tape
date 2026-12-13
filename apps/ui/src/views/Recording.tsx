@@ -102,8 +102,9 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   const events = eventsQuery.data ?? NO_EVENTS;
   const transcript = transcriptQuery.data ?? NO_SEGMENTS;
   const screen = useOcr(id).data ?? NO_SCREEN;
-  // "Nothing here." only once both lists have arrived, so it never flashes before the rows.
-  const loaded = eventsQuery.isSuccess && transcriptQuery.isSuccess;
+  // The rows, their counts and "Nothing here." wait for both lists (or their failure): voiceover rows interleave with
+  // the events by time, so drawing the events first would push rows apart when the transcript lands.
+  const loaded = !eventsQuery.isPending && !transcriptQuery.isPending;
   const [tab, setTab] = useState<Tab>("timeline");
   const [needle, setNeedle] = useState("");
   const [failedOnly, setFailedOnly] = useState(false);
@@ -161,6 +162,10 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   }, []);
 
   const playable = !!meta && (meta.status === "ready" || meta.status === "processing");
+  // Most pages open on a recording that plays, so while meta loads the page takes that shape: the controls, the tape
+  // and the panel's buttons hold their space (inert) instead of pushing the panel down when meta arrives.
+  const loading = !meta && !metaQuery.isError;
+  const shaped = playable || loading;
   // Math.max(...events) overflows the call stack past ~100k arguments; a long recording can have that many events.
   const lastMs = () =>
     Math.max(
@@ -417,14 +422,14 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   // The stage takes the recording's shape before the video's metadata arrives, so nothing below it jumps.
   // Without one, 16:10 is the shape of a Mac display, which is what Tape records.
   const ratio = meta?.video?.width && meta.video.height ? meta.video.width / meta.video.height : 16 / 10;
-  const tape = playable ? view.tape : "tracks";
+  const tape = shaped ? view.tape : "tracks";
   // Over the picture in full screen the controls use the dark tokens, whatever the theme.
   const floating = view.mode === "full" && tape !== "expanded";
   return (
     <div
       className="viewer"
       data-mode={view.mode}
-      data-panel={!playable || view.panel ? 1 : 0}
+      data-panel={!shaped || view.panel ? 1 : 0}
       data-tape={tape}
       data-idle={idle || undefined}
       style={{ "--ratio": ratio } as CSSProperties}
@@ -517,8 +522,8 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
         </section>
       )}
 
-      {playable && (
-        <div className={cn("v-ctl", floating && "dark")}>
+      {shaped && (
+        <div className={cn("v-ctl", floating && "dark")} inert={loading}>
           <Transport
             player={player}
             view={view}
@@ -557,13 +562,13 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
                 // Equal widths: a count arriving or growing does not push the other tabs along.
                 <TabsTrigger key={t.id} value={t.id} className="flex-1">
                   {t.label}
-                  {counts[t.id] > 0 && <span className="type-tag text-muted-foreground">{count(counts[t.id])}</span>}
+                  {loaded && counts[t.id] > 0 && <span className="type-tag text-muted-foreground">{count(counts[t.id])}</span>}
                 </TabsTrigger>
               ))}
             </TabsList>
-            {playable && (
+            {shaped && (
               <Tip label="Hide side panel" keys={["P"]}>
-                <Button variant="ghost" size="icon-sm" aria-label="Hide side panel" onClick={view.togglePanel}>
+                <Button variant="ghost" size="icon-sm" aria-label="Hide side panel" disabled={loading} onClick={view.togglePanel}>
                   <XIcon />
                 </Button>
               </Tip>
@@ -601,17 +606,28 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
                 </Empty>
               )}
               {t.id === tab &&
-                rows.map((e) => {
+                loaded &&
+                rows.map((e, i) => {
                   const key = keyOf(e);
                   const now = e.kind === "say" ? nowMs >= e.ms && nowMs < e.end : key === currentKey;
-                  return <EventRow key={key} e={e} rowRef={rowRefs.get(key)} now={now} open={open.has(key)} onSeek={seek} />;
+                  return (
+                    <EventRow
+                      key={key}
+                      e={e}
+                      eager={i < EAGER_ROWS}
+                      rowRef={rowRefs.get(key)}
+                      now={now}
+                      open={open.has(key)}
+                      onSeek={seek}
+                    />
+                  );
                 })}
             </TabsContent>
           ))}
         </Tabs>
       </aside>
 
-      {playable && tape === "expanded" && (
+      {shaped && tape === "expanded" && (
         <TapeDock
           durationMs={durationMs}
           events={events}
@@ -632,6 +648,9 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
     </div>
   );
 }
+
+/** More rows than the tallest panel shows at 31px each; past them, content-visibility skips the rest. */
+const EAGER_ROWS = 40;
 
 /** Where `row` starts in its panel's scrolled content. */
 function rowTop(row: HTMLElement, box: HTMLElement): number {
@@ -812,12 +831,15 @@ function EventCopyButton({ text }: { text: string }) {
 
 const EventRow = memo(function EventRow({
   e,
+  eager,
   rowRef,
   now,
   open,
   onSeek,
 }: {
   e: Row;
+  /** One of the first rows, which open on screen: laid out at once, not at the 31px guess. */
+  eager: boolean;
   rowRef?: string;
   now: boolean;
   open: boolean;
@@ -832,13 +854,15 @@ const EventRow = memo(function EventRow({
           ? "text-warning"
           : "text-muted-foreground";
   return (
-    // content-visibility skips layout and paint for rows off screen: a long recording has thousands of them.
+    // content-visibility skips layout and paint for rows off screen: a long recording has thousands of them. The first
+    // rows skip it: they open on screen, and laid out at the 31px guess first they would push the rest down a frame later.
     <div
       data-event={e.kind}
       data-key={keyOf(e)}
       data-ref={rowRef}
       className={cn(
-        "group relative border-b [contain-intrinsic-size:auto_31px] [content-visibility:auto]",
+        "group relative border-b",
+        !eager && "[contain-intrinsic-size:auto_31px] [content-visibility:auto]",
         now && "bg-record/10 before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-record",
       )}
     >

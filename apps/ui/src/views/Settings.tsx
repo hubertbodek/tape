@@ -120,7 +120,8 @@ export function Settings() {
                   </FieldLabel>
                 ))}
               </RadioGroup>
-              {settings.retentionStartsAt && !dirty && (
+              {/* Kept while a choice is pending, so picking one does not pull the Save button up under the pointer. */}
+              {settings.retentionStartsAt && (
                 <p data-testid="retention-starts" className="type-body-sm text-muted-foreground">
                   This library is older than the setting, so nothing is moved before {day(settings.retentionStartsAt)}
                   {saved !== undefined && pastLimit(list, saved, Date.parse(settings.retentionStartsAt))

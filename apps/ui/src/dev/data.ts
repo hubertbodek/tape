@@ -125,7 +125,11 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
     settings: () => later(f.settings ?? demoSettings),
     saveSettings: (patch) => {
       const next = { ...(f.settings ?? demoSettings) };
-      if (patch.retentionDays !== undefined) next.retentionDays = patch.retentionDays;
+      // Like the daemon: a retention chosen in Settings applies now, so the grace period ends.
+      if (patch.retentionDays !== undefined) {
+        next.retentionDays = patch.retentionDays;
+        delete next.retentionStartsAt;
+      }
       if (patch.dismissNotice) delete next.notice;
       f.settings = next;
       return later(next);
