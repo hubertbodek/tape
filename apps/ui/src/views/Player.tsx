@@ -408,7 +408,7 @@ export function ShortcutSheet({ open, onOpenChange }: { open: boolean; onOpenCha
 /** A control with its name and shortcut in a tooltip. */
 export function Tip({ label, keys = [], children }: { label: string; keys?: string[]; children: ReactElement }) {
   return (
-    <Tooltip delay={400}>
+    <Tooltip>
       <TooltipTrigger render={children} onMouseDown={noFocusOnPress} />
       <TooltipContent>
         {label}
@@ -590,7 +590,7 @@ function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => v
         });
       }}
     >
-      <Tooltip delay={400}>
+      <Tooltip>
         <TooltipTrigger
           render={<DropdownMenuTrigger render={<Button variant="ghost" size="sm" aria-label={`Playback speed ${rate}×`} />} />}
         >

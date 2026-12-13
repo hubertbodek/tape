@@ -709,7 +709,6 @@ function TitleInput({ meta }: { meta: Meta }) {
   const field = useRef<HTMLInputElement>(null);
   return (
     <Tooltip
-      delay={400}
       onOpenChange={(open, details) => {
         const el = field.current;
         if (open && (!el || el === document.activeElement || el.scrollWidth <= el.clientWidth)) details.cancel();
