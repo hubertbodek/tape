@@ -9,7 +9,7 @@
 #                                  ffmpeg and whisper-cli inside (layout: RELEASE.md), written to
 #                                  dest-dir/Tape.app (default: <repo>/dist); installs nothing
 #
-# The dev build starts the Node daemon from TapeRoot: a stable link that `npm run tape:use` points
+# The dev build starts the Node daemon from TapeRoot: a stable link that `bun run tape:use` points
 # at the live checkout, so switching worktrees needs no rebuild unless the Swift code differs.
 # Both are signed with a local identity (signing.sh), so macOS keeps its permissions across builds.
 set -euo pipefail
@@ -65,7 +65,7 @@ if [[ "$MODE" == dev ]]; then
   fi
 else
   [[ "$(uname -m)" == arm64 ]] || { echo "error: the release build ships arm64 Node; build it on Apple silicon" >&2; exit 1; }
-  [[ -d "$REPO/node_modules/esbuild" ]] || { echo "error: run npm ci in $REPO first" >&2; exit 1; }
+  [[ -d "$REPO/node_modules/esbuild" ]] || { echo "error: run bun install in $REPO first" >&2; exit 1; }
   # Only dev builds have TapeRoot: never replace one, wherever it is installed.
   ! /usr/libexec/PlistBuddy -c 'Print :TapeRoot' "$DEST/Tape.app/Contents/Info.plist" >/dev/null 2>&1 ||
     { echo "error: $DEST/Tape.app is a dev build (the installed Tape?); pick another folder" >&2; exit 1; }
@@ -141,7 +141,7 @@ if [[ "$MODE" == release ]]; then
 
   node "$REPO/apps/daemon/scripts/bundle.ts" "$RES/daemon"
   # Straight into the bundle: the checkout's apps/ui/dist may be what the running Tape serves.
-  (cd "$REPO" && npm run build -w @tape/ui --silent -- --outDir "$RES/ui" --emptyOutDir >/dev/null)
+  (cd "$REPO" && bun run --silent --cwd apps/ui build --outDir "$RES/ui" --emptyOutDir >/dev/null)
   # The same files the daemon fingerprints and syncs (apps/daemon/src/core/checkout.ts): no dotfiles, no stamp.
   rsync -a --exclude '.*' --exclude '/version.json' "$REPO/apps/extension/" "$RES/extension/"
 

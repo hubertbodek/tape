@@ -9,7 +9,7 @@ Everything needed to upload Tape Capture as an **Unlisted** Chrome Web Store ite
 Run from the repository root:
 
 ```sh
-npm run extension:pack
+bun run extension:pack
 ```
 
 This writes `dist/tape-capture-<version>.zip` from `apps/extension/`. The zip is byte-for-byte reproducible across runs on the same Node/zlib version (sorted entries, fixed DOS timestamp `1980-01-01 00:00:00`, no OS extra fields) and makes four store-specific adjustments:
@@ -66,7 +66,7 @@ Requirements:
 
 ### Graphic assets
 
-All assets live in `assets/chrome-web-store/` and can be regenerated after UI or brand changes with `npm run build -w @tape/ui && node assets/chrome-web-store/render-assets.mts`.
+All assets live in `assets/chrome-web-store/` and can be regenerated after UI or brand changes with `bun run --cwd apps/ui build && node assets/chrome-web-store/render-assets.mts`.
 
 | Dashboard slot     | File                                                       | Dimensions | Format                                                     | Required           |
 | ------------------ | ---------------------------------------------------------- | ---------- | ---------------------------------------------------------- | ------------------ |
@@ -153,7 +153,7 @@ Tape Capture is an open-source companion extension for the Tape macOS desktop ap
 2. Start the local Tape daemon (either option):
    - macOS app: install the Tape.app build that pins this store ID (<RELEASE_DMG_URL>) and open it.
    - macOS / Linux from source (Node 22.18+, POSIX shell):
-     git clone https://github.com/hubertbodek/tape && cd tape && npm ci && npm run build && TAPE_CHROME_WEB_STORE_ID=<STORE_ID> npm run daemon
+     git clone https://github.com/hubertbodek/tape && cd tape && bun install && bun run build && TAPE_CHROME_WEB_STORE_ID=<STORE_ID> bun run daemon
 3. Within 30 seconds (or immediately on opening the popup), the popup shows "Connected to Tape on this Mac".
 4. Start a recording:
    - In Tape.app: press Control+Option+Command+R (or click Start Recording in the menu bar).
@@ -194,5 +194,5 @@ Do steps 1–2 **right after draft upload** (before clicking **Submit for review
   1. `sw.js` checks `Boolean(chrome.runtime.getManifest().update_url)` (`IS_STORE_INSTALL`) and never fetches `version.json` or calls `chrome.runtime.reload()`.
   2. `scripts/pack-extension.mts` excludes `version.json` from the upload zip.
 - **App-bundled copy stays as fallback**: Release `Tape.app` builds still ship `Contents/Resources/extension` and sync it to `~/Library/Application Support/Tape/extension`. That keeps unpacked loading working before #22 is published, lets existing phase-1 testers keep receiving updates until they switch, and provides an offline/developer fallback in Setup.
-- **Independent update cadence**: Store installs update through the browser rather than with `Tape.app`. Whenever `apps/extension/` changes, bump `"version"` in `apps/extension/manifest.json`, re-run `npm run extension:pack`, and upload the new zip to the Developer Dashboard. Keep the `/ext` WebSocket protocol backward compatible with the last published store version so older store copies keep working during rollout.
+- **Independent update cadence**: Store installs update through the browser rather than with `Tape.app`. Whenever `apps/extension/` changes, bump `"version"` in `apps/extension/manifest.json`, re-run `bun run extension:pack`, and upload the new zip to the Developer Dashboard. Keep the `/ext` WebSocket protocol backward compatible with the last published store version so older store copies keep working during rollout.
 - **Upgrading from unpacked to store**: Remove the unpacked copy in `chrome://extensions` when installing the Chrome Web Store copy in the same browser profile (and reload open tabs). Leaving both enabled causes both service workers to connect and record `webRequest` and `webNavigation` events twice.

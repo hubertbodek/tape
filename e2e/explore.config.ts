@@ -1,4 +1,4 @@
-// `npm run explore` and `npm run bugbash` (bugbash.ts): an agent walks the viewer (agent.config.ts) and reports each
+// `bun run explore` and `bun run bugbash` (bugbash.ts): an agent walks the viewer (agent.config.ts) and reports each
 // defect it has evidence of. The agent is Claude Code on your own login (`claude`): the blanked variables keep it off
 // any key, gateway or cloud provider set in your shell. Its adapter is no dependency, as it brings Claude Code's
 // binary for every platform: install it first without saving (e2e/README.md → Explore).

@@ -199,7 +199,7 @@ for (const f of ["sw.js", "popup.js"]) {
   const p = join(ext, f);
   await writeFile(p, (await readFile(p, "utf8")).replaceAll("47823", String(PORT)));
 }
-// `npm run tape:use` stamps the copy a browser loads. A stamp other than the daemon's stands for a
+// `bun run tape:use` stamps the copy a browser loads. A stamp other than the daemon's stands for a
 // browser still running the extension of the previously used worktree.
 await writeFile(join(ext, "version.json"), JSON.stringify({ hash: "0000000stale" }));
 // Developer mode on, as in any browser where someone used Load unpacked. Without it Chromium
@@ -1316,7 +1316,7 @@ try {
       [viteBin, "--config", join(REPO, "e2e", "viewer.vite.config.ts"), "--host", "127.0.0.1", "--port", String(vitePort), "--strictPort"],
       {
         cwd: join(REPO, "apps", "ui"),
-        // Its own pre-bundle cache, never apps/ui's (a developer's `npm run dev` may share it); /api goes to this run.
+        // Its own pre-bundle cache, never apps/ui's (a developer's `bun run dev` may share it); /api goes to this run.
         env: { ...process.env, TAPE_PORT: String(PORT), E2E_VITE_CACHE: join(runDir, "vite-cache") },
         stdio: "ignore",
       },
@@ -1461,7 +1461,7 @@ try {
   check("viewer /r/<id> opens one /api/stream connection", streams === 1, `${streams} stream requests`);
 
   // The rest of the viewer (player, view modes, renames, Copy ref, tape:// deep links, Local AI titles, 320px, the window header) is
-  // covered by the e2e suites against an isolated daemon: `npm run daemon -w @tape/e2e` (e2e/daemon/).
+  // covered by the e2e suites against an isolated daemon: `bun run --cwd e2e daemon` (e2e/daemon/).
   const failedRow = viewer.locator("[data-event='network']", { hasText: /(^|\D)500(\D|$)/ }).first();
   check("viewer shows the 500 request", (await failedRow.count()) > 0);
   check("viewer shows the tab switch", (await viewer.locator("[data-event='tab']", { hasText: "Switched to" }).count()) > 0);

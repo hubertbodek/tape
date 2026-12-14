@@ -31,9 +31,9 @@ p="$(command -v whisper-cli || ls /opt/homebrew/bin/whisper-cli 2>/dev/null || t
 [[ -f "${TAPE_VAD_MODEL:-$REAL/models/ggml-silero-v5.1.2.bin}" ]] && ok "VAD model present" || warn "VAD model missing (optional)"
 command -v say >/dev/null && ok "say (synthetic voiceover)" || warn "say missing: journey runs with --no-speech only"
 
-[[ -d "$REPO/node_modules/playwright" && -d "$REPO/node_modules/@modelcontextprotocol/sdk" ]] && ok "node_modules installed" || bad "node_modules missing (npm ci)"
+[[ -d "$REPO/node_modules/playwright" && -d "$REPO/node_modules/@modelcontextprotocol/sdk" ]] && ok "node_modules installed" || bad "node_modules missing (bun install)"
 [[ -f "$REPO/apps/ui/dist/index.html" ]] && ok "apps/ui/dist built" || warn "apps/ui/dist missing: launch.sh builds it; the daemon serves a 'UI is not built' page otherwise"
-ls "$HOME/Library/Caches/ms-playwright" 2>/dev/null | grep -q '^chromium-' && ok "Playwright Chromium installed" || bad "Playwright Chromium missing (npx playwright install chromium)"
+ls "$HOME/Library/Caches/ms-playwright" 2>/dev/null | grep -q '^chromium-' && ok "Playwright Chromium installed" || bad "Playwright Chromium missing (bunx playwright install chromium)"
 
 # The user's own Tape: report only.
 if lsof -nP -iTCP:47823 -sTCP:LISTEN >/dev/null 2>&1; then

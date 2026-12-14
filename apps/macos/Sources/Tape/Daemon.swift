@@ -50,7 +50,7 @@ struct ResolvedRecording: Decodable {
 
 struct Health: Decodable {
     struct Source: Decodable { let name: String }
-    /// The git checkout the daemon runs from (absent on daemons older than `npm run tape:use`).
+    /// The git checkout the daemon runs from (absent on daemons older than `bun run tape:use`).
     struct Checkout: Decodable {
         let path: String
         let branch: String?
