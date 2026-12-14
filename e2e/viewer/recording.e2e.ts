@@ -4,7 +4,38 @@ import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { overflow } from "./layout.ts";
 
+/** Runs before the page's scripts: logs, every frame for ~3 s, where the side panel and its third row sit. */
+function trackPositions() {
+  const seen: { panel: number[]; row: number[] } = { panel: [], row: [] };
+  (window as unknown as { __positions: typeof seen }).__positions = seen;
+  let frames = 0;
+  const tick = () => {
+    const panel = document.querySelector("aside.v-panel");
+    const row = document.querySelectorAll("[data-event]")[2];
+    if (panel) seen.panel.push(Math.round(panel.getBoundingClientRect().top));
+    if (row) seen.row.push(Math.round(row.getBoundingClientRect().top));
+    if (++frames < 180) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
 describe("recording", () => {
+  // On a phone the panel sits under the player: it once dropped 232px when the controls mounted with the meta, and the
+  // rows below a voiceover line moved when the transcript landed after the events.
+  test("the panel and its rows hold still while the recording loads", async ({ app, browser }) => {
+    await browser.setViewport({ width: 390, height: 844 });
+    await browser.addInitScript(trackPositions);
+    await app.open("/r/k3x9demo?data=demo");
+    await browser.locator("[data-event]").nth(2).waitFor();
+
+    await expect
+      .poll(() => browser.evaluate(() => (window as unknown as { __positions: { panel: number[] } }).__positions.panel.length))
+      .toBeGreaterThanOrEqual(120);
+    const seen = await browser.evaluate(() => (window as unknown as { __positions: { panel: number[]; row: number[] } }).__positions);
+    expect(new Set(seen.panel).size).toBe(1);
+    expect(new Set(seen.row).size).toBe(1);
+  });
+
   test("lists the recording's events", async ({ app, browser, screen }) => {
     await app.open("/r/k3x9demo?data=demo");
 

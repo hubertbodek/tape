@@ -4,8 +4,10 @@ import * as React from "react"
 import * as TooltipPrimitive from "@ui-sdk/react/tooltip"
 import { cn } from "cn"
 
+// A pause before the first tooltip, so crossing a toolbar on the way to the video does not pop one; Base UI opens the
+// next one in a row at once (data-instant), so moving along the toolbar still reads as one tooltip following.
 function Tooltip({
-  delay = 0,
+  delay = 400,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Tooltip>) {
   return <TooltipPrimitive.Tooltip delay={delay} {...props} />

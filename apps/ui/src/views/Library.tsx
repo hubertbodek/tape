@@ -13,6 +13,7 @@ import { TapeMark } from "../brand.tsx";
 import { CopyButton } from "../CopyButton.tsx";
 import { clock, count, language, when } from "../format.ts";
 import { Header, RecordButton } from "../Header.tsx";
+import { StatusBadge } from "../StatusBadge.tsx";
 import { useDeleteRecording, useHealth, useRecordings, useSettings, useSetupReport } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
@@ -125,13 +126,6 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
   );
 }
 
-const STATUS_VARIANT = {
-  recording: "record",
-  processing: "warning",
-  failed: "destructive",
-  ready: "outline",
-} as const;
-
 function RecordingCard({ r }: { r: Recording }) {
   const ready = r.status === "ready";
   const shot = isScreenshot(r);
@@ -176,6 +170,8 @@ function RecordingCard({ r }: { r: Recording }) {
             </Badge>
           )
         )}
+        {/* The status sits on the poster, which a card that is not ready leaves empty, so the title keeps the row's width. */}
+        {!ready && <StatusBadge status={r.status} className="absolute top-2 left-2" />}
         {(ready || r.status === "failed") && <DeleteButton id={r.id} />}
       </div>
       <CardHeader>
@@ -200,8 +196,7 @@ function RecordingCard({ r }: { r: Recording }) {
             {r.error}
           </CardDescription>
         )}
-        <CardAction className="flex items-center gap-2">
-          {!ready && <Badge variant={STATUS_VARIANT[r.status]}>{r.status}</Badge>}
+        <CardAction>
           <CopyButton text={r.ref} title={r.ref} variant="outline" size="sm" className="relative" aria-label="Copy ref for an agent">
             Copy ref
           </CopyButton>

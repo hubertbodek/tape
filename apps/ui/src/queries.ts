@@ -81,7 +81,14 @@ export function useRecordings(): Recording[] | null {
 
 /** One recording's meta. Pass null to read nothing. */
 export function useRecording(id: string | null) {
-  return useQuery({ ...recordingQuery(id ?? ""), enabled: !!id });
+  const qc = useQueryClient();
+  return useQuery({
+    ...recordingQuery(id ?? ""),
+    enabled: !!id,
+    // Opened from the library, the list already holds this meta: the page takes the recording's shape at once
+    // (its video's ratio, its status) instead of a 16:10 guess that changes when the fetch answers.
+    placeholderData: () => qc.getQueryData<Recording[]>(keys.recordings)?.find((r) => r.id === id),
+  });
 }
 
 export function useEvents(id: string, status?: RecordingMeta["status"]) {

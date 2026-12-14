@@ -408,7 +408,7 @@ export function ShortcutSheet({ open, onOpenChange }: { open: boolean; onOpenCha
 /** A control with its name and shortcut in a tooltip. */
 export function Tip({ label, keys = [], children }: { label: string; keys?: string[]; children: ReactElement }) {
   return (
-    <Tooltip delay={400}>
+    <Tooltip>
       <TooltipTrigger render={children} onMouseDown={noFocusOnPress} />
       <TooltipContent>
         {label}
@@ -590,7 +590,7 @@ function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => v
         });
       }}
     >
-      <Tooltip delay={400}>
+      <Tooltip>
         <TooltipTrigger
           render={<DropdownMenuTrigger render={<Button variant="ghost" size="sm" aria-label={`Playback speed ${rate}×`} />} />}
         >
@@ -605,7 +605,7 @@ function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => v
         side="top"
         align="end"
         // A pick closes it at once: the speed already changed, and an exit animation would only hold focus in the menu.
-        className="w-36 duration-150 ease-(--ease-out) data-closed:animate-none!"
+        className="w-36 data-closed:animate-none!"
       >
         <DropdownMenuGroup>
           <DropdownMenuLabel>Speed</DropdownMenuLabel>

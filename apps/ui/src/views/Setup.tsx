@@ -355,13 +355,13 @@ function ModelRow({ m }: { m: ModelState }) {
         : m.status === "verifying"
           ? "Checking SHA-256…"
           : m.status === "failed"
-            ? (m.error ?? "Failed")
+            ? "Failed"
             : m.bytes > 0
               ? `${bytes(m.bytes)} of ${m.total ? bytes(m.total) : "?"} downloaded`
               : `Not downloaded${m.total ? ` · ${bytes(m.total)}` : ""}`;
   return (
     <li data-model={m.id} data-status={m.status} className="flex flex-col gap-1.5">
-      <div className="flex items-baseline gap-2">
+      <div className="flex flex-wrap items-baseline gap-x-2">
         <span className="font-medium">{m.label}</span>
         {!m.required && <span className="text-muted-foreground">optional, sharper timestamps</span>}
         <span
@@ -376,6 +376,8 @@ function ModelRow({ m }: { m: ModelState }) {
       {m.status !== "present" && (m.bytes > 0 || m.status === "downloading" || m.status === "verifying") && (
         <Progress value={m.status === "verifying" ? 100 : pct} aria-label={`${m.label} download`} />
       )}
+      {/* The download's own words can run long (a whole getaddrinfo error), so they get a line of their own. */}
+      {m.status === "failed" && m.error && <p className="type-code wrap-anywhere text-destructive">{m.error}</p>}
       <code className="type-code wrap-anywhere text-muted-foreground">{tilde(m.path)}</code>
     </li>
   );

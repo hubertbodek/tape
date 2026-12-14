@@ -25,7 +25,8 @@ function SegmentedControl({
       )}
       {...props}
     >
-      <SegmentedControlIndicatorPrimitive className="absolute top-(--segmented-control-indicator-top) left-(--segmented-control-indicator-left) -z-10 h-(--segmented-control-indicator-height) rounded-md w-(--segmented-control-indicator-width) bg-muted transition-[left,top,width,height] duration-150 ease-out not-data-visible:hidden data-[activation-direction=none]:transition-none motion-reduce:transition-none" />
+      {/* No slide: the player's tape size also changes by keyboard (E), and a keyboard action lands at once, as tabs do. */}
+      <SegmentedControlIndicatorPrimitive className="absolute top-(--segmented-control-indicator-top) left-(--segmented-control-indicator-left) -z-10 h-(--segmented-control-indicator-height) rounded-md w-(--segmented-control-indicator-width) bg-muted not-data-visible:hidden" />
       {children}
     </SegmentedControlPrimitive>
   )
