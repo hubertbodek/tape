@@ -6,6 +6,7 @@ import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type Ke
 import { cn } from "@/lib/utils";
 import type { IndexedEvent, TranscriptSegment } from "../api.ts";
 import { clock } from "../format.ts";
+import type { TimeRange } from "./RangeBar.tsx";
 import { usePlayhead } from "./usePlayhead.ts";
 
 const TRACKS = ["voice", "clicks", "network", "console"] as const;
@@ -140,6 +141,21 @@ function nearest(marks: Record<Track, Mark[]>, ms: number, tolerance: number): M
   return best ?? marks.voice.find((m) => ms >= m.ms && ms <= (m.endMs ?? m.ms)) ?? null;
 }
 
+/** The selection drawn over a tape: a shaded span between two edges, or one line for a moment. Positions are CSS lengths. */
+export function RangeBand({ left, width }: { left: string; width?: string }) {
+  return (
+    <div
+      data-slot="range-band"
+      aria-hidden="true"
+      className={cn(
+        "pointer-events-none absolute inset-y-0 left-(--left) z-[1]",
+        width === undefined ? "-ml-px w-0.5 bg-foreground/70" : "w-(--w) border-x border-foreground/70 bg-foreground/10",
+      )}
+      style={{ "--left": left, "--w": width } as CSSProperties}
+    />
+  );
+}
+
 export function TapeStrip({
   variant,
   durationMs,
@@ -148,6 +164,7 @@ export function TapeStrip({
   nowMs,
   playing,
   readNow,
+  range,
   onSeek,
 }: {
   variant: "tracks" | "bar";
@@ -158,12 +175,27 @@ export function TapeStrip({
   playing: boolean;
   /** The video's current time, read every frame while it plays. */
   readNow: () => number;
+  /** The selected span, drawn over the tracks. Dragging still scrubs: the range is picked in the range bar. */
+  range?: TimeRange | null;
   onSeek: (ms: number) => void;
 }) {
   const area = useRef<HTMLDivElement>(null);
+  const fill = useRef<HTMLDivElement>(null);
+  const head = useRef<HTMLDivElement>(null);
   const total = Math.max(1000, durationMs);
-  // The playhead and the fill read --p (0–1) through transforms.
-  usePlayhead((ms) => area.current?.style.setProperty("--p", String(Math.min(1, Math.max(0, ms / total)))), nowMs, playing, readNow);
+  // The playhead and the fill move by transforms written on them, not by a custom property on the strip: that would
+  // restyle every mark in the tracks each frame while the video plays.
+  usePlayhead(
+    (ms) => {
+      const p = Math.min(1, Math.max(0, ms / total));
+      if (fill.current) fill.current.style.transform = `scaleX(${p})`;
+      // Percent of its own width: the playhead's track is the strip less the playhead.
+      if (head.current) head.current.style.transform = `translateX(${p * 100}%)`;
+    },
+    nowMs,
+    playing,
+    readNow,
+  );
   const marks = useMemo(() => marksFor(events, transcript), [events, transcript]);
   const [width, setWidth] = useState(0);
   const [hover, setHover] = useState<{ x: number; top: number; clientX: number; ms: number } | null>(null);
@@ -250,7 +282,7 @@ export function TapeStrip({
       >
         {bar ? (
           <>
-            <div className="pointer-events-none absolute inset-0 origin-left bg-foreground/25 [transform:scaleX(var(--p,0))]" />
+            <div ref={fill} className="pointer-events-none absolute inset-0 origin-left bg-foreground/25 [transform:scaleX(0)]" />
             <BarMarks marks={marks} total={total} />
           </>
         ) : (
@@ -269,16 +301,20 @@ export function TapeStrip({
             <Tracks marks={marks} total={total} />
           </>
         )}
+        {range && (
+          <RangeBand left={pct(range.fromMs, total)} width={range.toMs === undefined ? undefined : span(range.fromMs, range.toMs, total)} />
+        )}
         {hover && (
           <div
             className="pointer-events-none absolute inset-y-0 left-(--left) w-px bg-foreground/45"
             style={{ "--left": `${hover.x}px` } as CSSProperties}
           />
         )}
-        {/* A track as wide as the strip less the playhead, slid by --p, so the playhead stays inside at both ends. */}
+        {/* A track as wide as the strip less the playhead, slid along it, so the playhead stays inside at both ends. */}
         <div
+          ref={head}
           className={cn(
-            "pointer-events-none absolute left-0 z-[2] [transform:translateX(calc(var(--p,0)*100%))]",
+            "pointer-events-none absolute left-0 z-[2]",
             bar ? "-inset-y-[5px] w-[calc(100%-2px)]" : "inset-y-0 w-[calc(100%-1px)]",
           )}
         >

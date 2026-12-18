@@ -25,7 +25,7 @@ TAPE_VERIFY_VOICE=Zosia node .agents/skills/verify-tape/scripts/journey.ts "$RUN
 - The daemon reads the user's models read-only through `TAPE_WHISPER_MODEL` / `TAPE_VAD_MODEL` from `run.env`.
 - Checks: `meta.transcript.status == "done"` and `language == "en"`; `get_transcript` text contains "save" and "timeout". Files in `$RUN/evidence/recording/transcript.{json,vtt}`.
 - Re-run processing on an existing recording: `curl -X POST http://127.0.0.1:$TAPE_PORT/api/recordings/<id>/process`.
-- Polish speech and model presence are also covered by `npm test` (`apps/daemon/test/mcp.test.ts`, fixture `say -v Zosia`, cached in `$TMPDIR/tape-test-fixtures`).
+- Polish speech and model presence are also covered by `bun run test` (`apps/daemon/test/mcp.test.ts`, fixture `say -v Zosia`, cached in `$TMPDIR/tape-test-fixtures`).
 
 ## Gotchas
 

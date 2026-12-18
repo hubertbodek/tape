@@ -3,7 +3,7 @@
 // "worst" is the realistic worst case: the longest values the daemon accepts, every status at once, missing optional
 // fields, non-Latin text, a three-hour recording with 1,400 events. It is the regression test for the next layout change.
 import { recordingRef } from "@tape/daemon/refs";
-import type { AgentList, Health, IndexedEvent, OcrFrame, Recording, TranscriptSegment } from "../api.ts";
+import type { AgentList, Health, IndexedEvent, OcrFrame, Recording, SetupReport, TapeSettings, TranscriptSegment } from "../api.ts";
 
 export const DATASETS = ["demo", "worst", "empty", "one", "huge"] as const;
 export type Dataset = (typeof DATASETS)[number];
@@ -16,6 +16,9 @@ export interface Fixture {
   /** The text on screen per recording (ocr.json); none when absent. */
   ocr?: Record<string, OcrFrame[]>;
   agents: AgentList;
+  /** /api/setup and /api/settings; the demo's when absent. */
+  setup?: SetupReport;
+  settings?: TapeSettings;
 }
 
 const NOW = Date.parse("2026-12-05T14:20:00Z");
@@ -104,6 +107,29 @@ const demoEvents: IndexedEvent[] = [
   event(6, 14_000, { kind: "console", level: "log", message: "retrying", origin: "console" }),
 ];
 
+/**
+ * The third demo recording's events, as Tape.app records them: its start time has a fraction, so every event time
+ * does too. Two land in the same millisecond, and a warning comes just after the video ends (61 s). Seven, as the demo's.
+ */
+const appEvents: IndexedEvent[] = [
+  event(0, 1708.25, { kind: "input", selector: "input[name=pw]", value: "••••••••" }),
+  event(1, 1708.25, { kind: "click", selector: "button.save", text: "Save changes" }),
+  event(2, 9799.25, { kind: "click", selector: "button.pay", text: "Pay now" }),
+  event(3, 9899.25, {
+    kind: "network",
+    requestId: "3",
+    method: "POST",
+    url: "https://shop.example.com/api/pay",
+    resourceType: "fetch",
+    status: 500,
+    statusText: "Internal Server Error",
+    durationMs: 240,
+  }),
+  event(4, 10_149.25, { kind: "console", level: "error", message: "Payment failed: card declined", origin: "console" }),
+  event(5, 14_000.25, { kind: "console", level: "log", message: "retrying", origin: "console" }),
+  event(6, 61_799.25, { kind: "console", level: "warn", message: "Still waiting for /api/pay", origin: "console" }),
+];
+
 const demoTranscript: TranscriptSegment[] = [
   { startMs: 500, endMs: 4200, text: "Okay, I'm on the checkout page." },
   { startMs: 9000, endMs: 13_500, text: "I click save and nothing happens." },
@@ -130,6 +156,40 @@ const demoHealth: Health = {
   recording: null,
   extensions: [{ id: "ext1", name: "Helium 141", kind: "chromium" }],
 };
+
+const demoSetup: SetupReport = {
+  models: [
+    {
+      id: "whisper",
+      label: "Transcription",
+      file: "ggml-large-v3-turbo.bin",
+      required: true,
+      status: "present",
+      path: "/Users/jane/.tape/models/ggml-large-v3-turbo.bin",
+      bytes: 1_624_555_275,
+      total: 1_624_555_275,
+    },
+    {
+      id: "vad",
+      label: "Voice detection",
+      file: "ggml-silero-v5.1.2.bin",
+      required: false,
+      status: "present",
+      path: "/Users/jane/.tape/models/ggml-silero-v5.1.2.bin",
+      bytes: 885_098,
+      total: 885_098,
+    },
+  ],
+  downloading: false,
+  extension: { connected: [{ id: "ext1", name: "Helium 141", kind: "chromium" }], folder: "/Users/jane/.tape/extension", storeUrl: null },
+  tools: [
+    { name: "ffmpeg", path: "/opt/homebrew/bin/ffmpeg" },
+    { name: "whisper-cli", path: "/opt/homebrew/bin/whisper-cli" },
+  ],
+  daemon: { url: "http://127.0.0.1:47823", home: "/Users/jane/.tape" },
+};
+
+export const demoSettings: TapeSettings = { retentionDays: 30 };
 
 function agents(over: Partial<Record<string, Partial<AgentList["agents"][number]>>> = {}): AgentList {
   const node = "/opt/homebrew/bin/node";
@@ -213,7 +273,7 @@ function agents(over: Partial<Record<string, Partial<AgentList["agents"][number]
 const demo: Fixture = {
   health: demoHealth,
   recordings: demoRecordings,
-  events: Object.fromEntries(demoRecordings.map((r) => [r.id, demoEvents])),
+  events: Object.fromEntries(demoRecordings.map((r) => [r.id, r.id === "q8r1demo" ? appEvents : demoEvents])),
   transcript: Object.fromEntries(demoRecordings.map((r) => [r.id, demoTranscript])),
   ocr: Object.fromEntries(demoRecordings.map((r) => [r.id, demoOcr])),
   agents: agents(),
@@ -309,7 +369,46 @@ const worstRecordings = [
   ),
   // A ready recording whose poster.jpg is missing (ffmpeg failed to grab a frame); the fixture points it at a 404.
   rec("w9noposter", { title: "Line one\nLine two (pasted with a newline)", createdAt: ago(9 * 24 * HOUR), durationMs: 33_000 }, null),
+  // Screenshots. An ultrawide area, annotated, with the longest page title and URL the browser can name.
+  shot(
+    "s1wide",
+    { title: LONG_TITLE, createdAt: ago(12 * MIN) },
+    {
+      width: 5120,
+      height: 1440,
+      mode: "area",
+      annotated: true,
+      revision: 7,
+      page: { url: LONG_URL, title: "Kasa — Płatność | Northwind Industries Holdings Sklep Internetowy (Staging, nie używać do zamówień)" },
+    },
+  ),
+  // A long scrolling capture of a narrow window with no browser in front: the daemon titles it after the app.
+  shot(
+    "s2tall",
+    { title: "Screenshot of Simulator — iPhone 17 Pro Max", titleGenerated: true, createdAt: ago(30 * MIN) },
+    { width: 760, height: 6400, mode: "window", revision: 1, app: "Simulator — iPhone 17 Pro Max" },
+  ),
+  // A 24×24 area around one icon, renamed to an emoji: the picture is smaller than any box it is drawn in.
+  shot(
+    "s3tiny",
+    { title: "😬", createdAt: ago(50 * MIN) },
+    { width: 24, height: 24, mode: "area", revision: 1, page: { url: "a@b.test" } },
+  ),
+  // Taken seconds ago: the picture is stored, the browser has not answered yet, so no title and no context.
+  shot("s4busy", { createdAt: ago(10_000), status: "processing" }, { width: 2880, height: 1800, mode: "screen", revision: 1 }),
 ];
+
+/** A screenshot as the daemon lists it: kind "screenshot", no video, its picture in `screenshot`. */
+function shot(
+  id: string,
+  over: Partial<Recording> & { createdAt: string },
+  info: Omit<NonNullable<Recording["screenshot"]>, "capturedAtMs">,
+): Recording {
+  const r = rec(id, { kind: "screenshot", durationMs: undefined, video: undefined, transcript: undefined, ...over }, null);
+  r.screenshot = { capturedAtMs: Date.parse(over.createdAt) + 9_000, ...info };
+  posters[id] = poster(info.width, info.height, "#34404b", id);
+  return r;
+}
 
 const BIG_BODY = JSON.stringify({
   error: {
@@ -563,13 +662,68 @@ const worstAgents = (() => {
   return a;
 })();
 
+// Half a download that stopped, the optional model failed, the extension folder deep in a worktree, a tool missing.
+const worstSetup: SetupReport = {
+  models: [
+    {
+      id: "whisper",
+      label: "Transcription",
+      file: "ggml-large-v3-turbo.bin",
+      required: true,
+      status: "downloading",
+      path: `${LONG_HOME}/.tape/models/ggml-large-v3-turbo.bin`,
+      bytes: 812_277_637,
+      total: 1_624_555_275,
+    },
+    {
+      id: "vad",
+      label: "Voice detection",
+      file: "ggml-silero-v5.1.2.bin",
+      required: false,
+      status: "failed",
+      path: `${LONG_HOME}/.tape/models/ggml-silero-v5.1.2.bin`,
+      bytes: 0,
+      error: "getaddrinfo ENOTFOUND huggingface.co (the Mac is offline or a firewall blocks the download)",
+    },
+  ],
+  downloading: true,
+  extension: {
+    connected: [],
+    folder: `${LONG_HOME}/Developer/worktrees/tape/t3-276d6abb-8310f926cf9ba9ce/apps/extension/dist`,
+    storeUrl: null,
+  },
+  tools: [
+    { name: "ffmpeg", path: `${LONG_HOME}/.nix-profile/bin/ffmpeg` },
+    { name: "whisper-cli", path: null },
+  ],
+  daemon: { url: "http://127.0.0.1:47823", home: `${LONG_HOME}/.tape`, checkout: worstHealth.checkout },
+};
+
+// An upgraded library: a week's retention that will clear 1,284 recordings.
+const worstSettings: TapeSettings = {
+  retentionDays: 7,
+  retentionStartsAt: new Date(NOW + 7 * 24 * HOUR).toISOString(),
+  notice: { at: new Date(NOW + 7 * 24 * HOUR).toISOString(), count: 1284 },
+};
+
 const worstEv = worstEvents();
+/** What a screenshot keeps of the browser: console messages and failed requests before the picture, renumbered. */
+const worstContext = worstEv
+  .filter((e) => e.ms < 9_000 && (e.kind === "console" || (e.kind === "network" && (!!e.error || (e.status ?? 0) >= 400))))
+  .map((e, index) => ({ ...e, index }));
 const worst: Fixture = {
   health: worstHealth,
   recordings: worstRecordings,
-  events: Object.fromEntries(worstRecordings.map((r) => [r.id, r.status === "recording" || r.status === "failed" ? [] : worstEv])),
+  events: Object.fromEntries(
+    worstRecordings.map((r) => [
+      r.id,
+      r.status === "recording" || r.status === "failed" ? [] : r.kind === "screenshot" ? (r.screenshot?.page ? worstContext : []) : worstEv,
+    ]),
+  ),
   transcript: Object.fromEntries(worstRecordings.map((r) => [r.id, r.transcript?.status === "done" ? worstTranscript : []])),
   agents: worstAgents,
+  setup: worstSetup,
+  settings: worstSettings,
 };
 
 // --- empty, one, huge -----------------------------------------------------------------------------------------
@@ -593,14 +747,23 @@ const one: Fixture = {
   events: { o1single: [demoEvents[4]!] },
   transcript: { o1single: [demoTranscript[0]!] },
   agents: agents(),
+  // Pluralization: "1 recording will be moved".
+  settings: { retentionDays: 30, notice: { at: new Date(NOW + 30 * 24 * HOUR).toISOString(), count: 1 } },
 };
 
+// The oldest is a screenshot, so a search filtered by kind has to look past the first page of matches.
 const hugeRecordings = Array.from({ length: 1000 }, (_, i) =>
-  rec(
-    `h${i.toString(36)}huge`,
-    { title: `Recording ${i + 1}`, createdAt: ago(i * 3 * HOUR), durationMs: 20_000 + ((i * 7919) % 600_000) },
-    i < 60 ? { w: 1440, h: 900, shade: "#2b3440" } : null,
-  ),
+  i === 999
+    ? shot(
+        `h${i.toString(36)}huge`,
+        { title: `Recording ${i + 1}`, createdAt: ago(i * 3 * HOUR) },
+        { width: 1440, height: 900, mode: "area", revision: 1 },
+      )
+    : rec(
+        `h${i.toString(36)}huge`,
+        { title: `Recording ${i + 1}`, createdAt: ago(i * 3 * HOUR), durationMs: 20_000 + ((i * 7919) % 600_000) },
+        i < 60 ? { w: 1440, h: 900, shade: "#2b3440" } : null,
+      ),
 );
 const hugeEvents = Array.from({ length: 5000 }, (_, i) =>
   event(
@@ -628,3 +791,4 @@ const huge: Fixture = {
 };
 
 export const fixtures: Record<Dataset, Fixture> = { demo, worst, empty, one, huge };
+export const setupOf = (f: Fixture): SetupReport => f.setup ?? demoSetup;

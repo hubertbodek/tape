@@ -3,6 +3,7 @@
 // Design: docs/design/viewer-player on t3/design-player-view-modes (issue #9).
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactElement, type ReactNode, type RefObject } from "react";
 import {
+  BracketsIcon,
   CaptionsIcon,
   CheckIcon,
   CopyIcon,
@@ -314,7 +315,7 @@ const MOVES = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home"
 
 /**
  * One window listener for the viewer's shortcuts. Skipped while typing (title, filter), with ⌘/⌃/⌥ held, inside an
- * open menu or dialog (except ? and Esc), and for keys the focused control already handled (the TapeStrip's arrows,
+ * open menu, dialog or select list (except ? and Esc), and for keys the focused control already handled (the TapeStrip's arrows,
  * the tabs). Space keeps its meaning on a control focused from the keyboard; arrows on sliders and with Shift.
  */
 export function useViewerKeys(enabled: boolean, keys: KeyMap, onHud: (text: string) => void) {
@@ -327,7 +328,9 @@ export function useViewerKeys(enabled: boolean, keys: KeyMap, onHud: (text: stri
       const name = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       const t = e.target instanceof HTMLElement ? e.target : null;
       if (t?.isContentEditable || t?.closest("textarea, select, input:not([type=range], [type=checkbox], [type=radio])")) return;
-      if (t?.closest("[role=menu], [role=dialog]") && name !== "?" && name !== "Escape") return;
+      // An open select's list (the range's Start and End) reads letters for its typeahead and arrows for its options.
+      const popup = "[role=menu], [role=dialog], [role=listbox], [role=combobox][aria-expanded=true]";
+      if (t?.closest(popup) && name !== "?" && name !== "Escape") return;
       if (name === " " && t?.closest("button, a[href], [role=tab], [role=menuitem], [role=radio]")) return;
       if (MOVES.has(name) && (e.shiftKey || t?.closest("input, [role=slider]"))) return;
       const action = (e.shiftKey ? latest.current.keys[`Shift+${name}`] : undefined) ?? latest.current.keys[name];
@@ -355,6 +358,8 @@ export const SHORTCUTS: [string, [string, string[]][]][] = [
       ["Volume", ["↑", "↓"]],
       ["Captions", ["C"]],
       ["Copy moment ref", ["⇧", "C"]],
+      ["Select a range", ["R"]],
+      ["Clear the range", ["Esc"]],
     ],
   ],
   [
@@ -408,7 +413,7 @@ export function ShortcutSheet({ open, onOpenChange }: { open: boolean; onOpenCha
 /** A control with its name and shortcut in a tooltip. */
 export function Tip({ label, keys = [], children }: { label: string; keys?: string[]; children: ReactElement }) {
   return (
-    <Tooltip delay={400}>
+    <Tooltip>
       <TooltipTrigger render={children} onMouseDown={noFocusOnPress} />
       <TooltipContent>
         {label}
@@ -447,6 +452,8 @@ export function Transport({
   stats,
   momentRef,
   onCopyMoment,
+  ranging,
+  onRange,
 }: {
   player: Player;
   view: View;
@@ -456,6 +463,9 @@ export function Transport({
   stats: Stats;
   momentRef?: string;
   onCopyMoment?: () => Promise<boolean>;
+  /** Whether a time range is selected; with onRange, the button that starts or clears one (and whether a key pressed it). */
+  ranging?: boolean;
+  onRange?: (fromKeyboard: boolean) => void;
 }) {
   const { paused, muted, volume, rate } = player;
   const silent = muted || volume === 0 || !hasAudio;
@@ -489,6 +499,18 @@ export function Transport({
           <Button variant="ghost" size="icon-sm" aria-label="Copy moment ref" className="mr-1" onClick={copyMoment}>
             {copiedMoment ? <CheckIcon className="text-success" /> : <CopyIcon />}
           </Button>
+        </Tip>
+      )}
+      {onRange && (
+        <Tip label={ranging ? "Clear range" : "Select a range"} keys={[ranging ? "Esc" : "R"]}>
+          <Toggle
+            size="icon-sm"
+            aria-label="Select a range"
+            pressed={!!ranging}
+            onPressedChange={(_, d) => onRange(d.source === "keyboard")}
+          >
+            <BracketsIcon />
+          </Toggle>
         </Tip>
       )}
       <span className="flex-1" />
@@ -590,7 +612,7 @@ function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => v
         });
       }}
     >
-      <Tooltip delay={400}>
+      <Tooltip>
         <TooltipTrigger
           render={<DropdownMenuTrigger render={<Button variant="ghost" size="sm" aria-label={`Playback speed ${rate}×`} />} />}
         >
@@ -605,7 +627,7 @@ function SpeedMenu({ rate, onRate }: { rate: number; onRate: (rate: number) => v
         side="top"
         align="end"
         // A pick closes it at once: the speed already changed, and an exit animation would only hold focus in the menu.
-        className="w-36 duration-150 ease-(--ease-out) data-closed:animate-none!"
+        className="w-36 data-closed:animate-none!"
       >
         <DropdownMenuGroup>
           <DropdownMenuLabel>Speed</DropdownMenuLabel>

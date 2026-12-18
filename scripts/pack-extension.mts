@@ -8,7 +8,7 @@
 // assets, and writes a deterministic ZIP archive with fixed timestamps and sorted entries.
 //
 // Usage:
-//   npm run extension:pack
+//   bun run extension:pack
 //   node scripts/pack-extension.mts [out.zip]
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";

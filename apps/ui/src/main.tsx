@@ -21,7 +21,7 @@ function App() {
     case "library":
       return <Library connect={!!route.connect} titles={!!route.titles} />;
     case "recording":
-      return <RecordingPage key={route.id} id={route.id} atMs={route.atMs} eventIndex={route.eventIndex} />;
+      return <RecordingPage key={route.id} id={route.id} atMs={route.atMs} toMs={route.toMs} eventIndex={route.eventIndex} />;
     case "setup":
       return <Setup doctor={route.doctor} />;
     case "settings":

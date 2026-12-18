@@ -1,0 +1,3 @@
+[install]
+# Hoisted like npm: one root node_modules that scripts and builds look in (build.sh, the e2e skill copy, lint tests).
+linker = "hoisted"

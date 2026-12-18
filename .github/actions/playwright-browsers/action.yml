@@ -22,10 +22,11 @@ runs:
     - id: versions
       shell: bash
       run: |
+        # bun.lock is not JSON (trailing commas), but each package is one line: `"<path>/playwright-core": ["playwright-core@<v>"`.
         node -e '
-          const lock = require("./package-lock.json").packages;
-          const v = Object.entries(lock).filter(([k]) => k.endsWith("node_modules/playwright-core")).map(([, p]) => p.version);
-          if (!v.length) throw new Error("no playwright-core in package-lock.json");
+          const lock = require("node:fs").readFileSync("bun.lock", "utf8");
+          const v = [...lock.matchAll(/^ {4}"(?:[^"]*\/)?playwright-core": \["playwright-core@([^"]+)"/gm)].map((m) => m[1]);
+          if (!v.length) throw new Error("no playwright-core in bun.lock");
           require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT, `playwright=${[...new Set(v)].sort().join("+")}\n`);
         '
 
@@ -42,4 +43,4 @@ runs:
         BROWSERS: ${{ inputs.browsers }}
       run: |
         # shellcheck disable=SC2086 # BROWSERS holds several arguments.
-        npx --no-install "$CLI" install $BROWSERS
+        bunx --no-install "$CLI" install $BROWSERS

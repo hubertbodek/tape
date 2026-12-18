@@ -199,7 +199,7 @@ for (const f of ["sw.js", "popup.js"]) {
   const p = join(ext, f);
   await writeFile(p, (await readFile(p, "utf8")).replaceAll("47823", String(PORT)));
 }
-// `npm run tape:use` stamps the copy a browser loads. A stamp other than the daemon's stands for a
+// `bun run tape:use` stamps the copy a browser loads. A stamp other than the daemon's stands for a
 // browser still running the extension of the previously used worktree.
 await writeFile(join(ext, "version.json"), JSON.stringify({ hash: "0000000stale" }));
 // Developer mode on, as in any browser where someone used Load unpacked. Without it Chromium
@@ -233,6 +233,7 @@ let exitCode = 0;
 let fresh: ChildProcess | undefined;
 let watchBrowser: import("playwright").Browser | undefined;
 let storeDaemonProc: ChildProcess | undefined;
+let noIndexProc: ChildProcess | undefined;
 let retentionProc: ChildProcess | undefined;
 let models: ReturnType<typeof createServer> | undefined;
 let viteDev: ChildProcess | undefined;
@@ -1062,6 +1063,70 @@ try {
     queried.text.includes("tape://1") && queried.text.includes("match:") && !queried.res.isError,
     queried.text,
   );
+  // Search (#92): the daemon indexes a ready recording in the background, into $TAPE_HOME/index.db.
+  type Found = {
+    mode: string;
+    model?: string;
+    total: number;
+    results: Array<{
+      id: string;
+      match: string;
+      hits: Array<{ source: string; atMs?: number; event?: number; ref: string; viewerPath: string; snippet: string }>;
+    }>;
+  };
+  let found: Found = { mode: "", total: 0, results: [] };
+  for (const end = Date.now() + 15_000; Date.now() < end; await new Promise((r) => setTimeout(r, 250))) {
+    found = await api<Found>(`/api/search?q=${encodeURIComponent("boom")}`);
+    if (found.results.some((r) => r.id === created.id && r.match !== "substring")) break;
+  }
+  await writeFile(join(EVIDENCE, "search.json"), JSON.stringify(found, null, 2) + "\n");
+  const hit = found.results.find((r) => r.id === created.id);
+  // The exception is one event: the hit points at it by index (tape://1#N), not at a rounded moment.
+  const boom = events.find((e) => e.kind === "console" && String(e.message).includes("Boom after save"));
+  const boomHit = hit?.hits.find((h) => /Boom after save/.test(h.snippet));
+  check(
+    "GET /api/search finds the recording in the index, at the exact event that matched (#92)",
+    !!hit &&
+      !!boom &&
+      hit.match !== "substring" &&
+      boomHit?.source === "error" &&
+      boomHit.event === boom.index &&
+      boomHit.ref === `tape://1#${boom.index}` &&
+      boomHit.viewerPath === `/r/${created.id}?event=${boom.index}` &&
+      (found.mode === "hybrid" || found.mode === "keyword"),
+    JSON.stringify(found),
+  );
+  const indexDb = join(env.TAPE_HOME!, "index.db");
+  const indexBytes = [indexDb, `${indexDb}-wal`]
+    .filter((f) => existsSync(f))
+    .map((f) => readFileSync(f).toString("latin1"))
+    .join("");
+  check(
+    "search index holds no typed values, request bodies or auth headers",
+    indexBytes.length > 0 && !["hunter22", "ada@example.com", "secret-token", '{"theme":"dark"}'].some((v) => indexBytes.includes(v)),
+    `${indexBytes.length} bytes in index.db (+wal)`,
+  );
+  // The kind filter runs in the daemon, before the limit, and the count covers every match (#104's QA).
+  const onlyShots = await api<Found>(`/api/search?q=${encodeURIComponent("boom")}&kind=screenshot`);
+  const onlyRecordings = await api<Found>(`/api/search?q=${encodeURIComponent("boom")}&kind=recording&limit=1`);
+  check(
+    "GET /api/search filters by kind in the daemon and counts every recording that matches",
+    found.total === found.results.length &&
+      found.total >= 1 &&
+      onlyShots.total === 0 &&
+      onlyShots.results.length === 0 &&
+      onlyRecordings.results.some((r) => r.id === created.id) &&
+      onlyRecordings.total >= 1,
+    JSON.stringify({ all: found.total, screenshots: onlyShots.total, recordings: onlyRecordings.total }),
+  );
+  const blank = await call("search_recordings", { query: "   " });
+  check("MCP search_recordings refuses a blank query", !!blank.res.isError && blank.text.includes("query is blank"), blank.text);
+  const searched = await call("search_recordings", { query: "boom" });
+  check(
+    "MCP search_recordings returns the exact event ref and why it matched",
+    !searched.res.isError && !!boom && searched.text.includes(` error  tape://1#${boom.index}  `) && / match\)/.test(searched.text),
+    searched.text,
+  );
   const overview = await call("get_recording", { recording: "tape://1" });
   check(
     "MCP get_recording accepts tape://1 and header includes #1 and the generated title",
@@ -1316,7 +1381,7 @@ try {
       [viteBin, "--config", join(REPO, "e2e", "viewer.vite.config.ts"), "--host", "127.0.0.1", "--port", String(vitePort), "--strictPort"],
       {
         cwd: join(REPO, "apps", "ui"),
-        // Its own pre-bundle cache, never apps/ui's (a developer's `npm run dev` may share it); /api goes to this run.
+        // Its own pre-bundle cache, never apps/ui's (a developer's `bun run dev` may share it); /api goes to this run.
         env: { ...process.env, TAPE_PORT: String(PORT), E2E_VITE_CACHE: join(runDir, "vite-cache") },
         stdio: "ignore",
       },
@@ -1461,7 +1526,7 @@ try {
   check("viewer /r/<id> opens one /api/stream connection", streams === 1, `${streams} stream requests`);
 
   // The rest of the viewer (player, view modes, renames, Copy ref, tape:// deep links, Local AI titles, 320px, the window header) is
-  // covered by the e2e suites against an isolated daemon: `npm run daemon -w @tape/e2e` (e2e/daemon/).
+  // covered by the e2e suites against an isolated daemon: `bun run --cwd e2e daemon` (e2e/daemon/).
   const failedRow = viewer.locator("[data-event='network']", { hasText: /(^|\D)500(\D|$)/ }).first();
   check("viewer shows the 500 request", (await failedRow.count()) > 0);
   check("viewer shows the tab switch", (await viewer.locator("[data-event='tab']", { hasText: "Switched to" }).count()) > 0);
@@ -2341,6 +2406,62 @@ try {
       hasCopyLink,
       hasFallbackSummary,
     }),
+  );
+
+  // 14a. The search index is a cache (#104's QA): a daemon whose index.db cannot be opened or removed (a directory in
+  //     its place) starts, takes recordings, and searches by scanning them.
+  const noIndexPort = await new Promise<number>((resolvePort) => {
+    const s = createNetServer().listen(0, "127.0.0.1", () => {
+      const a = s.address();
+      s.close(() => resolvePort(typeof a === "object" && a ? a.port : 0));
+    });
+  });
+  const noIndexDir = join(runDir, "no-index");
+  await mkdir(join(noIndexDir, "home", "recordings"), { recursive: true });
+  await mkdir(join(noIndexDir, "home", "index.db"), { recursive: true });
+  await mkdir(join(noIndexDir, "fake-home"), { recursive: true });
+  await cp(dir, join(noIndexDir, "home", "recordings", created.id), { recursive: true });
+  const noIndexEnv: NodeJS.ProcessEnv = {
+    ...storeEnv,
+    TAPE_CHROME_WEB_STORE_ID: "",
+    HOME: join(noIndexDir, "fake-home"),
+    TAPE_HOME: join(noIndexDir, "home"),
+    TAPE_PORT: String(noIndexPort),
+    TAPE_URL: `http://localhost:${noIndexPort}`,
+  };
+  const noIndexLog = join(noIndexDir, "daemon.log");
+  const noIndexOut = (await import("node:fs")).createWriteStream(noIndexLog);
+  noIndexProc = RES
+    ? spawn("/usr/bin/sandbox-exec", ["-f", SANDBOX, join(HELPERS, "node"), join(RES, "daemon", "main.mjs")], {
+        cwd: RES,
+        env: noIndexEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+      })
+    : spawn(process.execPath, [join(REPO, "apps", "daemon", "src", "daemon", "main.ts")], {
+        env: noIndexEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+  noIndexProc.stdout!.pipe(noIndexOut);
+  noIndexProc.stderr!.pipe(noIndexOut);
+  const NO_INDEX = `http://127.0.0.1:${noIndexPort}`;
+  let noIndexUp = false;
+  for (let end = Date.now() + 10_000; !noIndexUp && Date.now() < end; await sleep(100)) {
+    noIndexUp = await fetch(`${NO_INDEX}/api/health`).then(
+      (r) => r.ok,
+      () => false,
+    );
+  }
+  const noIndexFound = noIndexUp ? await api<Found>(`/api/search?q=${encodeURIComponent("boom")}`, undefined, NO_INDEX) : null;
+  const noIndexStarted = noIndexUp ? await fetch(`${NO_INDEX}/api/recordings`, { method: "POST", body: "{}" }).then((r) => r.status) : 0;
+  noIndexProc.kill("SIGTERM");
+  check(
+    "a daemon whose index.db cannot be opened starts, records, and searches by scanning recordings",
+    noIndexUp &&
+      noIndexFound?.mode === "substring" &&
+      noIndexFound.results.some((r) => r.id === created.id) &&
+      noIndexStarted === 201 &&
+      readFileSync(noIndexLog, "utf8").includes("search: could not open the index"),
+    JSON.stringify({ noIndexUp, mode: noIndexFound?.mode, results: noIndexFound?.results.length, noIndexStarted }),
   );
 
   // 14b. Data retention (#58). A library an older Tape left behind: copies of this run's recording, one made 30 days
@@ -3292,6 +3413,7 @@ try {
   fresh?.kill("SIGTERM");
   await watchBrowser?.close().catch(() => {});
   storeDaemonProc?.kill("SIGTERM");
+  noIndexProc?.kill("SIGTERM");
   retentionProc?.kill("SIGTERM");
   viteDev?.kill("SIGTERM");
   const failed = checks.filter((c) => !c.ok);

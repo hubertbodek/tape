@@ -4,7 +4,38 @@ import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { overflow } from "./layout.ts";
 
+/** Runs before the page's scripts: logs, every frame for ~3 s, where the side panel and its third row sit. */
+function trackPositions() {
+  const seen: { panel: number[]; row: number[] } = { panel: [], row: [] };
+  (window as unknown as { __positions: typeof seen }).__positions = seen;
+  let frames = 0;
+  const tick = () => {
+    const panel = document.querySelector("aside.v-panel");
+    const row = document.querySelectorAll("[data-event]")[2];
+    if (panel) seen.panel.push(Math.round(panel.getBoundingClientRect().top));
+    if (row) seen.row.push(Math.round(row.getBoundingClientRect().top));
+    if (++frames < 180) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
 describe("recording", () => {
+  // On a phone the panel sits under the player: it once dropped 232px when the controls mounted with the meta, and the
+  // rows below a voiceover line moved when the transcript landed after the events.
+  test("the panel and its rows hold still while the recording loads", async ({ app, browser }) => {
+    await browser.setViewport({ width: 390, height: 844 });
+    await browser.addInitScript(trackPositions);
+    await app.open("/r/k3x9demo?data=demo");
+    await browser.locator("[data-event]").nth(2).waitFor();
+
+    await expect
+      .poll(() => browser.evaluate(() => (window as unknown as { __positions: { panel: number[] } }).__positions.panel.length))
+      .toBeGreaterThanOrEqual(120);
+    const seen = await browser.evaluate(() => (window as unknown as { __positions: { panel: number[]; row: number[] } }).__positions);
+    expect(new Set(seen.panel).size).toBe(1);
+    expect(new Set(seen.row).size).toBe(1);
+  });
+
   test("lists the recording's events", async ({ app, browser, screen }) => {
     await app.open("/r/k3x9demo?data=demo");
 
@@ -44,6 +75,52 @@ describe("recording", () => {
 
     await expect(screen.getByRole("button", "Failed 2")).toHaveAttribute("aria-pressed", "true");
     await expect(browser.locator("[data-event]")).toHaveCount(2);
+  });
+
+  test("the Failed chip counts the failures on the current tab that match the filter", async ({ app, browser, screen }) => {
+    await app.open("/r/k3x9demo?data=demo");
+    await browser.locator("[data-event]").first().waitFor();
+    const chip = screen.getByRole("button", /^Failed \d+$/);
+
+    await expect(chip).toHaveText("Failed 2");
+    await screen.getByRole("tab", /^Network/).tap();
+    await expect(chip).toHaveText("Failed 1");
+    await screen.getByRole("tab", /^Console/).tap();
+    await expect(chip).toHaveText("Failed 1");
+    await screen.getByRole("tab", /^Timeline/).tap();
+    await screen.getByRole("textbox", "Filter events").fill("api/save");
+    await expect(chip).toHaveText("Failed 1");
+  });
+
+  test("Transcript ignores the Failed chip, so switching to it never empties the list", async ({ app, browser, screen }) => {
+    await app.open("/r/k3x9demo?data=demo");
+    await browser.locator("[data-event]").first().waitFor();
+    await screen.getByRole("button", "Failed 2").tap();
+    await expect(browser.locator("[data-event]")).toHaveCount(2);
+
+    await screen.getByRole("tab", /^Transcript/).tap();
+
+    await expect(browser.locator("[data-event='say']")).toHaveCount(2);
+    await expect(screen.getByRole("button", /^Failed/)).toHaveCount(0);
+    // Back on the timeline the chip is still on.
+    await screen.getByRole("tab", /^Timeline/).tap();
+    await expect(screen.getByRole("button", "Failed 2")).toHaveAttribute("aria-pressed", "true");
+    await expect(browser.locator("[data-event]")).toHaveCount(2);
+  });
+
+  test("an expanded event shows its exact link with a button to copy it", async ({ app, browser }) => {
+    await app.open("/r/k3x9demo?data=demo");
+    // The 500 and the error it logs both read 0:10: only their links tell them apart.
+    const request = browser.locator("[data-event='network']").filter({ hasText: "api/save" });
+    const error = browser.locator("[data-event='console']").filter({ hasText: "Save failed" });
+
+    await request.getByRole("button").first().tap();
+    await error.getByRole("button").first().tap();
+
+    await expect(request.getByText(/^tape:\/\/\d+#4$/)).toBeVisible();
+    await expect(error.getByText(/^tape:\/\/\d+#5$/)).toBeVisible();
+    await expect(request.getByRole("button", "Copy event link")).toBeVisible();
+    await expect(error.getByRole("button", "Copy event link")).toBeVisible();
   });
 
   test("the worst case has no horizontal overflow at 320px", async ({ app, browser }) => {

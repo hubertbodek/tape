@@ -66,7 +66,7 @@ if [[ -n "${TAPE_VERIFY_APP:-}" ]]; then
   echo '(version 1)(allow default)(deny file-read* (subpath "/opt/homebrew") (subpath "/usr/local"))' >"$RUN/no-homebrew.sb"
 elif [[ ! -f "$REPO/apps/ui/dist/index.html" ]]; then
   echo "building apps/ui (dist missing)…" >&2
-  (cd "$REPO" && npm run build >"$RUN/ui-build.log" 2>&1)
+  (cd "$REPO" && bun run build >"$RUN/ui-build.log" 2>&1)
 fi
 
 # The OCR helper: a debug build of this checkout's app, used only as a command (`Tape --ocr`), never started as an app.

@@ -3,7 +3,6 @@ import { recordingRef } from "@tape/daemon/refs";
 import { matchScreenText } from "@tape/daemon/search";
 import { CheckIcon, CopyIcon, SearchIcon, XIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -20,6 +19,7 @@ import { api, type IndexedEvent, type OcrFrame, type Recording as Meta, type Str
 import { CopyButton } from "../CopyButton.tsx";
 import { clock, count, durationClock } from "../format.ts";
 import { Header } from "../Header.tsx";
+import { StatusBadge } from "../StatusBadge.tsx";
 import { native } from "../native.ts";
 import { RefTokens } from "../RefTokens.tsx";
 import { useEvents, useOcr, useRecording, useTranscript, useRename } from "../queries.ts";
@@ -36,6 +36,7 @@ import {
   useViewerKeys,
   type KeyMap,
 } from "./Player.tsx";
+import { clampRange, isInRange, RangeBar, rangePoints, startAt, type TimeRange } from "./RangeBar.tsx";
 import { TapeDock } from "./TapeDock.tsx";
 import { isApi, TapeStrip } from "./TapeStrip.tsx";
 import "./viewer.css";
@@ -90,7 +91,7 @@ function rowsFor(tab: Tab, events: IndexedEvent[], transcript: TranscriptSegment
   return [...tl, ...say].sort((a, b) => a.ms - b.ms || (a.kind === "say" ? -1 : 1));
 }
 
-export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number; eventIndex?: number }) {
+export function Recording({ id, atMs, toMs, eventIndex }: { id: string; atMs?: number; toMs?: number; eventIndex?: number }) {
   const video = useRef<HTMLVideoElement>(null);
   const tabList = useRef<HTMLDivElement>(null);
   useScrollEdges(tabList);
@@ -102,8 +103,9 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   const events = eventsQuery.data ?? NO_EVENTS;
   const transcript = transcriptQuery.data ?? NO_SEGMENTS;
   const screen = useOcr(id).data ?? NO_SCREEN;
-  // "Nothing here." only once both lists have arrived, so it never flashes before the rows.
-  const loaded = eventsQuery.isSuccess && transcriptQuery.isSuccess;
+  // The rows, their counts and "Nothing here." wait for both lists (or their failure): voiceover rows interleave with
+  // the events by time, so drawing the events first would push rows apart when the transcript lands.
+  const loaded = !eventsQuery.isPending && !transcriptQuery.isPending;
   const [tab, setTab] = useState<Tab>("timeline");
   const [needle, setNeedle] = useState("");
   const [failedOnly, setFailedOnly] = useState(false);
@@ -111,6 +113,15 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   const [nowMs, setNowMs] = useState(0);
   const [videoMs, setVideoMs] = useState(0);
   const [sheet, setSheet] = useState(false);
+  // The selected time range. A range link (tape://42/@0:10.100-0:10.400) opens with it already selected, at once.
+  const linkRange: TimeRange | null = atMs !== undefined && toMs !== undefined && toMs > atMs ? { fromMs: atMs, toMs } : null;
+  const [rangeState, setRange] = useState<TimeRange | null>(linkRange);
+  const [rangeLink, setRangeLink] = useState(`${atMs}-${toMs}`);
+  if (rangeLink !== `${atMs}-${toMs}`) {
+    setRangeLink(`${atMs}-${toMs}`);
+    setRange(linkRange);
+  }
+  const points = useMemo(() => rangePoints(events, transcript), [events, transcript]);
 
   const counts = useMemo(
     () => ({
@@ -130,20 +141,27 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
     [counts.timeline, events],
   );
 
+  // Voiceover never fails: on Transcript the Failed toggle hides and its state is ignored, so the tab never empties.
+  const failedOn = failedOnly && tab !== "transcript";
+  // The tab's rows that match the typed filter, before the Failed toggle: what its count counts.
+  const typed = useMemo(() => {
+    const q = needle.trim().toLowerCase();
+    return rowsFor(tab, events, transcript).filter((e) => !q || JSON.stringify(e).toLowerCase().includes(q));
+  }, [tab, events, transcript, needle]);
+  const failedHere = useMemo(() => typed.filter((e) => failed(e) || isError(e)).length, [typed]);
+
   const rows = useMemo(() => {
     const q = needle.trim().toLowerCase();
-    const matched: Row[] = rowsFor(tab, events, transcript).filter(
-      (e) => (!q || JSON.stringify(e).toLowerCase().includes(q)) && (!failedOnly || failed(e) || isError(e)),
-    );
+    const matched: Row[] = failedOn ? typed.filter((e) => failed(e) || isError(e)) : typed;
     // Screen text joins the timeline only while filtering: unfiltered, every keyframe would be a row.
-    if (!q || tab !== "timeline" || failedOnly) return matched;
+    if (!q || tab !== "timeline" || failedOn) return matched;
     const onScreen: ScreenRow[] = matchScreenText(screen, q).map((m) => ({
       kind: "screen",
       ms: m.ms,
       text: m.line,
     }));
     return onScreen.length ? [...matched, ...onScreen].sort((a, b) => a.ms - b.ms) : matched;
-  }, [tab, events, transcript, screen, needle, failedOnly]);
+  }, [tab, typed, screen, needle, failedOn]);
 
   // One "current" event: the last one at or before the playhead. Voiceover rows light up while spoken.
   const currentKey = useMemo(() => {
@@ -161,6 +179,10 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   }, []);
 
   const playable = !!meta && (meta.status === "ready" || meta.status === "processing");
+  // Most pages open on a recording that plays, so while meta loads the page takes that shape: the controls, the tape
+  // and the panel's buttons hold their space (inert) instead of pushing the panel down when meta arrives.
+  const loading = !meta && !metaQuery.isError;
+  const shaped = playable || loading;
   // Math.max(...events) overflows the call stack past ~100k arguments; a long recording can have that many events.
   const lastMs = () =>
     Math.max(
@@ -183,9 +205,11 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
     if (v) seekTo(Math.min(endMs(), Math.max(0, v.currentTime * 1000 + by)));
   };
   const playState = () => (video.current?.paused ? "Paused" : "Play");
+  // A moment from the playhead copies to the second, as it always has: its milliseconds are wherever the video stopped.
+  // A range keeps them (see RangeBar), since its ends are the events picked.
   const copyMoment = useCallback(async () => {
     if (!meta) return false;
-    const ms = readNow();
+    const ms = Math.floor(readNow() / 1000) * 1000;
     const ref = recordingRef(meta, { atMs: ms });
     try {
       await native.copy(ref);
@@ -196,6 +220,40 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
       return false;
     }
   }, [meta, readNow, showHud]);
+
+  // The range stays inside the recording: a link can name any time. Its end may reach the last point the End list
+  // offers, which can sit a moment past the video's end.
+  const limitMs = meta ? Math.max(durationMs, Math.ceil(points.at(-1)?.ms ?? 0)) : 0;
+  const range = useMemo(() => clampRange(rangeState, limitMs), [rangeState, limitMs]);
+  // Set when the range button is pressed from the keyboard: the range bar's Start takes focus once it is there.
+  const focusStart = useRef(false);
+
+  /** Clears the selection. Focus inside the range bar, which goes with it, moves to the button that opens it again. */
+  const clearRange = useCallback(() => {
+    const fromBar = document.activeElement?.closest("[data-slot=range]");
+    setRange(null);
+    if (fromBar) document.querySelector<HTMLElement>("[data-slot=transport] [aria-label='Select a range']")?.focus();
+  }, []);
+  function toggleRange(fromKeyboard = false) {
+    if (range) return clearRange();
+    const start = startAt(points, readNow(), durationMs);
+    focusStart.current = fromKeyboard;
+    setRange({ fromMs: start.ms });
+    if (start.snapped) seekTo(start.ms);
+  }
+  const changeRange = useCallback(
+    (next: TimeRange, seekMs?: number) => {
+      setRange(next);
+      if (seekMs !== undefined) seekTo(seekMs);
+    },
+    [seekTo],
+  );
+  useEffect(() => {
+    if (!range || !focusStart.current) return;
+    focusStart.current = false;
+    document.querySelector<HTMLElement>("[data-slot=range] [role=combobox]")?.focus();
+  }, [range]);
+  const rangeRef = range && meta ? recordingRef(meta, { atMs: range.fromMs, toMs: range.toMs }) : undefined;
 
   const keys: KeyMap = {
     " ": () => (player.toggle(), playState()),
@@ -230,7 +288,9 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
     "=": () => zoomBy(1.4),
     "0": () => zoomBy(0),
     "?": () => setSheet((s) => !s),
+    r: () => toggleRange(),
     Escape: () => {
+      if (range) return clearRange();
       if (view.mode === "full") view.toggleFull();
     },
   };
@@ -343,6 +403,18 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
     togglePanel,
   ]);
 
+  // A range link scrolls the side panel to the range's first row once the rows are in (an event anchor wins).
+  const appliedRangeRow = useRef<string | null>(null);
+  useEffect(() => {
+    if (!loaded || atMs === undefined || toMs === undefined || toMs <= atMs || eventIndex !== undefined) return;
+    const anchorKey = `${id}@${atMs}-${toMs}`;
+    if (appliedRangeRow.current === anchorKey) return;
+    const first = rows.find((r) => isInRange({ fromMs: atMs, toMs }, r.ms, r.kind === "say" ? r.end : r.ms));
+    if (!first) return;
+    appliedRangeRow.current = anchorKey;
+    setPendingScrollKey(keyOf(first));
+  }, [id, loaded, atMs, toMs, eventIndex, rows]);
+
   // Scroll the focused deep-link row into view once the panel and target tab have rendered it.
   useEffect(() => {
     if (!pendingScrollKey || (playable && !viewPanel)) return;
@@ -417,14 +489,14 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   // The stage takes the recording's shape before the video's metadata arrives, so nothing below it jumps.
   // Without one, 16:10 is the shape of a Mac display, which is what Tape records.
   const ratio = meta?.video?.width && meta.video.height ? meta.video.width / meta.video.height : 16 / 10;
-  const tape = playable ? view.tape : "tracks";
+  const tape = shaped ? view.tape : "tracks";
   // Over the picture in full screen the controls use the dark tokens, whatever the theme.
   const floating = view.mode === "full" && tape !== "expanded";
   return (
     <div
       className="viewer"
       data-mode={view.mode}
-      data-panel={!playable || view.panel ? 1 : 0}
+      data-panel={!shaped || view.panel ? 1 : 0}
       data-tape={tape}
       data-idle={idle || undefined}
       style={{ "--ratio": ratio } as CSSProperties}
@@ -440,18 +512,14 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
           ) : (
             // The recording's ref and its facts: what it is, when it was made and how. The title row below stays the title's.
             <span className="flex min-w-0 items-baseline gap-3">
-              <span className="shrink-0 type-code text-muted-foreground" title={meta?.ref}>
+              <span className="min-w-0 truncate type-code text-muted-foreground max-sm:hidden" title={meta?.ref}>
                 {meta ? (meta.number != null ? `tape://${meta.number}` : `tape://r/${id}`) : id}
               </span>
               {meta && <Facts meta={meta} className="min-w-0 max-md:hidden" />}
             </span>
           )}
           <span className="flex-1" />
-          {meta && meta.status !== "ready" && (
-            <Badge variant={meta.status === "processing" ? "warning" : meta.status === "recording" ? "record" : "destructive"}>
-              {meta.status}
-            </Badge>
-          )}
+          {meta && meta.status !== "ready" && <StatusBadge status={meta.status} compact />}
           {meta && <RefTokens meta={meta} />}
           <CopyButton text={meta?.ref ?? ""} title={meta?.ref} disabled={!meta} onMouseDown={noFocusOnPress}>
             Copy ref<span className="max-sm:hidden"> for agent</span>
@@ -521,8 +589,8 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
         </section>
       )}
 
-      {playable && (
-        <div className={cn("v-ctl", floating && "dark")}>
+      {shaped && (
+        <div className={cn("v-ctl", floating && "dark")} inert={loading}>
           <Transport
             player={player}
             view={view}
@@ -530,9 +598,22 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
             durationMs={durationMs}
             hasAudio={hasAudio}
             stats={stats}
-            momentRef={meta ? recordingRef(meta, { atMs: nowMs }) : undefined}
+            momentRef={meta ? recordingRef(meta, { atMs: Math.floor(nowMs / 1000) * 1000 }) : undefined}
             onCopyMoment={meta ? copyMoment : undefined}
+            ranging={!!range}
+            onRange={toggleRange}
           />
+          {range && (
+            <RangeBar
+              range={range}
+              points={points}
+              durationMs={durationMs}
+              readNow={readNow}
+              rangeRef={rangeRef}
+              onChange={changeRange}
+              onClear={clearRange}
+            />
+          )}
           {tape !== "expanded" && (
             <TapeStrip
               variant={tape}
@@ -542,6 +623,7 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
               nowMs={nowMs}
               playing={!player.paused}
               readNow={readNow}
+              range={range}
               onSeek={seekTo}
             />
           )}
@@ -561,13 +643,13 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
                 // Equal widths: a count arriving or growing does not push the other tabs along.
                 <TabsTrigger key={t.id} value={t.id} className="flex-1">
                   {t.label}
-                  {counts[t.id] > 0 && <span className="type-tag text-muted-foreground">{count(counts[t.id])}</span>}
+                  {loaded && counts[t.id] > 0 && <span className="type-tag text-muted-foreground">{count(counts[t.id])}</span>}
                 </TabsTrigger>
               ))}
             </TabsList>
-            {playable && (
+            {shaped && (
               <Tip label="Hide side panel" keys={["P"]}>
-                <Button variant="ghost" size="icon-sm" aria-label="Hide side panel" onClick={view.togglePanel}>
+                <Button variant="ghost" size="icon-sm" aria-label="Hide side panel" disabled={loading} onClick={view.togglePanel}>
                   <XIcon />
                 </Button>
               </Tip>
@@ -585,9 +667,10 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
                 <SearchIcon />
               </InputGroupAddon>
             </InputGroup>
-            {(stats.failed > 0 || stats.errors > 0) && (
+            {/* Shown while the recording has any failure, even when this tab or the filter has none: it may be on. */}
+            {tab !== "transcript" && (stats.failed > 0 || stats.errors > 0) && (
               <Toggle variant="destructive" pressed={failedOnly} onMouseDown={noFocusOnPress} onPressedChange={setFailedOnly}>
-                Failed {count(stats.failed + stats.errors)}
+                Failed {count(failedHere)}
               </Toggle>
             )}
           </div>
@@ -597,25 +680,37 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
                 <Empty>
                   <EmptyHeader>
                     <EmptyDescription className="wrap-anywhere">
-                      {needle.trim() || failedOnly
-                        ? `No ${failedOnly ? "failed " : ""}${t.label.toLowerCase()} events${needle.trim() ? ` match “${needle.trim()}”` : ""}.`
+                      {needle.trim() || failedOn
+                        ? `No ${failedOn ? "failed " : ""}${t.label.toLowerCase()} events${needle.trim() ? ` match “${needle.trim()}”` : ""}.`
                         : "Nothing here."}
                     </EmptyDescription>
                   </EmptyHeader>
                 </Empty>
               )}
               {t.id === tab &&
-                rows.map((e) => {
+                loaded &&
+                rows.map((e, i) => {
                   const key = keyOf(e);
                   const now = e.kind === "say" ? nowMs >= e.ms && nowMs < e.end : key === currentKey;
-                  return <EventRow key={key} e={e} rowRef={rowRefs.get(key)} now={now} open={open.has(key)} onSeek={seek} />;
+                  return (
+                    <EventRow
+                      key={key}
+                      e={e}
+                      eager={i < EAGER_ROWS}
+                      rowRef={rowRefs.get(key)}
+                      now={now}
+                      inRange={isInRange(range, e.ms, e.kind === "say" ? e.end : e.ms)}
+                      open={open.has(key)}
+                      onSeek={seek}
+                    />
+                  );
                 })}
             </TabsContent>
           ))}
         </Tabs>
       </aside>
 
-      {playable && tape === "expanded" && (
+      {shaped && tape === "expanded" && (
         <TapeDock
           durationMs={durationMs}
           events={events}
@@ -628,6 +723,7 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
           onZoom={view.setZoom}
           follow={view.follow}
           onFollow={view.setFollow}
+          range={range}
           onSeek={seekTo}
           onCollapse={view.toggleTape}
         />
@@ -636,6 +732,9 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
     </div>
   );
 }
+
+/** More rows than the tallest panel shows at 31px each; past them, content-visibility skips the rest. */
+const EAGER_ROWS = 40;
 
 /** Where `row` starts in its panel's scrolled content. */
 function rowTop(row: HTMLElement, box: HTMLElement): number {
@@ -665,7 +764,7 @@ function scrollRowTo(row: HTMLElement, at: number): () => void {
 /** The title field, at its loaded height. */
 function TitleSkeleton() {
   return (
-    <div className="flex h-[30px] items-center" aria-hidden="true">
+    <div className="flex h-[calc(1.75rem+2px)] items-center" aria-hidden="true">
       <Skeleton className="h-5 w-2/3 max-w-96" />
     </div>
   );
@@ -694,7 +793,6 @@ function TitleInput({ meta }: { meta: Meta }) {
   const field = useRef<HTMLInputElement>(null);
   return (
     <Tooltip
-      delay={400}
       onOpenChange={(open, details) => {
         const el = field.current;
         if (open && (!el || el === document.activeElement || el.scrollWidth <= el.clientWidth)) details.cancel();
@@ -708,7 +806,7 @@ function TitleInput({ meta }: { meta: Meta }) {
           placeholder="Untitled recording"
           dir="auto"
           // oxlint-disable-next-line shadcn/no-restyle -- the title edits in place: it reads as the heading until hovered or focused
-          className="-ml-2 h-[30px] w-[calc(100%+0.5rem)] truncate border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input md:type-title! dark:bg-transparent"
+          className="-ml-2 h-[calc(1lh+0.25rem+2px)] w-[calc(100%+0.5rem)] truncate border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input md:type-title! dark:bg-transparent"
           maxLength={200}
           value={value}
           onFocus={() => setDraft((d) => d ?? saved)}
@@ -816,14 +914,20 @@ function EventCopyButton({ text }: { text: string }) {
 
 const EventRow = memo(function EventRow({
   e,
+  eager,
   rowRef,
   now,
+  inRange,
   open,
   onSeek,
 }: {
   e: Row;
+  /** One of the first rows, which open on screen: laid out at once, not at the 31px guess. */
+  eager: boolean;
   rowRef?: string;
   now: boolean;
+  /** Inside the selected time range. */
+  inRange: boolean;
   open: boolean;
   onSeek: (e: Row) => void;
 }) {
@@ -836,13 +940,18 @@ const EventRow = memo(function EventRow({
           ? "text-warning"
           : "text-muted-foreground";
   return (
-    // content-visibility skips layout and paint for rows off screen: a long recording has thousands of them.
+    // content-visibility skips layout and paint for rows off screen: a long recording has thousands of them. The first
+    // rows skip it: they open on screen, and laid out at the 31px guess first they would push the rest down a frame later.
     <div
       data-event={e.kind}
       data-key={keyOf(e)}
       data-ref={rowRef}
+      data-in-range={inRange || undefined}
       className={cn(
-        "group relative border-b [contain-intrinsic-size:auto_31px] [content-visibility:auto]",
+        "group relative border-b",
+        !eager && "[contain-intrinsic-size:auto_31px] [content-visibility:auto]",
+        // The range's edge on the right: the left edge is the playhead's ("now").
+        inRange && "bg-foreground/5 after:absolute after:inset-y-0 after:right-0 after:w-0.5 after:bg-foreground/60",
         now && "bg-record/10 before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-record",
       )}
     >
@@ -894,12 +1003,24 @@ const EventRow = memo(function EventRow({
           <Detail e={e} />
         </div>
       )}
+      {/* The exact link, in sight: events at the same second (a 500 and the error it logs) differ only by it. */}
+      {open && rowRef && (
+        <div className="mx-2.5 mb-2 flex min-w-0 items-center gap-2" data-slot="event-link">
+          {/* type-code, not type-tag: a link is copied as written, so never shown in upper case. */}
+          <code className="min-w-0 flex-1 truncate type-code text-muted-foreground" title={rowRef}>
+            {rowRef}
+          </code>
+          <CopyButton text={rowRef} size="xs" variant="outline" onMouseDown={noFocusOnPress}>
+            {e.kind === "say" || e.kind === "screen" ? "Copy moment link" : "Copy event link"}
+          </CopyButton>
+        </div>
+      )}
     </div>
   );
 });
 
 // Chrome's resource types run up to 18 characters ("cspviolationreport"); the kind column fits about eight.
-const RESOURCE_LABEL: Record<string, string> = {
+export const RESOURCE_LABEL: Record<string, string> = {
   document: "page",
   stylesheet: "css",
   eventsource: "sse",

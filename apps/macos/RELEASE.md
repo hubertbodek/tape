@@ -1,8 +1,8 @@
 # Release Tape.app
 
-`apps/macos/build.sh --release [dest-dir]` builds a Tape.app that runs without the repo, Homebrew or `TapeRoot`. It writes `dest-dir/Tape.app` (default `<repo>/dist/Tape.app`) and installs nothing. It needs Apple silicon, `npm ci` in the repo, the Xcode command line tools and cmake (for the media tools, below).
+`apps/macos/build.sh --release [dest-dir]` builds a Tape.app that runs without the repo, Homebrew or `TapeRoot`. It writes `dest-dir/Tape.app` (default `<repo>/dist/Tape.app`) and installs nothing. It needs Apple silicon, `bun install` in the repo, the Xcode command line tools and cmake (for the media tools, below).
 
-The dev build (`build.sh`, `npm run tape:use`) is unchanged: it writes `TapeNode` and `TapeRoot` into `Info.plist` and runs the daemon from the checkout.
+The dev build (`build.sh`, `bun run tape:use`) is unchanged: it writes `TapeNode` and `TapeRoot` into `Info.plist` and runs the daemon from the checkout.
 
 ## Layout
 
@@ -124,7 +124,7 @@ $S/cleanup.sh "$RUN"
 
 ## Version
 
-The root `package.json` holds Tape's version. `npm run version:set -- <x.y.z>` writes it into the other `package.json` files, `package-lock.json` and `apps/extension/manifest.json`; `build.sh` reads it for `Info.plist`, the MCP server reads `apps/daemon/package.json`. `npm run version:check` (also in CI) fails when any of them differs. Versions are three numbers: Chrome's manifest takes no pre-release suffix.
+The root `package.json` holds Tape's version. `bun run version:set -- <x.y.z>` writes it into the other `package.json` files, `bun.lock` and `apps/extension/manifest.json`; `build.sh` reads it for `Info.plist`, the MCP server reads `apps/daemon/package.json`. `bun run version:check` (also in CI) fails when any of them differs. Versions are three numbers: Chrome's manifest takes no pre-release suffix.
 
 ## Cutting a release
 
@@ -139,9 +139,9 @@ The root `package.json` holds Tape's version. `npm run version:set -- <x.y.z>` w
 
 To release:
 
-1. In a PR: `npm run version:set -- 0.2.0` (skip when the version is already the one to release), and in `CHANGELOG.md` rename `## [Unreleased]` to `## [0.2.0] - <date>` above a new empty `## [Unreleased]`.
+1. In a PR: `bun run version:set -- 0.2.0` (skip when the version is already the one to release), and in `CHANGELOG.md` rename `## [Unreleased]` to `## [0.2.0] - <date>` above a new empty `## [Unreleased]`.
 2. After it merges, tag the merge commit: `git tag v0.2.0 <commit> && git push origin v0.2.0`.
-3. Check the draft on GitHub Releases and publish it: the release job passed, the DMG, `ffmpeg-<version>.tar.xz`, `SHA256SUMS` and `appcast.xml` are attached, `shasum -a 256 -c SHA256SUMS` passes on the downloaded files, and the notes read right. Publishing is what offers the update to installed apps (within a day, or at once from **Check for Updates…**).
+3. Check the draft on GitHub Releases and publish it: the release job passed, the DMG, `ffmpeg-<version>.tar.xz`, `SHA256SUMS` and `appcast.xml` are attached, `shasum -a 256 -c SHA256SUMS` passes on the downloaded files, and the notes read right. Publishing is what offers the update to installed apps (within a day, or at once from **Check for Updates…**), and it deploys the website again so its **Download for macOS** button fetches the new DMG.
 
 A wrong tag leaves at most a draft: `gh release delete v0.2.0 --cleanup-tag` removes both. When the version check failed, there is no draft; remove the tag with `git push --delete origin v0.2.0`. Either way, also `git tag -d v0.2.0`, or a later `git push --tags` brings it back.
 
@@ -168,6 +168,25 @@ macOS ties Microphone and Screen Recording grants to the app's designated requir
 ## Developer ID and notarization
 
 Once the Apple Developer Program account is available, export one **Developer ID Application** identity with its private key as a password-protected `.p12`. Include the Developer ID intermediate certificate in the export so the runner can build the Apple trust chain. Create an App Store Connect **team** API key for the same team, with the Developer role. The issuer ID is the UUID from App Store Connect. Keep the `.p8` and `.p12` outside the checkout. [Apple's notarization setup](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+
+The identity can also be made without a Mac, with OpenSSL. Keep the directory private (`chmod 700`), outside the checkout:
+
+```sh
+openssl genrsa -out developer-id.key 2048
+openssl req -new -key developer-id.key -out developer-id.csr -subj "/CN=Tape Developer ID/C=PL"
+# Upload developer-id.csr at developer.apple.com → Certificates → + → Developer ID Application (G2 Sub-CA),
+# download developerID_application.cer next to it, then:
+curl -fsSLO https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+openssl x509 -inform DER -in developerID_application.cer -out developer-id.pem
+openssl x509 -inform DER -in DeveloperIDG2CA.cer -out developer-id-g2-ca.pem
+openssl rand -hex 24 > p12-password
+# The older PBE and MAC algorithms are what `security import` reads on every macOS release.
+openssl pkcs12 -export -inkey developer-id.key -in developer-id.pem -certfile developer-id-g2-ca.pem \
+  -name "Tape Developer ID" -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 \
+  -passout file:p12-password -out DeveloperIDApplication.p12
+```
+
+The private key never leaves that directory; Apple only sees the CSR. Losing it means revoking the certificate and making a new one (up to five Developer ID Application certificates per team), and permissions are granted again because the designated requirement names the leaf certificate.
 
 From the repository, point `TAPE_CREDENTIALS_DIR` to the directory containing the exported files and add these five repository secrets. `gh` prompts for the password, key ID and issuer ID.
 
@@ -196,4 +215,4 @@ Release note for the first Developer ID build
 
 > Tape now uses Apple Developer ID signing. On your first recording after updating, grant Microphone and Screen Recording access again in System Settings → Privacy & Security.
 
-Remove the README's **Open Anyway** instructions after verifying a notarized download.
+The README's install steps assume a notarized build. Publishing the release also deploys the site again (`.github/workflows/site.yml`), whose download button then points at the new DMG.

@@ -1,5 +1,5 @@
 // Where the daemon finds the viewer UI, the browser extension and the MCP server. Two layouts:
-// - checkout: the .ts sources run from a git checkout (`npm run tape:use`, tests, verify-tape);
+// - checkout: the .ts sources run from a git checkout (`bun run tape:use`, tests, verify-tape);
 // - release: the esbuild bundles inside Tape.app's Contents/Resources (apps/macos/RELEASE.md).
 // scripts/bundle.ts defines TAPE_RELEASE for the release bundles; the sources never set it.
 import { dirname, join } from "node:path";

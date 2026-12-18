@@ -1,5 +1,5 @@
 // Screenshots of the main screens on demo data, light and dark, compared with the committed ones in
-// visual.e2e.ts-snapshots/ (one per screen, browser and OS). After a change on purpose: `npm run viewer -w @tape/e2e --
+// visual.e2e.ts-snapshots/ (one per screen, browser and OS). After a change on purpose: `bun run --cwd e2e viewer --
 // --update-snapshots` on macOS, and the Screenshots workflow for Linux (CI compares those).
 import { describe, test, type Browser } from "@e2e-dev/web";
 import { expect } from "e2e";

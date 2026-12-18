@@ -1,6 +1,6 @@
 // The viewer as a person opens it: the built UI (apps/ui/dist) served by an isolated daemon from this checkout, on a
 // free port, with a library of its own (library.ts). The user's Tape on :47823 and its library are never touched.
-// Build the UI first: `npm run build -w @tape/ui` (turbo does it for `npm run test:e2e`).
+// Build the UI first: `bun run --cwd apps/ui build` (turbo does it for `bun run test:e2e`).
 import { defineConfig } from "e2e";
 import { web } from "@e2e-dev/web";
 import { daemonMain, node } from "./apps.ts";

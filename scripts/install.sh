@@ -2,14 +2,14 @@
 # One-command installer for Tape developer testers (idempotent, safe to re-run).
 #
 #   ./scripts/install.sh          install prerequisites, download models, build and start Tape
-#   ./scripts/install.sh --yes    forward --yes to `npm run tape:use` (non-interactive runs)
+#   ./scripts/install.sh --yes    forward --yes to `bun run tape:use` (non-interactive runs)
 #   ./scripts/install.sh --help   show this message
 #
 # Environment overrides (for isolated testing; set TAPE_INSTALL_TAPE_USE whenever TAPE_MODELS_DIR is set):
 #   TAPE_MODELS_DIR          where models are stored (default: ~/Library/Application Support/Tape/models)
 #   TAPE_WHISPER_MODEL_URL   override download URL for ggml-large-v3-turbo.bin
 #   TAPE_VAD_MODEL_URL       override download URL for ggml-silero-v5.1.2.bin
-#   TAPE_INSTALL_TAPE_USE    executable to run instead of `npm run tape:use`
+#   TAPE_INSTALL_TAPE_USE    executable to run instead of `bun run tape:use`
 [ -n "${ZSH_VERSION:-}" ] || exec /bin/zsh "$0" "$@"
 set -euo pipefail
 
@@ -130,7 +130,10 @@ if [[ -n "${TAPE_NODE:-}" ]]; then
   check_node_bin "$TAPE_NODE"
 fi
 
-command -v npm >/dev/null 2>&1 || die "'npm' was not found on PATH alongside node ($NODE_BIN)."
+# Bun installs the dependencies and runs package.json scripts; Node runs Tape.
+command -v bun >/dev/null 2>&1 || die "Bun installs Tape's dependencies, but 'bun' was not found on PATH.
+  Install it with Homebrew (brew install oven-sh/bun/bun) or https://bun.com/docs/installation
+  Then re-run ./scripts/install.sh"
 
 note "macOS $MACOS_VER ($ARCH), Swift ${SWIFT_MAJOR}+, Node $NODE_RAW"
 
@@ -283,9 +286,9 @@ ensure_model "$VAD_MODEL_FILE" "$VAD_MODEL_URL" "$VAD_MODEL_SHA256"
 cleanup_lock
 trap - EXIT INT TERM
 
-# ---------- npm install & tape:use ----------
-step "Installing npm dependencies"
-(cd "$ROOT" && npm install --no-audit --no-fund --loglevel=error)
+# ---------- bun install & tape:use ----------
+step "Installing dependencies"
+(cd "$ROOT" && bun install --silent)
 
 step "Building and starting Tape"
 if [[ -n "${TAPE_INSTALL_TAPE_USE:-}" ]]; then
@@ -295,9 +298,9 @@ if [[ -n "${TAPE_INSTALL_TAPE_USE:-}" ]]; then
     (cd "$ROOT" && "$TAPE_INSTALL_TAPE_USE")
   fi
 elif (( YES )); then
-  (cd "$ROOT" && npm run tape:use -- --yes)
+  (cd "$ROOT" && bun run tape:use -- --yes)
 else
-  (cd "$ROOT" && npm run tape:use)
+  (cd "$ROOT" && bun run tape:use)
 fi
 
 print ""

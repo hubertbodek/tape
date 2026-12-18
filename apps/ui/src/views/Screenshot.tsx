@@ -5,7 +5,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { PencilIcon } from "lucide-react";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
@@ -17,20 +16,21 @@ import { api, type IndexedEvent, type Recording as Meta } from "../api.ts";
 import { CopyButton } from "../CopyButton.tsx";
 import { count } from "../format.ts";
 import { Header } from "../Header.tsx";
+import { StatusBadge } from "../StatusBadge.tsx";
 import { RefTokens } from "../RefTokens.tsx";
 import { canEditScreenshot, native } from "../native.ts";
 import { keys, useEvents, useRecording, useRename } from "../queries.ts";
-import { Recording } from "./Recording.tsx";
+import { Recording, RESOURCE_LABEL } from "./Recording.tsx";
 
 /** /r/<id>: a recording's player, or a screenshot's page. */
-export function RecordingPage({ id, atMs, eventIndex }: { id: string; atMs?: number; eventIndex?: number }) {
+export function RecordingPage({ id, atMs, toMs, eventIndex }: { id: string; atMs?: number; toMs?: number; eventIndex?: number }) {
   const { data: meta } = useRecording(id);
   // Coming from the library, the list already says which it is, so the player's frame never flashes first.
   const listed = useQueryClient()
     .getQueryData<Meta[]>(keys.recordings)
     ?.find((r) => r.id === id);
   if ((meta ?? listed)?.kind === "screenshot") return <Screenshot id={id} eventIndex={eventIndex} />;
-  return <Recording id={id} atMs={atMs} eventIndex={eventIndex} />;
+  return <Recording id={id} atMs={atMs} toMs={toMs} eventIndex={eventIndex} />;
 }
 
 type NetworkEvent = Extract<IndexedEvent, { kind: "network" }>;
@@ -81,13 +81,13 @@ function Screenshot({ id, eventIndex }: { id: string; eventIndex?: number }) {
       <title>{meta ? `${meta.title || "Screenshot"} · Tape` : "Tape"}</title>
       <Header>
         <span className="flex min-w-0 items-baseline gap-3">
-          <span className="shrink-0 type-code text-muted-foreground" title={meta?.ref}>
+          <span className="min-w-0 truncate type-code text-muted-foreground max-sm:hidden" title={meta?.ref}>
             {meta ? (meta.number != null ? `tape://${meta.number}` : `tape://r/${id}`) : id}
           </span>
           {meta && <Facts meta={meta} />}
         </span>
         <span className="flex-1" />
-        {meta && meta.status !== "ready" && <Badge variant={meta.status === "failed" ? "destructive" : "warning"}>{meta.status}</Badge>}
+        {meta && meta.status !== "ready" && <StatusBadge status={meta.status} compact />}
         {meta && canEditScreenshot() && (
           <Button variant="outline" onClick={() => native.editScreenshot(id, meta.number)}>
             <PencilIcon data-icon="inline-start" />
@@ -100,7 +100,7 @@ function Screenshot({ id, eventIndex }: { id: string; eventIndex?: number }) {
         </CopyButton>
       </Header>
       <main className="mx-auto flex w-full max-w-[1180px] flex-col gap-4 px-5 pt-4 pb-16">
-        {meta ? <TitleInput meta={meta} /> : <Skeleton className="h-[30px] w-2/3 max-w-96" />}
+        {meta ? <TitleInput meta={meta} /> : <Skeleton className="h-[calc(1.75rem+2px)] w-2/3 max-w-96" />}
         {meta?.status === "failed" && (
           <Alert variant="destructive">
             <AlertTitle>This screenshot failed</AlertTitle>
@@ -192,15 +192,19 @@ function ContextRow(props: { e: ContextEvent; beforeMs: number; open: boolean; o
         size="xs"
         render={<button type="button" aria-expanded={open} onClick={onToggle} />}
         // oxlint-disable-next-line shadcn/no-restyle -- a dense, borderless event row in three grid columns, as on the recording page
-        className="grid grid-cols-[92px_62px_minmax(0,1fr)] items-baseline gap-1.5 border-0 py-1.5 pr-2.5 pl-2.5 text-left hover:bg-muted"
+        className="grid grid-cols-[92px_62px_minmax(0,1fr)] items-baseline gap-1.5 border-0 py-1.5 pr-2.5 pl-2.5 text-left hover:bg-muted max-sm:grid-cols-[auto_minmax(0,1fr)] max-sm:gap-x-3"
       >
         <span className="type-tag text-muted-foreground" title={`#${e.index}`}>
           {before(beforeMs)}
         </span>
-        <span className={cn("truncate type-tag", warn ? "text-warning" : "text-destructive")}>
-          {e.kind === "console" ? e.level : e.resourceType}
+        <span
+          className={cn("truncate type-tag", warn ? "text-warning" : "text-destructive")}
+          title={e.kind === "network" ? e.resourceType : undefined}
+        >
+          {e.kind === "console" ? e.level : (RESOURCE_LABEL[e.resourceType] ?? e.resourceType)}
         </span>
-        <span className={cn("type-body-sm wrap-anywhere", !open && "line-clamp-3")}>
+        {/* Under sm the message takes a line of its own: beside two label columns it would get a third of 320px. */}
+        <span className={cn("type-body-sm wrap-anywhere max-sm:col-span-full", !open && "line-clamp-3")}>
           {e.kind === "console" ? (
             e.message.slice(0, 400)
           ) : (
@@ -300,7 +304,7 @@ function TitleInput({ meta }: { meta: Meta }) {
       placeholder="Untitled screenshot"
       dir="auto"
       // oxlint-disable-next-line shadcn/no-restyle -- the title edits in place: it reads as the heading until hovered or focused
-      className="-ml-2 h-[30px] w-[calc(100%+0.5rem)] truncate border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input md:type-title! dark:bg-transparent"
+      className="-ml-2 h-[calc(1lh+0.25rem+2px)] w-[calc(100%+0.5rem)] truncate border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input md:type-title! dark:bg-transparent"
       maxLength={200}
       value={draft ?? saved}
       onFocus={() => setDraft((d) => d ?? saved)}

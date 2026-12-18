@@ -11,6 +11,7 @@ import {
   type ModelState,
   type Recording,
   type RecordingMeta,
+  type SearchOptions,
   type SettingsPatch,
   type SetupReport,
   type TapeSettings,
@@ -43,6 +44,9 @@ export const keys = {
   setup: ["setup"] as const,
   titles: ["titles"] as const,
   settings: ["settings"] as const,
+  /** Prefix of every library search; a recording that changes or leaves invalidates them all. */
+  search: (query?: string, opts: SearchOptions = {}) =>
+    query === undefined ? (["search"] as const) : (["search", query, opts.kind ?? "all", opts.limit ?? 0] as const),
   /** Asked of the Tape app, not the daemon. */
   captureHotkey: ["native", "captureHotkey"] as const,
 };
@@ -81,7 +85,14 @@ export function useRecordings(): Recording[] | null {
 
 /** One recording's meta. Pass null to read nothing. */
 export function useRecording(id: string | null) {
-  return useQuery({ ...recordingQuery(id ?? ""), enabled: !!id });
+  const qc = useQueryClient();
+  return useQuery({
+    ...recordingQuery(id ?? ""),
+    enabled: !!id,
+    // Opened from the library, the list already holds this meta: the page takes the recording's shape at once
+    // (its video's ratio, its status) instead of a 16:10 guess that changes when the fetch answers.
+    placeholderData: () => qc.getQueryData<Recording[]>(keys.recordings)?.find((r) => r.id === id),
+  });
 }
 
 export function useEvents(id: string, status?: RecordingMeta["status"]) {
@@ -102,6 +113,17 @@ export function useTranscript(id: string) {
     queryKey: keys.transcript(id),
     queryFn: ({ signal }) => api.transcript(id, signal),
     ...bulk,
+  });
+}
+
+/** Searches the library for `query`; nothing while it is blank. The previous answer stays on screen while the next loads. */
+export function useSearch(query: string, opts: SearchOptions = {}) {
+  const q = query.trim();
+  return useQuery({
+    queryKey: keys.search(q, opts),
+    queryFn: ({ signal }) => api.search(q, opts, signal),
+    enabled: q.length > 0,
+    placeholderData: (prev) => prev,
   });
 }
 
@@ -292,6 +314,7 @@ const STREAM: Record<string, (data: unknown, qc: QueryClient) => void> = {
   recording: (data, qc) => {
     const meta = data as RecordingMeta;
     void qc.invalidateQueries({ queryKey: keys.recordings });
+    void qc.invalidateQueries({ queryKey: keys.search() });
     void qc.invalidateQueries({ queryKey: keys.recording(meta.id) });
     void qc.invalidateQueries({ queryKey: keys.health });
   },
@@ -304,10 +327,13 @@ const STREAM: Record<string, (data: unknown, qc: QueryClient) => void> = {
     const { ids } = data as { ids: string[] };
     qc.setQueryData<Recording[]>(keys.recordings, (list) => list?.filter((r) => !ids.includes(r.id)));
     void qc.invalidateQueries({ queryKey: keys.recordings });
+    void qc.invalidateQueries({ queryKey: keys.search() });
     for (const id of ids) void qc.invalidateQueries({ queryKey: keys.recording(id) });
     // The upgrade notice counts the recordings it will move.
     void qc.invalidateQueries({ queryKey: keys.settings });
   },
+  // The search index changed (a recording indexed, renamed or pruned): open searches ask again.
+  indexed: (_data, qc) => void qc.invalidateQueries({ queryKey: keys.search() }),
   // Settings saved, from this window or another one.
   settings: (data, qc) => qc.setQueryData(keys.settings, data as TapeSettings),
 };

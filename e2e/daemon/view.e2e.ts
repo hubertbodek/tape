@@ -329,18 +329,19 @@ describe("view modes", () => {
       await zoomedDock(browser);
       await screen.getByRole("button", "Follow playhead").tap();
 
-      // Scrolling re-renders the tape every frame; each write of the playhead's --x must be at or after the last.
+      // Scrolling re-renders the tape every frame; each write of the playhead's translateX must be at or after the last.
       const steps = await browser.evaluate(async () => {
         const video = document.querySelector("video")!;
         const canvas = document.querySelector<HTMLElement>("[data-slot=dock-canvas]")!;
+        const head = canvas.querySelector<HTMLElement>("[data-slot=dock-playhead]")!;
         const scroller = canvas.parentElement!;
         const xs: number[] = [];
-        const seen = new MutationObserver(() => xs.push(parseFloat(canvas.style.getPropertyValue("--x"))));
+        const seen = new MutationObserver(() => xs.push(parseFloat(head.style.transform.slice("translateX(".length))));
         video.muted = true;
         video.currentTime = 10;
         scroller.scrollLeft = 0;
         await video.play();
-        seen.observe(canvas, { attributes: true, attributeFilter: ["style"] });
+        seen.observe(head, { attributes: true, attributeFilter: ["style"] });
         await new Promise<void>((done) => {
           const tick = () => {
             scroller.scrollLeft += 2;

@@ -1,9 +1,9 @@
 #!/bin/zsh
 # Makes one checkout the Tape that runs on this Mac, and stops every other one.
 #
-#   npm run tape:use                  this worktree
-#   npm run tape:use -- main          the main checkout, fast-forwarded to origin first
-#   npm run tape:use -- <branch|path> the worktree that has that branch, or that folder
+#   bun run tape:use                  this worktree
+#   bun run tape:use -- main          the main checkout, fast-forwarded to origin first
+#   bun run tape:use -- <branch|path> the worktree that has that branch, or that folder
 #
 #   --rebuild   rebuild Tape.app even when its Swift code is unchanged
 #   --force     switch even while a recording is running (it is lost)
@@ -47,7 +47,7 @@ die() { print -P "%F{red}✗%f $*" >&2; exit 1; }
 if [[ ! -t 0 ]] && (( ! YES )); then
   die "not run from a terminal, so not switching.
   This stops the Tape the user is running (app and daemon on :$PORT) and starts it from $HERE.
-  Agents: run it only when the user asked for it, then add --yes (npm run tape:use -- --yes).
+  Agents: run it only when the user asked for it, then add --yes (bun run tape:use -- --yes).
   To prove a change without touching the user's Tape, use the verify-tape skill."
 fi
 
@@ -87,12 +87,11 @@ LABEL="$(git -C "$ROOT" rev-parse --abbrev-ref HEAD) @ $(git -C "$ROOT" rev-pars
 step "Using $LABEL  ($ROOT)"
 
 # ---------- prepare it before stopping anything ----------
-if [[ ! -d "$ROOT/node_modules" || "$ROOT/package-lock.json" -nt "$ROOT/node_modules/.package-lock.json" ]]; then
-  step "npm install"
-  (cd "$ROOT" && npm install --no-audit --no-fund --loglevel=error)
-fi
+# A no-op when node_modules already matches bun.lock (a fraction of a second).
+step "bun install"
+(cd "$ROOT" && bun install --silent)
 step "Building the UI"
-(cd "$ROOT" && npx turbo run build --filter=@tape/ui --output-logs=errors-only) >/dev/null
+(cd "$ROOT" && node_modules/.bin/turbo run build --filter=@tape/ui --output-logs=errors-only) >/dev/null
 
 WANT_HASH="$(TAPE_ROOT_LINK="$LINK" "$HERE/apps/macos/build.sh" --hash "$ROOT/apps/macos")"
 HAVE_HASH="$(/usr/libexec/PlistBuddy -c 'Print :TapeBuildHash' "$APP/Contents/Info.plist" 2>/dev/null || true)"
@@ -129,7 +128,7 @@ if [[ -n "$DAEMON_PID" ]]; then
     die "port $PORT is held by something else: $CMD"
   note "daemon $DAEMON_PID  ${CMD#* }"
   KILL=("$DAEMON_PID")
-  # `npm run dev` runs it under `node --watch`, which would start it again on the next file change.
+  # `bun run dev` runs it under `node --watch`, which would start it again on the next file change.
   PARENT="$(ps -o ppid= -p "$DAEMON_PID" | tr -d ' ')"
   [[ "$(ps -o command= -p "$PARENT" 2>/dev/null)" == *--watch*daemon/main.ts* ]] && KILL+=("$PARENT")
   kill -TERM $KILL 2>/dev/null || true
