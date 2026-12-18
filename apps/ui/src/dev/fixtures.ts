@@ -751,12 +751,19 @@ const one: Fixture = {
   settings: { retentionDays: 30, notice: { at: new Date(NOW + 30 * 24 * HOUR).toISOString(), count: 1 } },
 };
 
+// The oldest is a screenshot, so a search filtered by kind has to look past the first page of matches.
 const hugeRecordings = Array.from({ length: 1000 }, (_, i) =>
-  rec(
-    `h${i.toString(36)}huge`,
-    { title: `Recording ${i + 1}`, createdAt: ago(i * 3 * HOUR), durationMs: 20_000 + ((i * 7919) % 600_000) },
-    i < 60 ? { w: 1440, h: 900, shade: "#2b3440" } : null,
-  ),
+  i === 999
+    ? shot(
+        `h${i.toString(36)}huge`,
+        { title: `Recording ${i + 1}`, createdAt: ago(i * 3 * HOUR) },
+        { width: 1440, height: 900, mode: "area", revision: 1 },
+      )
+    : rec(
+        `h${i.toString(36)}huge`,
+        { title: `Recording ${i + 1}`, createdAt: ago(i * 3 * HOUR), durationMs: 20_000 + ((i * 7919) % 600_000) },
+        i < 60 ? { w: 1440, h: 900, shade: "#2b3440" } : null,
+      ),
 );
 const hugeEvents = Array.from({ length: 5000 }, (_, i) =>
   event(

@@ -5,8 +5,12 @@ import type {
   IndexedEvent,
   ModelState,
   OcrFrame,
+  RecordingKind,
   RecordingMeta,
   RetentionDays,
+  SearchHit,
+  SearchResponse,
+  SearchResult,
   SettingsPatch,
   SetupReport,
   StreamLog,
@@ -22,6 +26,9 @@ export type {
   OcrFrame,
   RecordingMeta,
   RetentionDays,
+  SearchHit,
+  SearchResponse,
+  SearchResult,
   SettingsPatch,
   SetupReport,
   StreamLog,
@@ -30,6 +37,13 @@ export type {
   TranscriptSegment,
 };
 export type Recording = RecordingMeta & { link: string; ref: string };
+
+export interface SearchOptions {
+  /** At most this many recordings (the daemon's default: 50). */
+  limit?: number;
+  /** Only recordings or only screenshots. */
+  kind?: RecordingKind;
+}
 
 export interface Health {
   ok: boolean;
@@ -63,6 +77,16 @@ const daemonApi = {
   recording: (id: string, signal?: AbortSignal) => get<Recording>(`/api/recordings/${id}`, { signal }),
   events: (id: string, signal?: AbortSignal) => get<IndexedEvent[]>(`/api/recordings/${id}/events`, { signal }),
   transcript: (id: string, signal?: AbortSignal) => get<TranscriptSegment[]>(`/api/recordings/${id}/transcript`, { signal }),
+  /**
+   * Searches the library: hybrid with a local embedding model, keywords without one (#92). The best `limit` recordings
+   * (of `kind` when given), and how many match in all.
+   */
+  search: (query: string, { limit, kind }: SearchOptions = {}, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ q: query });
+    if (limit) params.set("limit", String(limit));
+    if (kind) params.set("kind", kind);
+    return get<SearchResponse>(`/api/search?${params}`, { signal });
+  },
   ocr: (id: string, signal?: AbortSignal) => get<OcrFrame[]>(`/api/recordings/${id}/ocr`, { signal }),
   /** What get_recording answers for the recording's ref, in estimated tokens. */
   tokens: (id: string, signal?: AbortSignal) => get<{ tokens: number }>(`/api/recordings/${id}/tokens`, { signal }),

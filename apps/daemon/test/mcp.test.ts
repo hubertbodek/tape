@@ -50,6 +50,7 @@ describe("recording → MCP", () => {
         "get_transcript",
         "list_recordings",
         "save_frames",
+        "search_recordings",
       ].sort(),
     );
   });
