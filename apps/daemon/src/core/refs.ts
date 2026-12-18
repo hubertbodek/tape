@@ -8,7 +8,18 @@ const NUMBER_RE = /^[1-9]\d{0,8}$/;
 const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/i;
 
 /** Command hosts handled by Tape.app's tape:// URL scheme (never interpreted as a recording id). */
-export const RESERVED_TAPE_HOSTS = new Set(["start", "stop", "toggle", "capture", "library", "connect", "setup", "doctor", "settings"]);
+export const RESERVED_TAPE_HOSTS = new Set([
+  "start",
+  "stop",
+  "toggle",
+  "capture",
+  "library",
+  "connect",
+  "setup",
+  "doctor",
+  "settings",
+  "connect-server",
+]);
 
 export class RefError extends Error {
   readonly status = 400;

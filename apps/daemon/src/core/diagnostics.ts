@@ -107,6 +107,8 @@ export interface DiagnosticsInput {
   node: string;
   logPath: string;
   log: string | null;
+  /** The Tape Server line (daemon/remote.ts), without its token. */
+  server?: string;
 }
 
 function browser(s: CaptureSource): string {
@@ -129,6 +131,7 @@ export function diagnosticsText(d: DiagnosticsInput, home: string = homedir()): 
     `Browsers connected: ${setup.extension.connected.map(browser).join("; ") || "none"}`,
     `Models: ${setup.models.map((m) => `${m.id} ${m.status}${m.status === "present" ? ` (${JSON.stringify(m.path)})` : ""}${m.error ? `: ${m.error}` : ""}`).join(", ")}`,
     `Tools: ${setup.tools.map((t) => `${t.name} ${t.path ? JSON.stringify(t.path) : "not found"}`).join(", ")}`,
+    ...(d.server ? [d.server] : []),
     "",
     "GET /api/health",
     JSON.stringify(d.health, null, 2),

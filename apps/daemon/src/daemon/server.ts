@@ -29,14 +29,17 @@ import type {
   CaptureScope,
   CaptureSource,
   RecordingMeta,
+  ServerConnection,
   SetupReport,
   TapeSettings,
+  UploadState,
   TitlePullProgress,
   TitleStatus,
 } from "../core/types.ts";
 import { createAgents, type AgentOptions } from "./agents.ts";
 import { appOwningPort, browserLabel } from "./peer.ts";
 import { sanitizeEvents } from "./sanitize.ts";
+import { createRemote, type RemoteOptions } from "./remote.ts";
 import { createScreenshots } from "./screenshots.ts";
 
 /** The built React UI (apps/ui/dist, or ui/ in the release bundle). TAPE_UI_DIR overrides it. */
@@ -83,6 +86,8 @@ export interface DaemonOptions {
   retentionCheckMs?: number;
   /** How long a browser gets to answer a screenshot's snapshot request (tests shorten it). */
   snapshotWaitMs?: number;
+  /** The Tape Server queue's timing and transport (tests make chunks small and cut connections). */
+  remote?: Partial<Pick<RemoteOptions, "chunkBytes" | "retryDelayMs" | "requestTimeoutMs" | "fetch">>;
 }
 
 interface ExtensionClient {
@@ -106,6 +111,8 @@ export interface Daemon {
   processed(id: string): Promise<RecordingMeta>;
   /** Runs a data retention pass now; resolves with the ids moved to the Trash (for tests). */
   applyRetention(): Promise<string[]>;
+  /** The Tape Server connection and its upload queue. */
+  remote: ReturnType<typeof createRemote>;
   close(): Promise<void>;
 }
 
@@ -243,6 +250,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   /** When the last retention pass ran; about once a day after that. */
   let lastRetention = 0;
 
+  const remote = createRemote({
+    home,
+    store,
+    log,
+    changed: (id, upload) => broadcastUpload(id, upload),
+    connectionChanged: (view) => broadcastServer(view),
+    ...opts.remote,
+  });
   const clients = new Set<ExtensionClient>();
   const sseClients = new Set<ServerResponse>();
   let activeId: string | null = null;
@@ -267,6 +282,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   /** Records a processing job for `processed()` and counts it until it settles. */
   function track(id: string, job: Promise<RecordingMeta>): Promise<RecordingMeta> {
     processing.set(id, job);
+    // A finished item goes to the Tape Server in Auto; one already sent there gets what processing changed.
+    job.then((m) => remote.onReady(m)).catch(() => {});
     running.add(job);
     busy.set(id, (busy.get(id) ?? 0) + 1);
     job
@@ -302,6 +319,16 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
 
   function broadcastSettings(view: TapeSettings) {
     const data = `event: settings\ndata: ${JSON.stringify(view)}\n\n`;
+    for (const res of sseClients) res.write(data);
+  }
+
+  function broadcastUpload(id: string, upload: UploadState | null) {
+    const data = `event: upload\ndata: ${JSON.stringify({ id, upload })}\n\n`;
+    for (const res of sseClients) res.write(data);
+  }
+
+  function broadcastServer(view: ServerConnection) {
+    const data = `event: server\ndata: ${JSON.stringify(view)}\n\n`;
     for (const res of sseClients) res.write(data);
   }
 
@@ -422,7 +449,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   /** Copy Diagnostics: the setup report, health and the log's tail, redacted (core/diagnostics.ts). */
   async function diagnostics(): Promise<string> {
     const [setup, log] = await Promise.all([setupReport(), readTail(logFile())]);
-    return diagnosticsText({ health: health(), setup, release: RELEASE, node: process.version, logPath: logFile(), log });
+    return diagnosticsText({
+      health: health(),
+      setup,
+      release: RELEASE,
+      node: process.version,
+      logPath: logFile(),
+      log,
+      server: remote.diagnostics(),
+    });
   }
 
   async function freezeEvents(recordingId: string): Promise<void> {
@@ -532,11 +567,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     }
   }
 
-  const withRefs = (meta: RecordingMeta, slug = true) => ({
-    ...meta,
-    ref: recordingRef(meta, { slug }),
-    link: recordingLink(meta.id, `http://localhost:${port}`),
-  });
+  const withRefs = (meta: RecordingMeta, slug = true) => {
+    const upload = remote.stateOf(meta.id);
+    return {
+      ...meta,
+      ref: recordingRef(meta, { slug }),
+      link: recordingLink(meta.id, `http://localhost:${port}`),
+      ...(upload && { upload }),
+    };
+  };
 
   const screenshots = createScreenshots({
     store,
@@ -550,9 +589,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     withRefs,
     trustedOrigin: (req) => trustedOrigin(req, port, extensions),
     snapshotWaitMs: opts.snapshotWaitMs,
+    edited: (meta, files) => remote.onReady(meta, files),
   });
 
   async function trash(id: string) {
+    // What has not reached the Tape Server yet stops going; a copy already there stays the owner's to delete there.
+    if (remote.stateOf(id) && remote.stateOf(id)!.state !== "done") await remote.cancel(id).catch(() => {});
     frozenEvents.delete(id);
     knownSources.delete(id);
     streamBudgets.delete(id);
@@ -608,6 +650,24 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         const view = await currentSettings();
         broadcastSettings(view); // another open window drops the notice or shows the new choice
         return json(res, 200, view);
+      }
+      if (path === "/api/server" && method === "GET") return json(res, 200, remote.connection());
+      if (path === "/api/server" && method === "PUT") {
+        const body = (await readBody(req, 16 * 1024)) as { url?: unknown; token?: unknown; mode?: unknown };
+        let view = body.url !== undefined ? await remote.connect(body) : remote.connection();
+        if (body.mode !== undefined) view = await remote.setMode(body.mode);
+        return json(res, 200, view);
+      }
+      if (path === "/api/server" && method === "DELETE") return json(res, 200, await remote.disconnect());
+      if (path === "/api/server/tokens" && method === "GET") return json(res, 200, await remote.listTokens());
+      if (path === "/api/server/tokens" && method === "POST") {
+        const body = (await readBody(req, 16 * 1024)) as { name?: unknown };
+        return json(res, 201, await remote.mintReadToken(body.name));
+      }
+      const tokenMatch = path.match(/^\/api\/server\/tokens\/([a-f0-9]{12})$/);
+      if (tokenMatch && method === "DELETE") {
+        await remote.revokeToken(tokenMatch[1]!);
+        return json(res, 200, { ok: true });
       }
       if (path === "/api/models/download" && method === "POST") {
         startDownload();
@@ -759,6 +819,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
             delete mm.titleGenerated;
           });
           broadcastUi(meta);
+          remote.onReady(meta, ["meta.json"]);
           return json(res, 200, withRefs(meta));
         }
         if (!sub && method === "DELETE") {
@@ -768,6 +829,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
           return json(res, 200, { ok: true });
         }
         if (sub === "stop" && method === "POST") return json(res, 200, await stopRecording(id, (await readBody(req)) as never));
+        // Send to the Tape Server (Send & copy ref, Retry); DELETE cancels and removes what reached it.
+        if (sub === "send" && method === "POST") return json(res, 202, await remote.send(id));
+        if (sub === "send" && method === "DELETE") {
+          await remote.cancel(id);
+          return json(res, 200, { ok: true });
+        }
         if (sub === "events" && method === "POST") {
           const body = (await readBody(req)) as { events?: unknown[]; source?: CaptureSource };
           await addEvents(id, body.events ?? [], body.source);
@@ -793,6 +860,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
             mm.titleGenerated = true;
           });
           broadcastUi(meta);
+          remote.onReady(meta, ["meta.json"]);
           return json(res, 200, { ...withRefs(meta), source: generated.source });
         }
         if (sub === "events") return json(res, 200, await store.readEvents(id));
@@ -957,6 +1025,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   if (settings.retentionStartsAt && !retentionActive(settings, now()))
     log(`retention: this library predates it; nothing is cleared before ${settings.retentionStartsAt}`);
   // Before the waiting-transcript pass, so a recording about to expire is not transcribed first.
+  // The queue first: a waiting transcript finished by the pass below goes on to the server too.
+  await remote.start();
   void applyRetention();
   transcribeWaiting();
 
@@ -977,7 +1047,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       return processing.get(id)!;
     },
     applyRetention,
+    remote,
     close: async () => {
+      await remote.close();
       clearInterval(heartbeat);
       clearInterval(retentionTimer);
       closing = true; // the waiting-transcript pass stops after its current recording

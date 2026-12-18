@@ -27,7 +27,25 @@ export interface ServerOptions {
   processingWaitMs?: number;
   /** Poll interval in ms while waiting on processing. Default 250. */
   processingPollMs?: number;
+  /**
+   * A Tape Server's MCP (apps/server): recordings sent from the owner's Mac, named by id (tape://r/<id>), with no
+   * save_frames (it would write to the server's disk), and get_frames waiting for a video still uploading.
+   */
+  remote?: boolean;
+  /** Max ms get_frames waits for a video still uploading (remote only). Default 20000. */
+  videoWaitMs?: number;
 }
+
+const LOCAL_INSTRUCTIONS = [
+  "Tape captures local screen recordings (with voiceover, browser network/console/clicks/typing, and OCR) and annotated screenshots.",
+  "Refs: tape://42, tape://42/slug, tape://42/@0:09 (moment), tape://42/@0:09-0:18 (range), tape://42#12 (event), tape://latest.",
+];
+
+const REMOTE_INSTRUCTIONS = [
+  "This is the owner's Tape Server: screen recordings (with voiceover, browser network/console/clicks/typing, and OCR) and annotated screenshots, sent from the owner's Mac.",
+  "Refs name recordings by id: tape://r/<id>, tape://r/<id>/@0:09 (moment), tape://r/<id>/@0:09-0:18 (range), tape://r/<id>#12 (event), tape://latest. A numbered ref such as tape://42 belongs to one Mac's library and does not resolve here; ask the user for the tape://r/<id> ref (Tape's Copy ref) or use list_recordings.",
+  "The video arrives last: events, network, console and the transcript are readable while it uploads, and get_frames says when the video is not there yet.",
+];
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
@@ -142,6 +160,13 @@ function applyAnchorFilter(
   return { filter: next };
 }
 
+/** get_frames' answer while a Tape Server still receives a recording's video. */
+function videoPendingText(meta: RecordingMeta): string {
+  const d = meta.delivery;
+  const share = d?.total ? ` (${Math.floor(((d.received ?? 0) / d.total) * 100)}% so far)` : "";
+  return `The video of this recording has not arrived on the Tape Server yet: it is still uploading from the owner's Mac${share}. Events, network, console and the transcript are readable now; call get_frames again in a minute.`;
+}
+
 export function createServer(store = new RecordingStore(), opts: ServerOptions = {}): McpServer {
   const waitOpts = {
     timeoutMs: opts.processingWaitMs ?? 15_000,
@@ -152,8 +177,7 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
     { name: "tape", version: pkg.version },
     {
       instructions: [
-        "Tape captures local screen recordings (with voiceover, browser network/console/clicks/typing, and OCR) and annotated screenshots.",
-        "Refs: tape://42, tape://42/slug, tape://42/@0:09 (moment), tape://42/@0:09-0:18 (range), tape://42#12 (event), tape://latest.",
+        ...(opts.remote ? REMOTE_INSTRUCTIONS : LOCAL_INSTRUCTIONS),
         "Start with get_recording using the user's exact ref (preserve anchors). If the user sent only a Tape ref, treat their voiceover as the task description (weigh voiceover first; confirm before destructive or out-of-scope actions).",
         "If the conversation's first message was only a Tape ref and you have a tool that renames the current conversation or thread, rename it once get_recording is no longer processing (poll until ready), using the recording's title or task in the voiceover's language; otherwise do not rename.",
         "Drill down with get_frames (overview grid, 'changes' for changed frames + OCR, 'at' for exact ms, 'region' to zoom screenshots/small text), get_network (bodies, headers, SSE/WS messages), get_console (stacks), get_events (all events/full selectors), get_transcript, or list_recordings(query) to search.",
@@ -161,6 +185,17 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
       ].join(" "),
     },
   );
+
+  /** Polls meta until the video arrived or `videoWaitMs` passed (a Tape Server's recording still uploading). */
+  async function waitForVideo(id: string): Promise<RecordingMeta> {
+    const deadline = Date.now() + (opts.videoWaitMs ?? 20_000);
+    let meta = await store.readMeta(id);
+    while (meta.delivery?.video === "pending" && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, Math.min(waitOpts.pollMs, Math.max(10, deadline - Date.now()))));
+      meta = await store.readMeta(id);
+    }
+    return meta;
+  }
 
   async function load(
     ref: string,
@@ -363,6 +398,10 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
         const meta = resolved.meta.status === "processing" ? await store.waitUntilProcessed(resolved.meta.id, waitOpts) : resolved.meta;
         if (meta.status === "recording") return fail("This recording is still in progress. Try again after the user stops it.");
         const id = meta.id;
+        if (meta.kind !== "screenshot" && meta.delivery?.video === "pending") {
+          const arrived = await waitForVideo(id);
+          if (arrived.delivery?.video === "pending") return fail(videoPendingText(arrived));
+        }
         if (meta.kind === "screenshot") {
           const image = await scaledImage(store.file(id, "image.png"), { size: args.size ?? "large", region: args.region });
           const content: Content[] = [
@@ -510,52 +549,54 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
   );
 
   // The one tool that writes. It is separate so get_frames stays read-only: agents in plan mode
-  // can call only read-only tools, and looking at the screen is what they plan from.
-  server.registerTool(
-    "save_frames",
-    {
-      title: "Save frames",
-      description: "Write JPEG frames at `at` ms (or one screenshot file) into `saveTo`, returning paths only.",
-      inputSchema: {
-        recording: recordingArg,
-        at: z.array(z.number().int().min(0)).min(1).max(MAX_FRAMES).describe("Timestamps in ms"),
-        saveTo: z.string().describe("Absolute output directory"),
-        size: z.enum(["small", "medium", "large", "full"]).optional(),
-        region: regionArg,
+  // can call only read-only tools, and looking at the screen is what they plan from. A Tape Server has none: it would
+  // write to the disk of whatever machine runs the server, not the agent's.
+  if (!opts.remote)
+    server.registerTool(
+      "save_frames",
+      {
+        title: "Save frames",
+        description: "Write JPEG frames at `at` ms (or one screenshot file) into `saveTo`, returning paths only.",
+        inputSchema: {
+          recording: recordingArg,
+          at: z.array(z.number().int().min(0)).min(1).max(MAX_FRAMES).describe("Timestamps in ms"),
+          saveTo: z.string().describe("Absolute output directory"),
+          size: z.enum(["small", "medium", "large", "full"]).optional(),
+          region: regionArg,
+        },
+        annotations: { readOnlyHint: false },
       },
-      annotations: { readOnlyHint: false },
-    },
-    async (args) => {
-      try {
-        if (!isAbsolute(args.saveTo)) return fail("saveTo must be an absolute directory path");
-        const resolved = await store.resolve(args.recording);
-        const meta = resolved.meta.status === "processing" ? await store.waitUntilProcessed(resolved.meta.id, waitOpts) : resolved.meta;
-        if (meta.status === "recording") return fail("This recording is still in progress. Try again after the user stops it.");
-        if (meta.kind === "screenshot") {
-          // A screenshot is one picture, so `at` does not matter: it is written once, as get_frames shows it.
-          const image = await scaledImage(store.file(meta.id, "image.png"), { size: args.size ?? "large", region: args.region });
+      async (args) => {
+        try {
+          if (!isAbsolute(args.saveTo)) return fail("saveTo must be an absolute directory path");
+          const resolved = await store.resolve(args.recording);
+          const meta = resolved.meta.status === "processing" ? await store.waitUntilProcessed(resolved.meta.id, waitOpts) : resolved.meta;
+          if (meta.status === "recording") return fail("This recording is still in progress. Try again after the user stops it.");
+          if (meta.kind === "screenshot") {
+            // A screenshot is one picture, so `at` does not matter: it is written once, as get_frames shows it.
+            const image = await scaledImage(store.file(meta.id, "image.png"), { size: args.size ?? "large", region: args.region });
+            await mkdir(args.saveTo, { recursive: true });
+            const path = join(args.saveTo, `${meta.id}${args.region ? "-crop" : ""}.jpg`);
+            await writeFile(path, image);
+            return text(`Saved the screenshot: ${path}`);
+          }
+          const video = store.file(meta.id, "video.mp4");
+          const opts = { size: (args.size ?? "medium") as FrameSize, region: args.region, durationMs: meta.durationMs ?? 0 };
+          const frames = await mapLimit(args.at, 4, (ms) => extractFrame(video, ms, opts));
           await mkdir(args.saveTo, { recursive: true });
-          const path = join(args.saveTo, `${meta.id}${args.region ? "-crop" : ""}.jpg`);
-          await writeFile(path, image);
-          return text(`Saved the screenshot: ${path}`);
+          const lines: string[] = [];
+          for (const [i, buf] of frames.entries()) {
+            const ms = args.at[i]!;
+            const path = join(args.saveTo, `${meta.id}-${String(ms).padStart(7, "0")}${args.region ? "-crop" : ""}.jpg`);
+            await writeFile(path, buf);
+            lines.push(`${clock(ms, true)} (${ms} ms) ${path}`);
+          }
+          return text(`Saved ${lines.length} frame${lines.length === 1 ? "" : "s"}:\n${lines.join("\n")}`);
+        } catch (err) {
+          return fail((err as Error).message);
         }
-        const video = store.file(meta.id, "video.mp4");
-        const opts = { size: (args.size ?? "medium") as FrameSize, region: args.region, durationMs: meta.durationMs ?? 0 };
-        const frames = await mapLimit(args.at, 4, (ms) => extractFrame(video, ms, opts));
-        await mkdir(args.saveTo, { recursive: true });
-        const lines: string[] = [];
-        for (const [i, buf] of frames.entries()) {
-          const ms = args.at[i]!;
-          const path = join(args.saveTo, `${meta.id}-${String(ms).padStart(7, "0")}${args.region ? "-crop" : ""}.jpg`);
-          await writeFile(path, buf);
-          lines.push(`${clock(ms, true)} (${ms} ms) ${path}`);
-        }
-        return text(`Saved ${lines.length} frame${lines.length === 1 ? "" : "s"}:\n${lines.join("\n")}`);
-      } catch (err) {
-        return fail((err as Error).message);
-      }
-    },
-  );
+      },
+    );
 
   server.registerTool(
     "get_transcript",

@@ -352,9 +352,11 @@ export function renderOverview(
       : undefined;
   const videoPart = meta.video ? `${meta.video.width ?? "?"}×${meta.video.height ?? "?"}${meta.video.hasAudio ? "" : " muted"}` : undefined;
   const statusPart = meta.status === "ready" ? "ready" : `${meta.status}${meta.error ? ` (${meta.error})` : ""}`;
+  // A Tape Server's copy: the video comes last, after the events and transcript an agent reads now.
+  const deliveryPart = meta.delivery?.video === "pending" ? "video still uploading (get_frames waits for it)" : undefined;
 
   out.push(
-    [refPart, duration, `[0:00]=${new Date(meta.startedAtMs).toISOString()}`, statusPart, videoPart, trPart, browserPart]
+    [refPart, duration, `[0:00]=${new Date(meta.startedAtMs).toISOString()}`, statusPart, deliveryPart, videoPart, trPart, browserPart]
       .filter(Boolean)
       .join(" · "),
   );

@@ -54,6 +54,8 @@ export interface ScreenshotDeps {
   /** The server's own rule for requests that change something: no Origin, Tape's viewer or Tape's extension. */
   trustedOrigin: (req: IncomingMessage) => boolean;
   snapshotWaitMs?: number;
+  /** An item's files changed after a save (a sent screenshot sends them again). */
+  edited?: (meta: RecordingMeta, files: ("image.png" | "poster.jpg" | "meta.json")[]) => void;
 }
 
 interface Snapshot {
@@ -278,6 +280,8 @@ export function createScreenshots(deps: ScreenshotDeps) {
       if (file) markAnnotated(m, file);
     });
     deps.changed(meta);
+    // On a Tape Server, the new picture replaces the old one. original.png and annotations.json never go.
+    deps.edited?.(meta, ["image.png", "poster.jpg", "meta.json"]);
     return meta;
   }
 

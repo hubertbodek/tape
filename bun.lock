@@ -36,6 +36,19 @@
       "name": "@tape/macos",
       "version": "0.1.0",
     },
+    "apps/server": {
+      "name": "@tape/server",
+      "version": "0.1.0",
+      "dependencies": {
+        "@modelcontextprotocol/sdk": "1.32.2",
+        "zod": "4.6.7",
+      },
+      "devDependencies": {
+        "@types/node": "^22.18.0",
+        "typescript": "^7.0.2",
+        "vitest": "^5.1.2",
+      },
+    },
     "apps/site": {
       "name": "@tape/site",
       "version": "0.1.0",
@@ -676,6 +689,8 @@
     "@tape/extension": ["@tape/extension@workspace:apps/extension"],
 
     "@tape/macos": ["@tape/macos@workspace:apps/macos"],
+
+    "@tape/server": ["@tape/server@workspace:apps/server"],
 
     "@tape/site": ["@tape/site@workspace:apps/site"],
 
