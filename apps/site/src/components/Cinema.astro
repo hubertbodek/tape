@@ -1,0 +1,254 @@
+---
+const base = import.meta.env.BASE_URL;
+const chapters = [
+  [0, "Record"],
+  [6, "Inspect"],
+  [14, "Ask your agent"],
+  [20, "See the fix"],
+] as const;
+---
+
+<dialog id="cinema" aria-label="Tape demo">
+  <div class="top">
+    <span>
+      <i></i>Tape demo
+    </span>
+    <button class="close" type="button" aria-label="Close demo" autofocus>
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+        <path d="M3.5 3.5l13 13m0-13-13 13" />
+      </svg>
+    </button>
+  </div>
+  <video
+    id="demo"
+    aria-label="How a late response changed an agent spend chart"
+    aria-describedby="description"
+    playsinline
+    controls
+    width="1920"
+    height="1080"
+    preload="none"
+    src={`${base}demo.mp4`}
+  >
+    <track kind="captions" src={`${base}demo.vtt`} srclang="en" label="English" />
+    <a href={`${base}demo.mp4`}>Download the Tape demo</a>
+  </video>
+  <p id="description" hidden>
+    A developer records a dashboard in Chrome with Tape. After switching from seven days to one hour, the total jumps from $48 to $8,412.
+    Both requests returned 200. The developer inspects the responses in Tape, then pastes the recording link into a coding agent’s chat. The
+    seven-day response arrived 1.5 seconds later and overwrote the hourly data. Two browser windows show the same moment before and after
+    the fix. Ignoring stale responses keeps the hourly total at $48.
+  </p>
+  <nav aria-label="Demo chapters">
+    {chapters.map(([start, label]) => (
+      <button type="button" data-time={start} aria-controls="demo">
+        <span class="mono">00:{String(start).padStart(2, "0")}</span>
+        {label}
+      </button>
+    ))}
+  </nav>
+</dialog>
+
+<script>
+  const dialog = document.querySelector<HTMLDialogElement>("#cinema")!;
+  const film = dialog.querySelector("video")!;
+  const chapters = [...dialog.querySelectorAll<HTMLButtonElement>("[data-time]")];
+
+  let trigger: HTMLAnchorElement | undefined;
+  let pendingChapter: number | undefined;
+
+  // WebKit can finish overlapping seeks out of order. Keep the last choice
+  // while a frame is loading, including on the first play.
+  function seekToChapter() {
+    if (pendingChapter === undefined || film.seeking || film.readyState < film.HAVE_CURRENT_DATA) return;
+    const time = pendingChapter;
+    pendingChapter = undefined;
+    if (film.currentTime !== time) film.currentTime = time;
+  }
+  film.addEventListener("loadeddata", seekToChapter);
+  film.addEventListener("seeked", () => {
+    // In WebKit, seeked can fire before the old frame has been replaced.
+    // Wait for that frame to commit before applying a second chapter click.
+    if (pendingChapter === undefined) return;
+    if (film.requestVideoFrameCallback) film.requestVideoFrameCallback(seekToChapter);
+    else seekToChapter();
+  });
+
+  function play(start: number) {
+    if (!dialog.open) dialog.showModal();
+    pendingChapter = start;
+    seekToChapter();
+    // The native controls remain available if playback requires another gesture.
+    void film.play().catch(() => {});
+  }
+
+  for (const link of document.querySelectorAll<HTMLAnchorElement>("[data-play]")) {
+    link.addEventListener("click", (event) => {
+      if (event.metaKey || event.shiftKey || event.ctrlKey || event.altKey || event.button) return;
+      event.preventDefault();
+      trigger = link;
+      play(Number(link.dataset.play));
+    });
+  }
+
+  for (const chapter of chapters) chapter.addEventListener("click", () => play(Number(chapter.dataset.time)));
+  film.addEventListener("timeupdate", () => {
+    const current = chapters.filter((el) => Number(el.dataset.time) <= film.currentTime).at(-1);
+    for (const el of chapters) el.setAttribute("aria-current", el === current ? "step" : "false");
+  });
+
+  dialog.querySelector(".close")!.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) dialog.close();
+  });
+  dialog.addEventListener("close", () => {
+    pendingChapter = undefined;
+    film.pause();
+    trigger?.focus({ preventScroll: true });
+  });
+</script>
+
+<style>
+  :global(html:has(#cinema[open])) {
+    overflow: hidden;
+  }
+  dialog {
+    --pad: clamp(16px, 2.2vw, 36px);
+    color-scheme: dark;
+    width: min(94vw, 1280px, (100dvh - 154px) * 16 / 9);
+    max-width: none;
+    max-height: 100dvh;
+    padding: 0;
+    background: #0a0a0a;
+    border: 0;
+    color: #fff;
+    overflow: visible;
+  }
+  dialog::backdrop {
+    background: #0a0a0a;
+  }
+  .top,
+  .top span,
+  nav,
+  nav button {
+    display: flex;
+    align-items: center;
+  }
+  .top {
+    justify-content: space-between;
+    height: 64px;
+    font-weight: 550;
+    font-size: 17px;
+    letter-spacing: -0.03em;
+  }
+  .top span {
+    gap: 10px;
+  }
+  i {
+    width: 10px;
+    height: 10px;
+    background: #ff4a3d;
+    border-radius: 100%;
+  }
+  .close {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    background: #2a2a2a;
+    border-radius: 8px;
+  }
+  :focus-visible {
+    outline-color: #f2f2f2;
+  }
+  video {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 10px;
+    background: #000;
+  }
+  nav {
+    gap: var(--pad);
+    padding-block: 10px;
+  }
+  nav button {
+    min-height: 44px;
+    gap: 9px;
+    color: #c5c5c5;
+    font-size: clamp(13px, 1.15vw, 16px);
+    letter-spacing: -0.02em;
+    transition: color 150ms ease;
+  }
+  .mono {
+    font-size: 0.77em;
+  }
+  button[aria-current="step"] {
+    color: white;
+  }
+  button[aria-current="step"] span {
+    color: #ff6b5e;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    nav button:hover {
+      color: white;
+    }
+    .close:hover {
+      background: #454545;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    dialog[open] {
+      animation: expand 250ms var(--ease-out);
+    }
+    dialog[open]::backdrop {
+      animation: dim 200ms var(--ease-out);
+    }
+  }
+  @keyframes expand {
+    from {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+  }
+  @keyframes dim {
+    from {
+      opacity: 0;
+    }
+  }
+  @media (max-width: 580px) {
+    nav {
+      justify-content: space-between;
+      gap: 6px;
+    }
+    nav button {
+      flex-direction: column;
+      gap: 4px;
+      align-items: flex-start;
+    }
+    video {
+      border-radius: 8px;
+    }
+  }
+  @media (max-width: 380px) {
+    nav button {
+      font-size: 12px;
+      text-align: left;
+    }
+  }
+  @media (max-height: 450px) {
+    dialog {
+      width: min(90vw, (100dvh - 12px) * 16 / 9);
+    }
+    .top {
+      position: absolute;
+      top: 0;
+      right: -44px;
+      height: auto;
+    }
+    .top span,
+    nav {
+      display: none;
+    }
+  }
+</style>

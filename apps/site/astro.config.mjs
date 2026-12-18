@@ -15,7 +15,7 @@ export default defineConfig({
       provider: fontProviders.fontsource(),
       name: "Geist",
       cssVariable: "--font-geist",
-      weights: [400, 500, 600],
+      weights: ["100 900"],
       styles: ["normal"],
       fallbacks: ["sans-serif"],
     },

@@ -1,0 +1,43 @@
+<h1>
+  Give your coding agent one link with your screen, voice, and browser{" "}<span class="end"
+    >activity<span class="lamp">.</span></span
+  >
+</h1>
+
+<style>
+  h1 {
+    max-width: 21em;
+    margin-inline: auto;
+    font-family: var(--display);
+    font-size: var(--pitch-size);
+    font-weight: 440;
+    font-variation-settings: "opsz" 44;
+    line-height: 1.12;
+    letter-spacing: -0.034em;
+    text-wrap: balance;
+  }
+  /* The lamp stays on the last word's line. */
+  .end {
+    white-space: nowrap;
+  }
+  /* The sentence ends on Tape's recording lamp. It lights up while the example plays. */
+  .lamp {
+    display: inline-block;
+    width: 0.17em;
+    aspect-ratio: 1;
+    margin-left: 0.07em;
+    color: transparent;
+    background: var(--record);
+    border-radius: 50%;
+    line-height: 0;
+    overflow: hidden;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .lamp {
+      transition: box-shadow 230ms var(--ease-out);
+    }
+    :global(body:has([data-playing])) .lamp {
+      box-shadow: 0 0 0 0.1em color-mix(in srgb, var(--record) 18%, transparent);
+    }
+  }
+</style>

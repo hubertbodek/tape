@@ -1,0 +1,382 @@
+---
+import { requests } from "../recording";
+
+const base = import.meta.env.BASE_URL;
+const [week, hour] = requests;
+const start = week.start;
+const span = week.duration;
+const delay = (week.start + week.duration - (hour.start + hour.duration)) / 1000;
+const examples = [
+  { title: "Before fix", image: "desktop-stale.webp", amount: week.total, axis: "days of the week" },
+  { title: "After fix", image: "desktop-fixed.webp", amount: hour.total, axis: "minutes" },
+];
+---
+
+<div class="analysis">
+  <div class="thread">
+    <div class="prompt">
+      <span>Why did 1h jump to {week.total}?</span>
+      <code data-ref>tape://42</code>
+    </div>
+    <div class="reply">
+      <div class="lookup mono">
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m5 12 4 4L19 6" />
+        </svg>
+        get_recording
+      </div>
+      <p>
+        You switched from <code>7d</code> to <code>1h</code> in {hour.start - week.start} ms.
+      </p>
+      <div class="lookup mono">
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m5 12 4 4L19 6" />
+        </svg>
+        get_network
+      </div>
+      <div class="requests mono">
+        {requests.map(({ start: at, duration, range, total }) => (
+          <div class="request">
+            <span>{range}</span>
+            <div class="track" aria-hidden="true">
+              <i style={`left: ${((at - start) / span) * 100}%; width: ${(duration / span) * 100}%;`}></i>
+            </div>
+            <span>{duration >= 1000 ? `${duration / 1000} s` : `${duration} ms`}</span>
+            <span>{total}</span>
+          </div>
+        ))}
+      </div>
+      <p class="diagnosis">
+        The <code>7d</code> response arrived {delay} s later and overwrote <code>1h</code>. Only render the latest request’s data.
+      </p>
+    </div>
+  </div>
+  <div class="compare">
+    <div class="screens">
+      {examples.map(({ image, amount, axis }) => (
+        <img
+          src={`${base}${image}`}
+          width="1280"
+          height="720"
+          alt={`1h selected, ${amount} shown. The chart spans ${axis}.`}
+          fetchpriority="low"
+        />
+      ))}
+    </div>
+    <fieldset aria-label="Compare the same moment before and after the fix">
+      {examples.map(({ title, amount }, index) => (
+        <label>
+          <input type="radio" name="comparison" value={title} checked={index === 1} />
+          {title}
+          <span class="mono">{amount}</span>
+        </label>
+      ))}
+    </fieldset>
+  </div>
+</div>
+
+<style>
+  .analysis {
+    height: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 54fr) minmax(0, 46fr);
+    align-items: center;
+    font-size: clamp(14px, 1.05vw, 16px);
+    line-height: 1.48;
+    letter-spacing: -0.02em;
+  }
+  .thread {
+    grid-column: 2;
+    display: grid;
+    align-content: center;
+    gap: 20px;
+    height: 100%;
+    padding: 20px clamp(18px, 2vw, 28px);
+    border-left: 1px solid var(--line);
+  }
+  .compare {
+    grid-area: 1 / 1;
+    display: grid;
+    gap: 16px;
+    padding: 18px;
+  }
+  .screens {
+    display: grid;
+    overflow: hidden;
+    border-radius: 8px;
+    box-shadow: 0 0 0 1px var(--line);
+  }
+  .screens img {
+    grid-area: 1 / 1;
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .compare:has(label:last-child input:checked) img:first-child,
+  .compare:has(label:first-child input:checked) img:last-child {
+    opacity: 0;
+    visibility: hidden;
+  }
+  fieldset {
+    display: flex;
+    margin: 0;
+    padding: 3px;
+    min-width: 0;
+    border-radius: 9px;
+    background: var(--secondary);
+    border: 1px solid var(--line);
+    gap: 3px;
+  }
+  label {
+    position: relative;
+    flex: 1;
+    padding-inline: 5px;
+    min-height: 36px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 530;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+  }
+  label .mono {
+    font-size: 0.94em;
+    color: var(--muted);
+  }
+  input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    height: 100%;
+    width: 100%;
+    cursor: pointer;
+    opacity: 0;
+  }
+  label:has(input:checked) {
+    background: var(--card);
+    box-shadow:
+      0 0 0 1px var(--line),
+      0 1px 3px #0001;
+  }
+  label:has(:focus-visible) {
+    outline: 2px solid currentColor;
+    outline-offset: 1px;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    label:hover .mono {
+      color: var(--ink);
+    }
+  }
+  .prompt {
+    justify-self: end;
+    background: var(--secondary);
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    padding: 9px 11px 9px 14px;
+    border-radius: 10px;
+  }
+  code {
+    font-size: 0.91em;
+  }
+  .prompt code {
+    padding: 3px 6px;
+    background: var(--card);
+    border-radius: 5px;
+  }
+  .lookup,
+  .requests {
+    font-size: 13px;
+    letter-spacing: -0.02em;
+  }
+  .lookup {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 5px;
+    color: var(--muted);
+  }
+  .reply p + .lookup {
+    margin-top: 16px;
+  }
+  .requests {
+    padding-block: 4px;
+    display: grid;
+    gap: 6px;
+  }
+  .request {
+    display: grid;
+    grid-template-columns: 2ch 1fr 6ch 6ch;
+    align-items: center;
+    text-align: right;
+    gap: 12px;
+  }
+  .track {
+    position: relative;
+    height: 7px;
+    border-radius: 2px;
+    background: var(--secondary);
+  }
+  .track i {
+    position: absolute;
+    top: 0;
+    height: 100%;
+    background: var(--ink);
+    border-radius: inherit;
+    transform-origin: left center;
+  }
+  .request:first-child .track i {
+    background: var(--record);
+  }
+  .diagnosis {
+    border-top: 1px solid var(--line);
+    padding-top: 14px;
+    margin-top: 14px;
+    font-size: 1.05em;
+    font-weight: 500;
+    text-wrap: pretty;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .screens img {
+      transition:
+        opacity 180ms ease,
+        visibility 180ms;
+    }
+    .prompt code,
+    .reply > *,
+    .compare {
+      transition: opacity 120ms ease;
+    }
+    :global(#agent[inert]) :is(.prompt code, .reply > *, .compare) {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    :global(#agent:not([inert])) :is(.prompt code, .reply > *, .compare) {
+      transition:
+        opacity 180ms ease,
+        transform 240ms var(--ease-out);
+      transition-delay: 290ms;
+    }
+    :global(#agent:not([inert])) .reply > :nth-child(-n + 2) {
+      transition-delay: 400ms;
+    }
+    :global(#agent:not([inert])) .reply > :nth-child(n + 3) {
+      transition-delay: 530ms;
+    }
+    :global(#agent:not([inert])) .reply > .diagnosis {
+      transition-delay: 750ms;
+    }
+    :global(#agent[inert]) .track i {
+      transform: scaleX(0);
+    }
+    :global(#agent:not([inert])) .track i {
+      transition: transform 480ms linear 530ms;
+    }
+    :global(#agent:not([inert])) .request + .request .track i {
+      transition: transform 60ms linear 670ms;
+    }
+  }
+  @media (max-width: 975px), (max-height: 810px) {
+    .thread {
+      padding: 12px 15px;
+      gap: 14px;
+    }
+    .compare {
+      padding: 12px;
+      gap: 11px;
+    }
+    .analysis {
+      font-size: 14px;
+    }
+    .lookup,
+    .requests,
+    label {
+      font-size: 12px;
+    }
+  }
+  @media (max-width: 790px) {
+    .analysis {
+      grid-template-columns: minmax(0, 1fr);
+      align-content: center;
+      max-width: 470px;
+      margin-inline: auto;
+      padding: 12px;
+      gap: 13px;
+      line-height: 1.36;
+    }
+    .thread {
+      grid-column: 1;
+      gap: 11px;
+      border: none;
+      padding: 0;
+    }
+    .compare {
+      grid-area: auto;
+      gap: 7px;
+      padding: 0;
+    }
+    .prompt {
+      padding: 6px 9px;
+    }
+    .reply p + .lookup {
+      margin-top: 8px;
+    }
+    .lookup {
+      margin-bottom: 2px;
+    }
+    .requests {
+      gap: 3px;
+      padding-block: 1px;
+    }
+    .diagnosis {
+      font-size: 14px;
+      margin-top: 8px;
+      padding-top: 8px;
+    }
+    label {
+      gap: 7px;
+      min-height: 32px;
+    }
+  }
+  @media (max-width: 355px) {
+    .analysis {
+      font-size: 13px;
+      padding: 9px;
+      gap: 9px;
+    }
+    .prompt {
+      padding-inline: 6px;
+      font-size: 12px;
+      gap: 6px;
+    }
+    label {
+      font-size: 11px;
+      gap: 4px;
+    }
+    .request {
+      gap: 8px;
+    }
+  }
+</style>

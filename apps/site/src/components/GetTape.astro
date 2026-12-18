@@ -1,0 +1,62 @@
+---
+import { GET_TAPE } from "../links";
+---
+
+<a href={GET_TAPE.href} title={GET_TAPE.meta} data-umami-event="get-tape" data-umami-event-place="hero">
+  <svg width="16" height="22" viewBox="0 0 24 26" fill="currentColor" aria-hidden="true">
+    <path
+      d="M17.58 1c.12 1.37-.49 2.77-1.34 3.78-.9 1.05-2.37 1.87-3.77 1.76-.17-1.38.52-2.83 1.31-3.71C14.67 1.8 16.23 1.04 17.58 1Zm3.77 17.77c-.49 1.21-.7 1.75-1.32 2.81-.93 1.48-2.23 3.36-3.85 3.39-1.44.02-1.82-.97-3.79-.96-1.97.01-2.39.98-3.83.96-1.61-.03-2.81-1.72-3.73-3.2-2.57-4.1-2.84-8.92-1.25-11.49 1.14-1.82 2.94-2.87 4.65-2.87 1.74 0 2.84.96 4.25.96 1.38 0 2.22-.96 4.22-.96 1.53 0 3.16.84 4.32 2.27-3.8 2.08-3.17 7.61.33 9.09Z"
+    ></path>
+  </svg>
+  {GET_TAPE.label}
+</a>
+
+<style>
+  a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: var(--action-height);
+    padding: 0 18px;
+    background: var(--ink);
+    color: var(--primary-text);
+    border-radius: 8px;
+    text-decoration: none;
+    font-weight: 520;
+    font-size: var(--action-size);
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+    transition: background-color 160ms ease;
+  }
+  svg {
+    width: 16px;
+    margin-top: -3px;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    a:hover {
+      background-color: var(--graphite);
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    a {
+      transition:
+        background-color 160ms ease,
+        transform 160ms var(--ease-out);
+    }
+    a:active {
+      transform: scale(0.97);
+    }
+  }
+  @media (max-width: 790px) {
+    a {
+      padding-inline: 13px;
+      gap: 6px;
+    }
+  }
+  @media (max-width: 350px) {
+    a {
+      padding-inline: 9px;
+    }
+  }
+</style>

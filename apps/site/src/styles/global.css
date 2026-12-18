@@ -1,33 +1,30 @@
-/*
- * Deck tokens, copied from apps/ui/src/index.css: true neutrals, one lamp red, hairlines, radius 0.
- * `--record` is the lamp and is used for fills only; red text uses `--destructive`.
- */
+/* Tape's Deck palette, from apps/ui/src/index.css. The recording lamp is a
+   fill. Text that describes an error needs the higher contrast red. */
 :root {
-  --paper: #f2f2f2;
-  --ink: #111111;
-  --ink-2: #353535;
-  --ink-3: #5e5e5e;
-  --record: #e5342b;
-
-  --night: #0a0a0a;
-  --night-lane: #141414;
-  --night-line: #2a2a2a;
-  --night-input: #353535;
-  --night-ink: #f2f2f2;
-  --night-ink-2: #c9c9c9;
-  --night-ink-3: #9a9a9a;
-  --night-destructive: #ff6b5e;
-
+  color-scheme: dark;
+  --paper: light-dark(#f2f2f2, #0a0a0a);
+  --card: light-dark(#fff, #141414);
+  --ink: light-dark(#111, #f2f2f2);
+  --graphite: light-dark(#353535, #c9c9c9);
+  --muted: light-dark(#5e5e5e, #9a9a9a);
+  --line: light-dark(#d6d6d6, #2a2a2a);
+  --secondary: light-dark(#e8e8e8, #1f1f1f);
+  --record: light-dark(#e5342b, #ff4a3d);
+  --destructive: light-dark(#c8261d, #ff6b5e);
+  --primary-text: light-dark(#fff, #0a0a0a);
   --sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
-  --mono: var(--font-geist-mono), ui-monospace, Menlo, monospace;
+  --mono: var(--font-geist-mono), ui-monospace, "SF Mono", monospace;
+  --gutter: clamp(20px, 5vw, 72px);
+  --preview-width: clamp(828px, 105svh, 1140px);
+  --action-height: clamp(46px, 5svh, 52px);
+  --action-size: clamp(15px, 1.08vw, 17px);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
-
 *,
 *::before,
 *::after {
   box-sizing: border-box;
 }
-
 html {
   background: var(--paper);
   color: var(--ink);
@@ -36,25 +33,74 @@ html {
   -moz-osx-font-smoothing: grayscale;
   text-size-adjust: 100%;
 }
-
-body {
+body,
+h1,
+h2,
+p,
+figure,
+pre {
   margin: 0;
-  background: var(--paper);
 }
-
 a {
-  color: var(--ink);
+  color: inherit;
+  text-underline-offset: 0.2em;
 }
-
-a:hover {
-  color: var(--ink-3);
+button {
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  border: none;
+  letter-spacing: inherit;
 }
-
+button,
+a,
+summary {
+  -webkit-tap-highlight-color: transparent;
+}
+svg {
+  display: block;
+  flex: none;
+}
 :focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 3px;
+  outline: 2px solid var(--ink);
+  outline-offset: 4px;
+}
+[hidden] {
+  display: none !important;
+}
+.wrap {
+  width: min(clamp(1120px, 78vw, 1400px), 100% - var(--gutter) * 2);
+  margin-inline: auto;
+}
+.mono,
+code,
+kbd {
+  font-family: var(--mono);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
 }
 
-.mono {
-  font-family: var(--mono);
+@media (min-width: 791px) and (max-height: 825px) {
+  :root {
+    --preview-width: clamp(690px, 104svh, 872px);
+  }
+}
+@media (max-width: 790px) {
+  :root {
+    --preview-width: 540px;
+    --action-height: 44px;
+    --action-size: 14px;
+  }
+}
+@media (max-width: 350px) {
+  :root {
+    --action-size: 13px;
+  }
 }
