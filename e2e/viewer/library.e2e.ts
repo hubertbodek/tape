@@ -212,10 +212,65 @@ describe("library search", () => {
     await expect(hitsOf(screen, "Checkout fails on save")).toHaveCount(6);
   });
 
+  test("a new query shows each recording's first hits again", async ({ app, browser, screen }) => {
+    await app.open("/?data=demo");
+    const search = screen.getByRole("searchbox", SEARCH);
+    await search.fill("save");
+    await screen.getByRole("button", "Show all 6 matches").tap();
+    await hitsOf(screen, "Checkout fails on save").nth(5).waitFor();
+
+    await search.fill("sav");
+    await expect(browser).toHaveURL("/?data=demo&q=sav");
+
+    await expect(hitsOf(screen, "Checkout fails on save")).toHaveCount(3);
+    await expect(screen.getByRole("button", "Show fewer")).toHaveCount(0);
+  });
+
+  test("says how many recordings match and shows the rest a page at a time", async ({ app, browser, screen }) => {
+    await app.open("/?data=huge");
+    const cards = browser.locator("[data-result]");
+    // Recording 1, 10–19, 100–199 and 1000.
+    await screen.getByRole("searchbox", SEARCH).fill("Recording 1");
+    await cards.nth(49).waitFor();
+    await expect(browser.locator("main [role=status]")).toHaveText("112 recordings match");
+    await expect(screen.getByText("50 of 112 shown")).toBeVisible();
+
+    await screen.getByRole("button", "Show more recordings").tap();
+    await cards.nth(99).waitFor();
+    await screen.getByRole("button", "Show more recordings").tap();
+
+    await expect(cards).toHaveCount(112);
+    await expect(screen.getByRole("button", "Show more recordings")).toHaveCount(0);
+  });
+
+  test("filters by kind before the first page of matches", async ({ app, browser, screen }) => {
+    await app.open("/?data=huge");
+    await screen.getByRole("searchbox", SEARCH).fill("Recording 1");
+    await browser.locator("[data-result]").nth(49).waitFor();
+
+    // The one screenshot is the oldest match, past the first 50.
+    await screen.getByRole("group", "Show").getByRole("button", "Screenshots 1").tap();
+
+    await expect(browser.locator("[data-result]")).toHaveText([/Recording 1000/]);
+    await expect(browser.locator("main [role=status]")).toHaveText("1 screenshot matches");
+  });
+
+  test("a search with no match of the shown kind offers all kinds", async ({ app, browser, screen }) => {
+    await app.open("/?data=huge");
+    await screen.getByRole("group", "Show").getByRole("button", "Screenshots 1").tap();
+    await screen.getByRole("searchbox", SEARCH).fill("Recording 999");
+    await screen.getByText("No screenshots match “Recording 999”").waitFor();
+
+    await screen.getByRole("button", "Show all kinds").tap();
+
+    await expect(browser.locator("[data-result]")).toHaveText([/Recording 999/]);
+    await expect(screen.getByRole("searchbox", SEARCH)).toHaveValue("Recording 999");
+  });
+
   test("Back from a hit returns to the search at its scroll position", async ({ app, browser, screen }) => {
     await app.open("/?data=huge");
     await screen.getByRole("searchbox", SEARCH).fill("Recording 1");
-    const row = screen.getByRole("list", "Matches in Recording 150").getByRole("link");
+    const row = screen.getByRole("list", "Matches in Recording 130").getByRole("link");
     // In view first, so the tap does not scroll: the position kept is the one read here.
     await row.hover();
     const y = await browser.evaluate(() => Math.round(window.scrollY));
@@ -310,5 +365,15 @@ describe("library search", () => {
     await expect(screen.getByText("Search failed: the search index is busy")).toBeVisible();
     await expect(screen.getByRole("button", "Retry")).toBeVisible();
     await expect(screen.getByRole("searchbox", SEARCH)).toHaveValue("!busy");
+  });
+
+  test("a search the daemon never answers says so in words", async ({ app, screen }) => {
+    await app.open("/?data=demo");
+
+    await screen.getByRole("searchbox", SEARCH).fill("!offline");
+
+    await expect(screen.getByText("Search failed: Tape is not answering. Check that it is running, then retry.")).toBeVisible();
+    await expect(screen.getByRole("button", "Retry")).toBeVisible();
+    await expect(screen.getByRole("searchbox", SEARCH)).toHaveValue("!offline");
   });
 });

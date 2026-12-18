@@ -753,9 +753,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
       }
       if (path === "/api/search" && method === "GET") {
         const query = (url.searchParams.get("q") ?? "").slice(0, 500);
-        const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit")) || 50));
+        // The Library asks for more a page at a time, so the cap leaves room for a long list.
+        const limit = Math.min(1000, Math.max(1, Number(url.searchParams.get("limit")) || 50));
+        const kindParam = url.searchParams.get("kind");
+        const kind = kindParam === "recording" || kindParam === "screenshot" ? kindParam : undefined;
         if (!query.trim()) return json(res, 400, { error: "q is required" });
-        return json(res, 200, await indexer.search(query, limit));
+        return json(res, 200, await indexer.search(query, { limit, kind }));
       }
       if (path === "/api/recordings" && method === "GET") {
         const all = await store.list();

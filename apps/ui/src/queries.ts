@@ -11,6 +11,7 @@ import {
   type ModelState,
   type Recording,
   type RecordingMeta,
+  type SearchOptions,
   type SettingsPatch,
   type SetupReport,
   type TapeSettings,
@@ -44,7 +45,8 @@ export const keys = {
   titles: ["titles"] as const,
   settings: ["settings"] as const,
   /** Prefix of every library search; a recording that changes or leaves invalidates them all. */
-  search: (query?: string) => (query === undefined ? (["search"] as const) : (["search", query] as const)),
+  search: (query?: string, opts: SearchOptions = {}) =>
+    query === undefined ? (["search"] as const) : (["search", query, opts.kind ?? "all", opts.limit ?? 0] as const),
   /** Asked of the Tape app, not the daemon. */
   captureHotkey: ["native", "captureHotkey"] as const,
 };
@@ -115,11 +117,11 @@ export function useTranscript(id: string) {
 }
 
 /** Searches the library for `query`; nothing while it is blank. The previous answer stays on screen while the next loads. */
-export function useSearch(query: string) {
+export function useSearch(query: string, opts: SearchOptions = {}) {
   const q = query.trim();
   return useQuery({
-    queryKey: keys.search(q),
-    queryFn: ({ signal }) => api.search(q, signal),
+    queryKey: keys.search(q, opts),
+    queryFn: ({ signal }) => api.search(q, opts, signal),
     enabled: q.length > 0,
     placeholderData: (prev) => prev,
   });

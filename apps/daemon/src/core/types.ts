@@ -451,7 +451,10 @@ export interface SearchResponse {
   mode: SearchMode;
   /** The local embedding model used for "hybrid". */
   model?: string;
+  /** The best `limit` recordings that match, best first. */
   results: SearchResult[];
+  /** How many recordings match in all; more than `results` holds when the limit cut them. */
+  total: number;
 }
 
 /** A box on the frame as 0..1 fractions from the top left, like get_frames' `region`. */

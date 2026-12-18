@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -305,6 +305,28 @@ describe("search: index and ranking", () => {
     expect(hit!.hits).toHaveLength(50);
   });
 
+  it("counts and pages every recording that matches, past the candidate list", async () => {
+    const { index } = await openIndex();
+    // One recording's short windows fill FTS5's 1,000 candidates; the others' longer lines rank after all of them.
+    put(
+      index,
+      "long",
+      Array.from({ length: 1_100 }, (_, i) => ({ atMs: i * 20_000, text: `db timeout ${i}` })),
+      null,
+    );
+    const others = Array.from({ length: 60 }, (_, i) => `rec${i}`);
+    for (const id of others) put(index, id, [{ atMs: 5_000, text: `the db timeout came back while saving the invoice form ${id}` }], null);
+    // Words in another order: only FTS5 finds them.
+    const first = index.find("timeout db", { limit: 50 });
+    expect(first.total).toBe(61);
+    expect(first.hits).toHaveLength(50);
+    const all = index.find("timeout db", { limit: 100 });
+    expect(all.total).toBe(61);
+    expect(all.hits.map((h) => h.id).sort()).toEqual(["long", ...others].sort());
+    expect(all.hits.every((h) => h.hits.length > 0 && h.match === "keyword")).toBe(true);
+    expect(index.find("timeout db", { limit: 10, keep: (id) => id !== "long" }).total).toBe(60);
+  });
+
   it("ranks by meaning with embeddings, and a keyword and meaning match above either alone", async () => {
     const { index } = await openIndex();
     const model = "fake-embed";
@@ -589,6 +611,31 @@ describe("search: the indexer", () => {
     indexer.reconcile();
     await indexer.idle();
     expect((await indexer.search("billing dialog flickers")).results[0]).toMatchObject({ id: billing.id, match: "semantic" });
+  });
+
+  it("counts every match and filters by kind before the limit, indexed or scanned", async () => {
+    const home = await tempHome();
+    const store = new RecordingStore(home);
+    for (let i = 0; i < 3; i++) await seed(store, ECONN);
+    const shot = await store.updateMeta((await seed(store, ECONN)).id, (m) => {
+      m.kind = "screenshot";
+    });
+    const indexer = await createIndexer({ home, store, log: () => {}, embed: { ollamaUrl: null } });
+    open.push(indexer);
+    // Scanned: nothing indexed yet.
+    expect(await searchRecordings(store, "econnrefused", { index: null, embedder: null, limit: 2 })).toMatchObject({ total: 4 });
+    const scannedShots = await searchRecordings(store, "econnrefused", { index: null, embedder: null, limit: 2, kind: "screenshot" });
+    expect(scannedShots).toMatchObject({ total: 1, results: [{ id: shot.id }] });
+    indexer.reconcile();
+    await indexer.idle();
+    const some = await indexer.search("econnrefused", { limit: 2 });
+    expect(some).toMatchObject({ mode: "keyword", total: 4 });
+    expect(some.results).toHaveLength(2);
+    expect(await indexer.search("econnrefused", { limit: 2, kind: "screenshot" })).toMatchObject({
+      total: 1,
+      results: [{ id: shot.id }],
+    });
+    expect((await indexer.search("econnrefused", { kind: "recording" })).results.map((r) => r.id)).not.toContain(shot.id);
   });
 
   it("never finds typed values or request bodies in recordings it scans", async () => {
@@ -903,6 +950,35 @@ describe("search: snippets", () => {
   });
 });
 
+describe("search: an index that cannot be opened", () => {
+  it("starts the daemon, records and scans recordings when index.db cannot be opened or removed", async () => {
+    const store = new RecordingStore(await tempHome());
+    const econn = await seed(store, ECONN);
+    const home = dirname(store.root);
+    // A directory where the file goes: SQLite cannot open it and rm cannot remove it.
+    await mkdir(indexFile(home));
+    const logs: string[] = [];
+    const daemon = await startDaemon({
+      store,
+      port: 0,
+      log: (m) => logs.push(m),
+      trashDir: join(home, "trash"),
+      process: { transcribe: false, title: { appleHelper: null, ollamaUrl: null } },
+      search: { embed: { ollamaUrl: null } },
+    });
+    try {
+      await daemon.indexed();
+      expect(logs.some((m) => m.startsWith("search: could not open the index"))).toBe(true);
+      const found = await (await fetch(`${daemon.url}/api/search?q=econnrefused`)).json();
+      expect(found).toMatchObject({ mode: "substring", results: [{ id: econn.id, hits: [{ atMs: 41_000, event: 1 }] }] });
+      const created = await fetch(`${daemon.url}/api/recordings`, { method: "POST", body: "{}" });
+      expect(created.status).toBe(201);
+    } finally {
+      await daemon.close();
+    }
+  });
+});
+
 describe("search over MCP and HTTP", () => {
   let ollama: Awaited<ReturnType<typeof fakeOllama>>;
   let daemon: Daemon;
@@ -980,6 +1056,12 @@ describe("search over MCP and HTTP", () => {
         arguments: { query: "zzzqqq" },
       })) as { content: Array<{ text: string }> };
       expect(none.content[0]!.text).toContain('No recordings match "zzzqqq"');
+      const blank = (await client.callTool({ name: "search_recordings", arguments: { query: "   " } })) as {
+        content: Array<{ text: string }>;
+        isError?: boolean;
+      };
+      expect(blank.isError).toBe(true);
+      expect(blank.content[0]!.text).toContain("query is blank");
     } finally {
       await client.close();
     }

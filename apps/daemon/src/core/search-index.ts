@@ -21,6 +21,7 @@ import type {
   HitSource,
   IndexedEvent,
   OcrFrame,
+  RecordingKind,
   RecordingMeta,
   SearchHit,
   SearchMatch,
@@ -235,6 +236,13 @@ export interface IndexedChunk extends Chunk {
   embedding: Float32Array | null;
 }
 
+export interface FindOptions {
+  vector?: Float32Array | null;
+  model?: string | null;
+  limit?: number;
+  keep?: (id: string) => boolean;
+}
+
 /** One line that matched, with where it came from. */
 export interface LineHit extends LineSource {
   snippet: string;
@@ -290,7 +298,8 @@ export class SearchIndex {
 
   /**
    * The index in `home`. The daemon opens it with `create` and rebuilds it when INDEX_VERSION changed; a reader
-   * (the MCP server) gets null when there is none, an old one, or no SQLite with FTS5 in this Node.
+   * (the MCP server) gets null when there is none, an old one, or no SQLite with FTS5 in this Node. Throws when a damaged
+   * file cannot be removed (a directory in its place, a read-only home).
    */
   static async open(
     home: string,
@@ -438,21 +447,19 @@ export class SearchIndex {
       .run(model);
   }
 
+  /** The `limit` recordings ranked best for `query`: `find` without the count. */
+  search(query: string, opts: FindOptions = {}): Hit[] {
+    return this.find(query, opts).hits;
+  }
+
   /**
    * The `limit` recordings ranked best for `query` (of those `keep` accepts), by their best chunk, each with every line
-   * that holds the query.
+   * that holds the query; and how many recordings match in all.
    * Keyword ranks come from FTS5's bm25; with `vector` (the query embedded with `model`), similarity ranks join them
-   * through reciprocal rank fusion.
+   * through reciprocal rank fusion. A recording whose matching chunks all fell outside the candidates ranks after them,
+   * by its best bm25, so a page past the candidates still lists every recording that matches.
    */
-  search(
-    query: string,
-    {
-      vector = null,
-      model = null,
-      limit = 50,
-      keep = () => true,
-    }: { vector?: Float32Array | null; model?: string | null; limit?: number; keep?: (id: string) => boolean } = {},
-  ): Hit[] {
+  find(query: string, { vector = null, model = null, limit = 50, keep = () => true }: FindOptions = {}): { hits: Hit[]; total: number } {
     type Scored = {
       id: string;
       atMs: number;
@@ -548,6 +555,36 @@ export class SearchIndex {
       const byRecording = new Map<string, Scored[]>();
       for (const c of scored.values()) byRecording.set(c.id, [...(byRecording.get(c.id) ?? []), c]);
       const top = (chunks: Scored[]) => Math.max(...chunks.map((c) => c.score));
+      // Every recording the keyword queries match, not only the candidates': the count, and the pages past them.
+      const rest: string[] = [];
+      const seen = new Set(byRecording.keys());
+      const addRest = (ids: Array<{ id: string }>) => {
+        for (const { id } of ids) {
+          if (seen.has(id)) continue;
+          seen.add(id);
+          rest.push(id);
+        }
+      };
+      if (fts) {
+        addRest(
+          this.db
+            .prepare(
+              `SELECT c.recording_id AS id FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid
+               WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts)`,
+            )
+            .all(fts) as Array<{ id: string }>,
+        );
+      }
+      if (whole.length >= 2) {
+        addRest(
+          this.db
+            .prepare(
+              `SELECT c.recording_id AS id FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid
+               WHERE chunks_fts.text LIKE ? ESCAPE '\\' ORDER BY c.id DESC`,
+            )
+            .all(pattern) as Array<{ id: string }>,
+        );
+      }
       // Each shown recording's matching chunks, not only the candidates: a common word can fill the candidate list with
       // other recordings' chunks and leave out some of this one's matching lines. Only chunks the keyword queries
       // match: a line that holds the query is in one of them, and long recordings hold thousands of chunks.
@@ -569,40 +606,46 @@ export class SearchIndex {
         if (whole.length >= 2) for (const c of likeIn.all(pattern, id) as Lines[]) byCid.set(c.cid, c);
         return [...byCid.values()];
       };
-      return [...byRecording.entries()]
-        .filter(([id]) => keep(id))
-        .sort(([, a], [, b]) => top(b) - top(a))
-        .slice(0, limit)
-        .map(([id, chunks]) => {
-          // Lines that hold the query, in time order (the title first); then, best first, the closest line of each
-          // candidate window that matched without one (by meaning, or by some of the query's words).
-          const exact: LineHit[] = [];
-          for (const c of matchingChunks(id)) {
-            const found = matchingLines(c.text, query);
-            if (!found.full) continue;
-            const lines = c.text.split("\n");
-            const sources = JSON.parse(c.lines) as LineSource[];
-            for (const i of found.lines) exact.push({ ...sources[i]!, snippet: snippetOf(lines[i]!, query) });
-          }
-          const near = chunks
-            .map((c) => ({ c, found: matchingLines(c.text, query) }))
-            .filter(({ found }) => !found.full)
-            .sort((a, b) => b.c.score - a.c.score)
-            .map(({ c, found }) => {
-              const i = found.lines[0]!;
-              return { ...(JSON.parse(c.lines) as LineSource[])[i]!, snippet: snippetOf(c.text.split("\n")[i]!, query) };
-            });
-          exact.sort((a, b) => a.ms - b.ms);
-          const hits = [...exact, ...near];
-          const keyword = chunks.some((c) => c.keyword);
-          const semantic = chunks.some((c) => c.semantic);
-          return {
-            id,
-            match: keyword && semantic ? "both" : keyword ? "keyword" : "semantic",
-            hits: hits.slice(0, MAX_HITS),
-            totalHits: hits.length,
-          } satisfies Hit;
-        });
+      const order: Array<[string, Scored[]]> = [
+        ...[...byRecording.entries()].filter(([id]) => keep(id)).sort(([, a], [, b]) => top(b) - top(a)),
+        ...rest.filter(keep).map((id): [string, Scored[]] => [id, []]),
+      ];
+      const page = order.slice(0, limit).map(([id, candidates]) => {
+        const mine = matchingChunks(id);
+        // Past the candidates, the recording's own matching chunks stand in for them.
+        const chunks: Array<Pick<Scored, "text" | "lines" | "score" | "keyword" | "semantic">> = candidates.length
+          ? candidates
+          : mine.map((c) => ({ ...c, score: 0, keyword: true, semantic: false }));
+        // Lines that hold the query, in time order (the title first); then, best first, the closest line of each
+        // candidate window that matched without one (by meaning, or by some of the query's words).
+        const exact: LineHit[] = [];
+        for (const c of mine) {
+          const found = matchingLines(c.text, query);
+          if (!found.full) continue;
+          const lines = c.text.split("\n");
+          const sources = JSON.parse(c.lines) as LineSource[];
+          for (const i of found.lines) exact.push({ ...sources[i]!, snippet: snippetOf(lines[i]!, query) });
+        }
+        const near = chunks
+          .map((c) => ({ c, found: matchingLines(c.text, query) }))
+          .filter(({ found }) => !found.full)
+          .sort((a, b) => b.c.score - a.c.score)
+          .map(({ c, found }) => {
+            const i = found.lines[0]!;
+            return { ...(JSON.parse(c.lines) as LineSource[])[i]!, snippet: snippetOf(c.text.split("\n")[i]!, query) };
+          });
+        exact.sort((a, b) => a.ms - b.ms);
+        const hits = [...exact, ...near];
+        const keyword = chunks.some((c) => c.keyword);
+        const semantic = chunks.some((c) => c.semantic);
+        return {
+          id,
+          match: keyword && semantic ? "both" : keyword ? "keyword" : "semantic",
+          hits: hits.slice(0, MAX_HITS),
+          totalHits: hits.length,
+        } satisfies Hit;
+      });
+      return { hits: page, total: order.length };
     } finally {
       this.db.exec("COMMIT");
     }
@@ -675,17 +718,20 @@ export async function searchRecordings(
     index: SearchIndex | null;
     embedder: Embedder | null;
     limit?: number;
+    /** Only recordings or only screenshots, before the limit applies. */
+    kind?: RecordingKind;
     /** The index failed (a damaged file): this search scans files instead. */
     onIndexError?: (err: unknown) => void;
   },
 ): Promise<SearchResponse & { scanned?: { searched: number; total: number } }> {
   const limit = opts.limit ?? 20;
-  const metas = await store.list();
+  const metas = (await store.list()).filter((m) => !opts.kind || (m.kind ?? "recording") === opts.kind);
   const byId = new Map(metas.map((m) => [m.id, m]));
   let indexed: Map<string, unknown> = new Map();
   const results: SearchResult[] = [];
   let mode: SearchMode = "substring";
   let model: string | undefined;
+  let total = 0;
   try {
     indexed = opts.index?.state() ?? new Map();
     if (opts.index && indexed.size > 0) {
@@ -700,10 +746,11 @@ export async function searchRecordings(
       }
       mode = vector ? "hybrid" : "keyword";
       if (vector) model = indexModel!;
-      for (const hit of opts.index.search(query, { vector, model: indexModel, limit, keep: (id) => byId.has(id) })) {
+      const found = opts.index.find(query, { vector, model: indexModel, limit, keep: (id) => byId.has(id) });
+      total = found.total;
+      for (const hit of found.hits) {
         const meta = byId.get(hit.id);
         if (meta) results.push(toResult(meta, hit.match, hit.hits, hit.totalHits));
-        if (results.length >= limit) break;
       }
     }
   } catch (err) {
@@ -712,25 +759,30 @@ export async function searchRecordings(
     results.length = 0;
     mode = "substring";
     model = undefined;
+    total = 0;
   }
 
   const found = new Set(results.map((r) => r.id));
   const unindexed = metas.filter((m) => !indexed.has(m.id) && !found.has(m.id) && m.status !== "recording");
   const needle = query.trim().toLowerCase();
   let scanned: { searched: number; total: number } | undefined;
-  if (needle && results.length < limit && unindexed.length) {
+  // Scanned even when the index filled the page: the recordings it does not hold count towards the total.
+  if (needle && unindexed.length) {
     const pool = unindexed.slice(0, MAX_SCAN);
     if (unindexed.length > pool.length) scanned = { searched: pool.length, total: unindexed.length };
     const matches = await mapLimit(pool, 4, (m) => scanRecording(store, m, needle).catch(() => []));
     pool.forEach((m, i) => {
       const hits = matches[i];
-      if (hits?.length && results.length < limit) results.push(toResult(m, "substring", hits));
+      if (!hits?.length) return;
+      total++;
+      if (results.length < limit) results.push(toResult(m, "substring", hits));
     });
   }
   return {
     mode,
     ...(model && { model }),
     results,
+    total,
     ...(scanned && { scanned }),
   };
 }

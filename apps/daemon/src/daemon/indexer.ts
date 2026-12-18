@@ -13,7 +13,7 @@ import {
   type IndexedChunk,
 } from "../core/search-index.ts";
 import { RecordingNotFoundError, type RecordingStore } from "../core/store.ts";
-import type { SearchResponse } from "../core/types.ts";
+import type { RecordingKind, SearchResponse } from "../core/types.ts";
 
 export interface IndexerOptions {
   home: string;
@@ -34,7 +34,7 @@ export interface Indexer {
   remove(id: string): void;
   /** Prunes recordings that left the library and indexes the ones missing or out of date. */
   reconcile(): void;
-  search(query: string, limit?: number): Promise<SearchResponse>;
+  search(query: string, opts?: { limit?: number; kind?: RecordingKind }): Promise<SearchResponse>;
   /** Resolves when every queued job has run (tests). */
   idle(): Promise<void>;
   close(): Promise<void>;
@@ -51,8 +51,15 @@ const CHECKPOINT_TRIES = 30;
 
 export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
   const { store, log } = opts;
-  let index = await SearchIndex.open(opts.home, { create: true });
-  if (!index) log("search: SQLite with FTS5 is unavailable in this Node; search scans recordings instead");
+  // The index is a cache: one that cannot be opened or cleared (a directory in its place, a read-only home) leaves
+  // search to scan recordings, and the daemon starts as usual.
+  let index: SearchIndex | null = null;
+  try {
+    index = await SearchIndex.open(opts.home, { create: true });
+    if (!index) log("search: SQLite with FTS5 is unavailable in this Node; search scans recordings instead");
+  } catch (err) {
+    log(`search: could not open the index, search scans recordings instead: ${(err as Error).message}`);
+  }
   let chain: Promise<void> = Promise.resolve();
   const queued = new Set<string>();
   let closing = false;
@@ -220,7 +227,7 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
       queued.delete(id);
       enqueue(async () => removeNow(id));
     },
-    async search(query, limit) {
+    async search(query, { limit, kind } = {}) {
       const engine = await embedder();
       // An embedding model installed (or switched) since the last pass: embed the library with it now.
       if (index && engine && engine.model !== indexModel() && reconcilingFor !== engine.model) {
@@ -232,6 +239,7 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
         index,
         embedder: engine,
         limit,
+        kind,
         onIndexError: (err) => {
           log(`search: ${(err as Error).message}`);
           if (!isCorrupt(err)) return;

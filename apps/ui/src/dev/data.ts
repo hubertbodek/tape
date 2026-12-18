@@ -66,11 +66,14 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
     events: (id) => later(f.events[id] ?? []),
     transcript: (id) => later(f.transcript[id] ?? []),
     // Fixtures have no index: the daemon's substring scan over the lines it would index, each hit at its own event
-    // or moment. A query starting with "!" fails, to show the error state.
-    search: (query) => {
+    // or moment, the best `limit` (50 by default) of `kind`. A query starting with "!" fails, to show the error state;
+    // "!offline" as fetch fails when the daemon does not answer.
+    search: (query, { limit = 50, kind } = {}) => {
+      if (query.trim() === "!offline") return new Promise((_, rej) => setTimeout(() => rej(new TypeError("Failed to fetch")), 120));
       if (query.trim().startsWith("!")) return fail("the search index is busy");
       const needle = fold(query.trim());
-      const results = f.recordings.flatMap((r) => {
+      const pool = kind ? f.recordings.filter((r) => (r.kind ?? "recording") === kind) : f.recordings;
+      const results = pool.flatMap((r) => {
         const hits = searchLines(r, f.transcript[r.id], f.events[r.id], f.ocr?.[r.id])
           .filter((l) => fold(l.snippet).includes(needle))
           .map(({ ms, source, event: index, snippet }) => {
@@ -99,7 +102,7 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
           },
         ];
       });
-      return later({ mode: "substring" as const, results });
+      return later({ mode: "substring" as const, results: results.slice(0, limit), total: results.length });
     },
     ocr: (id) => later(f.ocr?.[id] ?? []),
     // A rough stand-in for the daemon's count: an overview line per event, plus the header.

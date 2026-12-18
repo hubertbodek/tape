@@ -31,6 +31,14 @@ const KINDS: { id: Kind; label: string }[] = [
   { id: "recording", label: "Recordings" },
   { id: "screenshot", label: "Screenshots" },
 ];
+/** What a search result of each kind filter is called: one, many. */
+const NOUN: Record<Kind, [string, string]> = {
+  all: ["recording", "recordings"],
+  recording: ["recording", "recordings"],
+  screenshot: ["screenshot", "screenshots"],
+};
+/** Recordings a search asks for at a time; Show more asks for this many more. */
+const PAGE = 50;
 
 export function Library({ connect = false, titles = false }: { connect?: boolean; titles?: boolean }) {
   const all = useRecordings();
@@ -56,7 +64,13 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
   const settled = useDebounced(query, 200);
   // The URL follows once typing pauses: one history call per search, not one per keystroke.
   useEffect(() => replaceParam("q", settled), [settled]);
-  const search = useSearch(settled);
+  // The daemon filters by kind before it cuts the list, so a screenshot past the first page of matches still shows.
+  const shown: Kind = mixed ? kind : "all";
+  // Show more asks for another page; a new query or kind starts again from one.
+  const [more, setMore] = useState<{ key: string; limit: number } | null>(null);
+  const pageKey = `${settled.trim()}|${shown}`;
+  const limit = more?.key === pageKey ? more.limit : PAGE;
+  const search = useSearch(settled, { limit, kind: shown === "all" ? undefined : shown });
   // The results on screen answer an earlier query while the next one is typed or loads.
   const stale = search.isPlaceholderData || settled.trim() !== query.trim();
   const found = list && search.data ? matchesIn(list, search.data) : [];
@@ -157,12 +171,16 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
             {list && searching ? (
               <SearchResults
                 query={query}
+                answered={settled.trim()}
+                kind={shown}
                 data={search.data}
                 found={found}
                 stale={stale}
                 error={search.error}
                 onRetry={() => void search.refetch()}
                 onClear={() => setQuery("")}
+                onAllKinds={() => setKind("all")}
+                onMore={() => setMore({ key: pageKey, limit: limit + PAGE })}
               />
             ) : (
               <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-4">
@@ -208,68 +226,59 @@ const SEARCH_MODE: Record<SearchResponse["mode"], (model?: string) => string> = 
   substring: () => "Matched by text.",
 };
 
-function SearchResults({
-  query,
-  data,
-  found,
-  stale,
-  error,
-  onRetry,
-  onClear,
-}: {
+interface SearchProps {
+  /** What is typed. */
   query: string;
+  /** The query the results answer, once typing paused. */
+  answered: string;
+  kind: Kind;
   data?: SearchResponse;
   found: Match[];
   stale: boolean;
   error: Error | null;
   onRetry: () => void;
   onClear: () => void;
-}) {
+  onAllKinds: () => void;
+  onMore: () => void;
+}
+
+function SearchResults(props: SearchProps) {
+  const { data, found, stale, error, kind } = props;
+  const [one, many] = NOUN[kind];
   // Read out by screen readers as the results change; the error, the empty state and the cards say it to the eye.
   const status = error
     ? "Search failed"
     : !data || stale
       ? ""
       : found.length
-        ? `${count(found.length)} ${found.length === 1 ? "recording matches" : "recordings match"}`
-        : "No recordings match";
+        ? `${count(data.total)} ${data.total === 1 ? `${one} matches` : `${many} match`}`
+        : `No ${many} match`;
   return (
     <>
       <p role="status" className="sr-only">
         {status}
       </p>
-      <SearchBody query={query} data={data} found={found} stale={stale} error={error} onRetry={onRetry} onClear={onClear} />
+      <SearchBody {...props} />
     </>
   );
 }
 
-function SearchBody({
-  query,
-  data,
-  found,
-  stale,
-  error,
-  onRetry,
-  onClear,
-}: {
-  query: string;
-  data?: SearchResponse;
-  found: Match[];
-  stale: boolean;
-  error: Error | null;
-  onRetry: () => void;
-  onClear: () => void;
-}) {
+/** fetch rejects with a TypeError when nothing answers: "Failed to fetch" in Chromium, "Load failed" in WebKit. */
+const searchFailure = (error: Error) =>
+  error instanceof TypeError ? "Tape is not answering. Check that it is running, then retry." : error.message;
+
+function SearchBody({ query, answered, kind, data, found, stale, error, onRetry, onClear, onAllKinds, onMore }: SearchProps) {
   if (error)
     return (
       <div className="mt-3 flex flex-wrap items-center gap-3">
-        <p className="type-body-sm text-destructive">Search failed: {error.message}</p>
+        <p className="type-body-sm text-destructive">Search failed: {searchFailure(error)}</p>
         <Button variant="outline" size="sm" onClick={onRetry}>
           Retry
         </Button>
       </div>
     );
   if (!data) return null;
+  const many = NOUN[kind][1];
   return (
     <>
       <p className="mt-2 type-body-sm text-muted-foreground" data-search-mode={data.mode}>
@@ -277,16 +286,34 @@ function SearchBody({
       </p>
       {found.length ? (
         <div className="mt-3 flex flex-col gap-4">
+          {/* Keyed by the query too: a new search starts every card with its first hits, not expanded. */}
           {found.map(({ r, result }) => (
-            <SearchResultCard key={r.id} r={r} result={result} query={query} />
+            <SearchResultCard key={`${answered}|${r.id}`} r={r} result={result} query={query} />
           ))}
+          {data.total > data.results.length && (
+            <div className="flex flex-wrap items-center gap-3">
+              <Button variant="outline" size="sm" disabled={stale} onClick={onMore}>
+                Show more {many}
+              </Button>
+              <span className="type-body-sm text-muted-foreground">
+                {count(data.results.length)} of {count(data.total)} shown
+              </span>
+            </div>
+          )}
         </div>
       ) : stale ? null : (
         <Empty className="mt-3 rounded-lg border bg-card py-10">
           <EmptyHeader>
-            <EmptyTitle className="wrap-anywhere">No matches for “{query.trim()}”</EmptyTitle>
+            <EmptyTitle className="wrap-anywhere">
+              {kind === "all" ? `No matches for “${query.trim()}”` : `No ${many} match “${query.trim()}”`}
+            </EmptyTitle>
           </EmptyHeader>
-          <EmptyContent>
+          <EmptyContent className="flex-row flex-wrap justify-center">
+            {kind !== "all" && (
+              <Button variant="outline" size="sm" onClick={onAllKinds}>
+                Show all kinds
+              </Button>
+            )}
             <Button variant="outline" size="sm" onClick={onClear}>
               Clear search
             </Button>
