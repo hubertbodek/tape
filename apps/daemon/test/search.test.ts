@@ -923,8 +923,8 @@ describe("search: hits at the exact event", () => {
     });
     const found = await searchRecordings(store, "500", { index: null, embedder: null });
     expect(found.results[0]!.hits.map((h) => [h.source, h.event, h.ref, h.viewerPath])).toEqual([
-      ["request", undefined, "tape://1/@0:10", `/r/${meta.id}?at=10100`],
-      ["error", undefined, "tape://1/@0:10", `/r/${meta.id}?at=10400`],
+      ["request", undefined, "tape://1/@0:10.100", `/r/${meta.id}?at=10100`],
+      ["error", undefined, "tape://1/@0:10.400", `/r/${meta.id}?at=10400`],
     ]);
   });
 
