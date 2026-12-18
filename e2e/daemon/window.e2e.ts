@@ -43,23 +43,25 @@ describe("window header", () => {
     await expect(screen.getByRole("button", "Forward")).toBeDisabled();
   });
 
-  test("Back returns to the library at its scroll position", async ({ app, browser, screen, recording }) => {
-    await app.open("/");
-    await browser.locator(`a[href="/r/${recording}"]`).waitFor();
+  test("Back returns to the library at its scroll position", async ({ browser, screen, own }) => {
+    // A library of its own: on the shared one, other tests' recordings and renames reach this page and move the cards
+    // under the scroll position.
+    const cards = browser.locator('main a[href^="/r/"]');
+    await browser.goto(`${own.url}/`);
+    await cards.nth(2).waitFor();
     // Scrolled down the library, so going back has a position to return to.
     const listY = await browser.evaluate(() => {
       window.scrollTo(0, document.documentElement.scrollHeight);
       return Math.round(window.scrollY);
     });
     if (listY <= 0) throw new Error("the library does not scroll at this height");
-    // The last card is the one in view down there (the newest is at the top when other tests add recordings): a
-    // tap on a card out of view would scroll the library first.
-    await browser.locator('main a[href^="/r/"]').last().tap();
+    // The last card is the one in view down there: a tap on a card out of view would scroll the library first.
+    await cards.last().tap();
     await buttons(screen, true, false);
 
     await screen.getByRole("button", "Back").tap();
 
-    await expect(browser).toHaveURL("/");
+    await expect(browser).toHaveURL(`${own.url}/`);
     await expect(screen.getByRole("heading", LIBRARY)).toBeVisible();
     await expect.poll(() => browser.evaluate(() => Math.round(window.scrollY))).toBe(listY);
     await expect(screen.getByRole("button", "Back")).toBeDisabled();

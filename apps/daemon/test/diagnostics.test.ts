@@ -200,7 +200,8 @@ describe("GET /api/diagnostics", () => {
         source: { id: "ext1", name: "Helium 141", kind: "chromium", version: "0.1.0", build: "abc123def456" },
       }),
     );
-    for (let i = 0; i < 100 && !daemon.extensions().length; i++) await new Promise((r) => setTimeout(r, 20));
+    // Until the hello is in, with no budget: the test's timeout ends a wait for one that never comes.
+    while (!daemon.extensions().length) await new Promise((r) => setTimeout(r, 20));
 
     const res = await fetch(`${daemon.url}/api/diagnostics`);
     expect(res.headers.get("content-type")).toMatch(/^text\/plain/);

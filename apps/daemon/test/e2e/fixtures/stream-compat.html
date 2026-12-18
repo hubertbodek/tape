@@ -1,0 +1,100 @@
+<!doctype html>
+<title>Stream compat</title>
+<h1>Stream compat</h1>
+<!-- Patterns real pages and libraries use on WebSocket, EventSource and fetch. Each function returns
+     what the page saw, which must be the same with and without Tape, idle or recording. -->
+<script>
+  const wsUrl = () => `ws://${location.host}/compat`;
+  const next = (target, type) => new Promise((resolve) => target.addEventListener(type, resolve, { once: true }));
+  window.kept = {};
+
+  window.compat = {
+    // Code that compares constructors, as reconnecting wrappers and polyfill checks do.
+    identity() {
+      const ws = new WebSocket(wsUrl());
+      const es = new EventSource("/sse");
+      const out = {
+        wsCtor: ws.constructor === WebSocket,
+        wsProtoCtor: WebSocket.prototype.constructor === WebSocket,
+        esCtor: es.constructor === EventSource,
+        esProtoCtor: EventSource.prototype.constructor === EventSource,
+        rebuilt: new ws.constructor(wsUrl()) instanceof WebSocket,
+        native: Function.prototype.toString.call(WebSocket.prototype.send).includes("[native code]"),
+        own: [Object.getOwnPropertyNames(ws), Object.getOwnPropertyNames(es)],
+      };
+      ws.close();
+      es.close();
+      return out;
+    },
+
+    async patterns() {
+      const out = {};
+      // A subclass that puts its own send on the instance, as some socket wrappers do.
+      class Counting extends WebSocket {
+        constructor(url) {
+          super(url);
+          this.sent = 0;
+          this.send = (data) => {
+            this.sent++;
+            return WebSocket.prototype.send.call(this, data);
+          };
+        }
+      }
+      const counting = new Counting(wsUrl());
+      await next(counting, "open");
+      counting.send("from subclass");
+      await next(counting, "message");
+      window.kept.counting = counting;
+
+      // A page that patches WebSocket.prototype.send after its socket exists (analytics, devtools).
+      const ws = new WebSocket(wsUrl());
+      await next(ws, "open");
+      const send = WebSocket.prototype.send;
+      let patched = 0;
+      WebSocket.prototype.send = function (data) {
+        patched++;
+        return send.call(this, data);
+      };
+      ws.send("through the patch");
+      await next(ws, "message");
+      WebSocket.prototype.send = send;
+      out.patched = patched;
+      out.ownWhileOpen = Object.getOwnPropertyNames(ws);
+      ws.close();
+
+      // A page that wraps close on its EventSource.
+      const es = new EventSource("/sse");
+      es.close = function () {
+        window.kept.closedByPage = (window.kept.closedByPage || 0) + 1;
+        return EventSource.prototype.close.call(this);
+      };
+      window.kept.es = es;
+
+      // A fetched event stream's headers are immutable, as on any fetched response.
+      const res = await fetch("/sse");
+      try {
+        res.headers.set("x-test", "1");
+        out.headers = "mutable";
+      } catch (e) {
+        out.headers = e.name;
+      }
+      await res.text();
+      return out;
+    },
+
+    // After the recording: what the page put on its own objects is still there and still works.
+    async after() {
+      const { counting, es } = window.kept;
+      counting.send("after the recording");
+      await next(counting, "message");
+      es.close();
+      counting.close();
+      return {
+        countingOwn: Object.getOwnPropertyNames(counting).sort(),
+        sent: counting.sent,
+        esOwn: Object.getOwnPropertyNames(es),
+        closedByPage: window.kept.closedByPage,
+      };
+    },
+  };
+</script>

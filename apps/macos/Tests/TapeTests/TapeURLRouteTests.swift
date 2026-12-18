@@ -14,6 +14,15 @@ final class TapeURLRouteTests: XCTestCase {
         XCTAssertEqual(TapeURLRoute.parse("tape://settings"), .settings)
     }
 
+    func testScreenshots() {
+        XCTAssertEqual(TapeURLRoute.parse("tape://capture"), .capture(.area))
+        XCTAssertEqual(TapeURLRoute.parse("tape://capture/"), .capture(.area))
+        XCTAssertEqual(TapeURLRoute.parse("tape://capture/area"), .capture(.area))
+        XCTAssertEqual(TapeURLRoute.parse("tape://capture/window"), .capture(.window))
+        XCTAssertEqual(TapeURLRoute.parse("tape://Capture/Screen"), .capture(.screen))
+        XCTAssertNil(TapeURLRoute.parse("tape://capture/everything"), "an unknown mode takes no screenshot")
+    }
+
     func testRecordingRefsAndAnchors() {
         for ref in [
             "tape://42",

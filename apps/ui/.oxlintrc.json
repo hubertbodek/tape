@@ -1,6 +1,61 @@
 {
   "$schema": "../../node_modules/oxlint/configuration_schema.json",
-  "jsPlugins": ["@shadcn/lint"],
+  "jsPlugins": ["@shadcn/lint", "./lint/tape-ui.mjs"],
   "ignorePatterns": ["dist"],
-  "rules": {}
+  "rules": {
+    "tape-ui/prefer-components": "error",
+    "shadcn/no-restyle": [
+      "error",
+      {
+        "allow": ["layout", "v-*"],
+        "contracts": [
+          {
+            "pattern": "^(Card|Item)(Title|Description)$",
+            "allow": ["layout", "typography", "color"]
+          },
+          {
+            "pattern": "^(Tabs|TabsList|TabsContent|DialogHeader|DialogFooter|Empty|CardAction)$",
+            "allow": ["layout", "spacing", "shape", "color"]
+          },
+          {
+            "pattern": "^(DialogContent|DropdownMenuContent)$",
+            "allow": ["layout", "spacing", "motion"]
+          }
+        ]
+      }
+    ],
+    "shadcn/no-raw-colors": "error",
+    "shadcn/no-arbitrary-values": [
+      "error",
+      {
+        "allow": ["layout"]
+      }
+    ],
+    "shadcn/no-inline-styles": "error",
+    "shadcn/no-unknown-classes": [
+      "error",
+      {
+        "allow": ["viewer", "v-*"]
+      }
+    ],
+    "shadcn/require-static-classes": "error"
+  },
+  "overrides": [
+    {
+      "files": ["src/components/ui/**"],
+      "rules": {
+        "shadcn/no-restyle": "off",
+        "shadcn/no-arbitrary-values": "off",
+        "shadcn/require-static-classes": "off"
+      }
+    },
+    {
+      "files": ["src/dev/**"],
+      "rules": {
+        "tape-ui/prefer-components": "off",
+        "shadcn/no-inline-styles": "off",
+        "shadcn/no-raw-colors": "off"
+      }
+    }
+  ]
 }

@@ -8,7 +8,7 @@ import { Header } from "./Header.tsx";
 import { queryClient, useDaemonStream } from "./queries.ts";
 import { useRoute } from "./router.tsx";
 import { Library } from "./views/Library.tsx";
-import { Recording } from "./views/Recording.tsx";
+import { RecordingPage } from "./views/Screenshot.tsx";
 import { Settings } from "./views/Settings.tsx";
 import { Setup } from "./views/Setup.tsx";
 
@@ -21,7 +21,7 @@ function App() {
     case "library":
       return <Library connect={!!route.connect} titles={!!route.titles} />;
     case "recording":
-      return <Recording key={route.id} id={route.id} atMs={route.atMs} eventIndex={route.eventIndex} />;
+      return <RecordingPage key={route.id} id={route.id} atMs={route.atMs} eventIndex={route.eventIndex} />;
     case "setup":
       return <Setup doctor={route.doctor} />;
     case "settings":

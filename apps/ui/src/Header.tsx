@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeftIcon, ChevronRightIcon, RotateCcwIcon, SettingsIcon, SquareIcon, Trash2Icon, type LucideIcon } from "lucide-react";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Health } from "./api.ts";
@@ -59,21 +59,21 @@ export function Header({ children }: { children?: ReactNode }) {
   return (
     <header
       ref={ref}
-      className="sticky top-0 z-10 flex h-13 shrink-0 items-center gap-3 border-b bg-background px-5 select-none titlebar:pl-[84px]"
+      className="sticky top-0 z-10 flex h-13 shrink-0 items-center gap-3 border-b bg-background px-5 select-none titlebar:pl-21"
     >
       <HistoryButtons />
-      <Link className="text-[19px] leading-none no-underline" href="/" aria-label="Tape, all recordings">
+      <Link className="text-logo leading-none no-underline" href="/" aria-label="Tape, all recordings">
         <TapeLogo />
       </Link>
       {children}
-      <Link
-        href="/settings"
-        aria-label="Settings"
-        title="Settings"
-        className={`ml-auto ${buttonVariants({ variant: "ghost", size: "icon" })}`}
-      >
-        <SettingsIcon />
-      </Link>
+      <Tooltip>
+        <TooltipTrigger
+          render={<Button variant="ghost" size="icon" aria-label="Settings" className="ml-auto" render={<Link href="/settings" />} />}
+        >
+          <SettingsIcon />
+        </TooltipTrigger>
+        <TooltipContent side="bottom">Settings</TooltipContent>
+      </Tooltip>
     </header>
   );
 }

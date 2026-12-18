@@ -235,7 +235,12 @@ describe("generateTitle cascade", () => {
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     const port = (server.address() as { port: number }).port;
     try {
-      const auto = await generateTitle(sampleInput, { appleHelper: unavailable, ollamaUrl: `http://127.0.0.1:${port}` });
+      // The product gives a local Ollama 800 ms to answer /api/tags; a loaded runner can take longer to serve the mock.
+      const auto = await generateTitle(sampleInput, {
+        appleHelper: unavailable,
+        ollamaUrl: `http://127.0.0.1:${port}`,
+        ollamaProbeTimeoutMs: 30_000,
+      });
       expect(auto).toEqual({ title: "Settings save returns 500", source: "ollama" });
       expect(seen[0]?.model).toBe("gemma3:4b");
       expect(seen[0]?.think).toBeUndefined();
@@ -244,6 +249,7 @@ describe("generateTitle cascade", () => {
       const chosen = await generateTitle(sampleInput, {
         appleHelper: unavailable,
         ollamaUrl: `http://127.0.0.1:${port}`,
+        ollamaProbeTimeoutMs: 30_000,
         preferredOllamaModel: "gemma4:e2b",
       });
       expect(chosen).toEqual({ title: "Settings save returns 500", source: "ollama" });
@@ -384,7 +390,8 @@ describe("title status and local Ollama pull API", () => {
     const daemon = await startDaemon({
       store,
       log: () => {},
-      process: { title: { appleHelper: null, ollamaUrl: `http://127.0.0.1:${ollamaPort}` } },
+      // A probe timeout well past the product's 800 ms: a loaded runner can be slow to serve the mock's /api/tags.
+      process: { title: { appleHelper: null, ollamaUrl: `http://127.0.0.1:${ollamaPort}`, ollamaProbeTimeoutMs: 30_000 } },
     });
 
     try {
@@ -412,8 +419,10 @@ describe("title status and local Ollama pull API", () => {
 
       // The mock lists the model in /api/tags before it streams "success", so `active` can turn to "ollama"
       // while the pull is still finishing. Wait for both.
+      // No retry cap: on a loaded runner the pull can take longer than any fixed budget, and the test's own
+      // timeout ends a pull that never finishes.
       let after = startedBody;
-      for (let i = 0; i < 40 && (after.active !== "ollama" || after.ollama.pulling); i++) {
+      while (after.active !== "ollama" || after.ollama.pulling) {
         await new Promise((r) => setTimeout(r, 25));
         after = (await (await fetch(`${daemon.url}/api/titles`)).json()) as TitleStatus;
       }

@@ -4,7 +4,7 @@
   "private": true,
   "license": "MIT",
   "description": "Screen + voice + browser network/console recorder whose recordings agents read over MCP.",
-  "packageManager": "npm@10.9.9",
+  "packageManager": "bun@1.4.5",
   "engines": {
     "node": ">=22.23.4"
   },
@@ -24,8 +24,8 @@
     "tape:use": "./scripts/tape-use.sh",
     "app:build": "./scripts/tape-use.sh --rebuild",
     "extension:pack": "node scripts/pack-extension.mts",
-    "daemon": "npm run start -w @tape/daemon",
-    "mcp": "npm run mcp -w @tape/daemon",
+    "daemon": "bun run --cwd apps/daemon start",
+    "mcp": "bun run --cwd apps/daemon mcp",
     "version:set": "node scripts/version.mts set",
     "version:check": "node scripts/version.mts check",
     "notices:generate": "node scripts/third-party-notices.mts",

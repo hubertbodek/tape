@@ -1,6 +1,9 @@
 // Service worker: keeps one WebSocket to the Tape daemon on this Mac. The daemon says when a
 // recording starts and stops; while it runs, page events and browser-level events go to it.
+// When the user takes a screenshot in Tape, the daemon asks once for a snapshot: the tab in front
+// and the recent console errors and failed requests of the pages in scope.
 const DAEMON = "ws://127.0.0.1:47823/ext";
+importScripts("sourcemap.js");
 const MAX_BUFFER = 5000;
 
 let ws = null;
@@ -128,6 +131,12 @@ const ICONS = { 16: "icons/16.png", 32: "icons/32.png", 48: "icons/48.png", 128:
 const ICONS_REC = { 16: "icons/rec-16.png", 32: "icons/rec-32.png", 48: "icons/rec-48.png", 128: "icons/rec-128.png" };
 
 async function setRecording(r) {
+  // The recording ends here (stopped, or replaced by another): send what is still waiting before `recording` changes,
+  // or flush() would send nothing and push() would drop the clicks whose source lookup has not finished.
+  if (recording && (!r || r.id !== recording.id)) {
+    settlePendingClicks();
+    flush();
+  }
   const starting = r && (!recording || recording.id !== r.id);
   recording = r;
   if (r) {
@@ -144,7 +153,6 @@ async function setRecording(r) {
     chrome.action.setBadgeBackgroundColor({ color: "#e5342b" });
     chrome.action.setBadgeTextColor?.({ color: "#ffffff" });
   } else {
-    flush();
     buffer = [];
     await chrome.storage.local.remove("recording");
     chrome.action.setIcon({ path: ICONS });
@@ -203,6 +211,9 @@ function connect() {
       await setRecording({ id: data.recordingId, startedAtMs: data.startedAtMs, scope: data.scope || "activeTab" });
     } else if (data.type === "stop") {
       if (recording && recording.id === data.recordingId) await setRecording(null);
+    } else if (data.type === "snapshot" && data.snapshotId) {
+      const answer = await snapshot(data.scope === "allTabs" ? "allTabs" : "activeTab");
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "snapshot", snapshotId: data.snapshotId, ...answer }));
     }
   };
   socket.onclose = () => {
@@ -240,12 +251,57 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   for (const e of msg.events) {
     e.tabId = tabId;
     e.pageUrl = e.pageUrl || sender.url || (sender.tab && sender.tab.url);
-    push(e);
+    if (e.kind === "click" && e.component && Array.isArray(e.component.frames)) pushWithSource(e, sender.origin);
+    else push(e);
   }
 });
 
+// A React 19 click names its JSX by positions in the code the browser ran, nearest element first. Map them to the
+// files they were written in and keep the first outside node_modules; a page without source maps keeps the browser's
+// position. Fetched from here, not the page, so these requests never show up as the page's own network traffic.
+// A click waits for its lookup at most 1.5 s; if the recording ends first, settlePendingClicks() stores it at once
+// with the browser's position, because the last click before stop is often the one that shows the bug.
+const pendingClicks = new Set(); // settle functions of clicks whose source lookup is still running
+
+function settlePendingClicks() {
+  for (const settle of [...pendingClicks]) settle();
+}
+
+function pushWithSource(e, origin) {
+  const { frames, scripts, ...component } = e.component;
+  e.component = component;
+  const list = frames.filter((f) => f && typeof f.url === "string").slice(0, 6);
+  if (!list.length) return push(e);
+  const first = { file: tapeSourceMap.displayPath(list[0].url), line: list[0].line, column: list[0].column };
+  let timer;
+  const settle = (source) => {
+    if (!pendingClicks.delete(settle)) return; // already stored
+    clearTimeout(timer);
+    component.source = source || first;
+    push(e);
+  };
+  pendingClicks.add(settle);
+  timer = setTimeout(settle, 1500);
+  (async () => {
+    let fallback = null;
+    for (const frame of list) {
+      const at = await tapeSourceMap.resolveFrame(
+        frame,
+        origin,
+        Array.isArray(scripts) ? scripts.filter((u) => typeof u === "string") : [],
+      );
+      if (!/(^|\/)node_modules\//.test(at.file)) return at;
+      fallback = fallback || at;
+    }
+    return fallback;
+  })().then(settle, () => settle());
+}
+
 // ---------- browser-level events the page cannot see ----------
 chrome.webNavigation.onCommitted.addListener((d) => {
+  // The tab shows another document now, also when Back brought it from the cache with no request at all.
+  // What failed after the navigation began belonged to the page being left; the document's own load stays.
+  if (d.frameId === 0) forget(d.tabId, d.url);
   if (d.frameId !== 0 || !recording || !/^https?:|^file:/.test(d.url)) return;
   push({ kind: "navigation", t: Math.round(d.timeStamp), url: d.url, transition: d.transitionType, tabId: d.tabId });
 });
@@ -258,22 +314,27 @@ chrome.webNavigation.onHistoryStateUpdated.addListener((d) => {
 const FILTER = { urls: ["<all_urls>"] };
 chrome.webRequest.onBeforeRequest.addListener((d) => {
   if (recording && d.tabId >= 0) requestStarts.set(d.requestId, d.timeStamp);
+  // The tab is leaving its page: what failed to load there says nothing about the next one.
+  if (d.type === "main_frame") forget(d.tabId);
 }, FILTER);
 
 // fetch/XHR are recorded here too, without bodies, as a fallback for pages whose hook did not run
 // (for example a request fired before the page script loaded). The reader drops these duplicates
 // when the page hook reported the same request with its bodies.
 function fromWebRequest(d, extra) {
-  const start = requestStarts.get(d.requestId) ?? d.timeStamp;
+  const started = requestStarts.get(d.requestId);
+  const start = started ?? d.timeStamp;
   requestStarts.delete(d.requestId);
-  if (!recording || d.tabId < 0 || d.url.startsWith("ws://127.0.0.1:47823") || d.url.startsWith("http://127.0.0.1:47823")) return;
+  if (d.tabId < 0 || d.url.startsWith("ws://127.0.0.1:47823") || d.url.startsWith("http://127.0.0.1:47823")) return;
   const isApi = d.type === "xmlhttprequest";
   const failed = extra.error || (d.statusCode !== undefined && d.statusCode >= 400);
   const isDocument = d.type === "main_frame" || d.type === "sub_frame";
-  if (!isDocument && !isApi && !failed) return;
+  // Failed documents and assets are also kept for a screenshot (the page keeps its failed fetch/XHR itself).
+  const keep = failed && !isApi;
+  if (!keep && (!recording || (!isDocument && !isApi))) return;
   const headers = {};
   for (const h of d.responseHeaders || []) headers[h.name.toLowerCase()] = h.value || "";
-  push({
+  const event = {
     kind: "network",
     t: Math.round(start),
     requestId: `w${d.requestId}`,
@@ -282,13 +343,16 @@ function fromWebRequest(d, extra) {
     resourceType: isDocument ? "document" : isApi ? "xhr" : d.type,
     status: d.statusCode ?? 0,
     statusText: d.statusLine,
-    durationMs: Math.round(d.timeStamp - start),
+    // Request starts are tracked only while recording.
+    durationMs: started === undefined ? undefined : Math.round(d.timeStamp - start),
     error: extra.error,
     responseHeaders: headers,
     mimeType: headers["content-type"],
     tabId: d.tabId,
     pageUrl: d.initiator,
-  });
+  };
+  if (keep) rememberFailed(event);
+  push(event);
 }
 chrome.webRequest.onCompleted.addListener((d) => fromWebRequest(d, {}), FILTER, ["responseHeaders"]);
 chrome.webRequest.onErrorOccurred.addListener((d) => {
@@ -298,6 +362,85 @@ chrome.webRequest.onErrorOccurred.addListener((d) => {
   }
   fromWebRequest(d, { error: d.error });
 }, FILTER);
+
+// ---------- a screenshot's snapshot ----------
+// Nothing here leaves the browser until the daemon asks, which it does when the user takes a
+// screenshot in Tape with this browser in front.
+const RECENT_FAILED = 30;
+const SNAPSHOT_TABS = 50;
+const SNAPSHOT_FRAMES = 30;
+const SNAPSHOT_EVENTS = 200;
+const recentFailed = new Map(); // tabId -> the tab's last failed documents and assets
+
+function rememberFailed(event) {
+  const list = recentFailed.get(event.tabId) || [];
+  list.push(event);
+  if (list.length > RECENT_FAILED) list.shift();
+  recentFailed.set(event.tabId, list);
+}
+chrome.tabs.onRemoved.addListener((tabId) => recentFailed.delete(tabId));
+
+/** Drops a tab's failed loads, except those of `keepUrl`. */
+function forget(tabId, keepUrl) {
+  const kept = keepUrl === undefined ? [] : (recentFailed.get(tabId) || []).filter((e) => e.url === keepUrl);
+  if (kept.length) recentFailed.set(tabId, kept);
+  else recentFailed.delete(tabId);
+}
+
+const within = (promise, ms) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), ms))]);
+
+/**
+ * The tab in front, and the recent errors of that tab (scope "activeTab") or of every open tab ("allTabs").
+ * `focused` says whether that tab's window has the keyboard: two profiles of one browser both answer, and
+ * the daemon then knows which of them is the one in front.
+ */
+async function snapshot(scope) {
+  let front;
+  let focused = false;
+  try {
+    [front] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    focused = !!front && (await chrome.windows.get(front.windowId)).focused === true;
+  } catch {}
+  let tabs = front ? [front] : [];
+  if (scope === "allTabs") {
+    try {
+      const open = await chrome.tabs.query({ url: ["http://*/*", "https://*/*", "file:///*"] });
+      tabs = [...tabs, ...open.filter((t) => !front || t.id !== front.id)].slice(0, SNAPSHOT_TABS);
+    } catch {}
+  }
+  let events = [];
+  // Only the newest SNAPSHOT_EVENTS leave, so no more than twice that is held while the answers come in.
+  const add = (more) => {
+    events.push(...more);
+    if (events.length > 2 * SNAPSHOT_EVENTS) events = events.sort((a, b) => a.t - b.t).slice(-SNAPSHOT_EVENTS);
+  };
+  await Promise.all(
+    tabs.map(async (tab) => {
+      if (tab.id === undefined || tab.discarded) return;
+      add(recentFailed.get(tab.id) || []);
+      let frames = [];
+      try {
+        frames = (await chrome.webNavigation.getAllFrames({ tabId: tab.id })) || [];
+      } catch {}
+      await Promise.all(
+        frames.slice(0, SNAPSHOT_FRAMES).map(async (frame) => {
+          try {
+            const answer = await within(chrome.tabs.sendMessage(tab.id, { type: "tape-snapshot" }, { frameId: frame.frameId }), 400);
+            add(((answer && answer.events) || []).map((e) => ({ ...e, tabId: tab.id, pageUrl: e.pageUrl || answer.url || frame.url })));
+          } catch {
+            // chrome:// pages, the Web Store, PDFs, a frame still loading: no content script to answer.
+          }
+        }),
+      );
+    }),
+  );
+  events.sort((a, b) => a.t - b.t);
+  return {
+    tab: front && front.url ? { tabId: front.id, url: front.url, title: front.title || undefined } : undefined,
+    focused,
+    events: events.slice(-SNAPSHOT_EVENTS),
+  };
+}
 
 // ---------- staying connected ----------
 chrome.alarms.create("tape-reconnect", { periodInMinutes: 0.5 });

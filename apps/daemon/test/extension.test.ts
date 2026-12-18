@@ -167,3 +167,158 @@ describe("Chrome Web Store assets", () => {
     }
   });
 });
+
+describe("extension source maps (sourcemap.js)", () => {
+  type Frame = { url: string; line: number; column: number };
+  type SourceMapApi = {
+    resolveFrame(frame: Frame, origin: string, scripts?: string[]): Promise<{ file: string; line?: number; column?: number }>;
+    displayPath(url: string): string;
+  };
+
+  async function load(files: Record<string, string>) {
+    const fetched: string[] = [];
+    const sandbox: Record<string, unknown> = {
+      URL,
+      TextDecoder,
+      atob,
+      fetch: async (url: string) => {
+        fetched.push(url);
+        const body = files[url];
+        return body === undefined ? new Response("", { status: 404 }) : new Response(body);
+      },
+    };
+    sandbox.globalThis = sandbox;
+    const { runInNewContext } = await import("node:vm");
+    runInNewContext(await readFile(join(ROOT, "apps/extension/sourcemap.js"), "utf8"), sandbox);
+    return { api: sandbox.tapeSourceMap as SourceMapApi, fetched };
+  }
+
+  // What a dev server sends: TSX turned into JS with an inline map, so positions in the browser's stack are shifted.
+  const SOURCE = [
+    'import { useState } from "react";',
+    "",
+    "interface Props {",
+    "  label: string;",
+    '  tone?: "primary" | "quiet";',
+    "}",
+    "",
+    "export function SaveButton({ label }: Props) {",
+    "  const [busy] = useState(false);",
+    "  return (",
+    "    <button disabled={busy}>",
+    "      {label}",
+    "    </button>",
+    "  );",
+    "}",
+  ].join("\n");
+
+  async function devModule() {
+    const { transform } = await import("esbuild");
+    const out = await transform(SOURCE, {
+      loader: "tsx",
+      jsx: "automatic",
+      jsxDev: true,
+      sourcemap: "inline",
+      sourcefile: "SaveButton.tsx",
+      banner: "// HMR preamble\n// another line\n",
+    });
+    const lines = out.code.split("\n");
+    const line = lines.findIndex((l) => l.includes('jsxDEV("button"'));
+    return { code: out.code, frame: { line: line + 1, column: lines[line]!.indexOf("jsxDEV") + 1 } };
+  }
+
+  it("maps a stack position in transformed dev-server code back to the line in the source file", async () => {
+    const { code, frame } = await devModule();
+    const url = "http://localhost:5173/src/SaveButton.tsx?t=1712";
+    const { api } = await load({ [url]: code });
+    expect(frame.line).not.toBe(11);
+    const resolved = await api.resolveFrame({ url, ...frame }, "http://localhost:5173");
+    expect(resolved).toEqual({ file: "src/SaveButton.tsx", line: 11, column: 5 });
+  });
+
+  it("follows an external map and fetches only from the page's own origin", async () => {
+    const { code, frame } = await devModule();
+    const map = Buffer.from(code.split("sourceMappingURL=data:application/json;base64,")[1]!.trim(), "base64").toString();
+    const url = "http://localhost:3000/_next/static/chunks/app.js";
+    const { api, fetched } = await load({
+      [url]: code.replace(/\/\/# sourceMappingURL=.*/, "//# sourceMappingURL=app.js.map"),
+      [`${url}.map`]: map.replace('"SaveButton.tsx"', '"webpack://_N_E/./src/SaveButton.tsx"'),
+    });
+    expect(await api.resolveFrame({ url, ...frame }, "http://localhost:3000")).toEqual({ file: "src/SaveButton.tsx", line: 11, column: 5 });
+
+    fetched.length = 0;
+    const other = await api.resolveFrame({ url: "https://cdn.example.com/x.js", line: 3, column: 4 }, "http://localhost:3000");
+    expect(other).toEqual({ file: "x.js", line: 3, column: 4 });
+    expect(fetched).toEqual([]);
+  });
+
+  it("keeps the browser's position when a script has no source map", async () => {
+    const url = "http://localhost:8080/app.js";
+    const { api } = await load({ [url]: "console.log(1)" });
+    expect(await api.resolveFrame({ url, line: 10, column: 2 }, "http://localhost:8080")).toEqual({ file: "app.js", line: 10, column: 2 });
+  });
+
+  // What webpack's eval-source-map dev build (Next.js --webpack) sends: each module is a string run with eval, ending
+  // with its inline map and its webpack-internal:/// name, inside a chunk whose URL the stack never mentions.
+  const MODULE = "webpack-internal:///(app-pages-browser)/./app/components/SaveButton.tsx";
+  async function webpackChunk(banner = "") {
+    const { transform } = await import("esbuild");
+    const out = await transform(SOURCE, {
+      loader: "tsx",
+      jsx: "automatic",
+      jsxDev: true,
+      sourcemap: "inline",
+      // webpack's maps name the file on disk.
+      sourcefile: "/Users/jane/shop/app/components/SaveButton.tsx",
+      banner: `${banner}"use strict";\n`,
+    });
+    const lines = out.code.split("\n");
+    const line = lines.findIndex((l) => l.includes('jsxDEV("button"'));
+    const chunk = `(self.webpackChunk = self.webpackChunk || []).push([["app/page"], {
+"(app-pages-browser)/./app/components/SaveButton.tsx": (function (module, exports, require) {
+eval(${JSON.stringify(`${out.code}\n//# sourceURL=${MODULE}`)});
+})}]);`;
+    return { chunk, frame: { url: MODULE, line: line + 1, column: lines[line]!.indexOf("jsxDEV") + 1 } };
+  }
+
+  it("maps a webpack-internal:/// frame through the module's map inside the page's scripts", async () => {
+    const { chunk, frame } = await webpackChunk();
+    const page = "http://localhost:3000/_next/static/chunks/app/page.js";
+    const { api, fetched } = await load({ [page]: chunk, "http://localhost:3000/_next/static/chunks/main-app.js": "/* framework */" });
+    const scripts = ["https://cdn.example.com/analytics.js", "http://localhost:3000/_next/static/chunks/main-app.js", page];
+    expect(await api.resolveFrame(frame, "http://localhost:3000", scripts)).toEqual({
+      file: "/Users/jane/shop/app/components/SaveButton.tsx",
+      line: 11,
+      column: 5,
+    });
+    expect(fetched).not.toContain("https://cdn.example.com/analytics.js");
+
+    // Without the page's scripts there is nothing to look in: the browser's position stays.
+    const { api: bare } = await load({});
+    expect(await bare.resolveFrame(frame, "http://localhost:3000")).toEqual({
+      file: "app/components/SaveButton.tsx",
+      line: frame.line,
+      column: frame.column,
+    });
+  });
+
+  it("uses the first script that has the module, so a hot update listed first wins over the chunk it replaced", async () => {
+    const edited = await webpackChunk("// a line the edit added\n// and another\n");
+    const stale = await webpackChunk();
+    const hot = "http://localhost:3000/_next/static/webpack/app/page.0076aa.hot-update.js";
+    const page = "http://localhost:3000/_next/static/chunks/app/page.js";
+    const { api } = await load({ [hot]: edited.chunk, [page]: stale.chunk });
+    expect(edited.frame.line).not.toBe(stale.frame.line);
+    expect(await api.resolveFrame(edited.frame, "http://localhost:3000", [hot, page])).toMatchObject({ line: 11, column: 5 });
+  });
+
+  it("names files the way the project does", async () => {
+    const { api } = await load({});
+    expect(api.displayPath("http://localhost:5173/src/views/Recording.tsx?t=1")).toBe("src/views/Recording.tsx");
+    expect(api.displayPath("http://localhost:5173/@fs/Users/jane/app/shared/Button.tsx")).toBe("/Users/jane/app/shared/Button.tsx");
+    expect(api.displayPath("webpack://_N_E/./app/page.tsx?abc")).toBe("app/page.tsx");
+    expect(api.displayPath("webpack-internal:///(app-pages-browser)/./src/Nav.tsx")).toBe("src/Nav.tsx");
+    expect(api.displayPath("turbopack:///[project]/src/app/page.tsx")).toBe("src/app/page.tsx");
+    expect(api.displayPath("file:///Users/jane/app/src/App.tsx")).toBe("/Users/jane/app/src/App.tsx");
+  });
+});

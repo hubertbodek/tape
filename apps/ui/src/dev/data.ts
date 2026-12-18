@@ -2,7 +2,7 @@
 // api.ts imports this module only behind `import.meta.env.DEV`.
 import { recordingRef, viewerPathFor } from "@tape/daemon/refs";
 import type { api as realApi, AgentStatus, Recording } from "../api.ts";
-import { DATASETS, fixtures, posters, type Dataset } from "./fixtures.ts";
+import { DATASETS, demoSettings, fixtures, posters, setupOf, type Dataset } from "./fixtures.ts";
 
 export function datasetFromUrl(): Dataset | null {
   const name = new URLSearchParams(location.search).get("data");
@@ -51,6 +51,9 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
       });
       return later({ mode: "substring" as const, results });
     },
+    ocr: (id) => later(f.ocr?.[id] ?? []),
+    // A rough stand-in for the daemon's count: an overview line per event, plus the header.
+    tokens: (id) => later({ tokens: 120 + (f.events[id]?.length ?? 0) * 30 }),
     rename: (id, title) => {
       const r = find(id);
       if (!r) return fail(`recording ${id} not found`);
@@ -142,15 +145,26 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
             "Set up local AI titles for Tape on this Mac. Ollama is already running at http://127.0.0.1:11434. Run `ollama pull gemma3:4b` and verify `curl -s http://127.0.0.1:11434/api/tags` lists it. Tape detects the model automatically; no config change is needed.",
         },
       }),
-    // No fixtures for these yet: setup, settings, model downloads and diagnostics still talk to the daemon.
-    setup: real.setup,
-    settings: real.settings,
-    saveSettings: real.saveSettings,
+    setup: () => later(setupOf(f)),
+    settings: () => later(f.settings ?? demoSettings),
+    saveSettings: (patch) => {
+      const next = { ...(f.settings ?? demoSettings) };
+      // Like the daemon: a retention chosen in Settings applies now, so the grace period ends.
+      if (patch.retentionDays !== undefined) {
+        next.retentionDays = patch.retentionDays;
+        delete next.retentionStartsAt;
+      }
+      if (patch.dismissNotice) delete next.notice;
+      f.settings = next;
+      return later(next);
+    },
+    // No fixtures for these yet: model downloads and diagnostics still talk to the daemon.
     downloadModels: real.downloadModels,
     pauseModels: real.pauseModels,
     diagnostics: real.diagnostics,
     videoUrl: () => "/__fixture/missing-video.mp4",
     posterUrl: (id) => posters[id] ?? "/__fixture/missing-poster.jpg",
+    imageUrl: (id) => posters[id] ?? "/__fixture/missing-image.png",
   };
   return { api, dataset };
 }

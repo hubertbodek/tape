@@ -31,7 +31,7 @@ export const launcherPath = (home = tapeHome()) => resolve(home, "bin", "tape-mc
 /**
  * What this daemon's launcher runs: in the release app its bundled Node and daemon/mcp.mjs; from a
  * checkout this Node and apps/daemon/src/mcp/main.ts, under TAPE_ROOT when Tape.app passes it (the
- * stable link `npm run tape:use` points at the live checkout).
+ * stable link `bun run tape:use` points at the live checkout).
  */
 export function defaultLauncher(): LauncherTarget {
   const root = process.env.TAPE_ROOT;

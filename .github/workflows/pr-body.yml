@@ -1,0 +1,35 @@
+name: PR description
+
+# Checks the description against .github/pull_request_template.md (scripts/pr-body.mjs).
+# Its own workflow, so editing a description re-runs this check and not the whole CI.
+# No `branches:` filter: stacked PRs target feature branches, not main.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-body-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  template:
+    name: PR description follows the template
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Read the checker from the PR branch, like labeler.yml, so a change to it is verified before merge.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/pr-body.mjs
+          sparse-checkout-cone-mode: false
+
+      # The body goes through the environment, never into the shell script. The default bash runs with
+      # pipefail, so the step fails when the checker does.
+      - name: Check the description
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/pr-body.mjs | tee -a "$GITHUB_STEP_SUMMARY"

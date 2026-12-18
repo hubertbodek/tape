@@ -12,7 +12,8 @@ import {
   viewerPathFor,
   type ParsedRecordingRef,
 } from "./refs.ts";
-import type { CapturedEvent, IndexedEvent, RecordingMeta, TranscriptSegment } from "./types.ts";
+import { foldStreams } from "./stream.ts";
+import type { CapturedEvent, IndexedEvent, OcrFrame, RecordingMeta, StoredEvent, TranscriptSegment } from "./types.ts";
 
 export { formatTimeAnchor, ID_RE, parseRecordingRef, recordingRef, RefError, slugifyTitle, viewerPathFor, type ParsedRecordingRef };
 
@@ -48,6 +49,8 @@ export function newRecordingId(): string {
 export class RecordingStore {
   readonly root: string;
   private seqLock: Promise<void> = Promise.resolve();
+  /** The last meta.json write queued for each recording: writes to one recording run one at a time, in call order. */
+  private metaQueue = new Map<string, Promise<unknown>>();
 
   constructor(home = tapeHome()) {
     this.root = join(home, "recordings");
@@ -201,36 +204,59 @@ export class RecordingStore {
   }
 
   async writeMeta(meta: RecordingMeta): Promise<void> {
+    return this.queueMeta(meta.id, () => this.replaceMeta(meta));
+  }
+
+  /**
+   * Reads, patches and writes meta.json with no other write to it in between. Without the queue, two updates that
+   * overlap (an extension's first batch naming its source while the user stops) both read the old meta, and the
+   * later write drops the earlier one's change.
+   */
+  async updateMeta(id: string, patch: (meta: RecordingMeta) => RecordingMeta | void): Promise<RecordingMeta> {
+    return this.queueMeta(id, async () => {
+      const meta = await this.readMeta(id);
+      const next = patch(meta) ?? meta;
+      await this.replaceMeta(next);
+      return next;
+    });
+  }
+
+  private queueMeta<T>(id: string, write: () => Promise<T>): Promise<T> {
+    const prev = this.metaQueue.get(id) ?? Promise.resolve();
+    const run = prev.then(write, write);
+    const settled = run.catch(() => {});
+    this.metaQueue.set(id, settled);
+    void settled.then(() => {
+      if (this.metaQueue.get(id) === settled) this.metaQueue.delete(id);
+    });
+    return run;
+  }
+
+  /** A temp file of its own, renamed over meta.json: a reader never sees half a file. */
+  private async replaceMeta(meta: RecordingMeta): Promise<void> {
     const target = this.file(meta.id, "meta.json");
-    const tmp = `${target}.${process.pid}.tmp`;
+    const tmp = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
     await writeFile(tmp, JSON.stringify(meta, null, 2));
     await rename(tmp, target);
   }
 
-  async updateMeta(id: string, patch: (meta: RecordingMeta) => RecordingMeta | void): Promise<RecordingMeta> {
-    const meta = await this.readMeta(id);
-    const next = patch(meta) ?? meta;
-    await this.writeMeta(next);
-    return next;
-  }
-
-  async appendEvents(id: string, events: CapturedEvent[]): Promise<void> {
+  async appendEvents(id: string, events: StoredEvent[]): Promise<void> {
     if (events.length === 0) return;
     await appendFile(this.file(id, "events.jsonl"), events.map((e) => JSON.stringify(e)).join("\n") + "\n");
   }
 
-  async readRawEvents(id: string): Promise<CapturedEvent[]> {
+  async readRawEvents(id: string): Promise<StoredEvent[]> {
     let text: string;
     try {
       text = await readFile(this.file(id, "events.jsonl"), "utf8");
     } catch {
       return [];
     }
-    const out: CapturedEvent[] = [];
+    const out: StoredEvent[] = [];
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
       try {
-        out.push(JSON.parse(line) as CapturedEvent);
+        out.push(JSON.parse(line) as StoredEvent);
       } catch {
         // A torn last line from a crash: skip it rather than lose the recording.
       }
@@ -252,6 +278,37 @@ export class RecordingStore {
     }
   }
 
+  /** Ms where the screen visibly changed (keyframes.json); null before processing wrote it. */
+  async readKeyframes(id: string): Promise<number[] | null> {
+    try {
+      const list = JSON.parse(await readFile(this.file(id, "keyframes.json"), "utf8")) as unknown;
+      return Array.isArray(list) ? list.filter((ms): ms is number => typeof ms === "number") : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The text on screen at each keyframe (ocr.json); null without OCR (no helper, or before processing). */
+  async readOcr(id: string): Promise<OcrFrame[] | null> {
+    try {
+      return JSON.parse(await readFile(this.file(id, "ocr.json"), "utf8")) as OcrFrame[];
+    } catch {
+      return null;
+    }
+  }
+
+  /** Writes keyframes.json and, with OCR, ocr.json; each lands whole (a temp file renamed into place). */
+  async writeScreen(id: string, keyframes: number[], ocr: OcrFrame[] | null): Promise<void> {
+    const put = async (name: string, value: unknown) => {
+      const target = this.file(id, name);
+      const tmp = `${target}.${process.pid}.tmp`;
+      await writeFile(tmp, JSON.stringify(value));
+      await rename(tmp, target);
+    };
+    if (ocr) await put("ocr.json", ocr);
+    await put("keyframes.json", keyframes);
+  }
+
   async list(): Promise<RecordingMeta[]> {
     let names: string[];
     try {
@@ -265,11 +322,12 @@ export class RecordingStore {
 }
 
 /**
- * Sorts events by time, drops ones outside the recording window (with a small grace margin),
- * and assigns indexes. Indexes depend only on the stored events, so they stay stable across reads.
+ * Folds stream records into their connection, sorts events by time, drops ones outside the recording
+ * window (with a small grace margin), and assigns indexes. Indexes depend only on the stored events,
+ * so they stay stable across reads.
  */
-export function indexEvents(events: CapturedEvent[], meta: RecordingMeta): IndexedEvent[] {
-  events = dropFallbackDuplicates(events);
+export function indexEvents(stored: StoredEvent[], meta: RecordingMeta): IndexedEvent[] {
+  const events = dropFallbackDuplicates(foldStreams(stored));
   const start = meta.startedAtMs;
   const end = meta.endedAtMs ?? (meta.durationMs !== undefined ? start + meta.durationMs : Infinity);
   const graceMs = 1500;
@@ -280,16 +338,23 @@ export function indexEvents(events: CapturedEvent[], meta: RecordingMeta): Index
     .map(({ e }, index) => ({ ...e, index, ms: Math.max(0, e.t - start) }));
 }
 
+const HOOKED_TYPES = new Set(["fetch", "xhr", "websocket", "eventsource"]);
+// chrome.webRequest names a fetch "xmlhttprequest" and an EventSource "other".
+const FALLBACK_TYPES = new Set(["xhr", "websocket", "other"]);
+// webRequest may report a WebSocket handshake with its http(s) URL.
+const sameUrl = (url: string) => url.replace(/^ws(s?):/, "http$1:");
+
 /**
  * The extension reports each fetch/XHR twice: from the page hook (with bodies) and from
  * chrome.webRequest (requestId "w…", no bodies, a fallback for pages without the hook).
+ * A WebSocket or EventSource that fails shows up in both too.
  * Keep the hook's copy; keep a fallback only when no hook event matches it.
  */
 export function dropFallbackDuplicates(events: CapturedEvent[]): CapturedEvent[] {
   const hooked = new Map<string, number[]>();
   for (const e of events) {
-    if (e.kind === "network" && !e.requestId.startsWith("w") && (e.resourceType === "fetch" || e.resourceType === "xhr")) {
-      const key = `${e.method} ${e.url}`;
+    if (e.kind === "network" && !e.requestId.startsWith("w") && HOOKED_TYPES.has(e.resourceType)) {
+      const key = `${e.method} ${sameUrl(e.url)}`;
       const list = hooked.get(key) ?? [];
       list.push(e.t);
       hooked.set(key, list);
@@ -297,8 +362,8 @@ export function dropFallbackDuplicates(events: CapturedEvent[]): CapturedEvent[]
   }
   if (hooked.size === 0) return events;
   return events.filter((e) => {
-    if (e.kind !== "network" || !e.requestId.startsWith("w") || e.resourceType !== "xhr") return true;
-    const times = hooked.get(`${e.method} ${e.url}`);
+    if (e.kind !== "network" || !e.requestId.startsWith("w") || !FALLBACK_TYPES.has(e.resourceType)) return true;
+    const times = hooked.get(`${e.method} ${sameUrl(e.url)}`);
     if (!times) return true;
     const i = times.findIndex((t) => Math.abs(t - e.t) <= 2000);
     if (i === -1) return true;

@@ -22,8 +22,13 @@ export function truncate(text: string, max: number): string {
   return `${text.slice(0, max)}… [${text.length - max} more chars]`;
 }
 
+export function ellipsize(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.max(1, max - 1))}…`;
+}
+
 export function oneLine(text: string, max = 300): string {
-  return truncate(text.replace(/\s+/g, " ").trim(), max);
+  return ellipsize(text.replace(/\s+/g, " ").trim(), max);
 }
 
 export function quote(text: string): string {

@@ -7,7 +7,7 @@
 //   screenshot-2-viewer-network.png  1280x800 24-bit RGB PNG (no alpha)
 //   screenshot-3-connected-popup.png 1280x800 24-bit RGB PNG (no alpha)
 //
-// Run from the repo root after `npm run build -w @tape/ui`:
+// Run from the repo root after `bun run --cwd apps/ui build`:
 //   node assets/chrome-web-store/render-assets.mts
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";

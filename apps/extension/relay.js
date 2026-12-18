@@ -1,5 +1,6 @@
 // Isolated-world content script: turns the page hook on and off, records clicks and typing,
-// and forwards everything to the service worker in small batches.
+// and forwards everything to the service worker in small batches. With no recording running it sends
+// nothing, except the page's recent errors when the service worker asks for a screenshot.
 (() => {
   // A newer copy (after the extension reloads, or when injected into an open tab) takes over;
   // the old copy's chrome.* APIs are dead, so it must stop listening.
@@ -27,6 +28,22 @@
     if (!ac.signal.aborted && area === "local" && changes.recording) setRecording(changes.recording.newValue);
   });
   window.addEventListener("__tape_hello", tellHook, opts);
+
+  // A screenshot taken in Tape asks this frame for the page's recent console errors and failed requests,
+  // which page-hook.js keeps in the page. Its answer comes back while the request event is dispatched.
+  chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+    if (ac.signal.aborted || !msg || msg.type !== "tape-snapshot") return;
+    let events = [];
+    const take = (e) => {
+      try {
+        events = JSON.parse(e.detail);
+      } catch {}
+    };
+    window.addEventListener("__tape_snapshot", take);
+    window.dispatchEvent(new CustomEvent("__tape_snapshot_req"));
+    window.removeEventListener("__tape_snapshot", take);
+    reply({ events: Array.isArray(events) ? events : [], url: location.href });
+  });
 
   function push(event) {
     if (!recording) return;
@@ -113,6 +130,24 @@
     return { target, text: text.replace(/\s+/g, " ").trim().slice(0, 120) };
   }
 
+  // The page hook reads the page's React tree, which this world cannot see. Events dispatch synchronously, so its
+  // answer arrives before dispatchEvent returns and the click is still recorded once, here.
+  function componentFor(el) {
+    let info;
+    const take = (e) => {
+      try {
+        info = JSON.parse(e.detail);
+      } catch {}
+    };
+    window.addEventListener("__tape_component", take, { once: true });
+    try {
+      el.dispatchEvent(new CustomEvent("__tape_inspect", { bubbles: true, composed: true }));
+    } finally {
+      window.removeEventListener("__tape_component", take);
+    }
+    return info && typeof info === "object" ? info : undefined;
+  }
+
   document.addEventListener(
     "click",
     (e) => {
@@ -127,6 +162,7 @@
         x: Math.round(e.clientX),
         y: Math.round(e.clientY),
         pageUrl: location.href,
+        component: componentFor(target),
       });
     },
     { capture: true, signal: ac.signal },

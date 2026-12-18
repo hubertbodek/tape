@@ -1,8 +1,8 @@
 # Release Tape.app
 
-`apps/macos/build.sh --release [dest-dir]` builds a Tape.app that runs without the repo, Homebrew or `TapeRoot`. It writes `dest-dir/Tape.app` (default `<repo>/dist/Tape.app`) and installs nothing. It needs Apple silicon, `npm ci` in the repo, the Xcode command line tools and cmake (for the media tools, below).
+`apps/macos/build.sh --release [dest-dir]` builds a Tape.app that runs without the repo, Homebrew or `TapeRoot`. It writes `dest-dir/Tape.app` (default `<repo>/dist/Tape.app`) and installs nothing. It needs Apple silicon, `bun install` in the repo, the Xcode command line tools and cmake (for the media tools, below).
 
-The dev build (`build.sh`, `npm run tape:use`) is unchanged: it writes `TapeNode` and `TapeRoot` into `Info.plist` and runs the daemon from the checkout.
+The dev build (`build.sh`, `bun run tape:use`) is unchanged: it writes `TapeNode` and `TapeRoot` into `Info.plist` and runs the daemon from the checkout.
 
 ## Layout
 
@@ -50,7 +50,7 @@ Facts for the third-party notices (#24):
 | FFmpeg (ffmpeg, ffprobe)             | 9.1     | https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz                           | `1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433` | LGPL 2.1 or later |
 | whisper.cpp (whisper-cli, with ggml) | 1.9.6   | https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz | `7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445` | MIT               |
 
-- **FFmpeg** is built unmodified with `--cc=clang --arch=arm64 --target-os=darwin --extra-cflags=-mmacosx-version-min=15.0 --extra-ldflags=-mmacosx-version-min=15.0 --disable-autodetect --pkg-config=false --enable-zlib --disable-doc --disable-debug --disable-ffplay --disable-network --disable-devices --disable-protocols --enable-protocol=file,pipe --disable-encoders --enable-encoder=mjpeg,pcm_s16le --disable-muxers --enable-muxer=image2,image2pipe,wav`. There is no `--enable-gpl`, `--enable-version3` or `--enable-nonfree`. All decoders, demuxers and filters stay in; the daemon only reads videos (probe, JPEG frames, 16 kHz WAV for whisper). The app ships `licenses/ffmpeg-NOTICE.txt` (source URL, SHA-256, this line, and the Independent JPEG Group acknowledgment that FFmpeg's JPEG DCT code asks for) and `licenses/media-tools.sh`, the exact recipe. ffmpeg and ffprobe link the system's zlib, CoreFoundation, CoreVideo and CoreMedia.
+- **FFmpeg** is built unmodified with `--cc=clang --arch=arm64 --target-os=darwin --extra-cflags=-mmacosx-version-min=15.0 --extra-ldflags=-mmacosx-version-min=15.0 --disable-autodetect --pkg-config=false --enable-zlib --disable-doc --disable-debug --disable-ffplay --disable-network --disable-devices --disable-protocols --enable-protocol=file,pipe --disable-encoders --enable-encoder=mjpeg,pcm_s16le,rawvideo --disable-muxers --enable-muxer=image2,image2pipe,wav,rawvideo`. There is no `--enable-gpl`, `--enable-version3` or `--enable-nonfree`. All decoders, demuxers and filters stay in; the daemon only reads videos (probe, JPEG frames, 16 kHz WAV for whisper, small raw grayscale frames for the visual-change keyframes in `screen.ts`). The app ships `licenses/ffmpeg-NOTICE.txt` (source URL, SHA-256, this line, and the Independent JPEG Group acknowledgment that FFmpeg's JPEG DCT code asks for) and `licenses/media-tools.sh`, the exact recipe. ffmpeg and ffprobe link the system's zlib, CoreFoundation, CoreVideo and CoreMedia.
 - **whisper.cpp** is built unmodified with `-DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DWHISPER_BUILD_IS_DEV=OFF -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_BLAS=ON -DGGML_ACCELERATE=ON -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF -DWHISPER_COREML=OFF -DWHISPER_COMMON_FFMPEG=OFF -DGGML_LLAMAFILE=OFF -DGGML_CPU_KLEIDIAI=OFF "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local" -G "Unix Makefiles"`, target `whisper-cli`. ggml is part of the same source tree and license. The YaRN code in `ggml/src/ggml-cpu/ops.cpp` and the embedded Metal kernel `ggml/src/ggml-metal/kernels/rope.metal` carries its own MIT notice: "Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng"; media-tools.sh appends it to `licenses/whisper.cpp-LICENSE`. whisper-cli also compiles in `examples/miniaudio.h` (public domain or MIT No Attribution) and `examples/stb_vorbis.c` (public domain or MIT), whose licenses ask for no notice. It links Accelerate, Metal, MetalKit, Foundation, CoreFoundation and the system's libc++ and libobjc.
 - **Whisper models** are not in the app. The daemon reads them from `~/Library/Application Support/Tape/models` (the download is #17).
 
@@ -124,7 +124,7 @@ $S/cleanup.sh "$RUN"
 
 ## Version
 
-The root `package.json` holds Tape's version. `npm run version:set -- <x.y.z>` writes it into the other `package.json` files, `package-lock.json` and `apps/extension/manifest.json`; `build.sh` reads it for `Info.plist`, the MCP server reads `apps/daemon/package.json`. `npm run version:check` (also in CI) fails when any of them differs. Versions are three numbers: Chrome's manifest takes no pre-release suffix.
+The root `package.json` holds Tape's version. `bun run version:set -- <x.y.z>` writes it into the other `package.json` files, `bun.lock` and `apps/extension/manifest.json`; `build.sh` reads it for `Info.plist`, the MCP server reads `apps/daemon/package.json`. `bun run version:check` (also in CI) fails when any of them differs. Versions are three numbers: Chrome's manifest takes no pre-release suffix.
 
 ## Cutting a release
 
@@ -139,7 +139,7 @@ The root `package.json` holds Tape's version. `npm run version:set -- <x.y.z>` w
 
 To release:
 
-1. In a PR: `npm run version:set -- 0.2.0` (skip when the version is already the one to release), and in `CHANGELOG.md` rename `## [Unreleased]` to `## [0.2.0] - <date>` above a new empty `## [Unreleased]`.
+1. In a PR: `bun run version:set -- 0.2.0` (skip when the version is already the one to release), and in `CHANGELOG.md` rename `## [Unreleased]` to `## [0.2.0] - <date>` above a new empty `## [Unreleased]`.
 2. After it merges, tag the merge commit: `git tag v0.2.0 <commit> && git push origin v0.2.0`.
 3. Check the draft on GitHub Releases and publish it: the release job passed, the DMG, `ffmpeg-<version>.tar.xz`, `SHA256SUMS` and `appcast.xml` are attached, `shasum -a 256 -c SHA256SUMS` passes on the downloaded files, and the notes read right. Publishing is what offers the update to installed apps (within a day, or at once from **Check for Updates…**).
 

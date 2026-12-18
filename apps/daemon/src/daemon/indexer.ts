@@ -12,7 +12,7 @@ import {
   searchRecordings,
   textHash,
   type IndexedChunk,
-} from "../core/search.ts";
+} from "../core/search-index.ts";
 import { RecordingNotFoundError, type RecordingStore } from "../core/store.ts";
 import type { SearchResponse } from "../core/types.ts";
 

@@ -70,6 +70,8 @@
 .viewer[data-mode="default"] .v-video {
   outline: 1px solid var(--border);
   outline-offset: -1px;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
 }
 .v-video > video {
   position: absolute;

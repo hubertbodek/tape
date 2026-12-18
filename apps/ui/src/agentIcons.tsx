@@ -6,11 +6,11 @@ import type { CSSProperties } from "react";
 import { cn } from "@/lib/utils";
 
 const BRAND: Record<string, string> = {
-  "claude-code": "#D97757",
-  "claude-desktop": "#D97757",
-  codex: "#7A9DFF",
-  antigravity: "#3186FF",
-  vscode: "#0098FF",
+  "claude-code": "var(--brand-claude)",
+  "claude-desktop": "var(--brand-claude)",
+  codex: "var(--brand-codex)",
+  antigravity: "var(--brand-antigravity)",
+  vscode: "var(--brand-vscode)",
 };
 
 const PATHS: Record<string, string> = {

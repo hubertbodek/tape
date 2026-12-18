@@ -4,12 +4,14 @@ import type {
   AgentStatus,
   IndexedEvent,
   ModelState,
+  OcrFrame,
   RecordingMeta,
   RetentionDays,
   SearchResponse,
   SearchResult,
   SettingsPatch,
   SetupReport,
+  StreamLog,
   TapeSettings,
   TitleStatus,
   TranscriptSegment,
@@ -19,12 +21,14 @@ export type {
   AgentStatus,
   IndexedEvent,
   ModelState,
+  OcrFrame,
   RecordingMeta,
   RetentionDays,
   SearchResponse,
   SearchResult,
   SettingsPatch,
   SetupReport,
+  StreamLog,
   TapeSettings,
   TitleStatus,
   TranscriptSegment,
@@ -47,8 +51,12 @@ export interface AgentList {
 
 async function get<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
-  const body = await res.json();
-  if (!res.ok) throw new Error((body as { error?: string }).error ?? `HTTP ${res.status}`);
+  // A proxy or a crashed handler can answer with an empty or HTML body: say what failed, not "Unexpected end of JSON input".
+  const body: unknown = await res.json().catch(() => {
+    if (res.ok) throw new Error(`The daemon sent a response that is not JSON (${path})`);
+    return {};
+  });
+  if (!res.ok) throw new Error((body as { error?: string }).error ?? `HTTP ${res.status} ${res.statusText}`.trim());
   return body as T;
 }
 
@@ -64,6 +72,9 @@ const daemonApi = {
     get<SearchResponse>(`/api/search?q=${encodeURIComponent(query)}`, {
       signal,
     }),
+  ocr: (id: string, signal?: AbortSignal) => get<OcrFrame[]>(`/api/recordings/${id}/ocr`, { signal }),
+  /** What get_recording answers for the recording's ref, in estimated tokens. */
+  tokens: (id: string, signal?: AbortSignal) => get<{ tokens: number }>(`/api/recordings/${id}/tokens`, { signal }),
   rename: (id: string, title: string) =>
     get<RecordingMeta>(`/api/recordings/${id}`, {
       method: "PATCH",
@@ -104,7 +115,10 @@ const daemonApi = {
       body: JSON.stringify(model ? { model } : {}),
     }),
   videoUrl: (id: string) => `/api/recordings/${id}/video`,
-  posterUrl: (id: string) => `/api/recordings/${id}/poster.jpg`,
+  /** A screenshot's poster is made again with each save: its `revision` makes an open library fetch the new one. */
+  posterUrl: (id: string, revision?: number) => `/api/recordings/${id}/poster.jpg${revision === undefined ? "" : `?v=${revision}`}`,
+  /** A screenshot's picture with its annotations. `revision` grows with each save, so an edited picture is fetched again. */
+  imageUrl: (id: string, revision = 1) => `/api/recordings/${id}/image.png?v=${revision}`,
 };
 
 // On the dev server, `?data=<name>` swaps the daemon for a fixture (src/dev). The branch is dropped from production builds.

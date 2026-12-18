@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { embeddingModels, ollamaEmbedder } from "../src/core/embeddings.ts";
-import { buildChunks, ftsQuery, indexFile, SearchIndex, searchRecordings, TITLE_AT, textHash } from "../src/core/search.ts";
+import { buildChunks, ftsQuery, indexFile, SearchIndex, searchRecordings, TITLE_AT, textHash } from "../src/core/search-index.ts";
 import { indexEvents, RecordingStore } from "../src/core/store.ts";
 import type { CapturedEvent, RecordingMeta, TranscriptSegment } from "../src/core/types.ts";
 import { createIndexer, type Indexer } from "../src/daemon/indexer.ts";

@@ -6,14 +6,21 @@
 # PATH has no checkout and no Homebrew, and a fake HOME. It runs under sandbox-exec with
 # <run>/no-homebrew.sb (written by launch.sh), as on a Mac without Homebrew. Writes <run>/daemon.pid;
 # appends to daemon.log.
+# Like Daemon.swift it passes TAPE_APP_BINARY, the app's own binary for `Tape --ocr`, here through a
+# probe (<run>/bin/Tape) that logs each call to <run>/ocr-calls.log and then runs that binary, so the
+# journey sees the daemon used it. TAPE_VERIFY_OCR=0 in the caller's environment gives the daemon TAPE_OCR=0.
 start_app_daemon() {
   local run="$1" app="$2" port="$3" model="$4" vad="$5"
+  mkdir -p "$run/bin"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>%q\nexec %q "$@"\n' "$run/ocr-calls.log" "$app/Contents/MacOS/Tape" >"$run/bin/Tape"
+  chmod +x "$run/bin/Tape"
   (
     local res="$app/Contents/Resources" helpers="$app/Contents/Helpers"
     cd "$res"
     env -i HOME="$run/fake-home" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" PATH="$helpers:/usr/bin:/bin:/usr/sbin:/sbin" \
       TAPE_HOME="$run/home" TAPE_PORT="$port" TAPE_URL="http://localhost:$port" \
-      TAPE_WHISPER_MODEL="$model" TAPE_VAD_MODEL="$vad" \
+      TAPE_WHISPER_MODEL="$model" TAPE_VAD_MODEL="$vad" TAPE_APP_BINARY="$run/bin/Tape" \
+      ${TAPE_VERIFY_OCR:+TAPE_OCR="$TAPE_VERIFY_OCR"} \
       nohup /usr/bin/sandbox-exec -f "$run/no-homebrew.sb" "$helpers/node" "$res/daemon/main.mjs" >>"$run/daemon.log" 2>&1 &
     echo $! >"$run/daemon.pid"
   )

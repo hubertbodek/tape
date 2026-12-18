@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { recordingRef } from "@tape/daemon/refs";
+import { matchScreenText } from "@tape/daemon/search";
 import { CheckIcon, CopyIcon, SearchIcon, XIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -10,16 +10,19 @@ import { Item } from "@/components/ui/item";
 import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Toggle } from "@/components/ui/toggle";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { api, type IndexedEvent, type Recording as Meta, type TranscriptSegment } from "../api.ts";
+import { api, type IndexedEvent, type OcrFrame, type Recording as Meta, type StreamLog, type TranscriptSegment } from "../api.ts";
 import { CopyButton } from "../CopyButton.tsx";
 import { clock, count, durationClock } from "../format.ts";
 import { Header } from "../Header.tsx";
+import { StatusBadge } from "../StatusBadge.tsx";
 import { native } from "../native.ts";
-import { useEvents, useRecording, useTranscript, useRename } from "../queries.ts";
+import { RefTokens } from "../RefTokens.tsx";
+import { useEvents, useOcr, useRecording, useTranscript, useRename } from "../queries.ts";
 import {
   noFocusOnPress,
   RATES,
@@ -45,7 +48,14 @@ type SayRow = {
   text: string;
   index?: undefined;
 };
-type Row = IndexedEvent | SayRow;
+/** A keyframe whose on-screen text (OCR) matches the filter: terminals and native apps have no events to find. */
+type ScreenRow = {
+  kind: "screen";
+  ms: number;
+  text: string;
+  index?: undefined;
+};
+type Row = IndexedEvent | SayRow | ScreenRow;
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "timeline", label: "Timeline" },
@@ -56,12 +66,13 @@ const TABS: { id: Tab; label: string }[] = [
 
 const failed = (e: Row) => e.kind === "network" && (!!e.error || e.status === 0 || (e.status ?? 0) >= 400);
 const isError = (e: Row) => e.kind === "console" && e.level === "error";
-const keyOf = (e: Row) => (e.kind === "say" ? `s${e.ms}` : `e${e.index}`);
+const keyOf = (e: Row) => (e.kind === "say" ? `s${e.ms}` : e.kind === "screen" ? `o${e.ms}` : `e${e.index}`);
 const canOpen = (e: Row) => e.kind === "network" || e.kind === "console" || e.kind === "click" || e.kind === "input";
 
 // Stable empties, so the memos below do not recompute on every render while the lists load.
 const NO_EVENTS: IndexedEvent[] = [];
 const NO_SEGMENTS: TranscriptSegment[] = [];
+const NO_SCREEN: OcrFrame[] = [];
 
 function rowsFor(tab: Tab, events: IndexedEvent[], transcript: TranscriptSegment[]): Row[] {
   const say: SayRow[] = transcript.map((s) => ({
@@ -90,8 +101,10 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   const transcriptQuery = useTranscript(id);
   const events = eventsQuery.data ?? NO_EVENTS;
   const transcript = transcriptQuery.data ?? NO_SEGMENTS;
-  // "Nothing here." only once both lists have arrived, so it never flashes before the rows.
-  const loaded = eventsQuery.isSuccess && transcriptQuery.isSuccess;
+  const screen = useOcr(id).data ?? NO_SCREEN;
+  // The rows, their counts and "Nothing here." wait for both lists (or their failure): voiceover rows interleave with
+  // the events by time, so drawing the events first would push rows apart when the transcript lands.
+  const loaded = !eventsQuery.isPending && !transcriptQuery.isPending;
   const [tab, setTab] = useState<Tab>("timeline");
   const [needle, setNeedle] = useState("");
   const [failedOnly, setFailedOnly] = useState(false);
@@ -120,10 +133,18 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
 
   const rows = useMemo(() => {
     const q = needle.trim().toLowerCase();
-    return rowsFor(tab, events, transcript).filter(
+    const matched: Row[] = rowsFor(tab, events, transcript).filter(
       (e) => (!q || JSON.stringify(e).toLowerCase().includes(q)) && (!failedOnly || failed(e) || isError(e)),
     );
-  }, [tab, events, transcript, needle, failedOnly]);
+    // Screen text joins the timeline only while filtering: unfiltered, every keyframe would be a row.
+    if (!q || tab !== "timeline" || failedOnly) return matched;
+    const onScreen: ScreenRow[] = matchScreenText(screen, q).map((m) => ({
+      kind: "screen",
+      ms: m.ms,
+      text: m.line,
+    }));
+    return onScreen.length ? [...matched, ...onScreen].sort((a, b) => a.ms - b.ms) : matched;
+  }, [tab, events, transcript, screen, needle, failedOnly]);
 
   // One "current" event: the last one at or before the playhead. Voiceover rows light up while spoken.
   const currentKey = useMemo(() => {
@@ -141,6 +162,10 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   }, []);
 
   const playable = !!meta && (meta.status === "ready" || meta.status === "processing");
+  // Most pages open on a recording that plays, so while meta loads the page takes that shape: the controls, the tape
+  // and the panel's buttons hold their space (inert) instead of pushing the panel down when meta arrives.
+  const loading = !meta && !metaQuery.isError;
+  const shaped = playable || loading;
   // Math.max(...events) overflows the call stack past ~100k arguments; a long recording can have that many events.
   const lastMs = () =>
     Math.max(
@@ -330,9 +355,8 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
     const frame1 = requestAnimationFrame(() => {
       frame2 = requestAnimationFrame(() => {
         const row = document.querySelector<HTMLElement>(`.v-panel [data-key="${pendingScrollKey}"]`);
-        const box = row?.closest<HTMLElement>("[data-slot=tabs-content]");
-        if (!row || !box) return;
-        box.scrollTop = Math.max(0, row.offsetTop - box.offsetTop - box.clientHeight * 0.25);
+        if (!row?.closest("[role=tabpanel]")) return;
+        scrollRowTo(row, 0.25);
         setPendingScrollKey(null);
       });
     });
@@ -343,14 +367,15 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   }, [pendingScrollKey, playable, viewPanel, tab, rows]);
 
   // While playing, keep the current row in view in the side panel (its own scroll, never the page).
+  // A hidden panel has no layout to scroll: catch up when it opens again.
   useEffect(() => {
-    if (player.paused || !currentKey) return;
+    if (player.paused || !currentKey || (playable && !viewPanel)) return;
     const row = document.querySelector<HTMLElement>(`.v-panel [data-key="${currentKey}"]`);
-    const box = row?.closest<HTMLElement>("[data-slot=tabs-content]");
+    const box = row?.closest<HTMLElement>("[role=tabpanel]");
     if (!row || !box) return;
-    const top = row.offsetTop - box.offsetTop;
-    if (top < box.scrollTop + 20 || top > box.scrollTop + box.clientHeight - 80) box.scrollTop = Math.max(0, top - box.clientHeight * 0.3);
-  }, [currentKey, player.paused]);
+    const top = rowTop(row, box);
+    if (top < box.scrollTop + 20 || top > box.scrollTop + box.clientHeight - 80) return scrollRowTo(row, 0.3);
+  }, [currentKey, player.paused, playable, viewPanel]);
 
   const seek = useCallback((e: Row) => {
     if (video.current) video.current.currentTime = Math.max(0, e.ms / 1000 - 0.3);
@@ -370,7 +395,10 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
     const map = new Map<string, string>();
     if (!meta || meta.status !== "ready" || !eventsQuery.isSuccess || eventsQuery.isPlaceholderData || eventsQuery.isFetching) return map;
     for (const e of rows) {
-      map.set(keyOf(e), e.kind === "say" ? recordingRef(meta, { atMs: e.ms }) : recordingRef(meta, { eventIndex: e.index }));
+      map.set(
+        keyOf(e),
+        e.kind === "say" || e.kind === "screen" ? recordingRef(meta, { atMs: e.ms }) : recordingRef(meta, { eventIndex: e.index }),
+      );
     }
     return map;
   }, [meta, rows, eventsQuery.isSuccess, eventsQuery.isPlaceholderData, eventsQuery.isFetching]);
@@ -394,14 +422,14 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   // The stage takes the recording's shape before the video's metadata arrives, so nothing below it jumps.
   // Without one, 16:10 is the shape of a Mac display, which is what Tape records.
   const ratio = meta?.video?.width && meta.video.height ? meta.video.width / meta.video.height : 16 / 10;
-  const tape = playable ? view.tape : "tracks";
+  const tape = shaped ? view.tape : "tracks";
   // Over the picture in full screen the controls use the dark tokens, whatever the theme.
   const floating = view.mode === "full" && tape !== "expanded";
   return (
     <div
       className="viewer"
       data-mode={view.mode}
-      data-panel={!playable || view.panel ? 1 : 0}
+      data-panel={!shaped || view.panel ? 1 : 0}
       data-tape={tape}
       data-idle={idle || undefined}
       style={{ "--ratio": ratio } as CSSProperties}
@@ -417,18 +445,15 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
           ) : (
             // The recording's ref and its facts: what it is, when it was made and how. The title row below stays the title's.
             <span className="flex min-w-0 items-baseline gap-3">
-              <span className="shrink-0 type-code text-muted-foreground" title={meta?.ref}>
+              <span className="min-w-0 truncate type-code text-muted-foreground max-sm:hidden" title={meta?.ref}>
                 {meta ? (meta.number != null ? `tape://${meta.number}` : `tape://r/${id}`) : id}
               </span>
               {meta && <Facts meta={meta} className="min-w-0 max-md:hidden" />}
             </span>
           )}
           <span className="flex-1" />
-          {meta && meta.status !== "ready" && (
-            <Badge variant={meta.status === "processing" ? "warning" : meta.status === "recording" ? "record" : "destructive"}>
-              {meta.status}
-            </Badge>
-          )}
+          {meta && meta.status !== "ready" && <StatusBadge status={meta.status} compact />}
+          {meta && <RefTokens meta={meta} />}
           <CopyButton text={meta?.ref ?? ""} title={meta?.ref} disabled={!meta} onMouseDown={noFocusOnPress}>
             Copy ref<span className="max-sm:hidden"> for agent</span>
           </CopyButton>
@@ -450,7 +475,7 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
           </Alert>
         )}
         {meta?.status === "recording" && (
-          <div className="flex min-h-48 items-center justify-center border border-dashed p-6 text-center type-body-sm text-muted-foreground">
+          <div className="flex min-h-48 items-center justify-center rounded-lg border border-dashed p-6 text-center type-body-sm text-muted-foreground">
             Recording in progress. The video appears here when it stops.
           </div>
         )}
@@ -485,14 +510,9 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
             <b className="truncate type-heading">{title}</b>
             {meta && <Facts meta={meta} short className="max-w-1/2 shrink-0 max-md:hidden" />}
             <span className="flex-1" />
-            <button
-              type="button"
-              className="inline-flex shrink-0 items-center gap-2 type-tag text-muted-foreground hover:text-foreground"
-              onMouseDown={noFocusOnPress}
-              onClick={view.toggleFull}
-            >
+            <Button variant="ghost" size="sm" onMouseDown={noFocusOnPress} onClick={view.toggleFull}>
               Exit full screen <Kbd>Esc</Kbd>
-            </button>
+            </Button>
           </div>
           {hud && (
             <div className="v-hud dark type-counter" role="status" data-slot="hud">
@@ -502,8 +522,8 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
         </section>
       )}
 
-      {playable && (
-        <div className={cn("v-ctl", floating && "dark")}>
+      {shaped && (
+        <div className={cn("v-ctl", floating && "dark")} inert={loading}>
           <Transport
             player={player}
             view={view}
@@ -542,13 +562,13 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
                 // Equal widths: a count arriving or growing does not push the other tabs along.
                 <TabsTrigger key={t.id} value={t.id} className="flex-1">
                   {t.label}
-                  {counts[t.id] > 0 && <span className="type-tag text-muted-foreground">{count(counts[t.id])}</span>}
+                  {loaded && counts[t.id] > 0 && <span className="type-tag text-muted-foreground">{count(counts[t.id])}</span>}
                 </TabsTrigger>
               ))}
             </TabsList>
-            {playable && (
+            {shaped && (
               <Tip label="Hide side panel" keys={["P"]}>
-                <Button variant="ghost" size="icon-sm" aria-label="Hide side panel" onClick={view.togglePanel}>
+                <Button variant="ghost" size="icon-sm" aria-label="Hide side panel" disabled={loading} onClick={view.togglePanel}>
                   <XIcon />
                 </Button>
               </Tip>
@@ -567,15 +587,9 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
               </InputGroupAddon>
             </InputGroup>
             {(stats.failed > 0 || stats.errors > 0) && (
-              <Button
-                variant="outline"
-                aria-pressed={failedOnly}
-                className="type-tag text-destructive hover:text-destructive aria-pressed:border-destructive aria-pressed:bg-destructive/15"
-                onMouseDown={noFocusOnPress}
-                onClick={() => setFailedOnly((f) => !f)}
-              >
+              <Toggle variant="destructive" pressed={failedOnly} onMouseDown={noFocusOnPress} onPressedChange={setFailedOnly}>
                 Failed {count(stats.failed + stats.errors)}
-              </Button>
+              </Toggle>
             )}
           </div>
           {TABS.map((t) => (
@@ -592,17 +606,28 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
                 </Empty>
               )}
               {t.id === tab &&
-                rows.map((e) => {
+                loaded &&
+                rows.map((e, i) => {
                   const key = keyOf(e);
                   const now = e.kind === "say" ? nowMs >= e.ms && nowMs < e.end : key === currentKey;
-                  return <EventRow key={key} e={e} rowRef={rowRefs.get(key)} now={now} open={open.has(key)} onSeek={seek} />;
+                  return (
+                    <EventRow
+                      key={key}
+                      e={e}
+                      eager={i < EAGER_ROWS}
+                      rowRef={rowRefs.get(key)}
+                      now={now}
+                      open={open.has(key)}
+                      onSeek={seek}
+                    />
+                  );
                 })}
             </TabsContent>
           ))}
         </Tabs>
       </aside>
 
-      {playable && tape === "expanded" && (
+      {shaped && tape === "expanded" && (
         <TapeDock
           durationMs={durationMs}
           events={events}
@@ -613,6 +638,8 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
           zoom={view.zoom}
           stats={stats}
           onZoom={view.setZoom}
+          follow={view.follow}
+          onFollow={view.setFollow}
           onSeek={seekTo}
           onCollapse={view.toggleTape}
         />
@@ -622,10 +649,38 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   );
 }
 
+/** More rows than the tallest panel shows at 31px each; past them, content-visibility skips the rest. */
+const EAGER_ROWS = 40;
+
+/** Where `row` starts in its panel's scrolled content. */
+function rowTop(row: HTMLElement, box: HTMLElement): number {
+  return row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+}
+
+/**
+ * Scrolls the side panel's list (never the page) so `row` sits `at` (0–1) of the way down it. Rows off screen skip
+ * layout (content-visibility) at a 31px guess, so the row moves once the rows around it render: aim again for a few
+ * frames until it holds still. Returns a cancel.
+ */
+function scrollRowTo(row: HTMLElement, at: number): () => void {
+  const box = row.closest<HTMLElement>("[role=tabpanel]");
+  let frame = 0;
+  let tries = 0;
+  const aim = () => {
+    if (!box || !row.isConnected) return;
+    const want = Math.max(0, rowTop(row, box) - box.clientHeight * at);
+    if (Math.abs(box.scrollTop - want) < 1) return;
+    box.scrollTop = want;
+    if (++tries < 5) frame = requestAnimationFrame(aim);
+  };
+  aim();
+  return () => cancelAnimationFrame(frame);
+}
+
 /** The title field, at its loaded height. */
 function TitleSkeleton() {
   return (
-    <div className="flex h-[30px] items-center" aria-hidden="true">
+    <div className="flex h-[calc(1.75rem+2px)] items-center" aria-hidden="true">
       <Skeleton className="h-5 w-2/3 max-w-96" />
     </div>
   );
@@ -654,7 +709,6 @@ function TitleInput({ meta }: { meta: Meta }) {
   const field = useRef<HTMLInputElement>(null);
   return (
     <Tooltip
-      delay={400}
       onOpenChange={(open, details) => {
         const el = field.current;
         if (open && (!el || el === document.activeElement || el.scrollWidth <= el.clientWidth)) details.cancel();
@@ -667,7 +721,8 @@ function TitleInput({ meta }: { meta: Meta }) {
           aria-label="Recording title"
           placeholder="Untitled recording"
           dir="auto"
-          className="-ml-2 h-[30px] w-[calc(100%+0.5rem)] truncate border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input md:type-title! dark:bg-transparent"
+          // oxlint-disable-next-line shadcn/no-restyle -- the title edits in place: it reads as the heading until hovered or focused
+          className="-ml-2 h-[calc(1lh+0.25rem+2px)] w-[calc(100%+0.5rem)] truncate border-transparent bg-transparent px-2 py-0.5 type-title! not-focus-visible:not-hover:shadow-none hover:border-input md:type-title! dark:bg-transparent"
           maxLength={200}
           value={value}
           onFocus={() => setDraft((d) => d ?? saved)}
@@ -760,11 +815,10 @@ function EventCopyButton({ text }: { text: string }) {
   return (
     <span className="absolute top-1 right-1.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
       <Button
-        variant="ghost"
         size="icon-xs"
         aria-label={`Copy ${text}`}
         title={`Copy ${text}`}
-        className="bg-muted/90 text-muted-foreground hover:bg-muted hover:text-foreground"
+        variant="secondary"
         onMouseDown={noFocusOnPress}
         onClick={copy}
       >
@@ -776,12 +830,15 @@ function EventCopyButton({ text }: { text: string }) {
 
 const EventRow = memo(function EventRow({
   e,
+  eager,
   rowRef,
   now,
   open,
   onSeek,
 }: {
   e: Row;
+  /** One of the first rows, which open on screen: laid out at once, not at the 31px guess. */
+  eager: boolean;
   rowRef?: string;
   now: boolean;
   open: boolean;
@@ -796,14 +853,16 @@ const EventRow = memo(function EventRow({
           ? "text-warning"
           : "text-muted-foreground";
   return (
-    // content-visibility skips layout and paint for rows off screen: a long recording has thousands of them.
+    // content-visibility skips layout and paint for rows off screen: a long recording has thousands of them. The first
+    // rows skip it: they open on screen, and laid out at the 31px guess first they would push the rest down a frame later.
     <div
       data-event={e.kind}
       data-key={keyOf(e)}
       data-ref={rowRef}
       className={cn(
-        "group relative border-b [contain-intrinsic-size:auto_31px] [content-visibility:auto]",
-        now && "bg-record/10 shadow-[inset_2px_0_0_var(--record)]",
+        "group relative border-b",
+        !eager && "[contain-intrinsic-size:auto_31px] [content-visibility:auto]",
+        now && "bg-record/10 before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-record",
       )}
     >
       <Item
@@ -834,6 +893,7 @@ const EventRow = memo(function EventRow({
             }}
           />
         }
+        // oxlint-disable-next-line shadcn/no-restyle -- a dense, borderless event row: three grid columns and room for the copy button
         className="grid grid-cols-[52px_62px_minmax(0,1fr)] items-baseline gap-1.5 border-0 py-1.5 pr-8 pl-2.5 text-left hover:bg-muted"
       >
         <span className="type-tag text-muted-foreground" title={e.index != null ? `#${e.index}` : undefined}>
@@ -848,8 +908,8 @@ const EventRow = memo(function EventRow({
         </span>
       </Item>
       {rowRef && <EventCopyButton text={rowRef} />}
-      {open && e.kind !== "say" && (
-        <div className="mx-2.5 mb-2 max-h-[340px] overflow-auto border bg-background px-2.5 py-2 type-code whitespace-pre-wrap wrap-anywhere">
+      {open && e.kind !== "say" && e.kind !== "screen" && (
+        <div className="mx-2.5 mb-2 max-h-[340px] overflow-auto rounded-md border bg-background px-2.5 py-2 type-code whitespace-pre-wrap wrap-anywhere">
           <Detail e={e} />
         </div>
       )}
@@ -858,7 +918,7 @@ const EventRow = memo(function EventRow({
 });
 
 // Chrome's resource types run up to 18 characters ("cspviolationreport"); the kind column fits about eight.
-const RESOURCE_LABEL: Record<string, string> = {
+export const RESOURCE_LABEL: Record<string, string> = {
   document: "page",
   stylesheet: "css",
   eventsource: "sse",
@@ -870,15 +930,18 @@ const RESOURCE_LABEL: Record<string, string> = {
 };
 
 function kindTitle(e: Row): string | undefined {
-  return e.kind === "network" ? e.resourceType : undefined;
+  return e.kind === "network" ? (e.stream && e.resourceType === "fetch" ? "fetch (event stream)" : e.resourceType) : undefined;
 }
 
 function kindLabel(e: Row): string {
   switch (e.kind) {
     case "say":
       return "voice";
+    case "screen":
+      return "screen";
     case "network":
-      return RESOURCE_LABEL[e.resourceType] ?? e.resourceType;
+      // An event stream read with fetch reads as SSE too; the title keeps "fetch".
+      return e.stream && e.resourceType === "fetch" ? "sse" : (RESOURCE_LABEL[e.resourceType] ?? e.resourceType);
     case "console":
       return e.level;
     case "navigation":
@@ -903,11 +966,18 @@ function Summary({ e }: { e: Row }) {
   switch (e.kind) {
     case "say":
       return <>“{e.text}”</>;
+    case "screen":
+      return <span className="type-code">{e.text}</span>;
     case "network":
       return (
         <>
           <span className={cn("mr-1.5 type-code", failed(e) ? "text-destructive" : "text-success")}>{e.error ?? e.status ?? "…"}</span>
           {e.method} <span className="type-code">{shortUrl(e.url)}</span>
+          {e.stream && (
+            <span className="ml-1.5 type-code text-muted-foreground">
+              {count(e.stream.total)} {e.stream.total === 1 ? "message" : "messages"}
+            </span>
+          )}
         </>
       );
     case "console":
@@ -926,6 +996,7 @@ function Summary({ e }: { e: Row }) {
       return (
         <>
           {e.text ? `“${e.text}” ` : ""}
+          {e.component?.name ? <span className="type-code">{`<${e.component.name}>`} </span> : null}
           <span className="type-code text-muted-foreground">{e.selector}</span>
         </>
       );
@@ -971,12 +1042,65 @@ function status(e: Extract<IndexedEvent, { kind: "network" }>): string {
   return [head, e.durationMs != null && `${Math.round(e.durationMs)} ms`, e.resourceType].filter(Boolean).join(" · ");
 }
 
+type ClickComponent = NonNullable<Extract<IndexedEvent, { kind: "click" }>["component"]>;
+
+/** "BillingCard > SaveButton", outermost first. */
+const componentStack = (c?: ClickComponent) => (c?.stack?.length ? c.stack : c?.name ? [c.name] : []).join(" > ") || undefined;
+
+/** "src/views/Billing.tsx:142:9" */
+const sourceLabel = (c?: ClickComponent) => {
+  const s = c?.source;
+  return s ? `${s.file}${s.line ? `:${s.line}${s.column ? `:${s.column}` : ""}` : ""}` : undefined;
+};
+const ARROW = { in: "↓", out: "↑", info: "·" } as const;
+const DIRECTION = { in: "received", out: "sent", info: "connection" } as const;
+
+function closing(log: StreamLog): string {
+  if (log.closedAt == null) return "Still open when the recording stopped";
+  return ["Closed", log.closeCode, log.closeReason].filter((v) => v != null && v !== "").join(" ");
+}
+
+/** An SSE stream's or WebSocket's messages, on the recording clock, with ↓ received and ↑ sent. */
+function Messages({ e }: { e: Extract<IndexedEvent, { kind: "network" }> }) {
+  const log = e.stream!;
+  const title = `Messages (${count(log.total)}${log.dropped ? `, ${count(log.dropped)} past the capture limit not kept` : ""})`;
+  return (
+    <Block title={title}>
+      <ol aria-label="Messages" className="m-0 list-none p-0">
+        {log.messages.map((m, i) => (
+          <li
+            key={i}
+            data-dir={m.dir}
+            className={cn(
+              "grid grid-cols-[52px_14px_minmax(0,1fr)] gap-1 border-b border-dashed py-0.5 last:border-0",
+              m.dir === "info" && "text-muted-foreground",
+            )}
+          >
+            <span className="text-muted-foreground">{clock(e.ms + (m.t - e.t))}</span>
+            <span aria-label={DIRECTION[m.dir]} title={DIRECTION[m.dir]} className={m.dir === "out" ? "text-primary" : undefined}>
+              {ARROW[m.dir]}
+            </span>
+            <span className="wrap-anywhere">
+              {m.event && m.event !== "message" && <b className="mr-1.5 font-medium">{m.event}</b>}
+              {m.id && <span className="mr-1.5 text-muted-foreground">id {m.id}</span>}
+              {m.data}
+              {m.truncated && m.size != null && <span className="ml-1.5 text-muted-foreground">(cut, {count(m.size)} B in all)</span>}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <span className="mt-1 block text-muted-foreground">{closing(log)}</span>
+    </Block>
+  );
+}
+
 function Detail({ e }: { e: IndexedEvent }) {
   if (e.kind === "network") {
     return (
       <>
         <Block title="URL">{`${e.method} ${e.url}`}</Block>
         <Block title="Status">{status(e)}</Block>
+        {e.stream && <Messages e={e} />}
         <Block title="Request body">{pretty(e.requestBody)}</Block>
         <Block title={e.responseBodyTruncated ? "Response body (truncated)" : "Response body"}>{pretty(e.responseBody)}</Block>
         <Block title="Request headers">{headers(e.requestHeaders)}</Block>
@@ -995,6 +1119,8 @@ function Detail({ e }: { e: IndexedEvent }) {
   }
   return (
     <>
+      {e.kind === "click" && <Block title="Component">{componentStack(e.component)}</Block>}
+      {e.kind === "click" && <Block title="Source">{sourceLabel(e.component)}</Block>}
       <Block title="Page">{e.pageUrl}</Block>
       {"selector" in e && <Block title="Selector">{e.selector}</Block>}
     </>

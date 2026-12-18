@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// Agent stop hook: before an agent ends its turn, check that the open PR for the
-// current branch is linked to its GitHub issue and that the issue's status
+// Agent stop hook: before an agent ends its turn, check the open PR for the
+// current branch: its description follows .github/pull_request_template.md
+// (scripts/pr-body.mjs), it is linked to its GitHub issue, and the issue's status
 // matches the PR. If not, send the agent back with the exact fix.
 //
 // Wired as a Stop hook in .claude/settings.json and .codex/hooks.json. Both read
 // {"decision":"block","reason":"..."} on stdout as "continue with this prompt".
 //
-// PRs without an issue are fine: the hook only speaks up when the PR title
+// PRs without an issue skip the issue checks: those speak up only when the PR title
 // (`feat(#39): ...`) or branch name (`issue-39`) names an issue.
 //
 // Fails open: no PR, no `gh`, offline, any error -> exit 0 and stay silent.
@@ -15,6 +16,8 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+
+import { checkPrBody } from "./pr-body.mjs";
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
@@ -96,7 +99,7 @@ function main() {
   if (!prNumber && (!branch || branch === "main" || branch === "master")) return;
 
   const issueField = (n) => `i${n}: issueOrPullRequest(number: ${n}) { __typename ... on Issue { state status { name } } }`;
-  const prFields = `number title state isDraft headRefName
+  const prFields = `number title body state isDraft headRefName
     closingIssuesReferences(first: 20) { nodes { number state status { name } } }`;
   const selectPr = prNumber
     ? `pullRequest(number: ${Number(prNumber)}) { ${prFields} }`
@@ -128,10 +131,15 @@ function main() {
     for (const n of unseen) remember(n, more[`i${n}`]);
   }
 
-  const problems = findProblems(pr, issues);
-  if (problems.length === 0) return;
+  const sections = [
+    ["fix the PR description (AGENTS.md → PR descriptions)", checkPrBody(pr.body)],
+    ["sync the GitHub issue (AGENTS.md → Issues and PRs)", findProblems(pr, issues)],
+  ].filter(([, problems]) => problems.length > 0);
+  if (sections.length === 0) return;
 
-  const reason = ["Before you finish, sync the GitHub issue (AGENTS.md → Issues and PRs):", ...problems.map((p) => `- ${p}`)].join("\n");
+  const reason = sections
+    .map(([what, problems]) => [`Before you finish, ${what} on PR #${pr.number}:`, ...problems.map((p) => `- ${p}`)].join("\n"))
+    .join("\n\n");
   if (flag("--print")) console.log(reason);
   else console.log(JSON.stringify({ decision: "block", reason }));
 }

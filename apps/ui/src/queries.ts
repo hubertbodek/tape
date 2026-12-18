@@ -16,6 +16,7 @@ import {
   type TapeSettings,
   type TitleStatus,
 } from "./api.ts";
+import { native, type CaptureHotkey } from "./native.ts";
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -36,12 +37,16 @@ export const keys = {
   events: (id: string, phase?: "live" | "final") =>
     phase ? (["recording", id, "events", phase] as const) : (["recording", id, "events"] as const),
   transcript: (id: string) => ["recording", id, "transcript"] as const,
+  ocr: (id: string) => ["recording", id, "ocr"] as const,
+  tokens: (id: string) => ["recording", id, "tokens"] as const,
   agents: ["agents"] as const,
   setup: ["setup"] as const,
   titles: ["titles"] as const,
   settings: ["settings"] as const,
   /** Prefix of every library search; a recording that changes or leaves invalidates them all. */
   search: (query?: string) => (query === undefined ? (["search"] as const) : (["search", query] as const)),
+  /** Asked of the Tape app, not the daemon. */
+  captureHotkey: ["native", "captureHotkey"] as const,
 };
 
 // Events and transcripts reach 100k rows. Structural sharing would deep-compare them on every refetch,
@@ -78,7 +83,14 @@ export function useRecordings(): Recording[] | null {
 
 /** One recording's meta. Pass null to read nothing. */
 export function useRecording(id: string | null) {
-  return useQuery({ ...recordingQuery(id ?? ""), enabled: !!id });
+  const qc = useQueryClient();
+  return useQuery({
+    ...recordingQuery(id ?? ""),
+    enabled: !!id,
+    // Opened from the library, the list already holds this meta: the page takes the recording's shape at once
+    // (its video's ratio, its status) instead of a 16:10 guess that changes when the fetch answers.
+    placeholderData: () => qc.getQueryData<Recording[]>(keys.recordings)?.find((r) => r.id === id),
+  });
 }
 
 export function useEvents(id: string, status?: RecordingMeta["status"]) {
@@ -113,6 +125,28 @@ export function useSearch(query: string) {
   });
 }
 
+/** The text on screen at each keyframe (empty without OCR). Refetched with the recording when processing ends. */
+export function useOcr(id: string) {
+  return useQuery({
+    queryKey: keys.ocr(id),
+    queryFn: ({ signal }) => api.ocr(id, signal),
+    ...bulk,
+  });
+}
+
+/**
+ * What get_recording answers for the recording's ref, in estimated tokens. Counted once the recording is processed:
+ * before that its overview still changes. Refetched with the recording.
+ */
+export function useRefTokens(id: string, status?: RecordingMeta["status"]) {
+  return useQuery({
+    queryKey: keys.tokens(id),
+    queryFn: ({ signal }) => api.tokens(id, signal),
+    enabled: status === "ready",
+    select: (d) => d.tokens,
+  });
+}
+
 /** Agent connections can change outside Tape (a config edited by hand), so each open shows the cache and rechecks. */
 export function useAgents() {
   return useQuery({
@@ -143,7 +177,13 @@ export function useModelDownload() {
   });
 }
 
+/**
+ * Writes newer model states, from the stream or the Download button, into the report. A report poll still out was
+ * sent before them and would answer with older ones (a failed download showing again after Download was pressed), so
+ * it is cancelled first; the next poll asks again.
+ */
 function setModels(qc: QueryClient, models: ModelState[]) {
+  void qc.cancelQueries({ queryKey: keys.setup });
   qc.setQueryData<SetupReport>(keys.setup, (r) => r && { ...r, models });
 }
 
@@ -240,6 +280,29 @@ export function useSaveSettings() {
   return useMutation({
     mutationFn: (patch: SettingsPatch) => api.saveSettings(patch),
     onSuccess: (settings) => qc.setQueryData(keys.settings, settings),
+  });
+}
+
+/** The app's screenshot shortcut. Only read where the app can answer (canSetCaptureHotkey). */
+export function useCaptureHotkey({ enabled = true } = {}) {
+  return useQuery({
+    queryKey: keys.captureHotkey,
+    queryFn: () => native.captureHotkey(),
+    enabled,
+    // The shortcut only changes through the mutation below.
+    staleTime: Infinity,
+  });
+}
+
+/**
+ * Changes the screenshot shortcut: "record" takes the next shortcut typed in the window (Escape keeps the old
+ * one), "reset" goes back to the default. The app answers with the shortcut in use, or rejects with why.
+ */
+export function useChangeCaptureHotkey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (action: "record" | "reset") => (action === "record" ? native.recordCaptureHotkey() : native.resetCaptureHotkey()),
+    onSuccess: (hotkey) => qc.setQueryData<CaptureHotkey | null>(keys.captureHotkey, hotkey),
   });
 }
 

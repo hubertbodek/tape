@@ -6,7 +6,8 @@
   "description": "Stores recordings, runs whisper.cpp and ffmpeg, serves the UI and the MCP server.",
   "exports": {
     "./types": "./src/core/types.ts",
-    "./refs": "./src/core/refs.ts"
+    "./refs": "./src/core/refs.ts",
+    "./search": "./src/core/search.ts"
   },
   "scripts": {
     "start": "node src/daemon/main.ts",
@@ -26,7 +27,9 @@
     "@types/ws": "^8.18.2",
     "esbuild": "^0.28.2",
     "playwright": "^1.57.0",
-    "typescript": "^5.9.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }
 }

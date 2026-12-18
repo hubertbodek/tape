@@ -1,8 +1,10 @@
-import type { CapturedEvent } from "../core/types.ts";
+import { STREAM_MESSAGE_CHARS, StreamBudget } from "../core/stream.ts";
+import type { ClickComponent, StoredEvent, StreamMessage } from "../core/types.ts";
 
 const MAX_BODY = 256 * 1024;
 const MAX_TEXT = 16 * 1024;
-const KINDS = new Set(["network", "console", "navigation", "tab", "click", "input"]);
+const KINDS = new Set(["network", "console", "navigation", "tab", "click", "input", "stream"]);
+const DIRS = new Set(["in", "out", "info"]);
 const LEVELS = new Set(["error", "warn", "info", "log", "debug"]);
 const SECRET_HEADERS = /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-csrf-token|x-xsrf-token)$/i;
 
@@ -25,12 +27,60 @@ function headers(v: unknown): Record<string, string> | undefined {
   return out;
 }
 
+function position(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isInteger(v) && v > 0 && v < 10_000_000 ? v : undefined;
+}
+
+const componentName = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 120) : undefined);
+
+/** Component names and a file location, nothing else: anything else the page put there (props, state) is dropped. */
+function component(v: unknown): ClickComponent | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const c = v as Record<string, unknown>;
+  const name = componentName(c.name);
+  const stack = Array.isArray(c.stack)
+    ? c.stack
+        .map(componentName)
+        .filter((n): n is string => !!n)
+        .slice(-5)
+    : [];
+  const s = c.source && typeof c.source === "object" ? (c.source as Record<string, unknown>) : undefined;
+  const file = s && typeof s.file === "string" ? s.file.trim().slice(0, 1000) : undefined;
+  const source = s && file ? { file, line: position(s.line), column: position(s.column) } : undefined;
+  if (!name && !stack.length && !source) return undefined;
+  return { name, stack: stack.length ? stack : undefined, source };
+}
+
+function messages(v: unknown): StreamMessage[] {
+  if (!Array.isArray(v)) return [];
+  const out: StreamMessage[] = [];
+  for (const item of v.slice(0, 500)) {
+    if (!item || typeof item !== "object") continue;
+    const m = item as Record<string, unknown>;
+    const t = num(m.t);
+    if (t === undefined || typeof m.dir !== "string" || !DIRS.has(m.dir)) continue;
+    const raw = typeof m.data === "string" ? m.data : (str(m.data, STREAM_MESSAGE_CHARS + 1) ?? "");
+    out.push({
+      t,
+      dir: m.dir as StreamMessage["dir"],
+      event: str(m.event, 100),
+      id: str(m.id, 200),
+      data: raw.slice(0, STREAM_MESSAGE_CHARS),
+      size: num(m.size),
+      truncated: m.truncated === true || raw.length > STREAM_MESSAGE_CHARS || undefined,
+      binary: m.binary === true || undefined,
+    });
+  }
+  return out;
+}
+
 /**
  * The extension runs inside arbitrary web pages, so its events are untrusted input:
  * keep only known fields, cap sizes, and redact credentials the page may have sent.
+ * `streams` carries one recording's per-connection caps across batches.
  */
-export function sanitizeEvents(raw: unknown[], sourceId?: string): CapturedEvent[] {
-  const out: CapturedEvent[] = [];
+export function sanitizeEvents(raw: unknown[], sourceId?: string, streams = new StreamBudget()): StoredEvent[] {
+  const out: StoredEvent[] = [];
   for (const item of raw.slice(0, 5000)) {
     if (!item || typeof item !== "object") continue;
     const e = item as Record<string, unknown>;
@@ -86,11 +136,33 @@ export function sanitizeEvents(raw: unknown[], sourceId?: string): CapturedEvent
           tag: str(e.tag, 32),
           x: num(e.x),
           y: num(e.y),
+          component: component(e.component),
         });
         break;
       case "input":
         out.push({ ...base, kind: "input", selector: str(e.selector, 500) ?? "", value: str(e.value, 2000) ?? "", tag: str(e.tag, 32) });
         break;
+      case "stream": {
+        const requestId = str(e.requestId, 100);
+        if (!requestId) break;
+        const c = e.closed && typeof e.closed === "object" ? (e.closed as Record<string, unknown>) : undefined;
+        const closedAt = c ? num(c.t) : undefined;
+        const kept = streams.take({ sourceId, tabId: base.tabId, requestId }, messages(e.messages));
+        out.push({
+          t,
+          sourceId,
+          tabId: base.tabId,
+          kind: "stream",
+          requestId,
+          messages: kept.length ? kept : undefined,
+          total: num(e.total),
+          bytes: num(e.bytes),
+          status: num(e.status),
+          error: str(e.error, 1000),
+          closed: c && closedAt !== undefined ? { t: closedAt, code: num(c.code), reason: str(c.reason, 300) } : undefined,
+        });
+        break;
+      }
     }
   }
   return out;
