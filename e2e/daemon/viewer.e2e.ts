@@ -147,6 +147,28 @@ describe("viewer", () => {
     await seekedTo(browser, 5);
   });
 
+  test("/open?ref=…/@0:07.050-0:07.300 opens the recording with that range selected, to the millisecond", async ({
+    app,
+    browser,
+    request,
+    recording,
+    screen,
+  }) => {
+    const { ref } = await stored(request, recording);
+    // The 500 from the save at 7.05 s and the console error at 7.3 s: one second, so the ends keep milliseconds.
+    const range = `${refBase(ref)}/@0:07.050-0:07.300`;
+    await browser.addInitScript(recordSeeks);
+
+    await app.open(`/open?ref=${encodeURIComponent(range)}`);
+
+    await expect(screen.getByRole("combobox", "Start")).toContainText("0:07.050");
+    await expect(screen.getByRole("combobox", "End")).toContainText("0:07.300");
+    await expect(browser.locator("[data-slot=range-ref]")).toHaveText(range);
+    await expect(browser.locator("[data-event][data-in-range]")).toHaveCount(2);
+    expect(await videoReady(browser)).toBe(true);
+    await seekedTo(browser, 7.05);
+  });
+
   test("/open?ref=…#<index> seeks to that event and expands its row", async ({ app, browser, request, recording }) => {
     const { ref } = await stored(request, recording);
     await app.open(`/r/${recording}`);

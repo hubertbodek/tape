@@ -46,3 +46,14 @@ export function bytes(n: number): string {
   if (n >= 1e3) return `${Math.round(n / 1e3)} KB`;
   return `${n} B`;
 }
+
+/** Video time to the millisecond: 0:09.800, 1:02:03.050. */
+export const preciseClock = (ms: number): string => `${clock(ms)}.${String(Math.max(0, Math.floor(ms)) % 1000).padStart(3, "0")}`;
+
+/** How long a span lasts: 300 ms, 3.7 s, 1:05.250. */
+export function spanLength(ms: number): string {
+  const n = Math.max(0, Math.round(ms));
+  if (n < 1000) return `${n} ms`;
+  if (n < 60_000) return `${Number((n / 1000).toFixed(3))} s`;
+  return n % 1000 ? preciseClock(n) : clock(n);
+}

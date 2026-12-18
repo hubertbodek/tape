@@ -13,7 +13,8 @@ import { cn } from "@/lib/utils";
 import type { IndexedEvent, TranscriptSegment } from "../api.ts";
 import { clock } from "../format.ts";
 import { StatLine, Tip, ZOOM_MAX, type Stats } from "./Player.tsx";
-import { isApi, isFailed } from "./TapeStrip.tsx";
+import type { TimeRange } from "./RangeBar.tsx";
+import { isApi, isFailed, RangeBand } from "./TapeStrip.tsx";
 import { usePlayhead } from "./usePlayhead.ts";
 
 const LANES = [
@@ -179,6 +180,7 @@ export function TapeDock({
   onZoom,
   follow,
   onFollow,
+  range: selected,
   onSeek,
   onCollapse,
 }: {
@@ -194,6 +196,8 @@ export function TapeDock({
   onZoom: (z: number | ((z: number) => number)) => void;
   follow: boolean;
   onFollow: (follow: boolean) => void;
+  /** The selected span, drawn over the lanes. */
+  range?: TimeRange | null;
   onSeek: (ms: number) => void;
   onCollapse: () => void;
 }) {
@@ -538,6 +542,17 @@ export function TapeDock({
                   <Lane items={lanes.network} h={LANES[2].h} from={from} to={to} />
                   <Lane items={lanes.console} h={LANES[3].h} from={from} to={to} />
                 </>
+              )}
+              {selected && (
+                // Cut at the recording's end, as the compact tape does: a band past it would widen the scroll.
+                <RangeBand
+                  left={`${X(Math.min(selected.fromMs, total))}px`}
+                  width={
+                    selected.toMs === undefined
+                      ? undefined
+                      : `${Math.max(2, X(Math.min(selected.toMs, total) - Math.min(selected.fromMs, total)))}px`
+                  }
+                />
               )}
               <div
                 ref={canvasHead}
