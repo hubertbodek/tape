@@ -12,7 +12,13 @@ import { cn } from "@/lib/utils";
 import { api, type AgentList, type AgentStatus } from "../api.ts";
 import { AgentIcon } from "../agentIcons.tsx";
 import { CopyButton } from "../CopyButton.tsx";
-import { keys, useAgents } from "../queries.ts";
+import { Input } from "@/components/ui/input";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
+import { toast } from "@/components/ui/toast";
+import type { RemoteAgentSetup } from "../api.ts";
+import { when } from "../format.ts";
+import { keys, useAgents, useMintToken, useRevokeToken, useServer, useServerTokens } from "../queries.ts";
+import { navigate } from "../router.tsx";
 
 const PROMPTS = [
   "List my recent Tape recordings",
@@ -22,6 +28,7 @@ const PROMPTS = [
 
 /** "Connect your agent": registers Tape's MCP server with an agent, or shows how to do it by hand. */
 export function ConnectAgent({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [where, setWhere] = useState<"mac" | "remote">("mac");
   return (
     <Dialog
       open={open}
@@ -30,11 +37,21 @@ export function ConnectAgent({ open, onClose }: { open: boolean; onClose: () => 
       }}
     >
       <DialogContent className="flex h-[min(720px,calc(100%-2rem))] w-[min(920px,calc(100%-2rem))] max-w-none flex-col gap-0 p-0 sm:max-w-none">
-        <DialogHeader className="border-b px-6 py-5">
-          <DialogTitle>Connect your agent</DialogTitle>
-          <DialogDescription>Agents read recordings through Tape's MCP server, on this Mac.</DialogDescription>
+        <DialogHeader className="flex-row flex-wrap items-start gap-3 border-b px-6 py-5">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <DialogTitle>Connect your agent</DialogTitle>
+            <DialogDescription>
+              {where === "mac"
+                ? "Agents read recordings through Tape's MCP server, on this Mac."
+                : "Agents on another machine read what you send to your Tape Server, over remote MCP."}
+            </DialogDescription>
+          </div>
+          <SegmentedControl aria-label="Where the agent runs" value={where} onValueChange={(v) => v && setWhere(v as "mac" | "remote")}>
+            <SegmentedControlItem value="mac">This Mac</SegmentedControlItem>
+            <SegmentedControlItem value="remote">Remote machine</SegmentedControlItem>
+          </SegmentedControl>
         </DialogHeader>
-        <ConnectBody />
+        {where === "mac" ? <ConnectBody /> : <RemoteBody />}
         <DialogFooter className="border-t px-4 py-3">
           <DialogClose render={<Button />}>Done</DialogClose>
         </DialogFooter>
@@ -269,5 +286,137 @@ function Step({ done, title, children }: { done?: boolean; title: string; childr
       </h3>
       <div className="flex flex-col gap-2.5 pl-7.5 type-body-sm">{children}</div>
     </section>
+  );
+}
+
+/**
+ * Remote machine: mints a named read token on the Tape Server and shows each agent's setup with the server's URL and
+ * that token. The secret is shown once: it lives in this component's state, never in the query cache.
+ */
+function RemoteBody() {
+  const { data: server } = useServer();
+  const tokens = useServerTokens({ enabled: !!server?.connected });
+  const mint = useMintToken();
+  const revoke = useRevokeToken();
+  const [name, setName] = useState("");
+  const [setup, setSetup] = useState<RemoteAgentSetup | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!server) {
+    return (
+      <div className="flex flex-1 items-center justify-center gap-2 type-body-sm text-muted-foreground">
+        <Spinner />
+        Checking your server…
+      </div>
+    );
+  }
+  if (!server.connected) {
+    return (
+      <div data-testid="remote-agents" className="flex flex-1 flex-col items-start gap-3 px-7 py-6 type-body-sm">
+        <p className="text-muted-foreground">
+          An agent on another machine reads recordings from your own Tape Server, not from this Mac. Connect one in Settings first.
+        </p>
+        <Button variant="outline" onClick={() => navigate("/settings")}>
+          Open Settings
+        </Button>
+      </div>
+    );
+  }
+
+  function create() {
+    setError(null);
+    mint.mutate(name.trim(), {
+      onSuccess: (next) => {
+        setSetup(next);
+        setName("");
+      },
+      onError: (err) => setError(err.message),
+    });
+  }
+
+  const readers = (tokens.data ?? []).filter((t) => t.kind === "read");
+  return (
+    <div data-testid="remote-agents" className="flex min-h-0 flex-1 flex-col gap-6.5 overflow-auto px-7 py-6">
+      <Step done={!!setup} title="Name the machine">
+        <p className="text-muted-foreground">
+          Each machine gets a read token of its own, so you can revoke one without the others. It reads only; it cannot send or delete.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            aria-label="Machine name"
+            placeholder="Linux box"
+            className="max-w-64"
+            value={name}
+            onChange={(e) => setName(e.currentTarget.value)}
+            onKeyDown={(e) => e.key === "Enter" && name.trim() && !mint.isPending && create()}
+          />
+          <Button disabled={!name.trim() || mint.isPending} onClick={create}>
+            Create token
+          </Button>
+        </div>
+        {error && <p className="text-destructive">{error}</p>}
+      </Step>
+
+      {setup && (
+        <Step done title={`Add Tape to an agent on ${setup.token.name}`}>
+          <p className="text-muted-foreground">
+            The token is shown this once. Run one of these on that machine; it reaches <code className="type-code">{setup.url}</code>.
+          </p>
+          <div className="flex flex-col gap-4" data-testid="remote-setup">
+            {setup.agents.map((a) => (
+              <div key={a.id} className="flex flex-col gap-1.5" data-agent={a.id}>
+                <h4 className="flex items-center gap-2 type-body-sm font-medium">
+                  <AgentIcon id={a.id} className="size-3.5" />
+                  {a.name}
+                  {a.manual.file && <span className="font-normal text-muted-foreground">· {a.manual.file}</span>}
+                </h4>
+                <div className="relative">
+                  <pre className="rounded-md border bg-muted/50 py-2.5 pr-20 pl-3 type-code whitespace-pre-wrap wrap-anywhere">
+                    {a.manual.text}
+                  </pre>
+                  <CopyButton text={a.manual.text} variant="outline" size="xs" className="absolute top-1.5 right-1.5">
+                    Copy
+                  </CopyButton>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Step>
+      )}
+
+      <Step done={readers.length > 0} title="Machines that can read">
+        {readers.length ? (
+          <div className="flex flex-col gap-2">
+            {readers.map((t) => (
+              <Item key={t.id} variant="outline" size="sm" data-token={t.name}>
+                <ItemContent>
+                  <ItemTitle>{t.name}</ItemTitle>
+                  <ItemDescription>
+                    {t.lastUsedAt ? `Last read ${when(t.lastUsedAt)}` : `Created ${when(t.createdAt)}, not used yet`}
+                  </ItemDescription>
+                </ItemContent>
+                <ItemActions>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={revoke.isPending}
+                    onClick={() =>
+                      revoke.mutate(t.id, {
+                        onSuccess: () => toast.success(`${t.name} can no longer read`),
+                        onError: (err) => toast.error(err.message),
+                      })
+                    }
+                  >
+                    Revoke
+                  </Button>
+                </ItemActions>
+              </Item>
+            ))}
+          </div>
+        ) : (
+          <p className="text-muted-foreground">{tokens.isPending ? "Checking…" : "None yet."}</p>
+        )}
+      </Step>
+    </div>
   );
 }

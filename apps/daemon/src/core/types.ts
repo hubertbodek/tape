@@ -65,6 +65,11 @@ export interface RecordingMeta {
   /** Which browser tabs the extension captured: only the one in front, or every open tab. */
   captureScope?: CaptureScope;
   host?: { os?: string; display?: string };
+  /**
+   * Tape Server only: what of a sent recording has arrived. The Mac sends the video last, so events and the transcript
+   * are readable while it still uploads; get_frames waits for "available". Never written by the Mac's daemon.
+   */
+  delivery?: { video: "pending" | "available"; received?: number; total?: number };
 }
 
 export type CaptureScope = "activeTab" | "allTabs";
@@ -398,6 +403,70 @@ export interface TapeSettings {
 export interface SettingsPatch {
   retentionDays?: RetentionDays;
   dismissNotice?: true;
+}
+
+/** Manual: nothing leaves the Mac until the user sends one item. Auto: each new finished item is sent. */
+export type ServerMode = "manual" | "auto";
+
+/** GET /api/server: the Tape Server this Mac sends to. The token is never in it once saved. */
+export interface ServerConnection {
+  connected: boolean;
+  url?: string;
+  mode: ServerMode;
+  /** Auto sends only items made after this time (when Auto was switched on). */
+  autoSince?: string;
+  /** What the server answered at the last Test & save. */
+  info?: ServerInfo;
+}
+
+/** GET /api/info on a Tape Server, for an owner or read token. */
+export interface ServerInfo {
+  name: "tape-server";
+  version: string;
+  /** Bytes free on the server's data disk. */
+  freeBytes?: number;
+  recordings: number;
+  token: { name: string; kind: TokenKind };
+}
+
+export type TokenKind = "owner" | "read";
+
+/** A token as the server lists it: never the secret, which is shown once when minted. */
+export interface ServerToken {
+  id: string;
+  name: string;
+  kind: TokenKind;
+  createdAt: string;
+  lastUsedAt?: string;
+}
+
+/**
+ * Where one item stands on its way to the Tape Server. Absent: it is only on this Mac.
+ * - queued: waiting its turn (or for the network: `offline`)
+ * - uploading: files going up; `readable` once meta and events are there (an agent can read it)
+ * - done: everything arrived
+ * - failed: the server refused it (`error`); Retry queues it again
+ */
+export interface UploadState {
+  state: "queued" | "uploading" | "done" | "failed";
+  /** Made in Auto and still recording or processing: it goes by itself once it is ready. */
+  waiting?: boolean;
+  /** The last attempt could not reach the server; the queue tries again by itself. */
+  offline?: boolean;
+  /** Meta and events are on the server: an agent can read the item by `ref`. */
+  readable: boolean;
+  /** The video's bytes on the server so far (recordings only). */
+  video?: { sent: number; total: number };
+  error?: string;
+  /** tape://r/<id>: the server's name for it. */
+  ref: string;
+}
+
+/** A read token minted for another machine, with ready-to-paste setup per agent. Shown once. */
+export interface RemoteAgentSetup {
+  token: ServerToken & { secret: string };
+  url: string;
+  agents: { id: AgentId; name: string; manual: { kind: "command" | "json" | "toml"; text: string; file?: string } }[];
 }
 
 /**

@@ -1,0 +1,19 @@
+# Tape Server with Docker Compose, from the repository root:
+#   docker compose -f apps/server/compose.yaml up -d
+#   docker compose -f apps/server/compose.yaml logs tape-server   # the owner token and pairing link, on first start
+services:
+  tape-server:
+    build:
+      context: ../..
+      dockerfile: apps/server/Dockerfile
+    image: tape-server
+    restart: unless-stopped
+    ports:
+      - "47830:47830"
+    environment:
+      # The address your Mac and your other machines reach this server at; printed in the pairing link.
+      TAPE_SERVER_URL: http://my-server:47830
+    volumes:
+      - tape-data:/data
+volumes:
+  tape-data:

@@ -54,6 +54,10 @@ export interface ScreenshotDeps {
   /** The server's own rule for requests that change something: no Origin, Tape's viewer or Tape's extension. */
   trustedOrigin: (req: IncomingMessage) => boolean;
   snapshotWaitMs?: number;
+  /** A screenshot was just made (in Auto it is headed for the Tape Server, and named by id, from here on). */
+  created?: (meta: RecordingMeta) => void;
+  /** An item's files changed after a save (a sent screenshot sends them again). */
+  edited?: (meta: RecordingMeta, files: ("image.png" | "poster.jpg" | "meta.json")[]) => void;
 }
 
 interface Snapshot {
@@ -227,6 +231,7 @@ export function createScreenshots(deps: ScreenshotDeps) {
         revision: 1,
       },
     });
+    deps.created?.(meta);
     await writeAtomic(meta.id, "original.png", png);
     // Until the editor saves, the flattened picture is the original (a clone on APFS, so it costs no disk).
     await copyFile(store.file(meta.id, "original.png"), store.file(meta.id, "image.png"));
@@ -278,6 +283,8 @@ export function createScreenshots(deps: ScreenshotDeps) {
       if (file) markAnnotated(m, file);
     });
     deps.changed(meta);
+    // On a Tape Server, the new picture replaces the old one. original.png and annotations.json never go.
+    deps.edited?.(meta, ["image.png", "poster.jpg", "meta.json"]);
     return meta;
   }
 

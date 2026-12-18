@@ -10,10 +10,18 @@ const LABEL: Record<Dataset | "live", string> = {
   empty: "Empty",
   one: "One",
   huge: "1,000 rows",
+  server: "Tape Server",
 };
+
+/**
+ * The bar sits in the committed screenshots (e2e/viewer/visual.e2e.ts, macOS and Linux), so a dataset added later
+ * shows only while it is open: `?data=server` is reached by URL.
+ */
+const ON_REQUEST: ReadonlySet<Dataset> = new Set(["server"]);
 
 export function DataToggle() {
   const current = datasetFromUrl() ?? "live";
+  const shown = DATASETS.filter((d) => !ON_REQUEST.has(d) || d === current);
   function pick(next: Dataset | "live") {
     const url = new URL(location.href);
     if (next === "live") url.searchParams.delete("data");
@@ -42,7 +50,7 @@ export function DataToggle() {
         font: "500 12px/1 system-ui, sans-serif",
       }}
     >
-      {(["live", ...DATASETS] as const).map((d) => (
+      {(["live", ...shown] as const).map((d) => (
         <button
           key={d}
           type="button"

@@ -11,11 +11,14 @@ import {
   type ModelState,
   type Recording,
   type RecordingMeta,
+  type ServerConnection,
+  type ServerMode,
   type SearchOptions,
   type SettingsPatch,
   type SetupReport,
   type TapeSettings,
   type TitleStatus,
+  type UploadState,
 } from "./api.ts";
 import { native, type CaptureHotkey } from "./native.ts";
 
@@ -44,6 +47,8 @@ export const keys = {
   setup: ["setup"] as const,
   titles: ["titles"] as const,
   settings: ["settings"] as const,
+  server: ["server"] as const,
+  serverTokens: ["server", "tokens"] as const,
   /** Prefix of every library search; a recording that changes or leaves invalidates them all. */
   search: (query?: string, opts: SearchOptions = {}) =>
     query === undefined ? (["search"] as const) : (["search", query, opts.kind ?? "all", opts.limit ?? 0] as const),
@@ -233,7 +238,7 @@ export function useRename(id: string) {
       qc.setQueryData<Recording>(keys.recording(id), (m) => {
         if (!m) return m;
         const next = { ...m, title: nextTitle };
-        return { ...next, ref: recordingRef(next, { slug: true }) };
+        return { ...next, ref: recordingRef(next.upload ? { ...next, number: undefined } : next, { slug: true }) };
       });
       return { previous };
     },
@@ -308,6 +313,95 @@ export function useChangeCaptureHotkey() {
   });
 }
 
+/** The Tape Server this Mac sends to (Settings → Server). Changes arrive on the stream. */
+export function useServer() {
+  return useQuery({
+    queryKey: keys.server,
+    queryFn: ({ signal }) => api.server(signal),
+  });
+}
+
+/** Test & save, or a mode change. The daemon answers with the new connection, which goes straight into the cache. */
+export function useSaveServer() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { url?: string; token?: string; mode?: ServerMode }) => api.saveServer(body),
+    onSuccess: (view) => {
+      qc.setQueryData<ServerConnection>(keys.server, view);
+      // Uploads to this server, left from an earlier connection, show again.
+      void qc.invalidateQueries({ queryKey: keys.recordings });
+    },
+  });
+}
+
+/** Forgets the server and what was waiting to go there. */
+export function useDisconnectServer() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.disconnectServer(),
+    onSuccess: (view) => {
+      qc.setQueryData<ServerConnection>(keys.server, view);
+      qc.removeQueries({ queryKey: keys.serverTokens });
+      void qc.invalidateQueries({ queryKey: keys.recordings });
+    },
+  });
+}
+
+/** Writes one item's upload state into the list and its page, without refetching either. */
+function setUpload(qc: QueryClient, id: string, upload: UploadState | null) {
+  const apply = (r: Recording): Recording => {
+    const { upload: _old, ...rest } = r;
+    return upload ? { ...rest, upload } : rest;
+  };
+  qc.setQueryData<Recording[]>(keys.recordings, (list) => list?.map((r) => (r.id === id ? apply(r) : r)));
+  qc.setQueryData<Recording>(keys.recording(id), (r) => r && apply(r));
+}
+
+/** Sends an item to the Tape Server, or tries a failed one again. Progress arrives on the stream. */
+export function useSend(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.send(id),
+    onSuccess: (upload) => setUpload(qc, id, upload),
+  });
+}
+
+/** Stops sending an item; it is only on this Mac again. */
+export function useCancelSend(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.cancelSend(id),
+    onSuccess: () => setUpload(qc, id, null),
+  });
+}
+
+/** The server's tokens, never their secrets. Asked of the server through the daemon, so each open rechecks. */
+export function useServerTokens({ enabled = true } = {}) {
+  return useQuery({
+    queryKey: keys.serverTokens,
+    queryFn: ({ signal }) => api.serverTokens(signal),
+    staleTime: 0,
+    enabled,
+  });
+}
+
+/** Mints a read token for another machine. Its secret lives only in the mutation's answer, never in the cache. */
+export function useMintToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => api.mintToken(name),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.serverTokens }),
+  });
+}
+
+export function useRevokeToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.revokeToken(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.serverTokens }),
+  });
+}
+
 /** What each daemon stream event changes in the cache. A new event type is one more entry here. */
 const STREAM: Record<string, (data: unknown, qc: QueryClient) => void> = {
   // A recording started, stopped, was processed or renamed.
@@ -336,6 +430,16 @@ const STREAM: Record<string, (data: unknown, qc: QueryClient) => void> = {
   indexed: (_data, qc) => void qc.invalidateQueries({ queryKey: keys.search() }),
   // Settings saved, from this window or another one.
   settings: (data, qc) => qc.setQueryData(keys.settings, data as TapeSettings),
+  // An item's way to the Tape Server: queued, readable, video progress, done, failed; null when it is only on this Mac again.
+  upload: (data, qc) => {
+    const { id, upload } = data as { id: string; upload: UploadState | null };
+    setUpload(qc, id, upload);
+  },
+  // The Tape Server was connected, switched mode or disconnected, from this window or another one.
+  server: (data, qc) => {
+    qc.setQueryData<ServerConnection>(keys.server, data as ServerConnection);
+    void qc.invalidateQueries({ queryKey: keys.recordings });
+  },
 };
 
 /**

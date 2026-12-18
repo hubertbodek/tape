@@ -2,6 +2,7 @@
 // (the page in front, its recent console errors and failed requests). A screenshot is stored like a
 // recording, under the same /r/<id> address, so the route asks here which of the two to show.
 import { useQueryClient } from "@tanstack/react-query";
+import { recordingRef } from "@tape/daemon/refs";
 import { PencilIcon } from "lucide-react";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -14,6 +15,7 @@ import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { api, type IndexedEvent, type Recording as Meta } from "../api.ts";
 import { CopyButton } from "../CopyButton.tsx";
+import { pasteRef, refMeta, ServerStatus } from "../Upload.tsx";
 import { count } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { StatusBadge } from "../StatusBadge.tsx";
@@ -81,8 +83,8 @@ function Screenshot({ id, eventIndex }: { id: string; eventIndex?: number }) {
       <title>{meta ? `${meta.title || "Screenshot"} · Tape` : "Tape"}</title>
       <Header>
         <span className="flex min-w-0 items-baseline gap-3">
-          <span className="min-w-0 truncate type-code text-muted-foreground max-sm:hidden" title={meta?.ref}>
-            {meta ? (meta.number != null ? `tape://${meta.number}` : `tape://r/${id}`) : id}
+          <span className="min-w-0 truncate type-code text-muted-foreground max-sm:hidden" title={meta ? pasteRef(meta) : undefined}>
+            {meta ? recordingRef(refMeta(meta)) : id}
           </span>
           {meta && <Facts meta={meta} />}
         </span>
@@ -95,12 +97,13 @@ function Screenshot({ id, eventIndex }: { id: string; eventIndex?: number }) {
           </Button>
         )}
         {meta && <RefTokens meta={meta} />}
-        <CopyButton text={meta?.ref ?? ""} title={meta?.ref} disabled={!meta}>
+        <CopyButton text={meta ? pasteRef(meta) : ""} title={meta ? pasteRef(meta) : undefined} disabled={!meta}>
           Copy ref<span className="max-sm:hidden"> for agent</span>
         </CopyButton>
       </Header>
       <main className="mx-auto flex w-full max-w-[1180px] flex-col gap-4 px-5 pt-4 pb-16">
         {meta ? <TitleInput meta={meta} /> : <Skeleton className="h-[calc(1.75rem+2px)] w-2/3 max-w-96" />}
+        {meta && <ServerStatus rec={meta} />}
         {meta?.status === "failed" && (
           <Alert variant="destructive">
             <AlertTitle>This screenshot failed</AlertTitle>
@@ -156,7 +159,11 @@ function Screenshot({ id, eventIndex }: { id: string; eventIndex?: number }) {
                   beforeMs={capturedMs - e.ms}
                   open={open.has(e.index)}
                   onToggle={() => toggle(e.index)}
-                  eventRef={meta?.status === "ready" && meta.number != null ? `tape://${meta.number}#${e.index}` : undefined}
+                  eventRef={
+                    meta?.status === "ready" && (meta.number != null || meta.upload)
+                      ? recordingRef(refMeta(meta), { eventIndex: e.index })
+                      : undefined
+                  }
                 />
               ))}
             </div>

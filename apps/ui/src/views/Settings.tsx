@@ -9,8 +9,9 @@ import type { Recording, RetentionDays } from "../api.ts";
 import { count, day } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { canSetCaptureHotkey } from "../native.ts";
-import { useCaptureHotkey, useChangeCaptureHotkey, useRecordings, useSaveSettings, useSettings } from "../queries.ts";
+import { useCaptureHotkey, useChangeCaptureHotkey, useRecordings, useSaveSettings, useServer, useSettings } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
+import { ServerSettings } from "./ServerSettings.tsx";
 
 const DAY_MS = 86_400_000;
 
@@ -39,6 +40,7 @@ function pastLimit(list: Recording[], days: RetentionDays, at = Date.now()): num
 export function Settings() {
   const { data: settings = null, error } = useSettings();
   const list = useRecordings();
+  const server = useServer();
   const saveSettings = useSaveSettings();
   const [draft, setDraft] = useState<RetentionDays | undefined>(undefined);
   const saving = saveSettings.isPending;
@@ -159,7 +161,14 @@ export function Settings() {
             )
           )}
         </section>
-        {canSetCaptureHotkey() && <ScreenshotShortcut />}
+        {/* Below the retention section, which grows once its data is in: these wait for the same answers (and the
+            server's), so they arrive with it rather than being pushed down by it. */}
+        {settings && list && !server.isPending && (
+          <>
+            <ServerSettings />
+            {canSetCaptureHotkey() && <ScreenshotShortcut />}
+          </>
+        )}
       </main>
     </>
   );

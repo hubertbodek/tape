@@ -3,9 +3,20 @@
 // "worst" is the realistic worst case: the longest values the daemon accepts, every status at once, missing optional
 // fields, non-Latin text, a three-hour recording with 1,400 events. It is the regression test for the next layout change.
 import { recordingRef } from "@tape/daemon/refs";
-import type { AgentList, Health, IndexedEvent, OcrFrame, Recording, SetupReport, TapeSettings, TranscriptSegment } from "../api.ts";
+import type {
+  AgentList,
+  Health,
+  IndexedEvent,
+  OcrFrame,
+  Recording,
+  ServerConnection,
+  ServerToken,
+  SetupReport,
+  TapeSettings,
+  TranscriptSegment,
+} from "../api.ts";
 
-export const DATASETS = ["demo", "worst", "empty", "one", "huge"] as const;
+export const DATASETS = ["demo", "worst", "empty", "one", "huge", "server"] as const;
 export type Dataset = (typeof DATASETS)[number];
 
 export interface Fixture {
@@ -19,6 +30,10 @@ export interface Fixture {
   /** /api/setup and /api/settings; the demo's when absent. */
   setup?: SetupReport;
   settings?: TapeSettings;
+  /** /api/server; not connected when absent. */
+  server?: ServerConnection;
+  /** The server's tokens (GET /api/server/tokens). */
+  tokens?: ServerToken[];
 }
 
 const NOW = Date.parse("2026-12-05T14:20:00Z");
@@ -790,5 +805,67 @@ const huge: Fixture = {
   agents: agents(),
 };
 
-export const fixtures: Record<Dataset, Fixture> = { demo, worst, empty, one, huge };
+// --- server: a connected Tape Server, an item in each upload state ---------------------------------------------
+
+const SERVER_URL = "http://nas.local:47830";
+const serverRecordings: Recording[] = [
+  rec("s1onserver", {
+    title: "Checkout fails on save",
+    createdAt: ago(10 * MIN),
+    durationMs: 42_000,
+    upload: { state: "done", readable: true, ref: "tape://r/s1onserver" },
+  }),
+  rec("s2uploading", {
+    title: "Coupon returns 422",
+    createdAt: ago(20 * MIN),
+    durationMs: 95_000,
+    upload: { state: "uploading", readable: true, ref: "tape://r/s2uploading", video: { sent: 38_000_000, total: 100_000_000 } },
+  }),
+  rec("s3offline", {
+    title: "Login redirect loop",
+    createdAt: ago(30 * MIN),
+    durationMs: 12_000,
+    upload: { state: "queued", offline: true, readable: false, ref: "tape://r/s3offline" },
+  }),
+  rec("s4failed", {
+    title: "Search is slow",
+    createdAt: ago(40 * MIN),
+    durationMs: 61_000,
+    upload: { state: "failed", readable: false, ref: "tape://r/s4failed", error: "The server answered 507: the disk is full" },
+  }),
+  rec("s5local", { title: "Only on this Mac", createdAt: ago(50 * MIN), durationMs: 30_000 }),
+  // Made in Auto and still processing: it goes by itself once it is ready, and is named by id already.
+  rec("s6waiting", {
+    title: "Just stopped",
+    createdAt: ago(1 * MIN),
+    durationMs: 18_000,
+    status: "processing",
+    upload: { state: "queued", waiting: true, readable: false, ref: "tape://r/s6waiting" },
+  }),
+];
+const server: Fixture = {
+  health: demoHealth,
+  recordings: serverRecordings,
+  events: Object.fromEntries(serverRecordings.map((r) => [r.id, demoEvents])),
+  transcript: Object.fromEntries(serverRecordings.map((r) => [r.id, demoTranscript])),
+  agents: agents(),
+  server: {
+    connected: true,
+    url: SERVER_URL,
+    mode: "manual",
+    info: {
+      name: "tape-server",
+      version: "0.1.0",
+      freeBytes: 812_000_000_000,
+      recordings: 2,
+      token: { name: "Owner", kind: "owner" },
+    },
+  },
+  tokens: [
+    { id: "a1b2c3d4e5f6", name: "Owner", kind: "owner", createdAt: ago(48 * HOUR) },
+    { id: "0f1e2d3c4b5a", name: "Linux box", kind: "read", createdAt: ago(24 * HOUR), lastUsedAt: ago(5 * MIN) },
+  ],
+};
+
+export const fixtures: Record<Dataset, Fixture> = { demo, worst, empty, one, huge, server };
 export const setupOf = (f: Fixture): SetupReport => f.setup ?? demoSetup;

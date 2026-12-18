@@ -17,6 +17,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { api, type IndexedEvent, type OcrFrame, type Recording as Meta, type StreamLog, type TranscriptSegment } from "../api.ts";
 import { CopyButton } from "../CopyButton.tsx";
+import { pasteRef, refMeta, ServerStatus } from "../Upload.tsx";
 import { clock, count, durationClock } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { StatusBadge } from "../StatusBadge.tsx";
@@ -210,7 +211,7 @@ export function Recording({ id, atMs, toMs, eventIndex }: { id: string; atMs?: n
   const copyMoment = useCallback(async () => {
     if (!meta) return false;
     const ms = Math.floor(readNow() / 1000) * 1000;
-    const ref = recordingRef(meta, { atMs: ms });
+    const ref = recordingRef(refMeta(meta), { atMs: ms });
     try {
       await native.copy(ref);
       showHud(`Copied @${clock(ms)}`);
@@ -253,7 +254,7 @@ export function Recording({ id, atMs, toMs, eventIndex }: { id: string; atMs?: n
     focusStart.current = false;
     document.querySelector<HTMLElement>("[data-slot=range] [role=combobox]")?.focus();
   }, [range]);
-  const rangeRef = range && meta ? recordingRef(meta, { atMs: range.fromMs, toMs: range.toMs }) : undefined;
+  const rangeRef = range && meta ? recordingRef(refMeta(meta), { atMs: range.fromMs, toMs: range.toMs }) : undefined;
 
   const keys: KeyMap = {
     " ": () => (player.toggle(), playState()),
@@ -464,7 +465,9 @@ export function Recording({ id, atMs, toMs, eventIndex }: { id: string; atMs?: n
     for (const e of rows) {
       map.set(
         keyOf(e),
-        e.kind === "say" || e.kind === "screen" ? recordingRef(meta, { atMs: e.ms }) : recordingRef(meta, { eventIndex: e.index }),
+        e.kind === "say" || e.kind === "screen"
+          ? recordingRef(refMeta(meta), { atMs: e.ms })
+          : recordingRef(refMeta(meta), { eventIndex: e.index }),
       );
     }
     return map;
@@ -512,8 +515,8 @@ export function Recording({ id, atMs, toMs, eventIndex }: { id: string; atMs?: n
           ) : (
             // The recording's ref and its facts: what it is, when it was made and how. The title row below stays the title's.
             <span className="flex min-w-0 items-baseline gap-3">
-              <span className="min-w-0 truncate type-code text-muted-foreground max-sm:hidden" title={meta?.ref}>
-                {meta ? (meta.number != null ? `tape://${meta.number}` : `tape://r/${id}`) : id}
+              <span className="min-w-0 truncate type-code text-muted-foreground max-sm:hidden" title={meta ? pasteRef(meta) : undefined}>
+                {meta ? recordingRef(refMeta(meta)) : id}
               </span>
               {meta && <Facts meta={meta} className="min-w-0 max-md:hidden" />}
             </span>
@@ -521,7 +524,12 @@ export function Recording({ id, atMs, toMs, eventIndex }: { id: string; atMs?: n
           <span className="flex-1" />
           {meta && meta.status !== "ready" && <StatusBadge status={meta.status} compact />}
           {meta && <RefTokens meta={meta} />}
-          <CopyButton text={meta?.ref ?? ""} title={meta?.ref} disabled={!meta} onMouseDown={noFocusOnPress}>
+          <CopyButton
+            text={meta ? pasteRef(meta) : ""}
+            title={meta ? pasteRef(meta) : undefined}
+            disabled={!meta}
+            onMouseDown={noFocusOnPress}
+          >
             Copy ref<span className="max-sm:hidden"> for agent</span>
           </CopyButton>
         </Header>
@@ -529,6 +537,7 @@ export function Recording({ id, atMs, toMs, eventIndex }: { id: string; atMs?: n
 
       <div className="v-title flex flex-col gap-3">
         {meta ? <TitleInput meta={meta} /> : <TitleSkeleton />}
+        {meta && <ServerStatus rec={meta} />}
         {meta?.status === "failed" && (
           <Alert variant="destructive">
             <AlertTitle>This recording failed</AlertTitle>
@@ -598,7 +607,7 @@ export function Recording({ id, atMs, toMs, eventIndex }: { id: string; atMs?: n
             durationMs={durationMs}
             hasAudio={hasAudio}
             stats={stats}
-            momentRef={meta ? recordingRef(meta, { atMs: Math.floor(nowMs / 1000) * 1000 }) : undefined}
+            momentRef={meta ? recordingRef(refMeta(meta), { atMs: Math.floor(nowMs / 1000) * 1000 }) : undefined}
             onCopyMoment={meta ? copyMoment : undefined}
             ranging={!!range}
             onRange={toggleRange}
