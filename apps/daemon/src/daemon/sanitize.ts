@@ -8,9 +8,17 @@ const DIRS = new Set(["in", "out", "info"]);
 const LEVELS = new Set(["error", "warn", "info", "log", "debug"]);
 const SECRET_HEADERS = /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-csrf-token|x-xsrf-token)$/i;
 
+/**
+ * A Tape Server token (apps/server tokens.ts: "tape-" and 64 hex characters). The viewer itself can be on screen while
+ * the owner pairs a server or mints a read token for another machine, and a recording of that goes to the server and
+ * to agents: the token must not ride along in a request body, a response or a clicked command.
+ */
+const SERVER_TOKEN = /tape-[0-9a-f]{64}/gi;
+const scrub = (s: string) => (s.includes("tape-") ? s.replace(SERVER_TOKEN, "tape-[redacted]") : s);
+
 function str(v: unknown, max: number): string | undefined {
   if (v === undefined || v === null) return undefined;
-  const s = typeof v === "string" ? v : JSON.stringify(v);
+  const s = scrub(typeof v === "string" ? v : JSON.stringify(v));
   return s.length > max ? s.slice(0, max) : s;
 }
 
@@ -59,7 +67,7 @@ function messages(v: unknown): StreamMessage[] {
     const m = item as Record<string, unknown>;
     const t = num(m.t);
     if (t === undefined || typeof m.dir !== "string" || !DIRS.has(m.dir)) continue;
-    const raw = typeof m.data === "string" ? m.data : (str(m.data, STREAM_MESSAGE_CHARS + 1) ?? "");
+    const raw = typeof m.data === "string" ? scrub(m.data) : (str(m.data, STREAM_MESSAGE_CHARS + 1) ?? "");
     out.push({
       t,
       dir: m.dir as StreamMessage["dir"],
