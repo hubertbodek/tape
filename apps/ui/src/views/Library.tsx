@@ -71,7 +71,8 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
           console over MCP.
         </p>
         <SetupBanner />
-        <RetentionNotice />
+        {/* Below the setup banner: shown before /api/setup has answered, it would be pushed down when the banner arrives. */}
+        {!setupPending && <RetentionNotice />}
         {all && mixed && !bannersPending && (
           // Pressed buttons, not tabs: they filter one list and there is no panel to switch.
           <div role="group" aria-label="Show" data-testid="library-kind" className="mt-4 flex gap-1">

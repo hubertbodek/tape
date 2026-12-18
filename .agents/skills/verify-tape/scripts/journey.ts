@@ -1576,9 +1576,16 @@ try {
     width = 1440,
     init?: () => void,
     track?: string,
+    /** A request (glob) answered 300 ms late, to fix the order two answers arrive in. */
+    late?: string,
   ) => {
     const slow = await context.newPage();
     if (init) await slow.addInitScript(init);
+    if (late)
+      await slow.route(late, async (route) => {
+        await sleep(300);
+        await route.continue();
+      });
     await slow.setViewportSize({ width, height: 900 });
     const cdp = await context.newCDPSession(slow);
     await cdp.send("Network.enable");
@@ -1644,8 +1651,17 @@ try {
   };
   // The viewer may shift by a sliver when the video is not 16:10 (the placeholder's shape before meta arrives);
   // pages without media hold still.
-  const clsCheck = async (name: string, path: string, ready: string, max: number, base?: string, width?: number, init?: () => void) => {
-    const { cls, shifts } = await coldLoadCls(path, ready, base, width, init);
+  const clsCheck = async (
+    name: string,
+    path: string,
+    ready: string,
+    max: number,
+    base?: string,
+    width?: number,
+    init?: () => void,
+    late?: string,
+  ) => {
+    const { cls, shifts } = await coldLoadCls(path, ready, base, width, init, undefined, late);
     check(`${name} loads on Slow 4G with CLS < ${max}`, cls < max, `CLS ${cls.toFixed(4)}${shifts.length ? `; ${shifts.join("; ")}` : ""}`);
   };
   await clsCheck("viewer /r/<id>", `/r/${created.id}`, "[data-event]", 0.05);
@@ -2461,6 +2477,18 @@ try {
     await clsCheck(`retention: library with the notice at ${width}px`, "/", "a[href='/r/retnew00']", 0.01, RET_UI, width);
     await clsCheck(`retention: settings /settings at ${width}px`, "/settings", "[data-testid='retention-preview']", 0.01, RET_UI, width);
   }
+  // On a Mac without the transcription model the setup banner sits above the notice. Whichever of /api/setup and
+  // /api/settings answers last, the notice must not be drawn first and then pushed down.
+  await clsCheck(
+    "retention: library with the notice at 390px, /api/setup answering after /api/settings,",
+    "/",
+    "a[href='/r/retnew00']",
+    0.01,
+    RET_UI,
+    390,
+    undefined,
+    "**/api/setup",
+  );
 
   // A recording running while retention passes: started the way the app starts one, then dated back 30 days on disk.
   const active = await api<{ id: string; dir: string }>(
