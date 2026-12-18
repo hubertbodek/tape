@@ -25,14 +25,14 @@ import { keys, useEvents, useRecording, useRename } from "../queries.ts";
 import { Recording, RESOURCE_LABEL } from "./Recording.tsx";
 
 /** /r/<id>: a recording's player, or a screenshot's page. */
-export function RecordingPage({ id, atMs, eventIndex }: { id: string; atMs?: number; eventIndex?: number }) {
+export function RecordingPage({ id, atMs, toMs, eventIndex }: { id: string; atMs?: number; toMs?: number; eventIndex?: number }) {
   const { data: meta } = useRecording(id);
   // Coming from the library, the list already says which it is, so the player's frame never flashes first.
   const listed = useQueryClient()
     .getQueryData<Meta[]>(keys.recordings)
     ?.find((r) => r.id === id);
   if ((meta ?? listed)?.kind === "screenshot") return <Screenshot id={id} eventIndex={eventIndex} />;
-  return <Recording id={id} atMs={atMs} eventIndex={eventIndex} />;
+  return <Recording id={id} atMs={atMs} toMs={toMs} eventIndex={eventIndex} />;
 }
 
 type NetworkEvent = Extract<IndexedEvent, { kind: "network" }>;

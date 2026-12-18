@@ -1,4 +1,5 @@
 // Tape's local addressing protocol: tape://42, tape://42/slug, tape://42/@0:09, tape://42/@0:09-0:18,
+// tape://42/@0:10.100-0:10.400 (milliseconds when the time has them),
 // tape://42#12, tape://latest, and tape://r/<id> for unnumbered legacy recordings.
 // Pure and zero-dependency so both the daemon/MCP server and the React UI share one implementation.
 import type { RecordingMeta } from "./types.ts";
@@ -54,14 +55,20 @@ function safeNonNegMs(ms: number): number | null {
   return Number.isSafeInteger(ms) && ms >= 0 ? ms : null;
 }
 
-/** 9_000 -> "0:09", 83_000 -> "1:23", 3_723_000 -> "1:02:03" */
+/**
+ * 9_000 -> "0:09", 83_000 -> "1:23", 3_723_000 -> "1:02:03", 10_100 -> "0:10.100".
+ * Milliseconds are written only when they are not zero, so whole-second anchors keep their short form.
+ */
 export function formatTimeAnchor(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
+  const whole = Math.max(0, Math.floor(ms));
+  const total = Math.floor(whole / 1000);
+  const frac = whole % 1000;
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
   const ss = String(s).padStart(2, "0");
-  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+  const clock = h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+  return frac ? `${clock}.${String(frac).padStart(3, "0")}` : clock;
 }
 
 /**
@@ -89,7 +96,9 @@ export function recordingRef(meta: Pick<RecordingMeta, "id" | "number" | "title"
   let out = base;
   if (opts.atMs !== undefined) {
     const start = formatTimeAnchor(opts.atMs);
-    const range = opts.toMs !== undefined && opts.toMs > opts.atMs ? `${start}-${formatTimeAnchor(opts.toMs)}` : start;
+    // The start rounds down and the end up, so an event at 10_100.75 ms (the app's start time has a fraction) stays
+    // inside "0:10.100-0:10.101". Two ends a millisecond apart or more never write the same.
+    const range = opts.toMs !== undefined && opts.toMs > opts.atMs ? `${start}-${formatTimeAnchor(Math.ceil(opts.toMs))}` : start;
     out += `/@${range}`;
   } else if (opts.slug && typeof meta.title === "string" && meta.title) {
     const slug = slugifyTitle(meta.title);
@@ -128,7 +137,7 @@ export function parseSingleTime(raw: string): number | null {
   return null;
 }
 
-/** Parses "0:09" or "0:09-0:18" into `{ atMs, toMs? }`. Throws RefError if a range is inverted. */
+/** Parses "0:09", "0:09-0:18" or "0:10.100-0:10.400" into `{ atMs, toMs? }`. Throws RefError if a range is inverted. */
 export function parseTimeAnchor(raw: string): { atMs: number; toMs?: number } | null {
   const trimmed = raw.trim();
   const dash = trimmed.indexOf("-");
@@ -276,7 +285,7 @@ function parseTapeUri(raw: string): ParsedRecordingRef {
 /**
  * Parses a Tape recording reference into a target + optional moment/event anchor.
  * Accepts:
- * - tape://42, tape://42/slug, tape://42/@0:09, tape://42/@0:09-0:18, tape://42@0:09, tape://42#12
+ * - tape://42, tape://42/slug, tape://42/@0:09, tape://42/@0:09-0:18, tape://42/@0:10.100-0:10.400, tape://42@0:09, tape://42#12
  * - tape://latest, tape://r/<id>
  * - shorthand: tape#42, tape:42, #42, 42, latest, bare <id> (plus optional @time / #event)
  * - legacy HTTP links: http://localhost:47823/r/<id> (with optional ?at= / ?event= / #<index>)

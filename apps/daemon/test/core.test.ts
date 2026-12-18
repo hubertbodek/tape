@@ -4,7 +4,15 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { clock, vttTime } from "../src/core/format.ts";
 import { compactSelector, filterEvents, formatUrl, paginate, primaryOrigin, renderEvent, summarize } from "../src/core/query.ts";
-import { dropFallbackDuplicates, indexEvents, parseRecordingRef, recordingRef, RecordingStore, slugifyTitle } from "../src/core/store.ts";
+import {
+  dropFallbackDuplicates,
+  formatTimeAnchor,
+  indexEvents,
+  parseRecordingRef,
+  recordingRef,
+  RecordingStore,
+  slugifyTitle,
+} from "../src/core/store.ts";
 import { findTool } from "../src/core/media.ts";
 import { buildTimeline, renderOverview } from "../src/core/timeline.ts";
 import { parseWhisperJson, toPlainText, toVtt } from "../src/core/transcribe.ts";
@@ -87,6 +95,83 @@ describe("recording refs", () => {
     expect(recordingRef({ id: "abc123def0", number: 42 }, { atMs: 9000, toMs: 18_000 })).toBe("tape://42/@0:09-0:18");
     expect(recordingRef({ id: "abc123def0", number: 42 }, { eventIndex: 12 })).toBe("tape://42#12");
     expect(recordingRef({ id: "abc123def0" })).toBe("tape://r/abc123def0");
+  });
+
+  it("keeps milliseconds in time anchors, and whole seconds in today's form", () => {
+    const ref42 = { id: "abc123def0", number: 42 };
+    expect(formatTimeAnchor(9000)).toBe("0:09");
+    expect(formatTimeAnchor(83_000)).toBe("1:23");
+    expect(formatTimeAnchor(3_723_000)).toBe("1:02:03");
+    expect(formatTimeAnchor(10_100)).toBe("0:10.100");
+    expect(formatTimeAnchor(9_805)).toBe("0:09.805");
+    expect(formatTimeAnchor(3_723_050)).toBe("1:02:03.050");
+    // Sub-millisecond noise is dropped, never rounded up into the next second.
+    expect(formatTimeAnchor(9999.9)).toBe("0:09.999");
+    expect(formatTimeAnchor(-5)).toBe("0:00");
+
+    // The demo recording: click at 9.8 s, HTTP 500 at 10.1 s, console error at 10.4 s.
+    expect(recordingRef(ref42, { atMs: 9800, toMs: 10_100 })).toBe("tape://42/@0:09.800-0:10.100");
+    expect(recordingRef(ref42, { atMs: 10_100, toMs: 10_400 })).toBe("tape://42/@0:10.100-0:10.400");
+    expect(recordingRef(ref42, { atMs: 10_100 })).toBe("tape://42/@0:10.100");
+    // Ends round outward, so two ends under a millisecond apart still write a range, never "0:10-0:10".
+    expect(recordingRef(ref42, { atMs: 10_000.2, toMs: 10_000.7 })).toBe("tape://42/@0:10-0:10.001");
+  });
+
+  it("reads precise ranges back exactly, and old second-only refs as before", () => {
+    const ref42 = { id: "abc123def0", number: 42 };
+    for (const [atMs, toMs] of [
+      [9800, 10_100],
+      [10_100, 10_400],
+      [9000, 14_000],
+      [0, 999],
+      [59_999, 3_600_001],
+    ] as const) {
+      expect(parseRecordingRef(recordingRef(ref42, { atMs, toMs }))).toEqual({ target: { kind: "number", number: 42 }, atMs, toMs });
+    }
+    expect(parseRecordingRef("tape://1/@0:10.100-0:10.400")).toEqual({ target: { kind: "number", number: 1 }, atMs: 10_100, toMs: 10_400 });
+    expect(parseRecordingRef("tape://1/@0:09-0:10")).toEqual({ target: { kind: "number", number: 1 }, atMs: 9000, toMs: 10_000 });
+    // A second-only ref whose ends write the same is a moment, as it always was.
+    expect(parseRecordingRef("tape://1/@0:10-0:10")).toEqual({ target: { kind: "number", number: 1 }, atMs: 10_000 });
+    expect(parseRecordingRef("tape://1/@1:02:03-1:02:04")).toEqual({
+      target: { kind: "number", number: 1 },
+      atMs: 3_723_000,
+      toMs: 3_724_000,
+    });
+    expect(() => parseRecordingRef("tape://1/@0:10.400-0:10.100")).toThrow(/end time is before start time/);
+  });
+
+  it("focuses exactly the copied range: click 1.5 s to the 500 at 1.6 s, not the console error at 1.7 s", () => {
+    const m7 = { ...meta, number: 7 };
+    const focusOf = (ref: string) => {
+      const text = renderOverview(m7, events, [], parseRecordingRef(ref));
+      return text.slice(text.indexOf("## Focused"), text.indexOf("## Timeline"));
+    };
+    const ref = recordingRef(m7, { atMs: 1500, toMs: 1600 });
+    expect(ref).toBe("tape://7/@0:01.500-0:01.600");
+    const focus = focusOf(ref);
+    expect(focus).toContain("## Focused moment (0:01.500–0:01.600)");
+    expect(focus).toContain('Clicked <button> "Save"');
+    expect(focus).toContain("POST /api/settings → 500");
+    expect(focus).not.toContain("Save failed");
+    expect(focus).toContain("Focused window: 1500–1600 ms");
+    // Whole seconds read as before.
+    expect(focusOf("tape://7/@0:01-0:03")).toContain("## Focused moment (0:01–0:03)");
+  });
+
+  it("keeps an event inside its range when the recording's start time has a fraction, as the app's does", () => {
+    // Tape.app sends startedAtMs as a Double, so every event's ms has the same fraction.
+    const m7 = { ...meta, number: 7, startedAtMs: START - 0.25 };
+    const fractional = indexEvents(sampleEvents(START), m7);
+    const click = fractional.find((e) => e.kind === "click")!;
+    const failed = fractional.find((e) => e.kind === "network" && e.status === 500)!;
+    expect([click.ms, failed.ms]).toEqual([1500.25, 1600.25]);
+
+    const ref = recordingRef(m7, { atMs: click.ms, toMs: failed.ms });
+    expect(ref).toBe("tape://7/@0:01.500-0:01.601");
+    const text = renderOverview(m7, fractional, [], parseRecordingRef(ref));
+    const focus = text.slice(text.indexOf("## Focused"), text.indexOf("## Timeline"));
+    expect(focus).toContain("POST /api/settings → 500");
+    expect(focus).not.toContain("Save failed");
   });
 });
 
@@ -324,7 +409,8 @@ describe("timeline", () => {
     expect(focusedEvent).toContain(`Frame timestamp: ${failed.ms} ms`);
 
     const focusedMoment = renderOverview(numbered, events, transcript, { atMs: 1500 });
-    expect(focusedMoment).toContain("## Focused moment (0:01)");
+    // The header names the moment as its ref writes it (tape://7/@0:01.500).
+    expect(focusedMoment).toContain("## Focused moment (0:01.500)");
     expect(focusedMoment).toContain('Voiceover: "Klikam zapisz"');
     expect(focusedMoment).toContain("Frame timestamp: 1500 ms");
   });

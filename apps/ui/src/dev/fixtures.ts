@@ -122,6 +122,29 @@ const demoEvents: IndexedEvent[] = [
   event(6, 14_000, { kind: "console", level: "log", message: "retrying", origin: "console" }),
 ];
 
+/**
+ * The third demo recording's events, as Tape.app records them: its start time has a fraction, so every event time
+ * does too. Two land in the same millisecond, and a warning comes just after the video ends (61 s). Seven, as the demo's.
+ */
+const appEvents: IndexedEvent[] = [
+  event(0, 1708.25, { kind: "input", selector: "input[name=pw]", value: "••••••••" }),
+  event(1, 1708.25, { kind: "click", selector: "button.save", text: "Save changes" }),
+  event(2, 9799.25, { kind: "click", selector: "button.pay", text: "Pay now" }),
+  event(3, 9899.25, {
+    kind: "network",
+    requestId: "3",
+    method: "POST",
+    url: "https://shop.example.com/api/pay",
+    resourceType: "fetch",
+    status: 500,
+    statusText: "Internal Server Error",
+    durationMs: 240,
+  }),
+  event(4, 10_149.25, { kind: "console", level: "error", message: "Payment failed: card declined", origin: "console" }),
+  event(5, 14_000.25, { kind: "console", level: "log", message: "retrying", origin: "console" }),
+  event(6, 61_799.25, { kind: "console", level: "warn", message: "Still waiting for /api/pay", origin: "console" }),
+];
+
 const demoTranscript: TranscriptSegment[] = [
   { startMs: 500, endMs: 4200, text: "Okay, I'm on the checkout page." },
   { startMs: 9000, endMs: 13_500, text: "I click save and nothing happens." },
@@ -265,7 +288,7 @@ function agents(over: Partial<Record<string, Partial<AgentList["agents"][number]
 const demo: Fixture = {
   health: demoHealth,
   recordings: demoRecordings,
-  events: Object.fromEntries(demoRecordings.map((r) => [r.id, demoEvents])),
+  events: Object.fromEntries(demoRecordings.map((r) => [r.id, r.id === "q8r1demo" ? appEvents : demoEvents])),
   transcript: Object.fromEntries(demoRecordings.map((r) => [r.id, demoTranscript])),
   ocr: Object.fromEntries(demoRecordings.map((r) => [r.id, demoOcr])),
   agents: agents(),
@@ -743,12 +766,19 @@ const one: Fixture = {
   settings: { retentionDays: 30, notice: { at: new Date(NOW + 30 * 24 * HOUR).toISOString(), count: 1 } },
 };
 
+// The oldest is a screenshot, so a search filtered by kind has to look past the first page of matches.
 const hugeRecordings = Array.from({ length: 1000 }, (_, i) =>
-  rec(
-    `h${i.toString(36)}huge`,
-    { title: `Recording ${i + 1}`, createdAt: ago(i * 3 * HOUR), durationMs: 20_000 + ((i * 7919) % 600_000) },
-    i < 60 ? { w: 1440, h: 900, shade: "#2b3440" } : null,
-  ),
+  i === 999
+    ? shot(
+        `h${i.toString(36)}huge`,
+        { title: `Recording ${i + 1}`, createdAt: ago(i * 3 * HOUR) },
+        { width: 1440, height: 900, mode: "area", revision: 1 },
+      )
+    : rec(
+        `h${i.toString(36)}huge`,
+        { title: `Recording ${i + 1}`, createdAt: ago(i * 3 * HOUR), durationMs: 20_000 + ((i * 7919) % 600_000) },
+        i < 60 ? { w: 1440, h: 900, shade: "#2b3440" } : null,
+      ),
 );
 const hugeEvents = Array.from({ length: 5000 }, (_, i) =>
   event(

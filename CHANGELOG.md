@@ -4,7 +4,13 @@ Each release's section becomes its notes on GitHub Releases. Write new entries u
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
+The first public release: signed with an Apple Developer ID and notarized, downloadable from [hubertbodek.github.io/tape](https://hubertbodek.github.io/tape/), for macOS 15 or newer on Apple silicon.
+
 ### Changed
+
+- Tape is signed with an Apple Developer ID and notarized by Apple: the DMG from the website or GitHub Releases opens with a double-click, without **Open Anyway**. If you ran an earlier self-signed build, macOS asks for Microphone and Screen Recording once more.
 
 - `get_recording` reads shorter on busy pages: successful requests that no click or typing asked for (polling, prefetching, what a page fetches while it loads, including a page a click opens) are counted in one line, `+ 96 successful GET requests to 7 hosts`, instead of one line each. Failures, `POST`/`PUT`/`PATCH`/`DELETE`, page loads and WebSockets keep their lines, and `get_network` and `get_events` still return every request.
 

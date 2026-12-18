@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ChangeDetector, changedFraction, visualChanges } from "../src/core/media.ts";
 import { processRecording } from "../src/core/process.ts";
 import { bodyLines, dedupeByText, indexScreen, ocrAt, ocrHelper, significantScreenChanges, thin } from "../src/core/screen.ts";
-import { fold, matchScreenText } from "../src/core/search.ts";
+import { fold, foldWithOffsets, matchScreenText } from "../src/core/search.ts";
 import { RecordingStore } from "../src/core/store.ts";
 import { buildTitlePrompt } from "../src/core/title.ts";
 import { renderOverview } from "../src/core/timeline.ts";
@@ -129,8 +129,20 @@ describe("screen text search", () => {
 
   it("ignores case and diacritics, both ways", () => {
     expect(fold("Zażółć GĘŚLĄ jaźń Łódź")).toBe("zazolc gesla jazn lodz");
+    // No decomposition for these either: mapped by hand, so the index, the scan and the viewer's highlight agree.
+    expect(fold("Øresund Đakovo")).toBe("oresund dakovo");
+    // Σ lowers to ς at a word's end only in context: folding letter by letter (the highlight) must give the same.
+    expect(fold("ΟΔΟΣ")).toBe([..."ΟΔΟΣ"].map(fold).join(""));
     expect(matchScreenText(frames, "błąd zapisu")).toEqual([{ ms: 2000, line: "Blad zapisu faktury" }]);
     expect(matchScreenText(frames, "econnrefused 127")).toEqual([{ ms: 2000, line: "connect ECONNREFUSED 127.0.0.1:5432" }]);
+  });
+
+  it("maps each folded character back to where it came from", () => {
+    // Hangul syllables decompose into two letters each, so the folded text is longer than the original.
+    const { folded, from } = foldWithOffsets("한글 Błąd");
+    expect(folded).toBe(fold("한글 Błąd"));
+    const at = folded.indexOf("blad");
+    expect("한글 Błąd".slice(from[at]!, from[at + 4]!)).toBe("Błąd");
   });
 
   it("matches a phrase Vision split across blocks", () => {

@@ -469,6 +469,63 @@ export interface RemoteAgentSetup {
   agents: { id: AgentId; name: string; manual: { kind: "command" | "json" | "toml"; text: string; file?: string } }[];
 }
 
+/**
+ * How a search ranked its results: "hybrid" mixes the SQLite FTS5 keyword index with local embeddings,
+ * "keyword" is the FTS5 index alone (no embedding model), "substring" scans the files (no index yet).
+ */
+export type SearchMode = "hybrid" | "keyword" | "substring";
+
+/** Why one result matched: a keyword hit, a semantic (embedding) hit, both, or a plain substring hit. */
+export type SearchMatch = "keyword" | "semantic" | "both" | "substring";
+
+/**
+ * Where a search hit's text came from: the title, the voiceover, text on screen (OCR), a page visited, a click, a
+ * console error or warning, or a failed request.
+ */
+export type HitSource = "title" | "voice" | "screen" | "page" | "click" | "error" | "warning" | "request";
+
+/** One matching line of a recording, with the exact ref that points at it. */
+export interface SearchHit {
+  source: HitSource;
+  /** ms into the recording; absent for the title. */
+  atMs?: number;
+  /**
+   * The event the line came from (`#N`): set for pages, clicks, console messages and requests once the recording is
+   * ready. While it processes, late events can still renumber the others, so its hits point at the moment.
+   */
+  event?: number;
+  snippet: string;
+  /** tape://N#E for an event, tape://N/@M:SS for the voiceover or the screen, tape://N/slug for the title. */
+  ref: string;
+  /** The viewer path that opens the recording at the event (expanded) or the moment. */
+  viewerPath: string;
+}
+
+export interface SearchResult {
+  id: string;
+  number?: number;
+  title?: string;
+  createdAt: string;
+  match: SearchMatch;
+  /**
+   * The lines that hold the query, in time order with the title first; then, best first, the closest line of each
+   * window that matched without one (by meaning, or by some of the query's words).
+   */
+  hits: SearchHit[];
+  /** Every matching line; `hits` holds the first 50. */
+  totalHits: number;
+}
+
+export interface SearchResponse {
+  mode: SearchMode;
+  /** The local embedding model used for "hybrid". */
+  model?: string;
+  /** The best `limit` recordings that match, best first. */
+  results: SearchResult[];
+  /** How many recordings match in all; more than `results` holds when the limit cut them. */
+  total: number;
+}
+
 /** A box on the frame as 0..1 fractions from the top left, like get_frames' `region`. */
 export interface OcrBox {
   x: number;

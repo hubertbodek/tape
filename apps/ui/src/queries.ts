@@ -13,6 +13,7 @@ import {
   type RecordingMeta,
   type ServerConnection,
   type ServerMode,
+  type SearchOptions,
   type SettingsPatch,
   type SetupReport,
   type TapeSettings,
@@ -48,6 +49,9 @@ export const keys = {
   settings: ["settings"] as const,
   server: ["server"] as const,
   serverTokens: ["server", "tokens"] as const,
+  /** Prefix of every library search; a recording that changes or leaves invalidates them all. */
+  search: (query?: string, opts: SearchOptions = {}) =>
+    query === undefined ? (["search"] as const) : (["search", query, opts.kind ?? "all", opts.limit ?? 0] as const),
   /** Asked of the Tape app, not the daemon. */
   captureHotkey: ["native", "captureHotkey"] as const,
 };
@@ -114,6 +118,17 @@ export function useTranscript(id: string) {
     queryKey: keys.transcript(id),
     queryFn: ({ signal }) => api.transcript(id, signal),
     ...bulk,
+  });
+}
+
+/** Searches the library for `query`; nothing while it is blank. The previous answer stays on screen while the next loads. */
+export function useSearch(query: string, opts: SearchOptions = {}) {
+  const q = query.trim();
+  return useQuery({
+    queryKey: keys.search(q, opts),
+    queryFn: ({ signal }) => api.search(q, opts, signal),
+    enabled: q.length > 0,
+    placeholderData: (prev) => prev,
   });
 }
 
@@ -393,6 +408,7 @@ const STREAM: Record<string, (data: unknown, qc: QueryClient) => void> = {
   recording: (data, qc) => {
     const meta = data as RecordingMeta;
     void qc.invalidateQueries({ queryKey: keys.recordings });
+    void qc.invalidateQueries({ queryKey: keys.search() });
     void qc.invalidateQueries({ queryKey: keys.recording(meta.id) });
     void qc.invalidateQueries({ queryKey: keys.health });
   },
@@ -405,10 +421,13 @@ const STREAM: Record<string, (data: unknown, qc: QueryClient) => void> = {
     const { ids } = data as { ids: string[] };
     qc.setQueryData<Recording[]>(keys.recordings, (list) => list?.filter((r) => !ids.includes(r.id)));
     void qc.invalidateQueries({ queryKey: keys.recordings });
+    void qc.invalidateQueries({ queryKey: keys.search() });
     for (const id of ids) void qc.invalidateQueries({ queryKey: keys.recording(id) });
     // The upgrade notice counts the recordings it will move.
     void qc.invalidateQueries({ queryKey: keys.settings });
   },
+  // The search index changed (a recording indexed, renamed or pruned): open searches ask again.
+  indexed: (_data, qc) => void qc.invalidateQueries({ queryKey: keys.search() }),
   // Settings saved, from this window or another one.
   settings: (data, qc) => qc.setQueryData(keys.settings, data as TapeSettings),
   // An item's way to the Tape Server: queued, readable, video progress, done, failed; null when it is only on this Mac again.

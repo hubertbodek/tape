@@ -1,7 +1,7 @@
 // The library at /, and the Local AI titles dialog over it (/titles). Other tests add recordings to the same
 // library at the same time, so each test finds its own card by its link, or asks for a daemon of its own (`own`).
 import { expect } from "e2e";
-import { countStreams, dropped, dropZone, live, stored, streams } from "./page.ts";
+import { countStreams, dropped, dropZone, live, refBase, stored, streams } from "./page.ts";
 import { describe, test } from "./test.ts";
 
 describe("library", () => {
@@ -83,6 +83,24 @@ describe("library", () => {
     await browser.locator(`[data-slot=card]:has(${card(id)})`).dragTo(browser.locator("#e2e-drop-zone"));
 
     await expect.poll(() => dropped(browser)).toBe(ref);
+  });
+});
+
+describe("library search", () => {
+  test("a hit copies the ref of the exact event that matched", async ({ browser, screen, own }) => {
+    // A library of its own: on the shared one, every other test's copy of the recording matches too.
+    const id = await own.library.add();
+    const read = (path: string) => fetch(`${own.url}${path}`);
+    const { ref } = await stored({ get: read }, id);
+    const events = (await (await read(`/api/recordings/${id}/events`)).json()) as Array<{ kind: string; index: number; message?: string }>;
+    const failed = events.find((e) => e.kind === "console" && e.message === "Save failed: db timeout")!;
+    const exact = `${refBase(ref)}#${failed.index}`;
+    await browser.goto(`${own.url}/`);
+    await screen.getByRole("searchbox", "Search recordings").fill("db timeout");
+
+    await screen.getByRole("button", `Copy ${exact}`).tap();
+
+    await expect.poll(() => browser.evaluate(() => navigator.clipboard.readText())).toBe(exact);
   });
 });
 

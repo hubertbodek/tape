@@ -28,16 +28,9 @@ macOS app (Swift)        ──HTTP──▶  daemon (Node, :47823)  ◀──We
 
 Requires macOS 15 or newer on Apple silicon.
 
-1. Download `Tape-<version>.dmg` from [Releases](https://github.com/hubertbodek/tape/releases) (or [install from source](#install-from-source) if no release is published yet). To verify a DMG, download `SHA256SUMS` next to it and run `shasum -a 256 --ignore-missing -c SHA256SUMS` in that folder; it must print `Tape-<version>.dmg: OK`.
+1. Download the DMG from [hubertbodek.github.io/tape](https://hubertbodek.github.io/tape/) or `Tape-<version>.dmg` from [Releases](https://github.com/hubertbodek/tape/releases). To verify it, download `SHA256SUMS` next to it and run `shasum -a 256 --ignore-missing -c SHA256SUMS` in that folder; it must print `Tape-<version>.dmg: OK`.
 2. Open the DMG and drag **Tape** onto **Applications**.
-3. Open Tape from Applications. Tape is signed with a self-signed certificate, not an Apple Developer ID yet, so macOS stops it with `"Tape" Not Opened`. Press **Done**.
-   <!-- Screenshot to add (needs a real Gatekeeper prompt): the "Tape" Not Opened dialog. -->
-4. Open **System Settings → Privacy & Security**, scroll to **Security**, and press **Open Anyway** next to `"Tape" was blocked to protect your Mac`.
-   <!-- Screenshot to add (needs a real Gatekeeper prompt): Privacy & Security with the Open Anyway button. -->
-5. macOS asks once more: confirm opening Tape and enter your password or use Touch ID. Tape appears in the menu bar.
-   <!-- Screenshot to add (needs a real Gatekeeper prompt): the confirmation dialog. -->
-
-Instead of steps 3 to 5, in Terminal: `xattr -dr com.apple.quarantine /Applications/Tape.app`, then open Tape.
+3. Open Tape from Applications. Tape is signed with an Apple Developer ID and notarized by Apple, so macOS opens it after one confirmation. Tape appears in the menu bar.
 
 ### First-run setup
 
@@ -55,7 +48,7 @@ To check setup later, open menu bar → **Doctor…** (`tape://doctor`, or `http
 
 ### Updating
 
-Quit Tape, drag the new version onto Applications and replace the old one, then allow it once more with **Open Anyway**. Every release is signed with the same certificate, so Microphone and Screen Recording permissions stay. Changes are in [CHANGELOG.md](CHANGELOG.md).
+Tape checks for updates once a day and installs them when you agree (menu bar → **Check for Updates…** checks at once). You can also drag a newer DMG's Tape onto Applications. Every release is signed with the same Developer ID, so Microphone and Screen Recording permissions stay. Changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ### Install from source
 
@@ -72,7 +65,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for manual setup, worktrees, and developm
 - Press **⌃⌥⌘R**, click the menu bar icon, or run `open tape://start` / `open tape://stop`. `tape://library`, `tape://connect`, `tape://setup`, `tape://doctor`, and `tape://settings` open those views in the Tape window; `tape://<number>` (or `tape://42/@0:09`, `tape://42#12`, `tape://latest`) opens a recording directly in Tape at that moment or event.
 - Tape records the display under the mouse pointer and your microphone (toggle **Record Microphone** in the menu bar).
 - **Capture Active Tab Only** is on by default: network requests, console logs, clicks, and typing come only from the browser tab in front, following you when you switch tabs. Background tabs' events never leave the browser. Turn it off in the menu bar to capture every open tab.
-- When you stop, Tape copies the recording's ref (`tape://42`) to your clipboard. Once the recording has its title, Tape swaps in a ref that carries it (`tape://42/coupon-returns-422`) if the clipboard still holds the ref, so the agent's chat gets a real title. Paste it to your agent on its own (your spoken voiceover acts as the prompt) or inline in a message. In the viewer, press **⇧C** to copy a moment (`tape://42/@0:09`), click copy on any event (`tape://42#12`), or drag a recording card or event straight into your agent.
+- When you stop, Tape copies the recording's ref (`tape://42`) to your clipboard. Once the recording has its title, Tape swaps in a ref that carries it (`tape://42/coupon-returns-422`) if the clipboard still holds the ref, so the agent's chat gets a real title. Paste it to your agent on its own (your spoken voiceover acts as the prompt) or inline in a message. In the viewer, press **⇧C** to copy a moment (`tape://42/@0:09`), press **R** to pick a start and an end from the events and copy that range to the millisecond (`tape://42/@0:09.800-0:10.400`), click copy on any event (`tape://42#12`), or drag a recording card or event straight into your agent.
 - **Open Library** (⌘L in the menu) opens the Tape window. Recent recordings in the menu open there too (⌥-click copies the ref). The same library is available at `http://localhost:47823` in any browser.
 - Recordings older than 2 weeks go to the Trash, checked when Tape starts and about once a day. Choose 1 week, 30 days, 90 days or Never under **Settings…** (⌘, or the gear in the window's header, `tape://settings`). A recording that is still recording or processing is never moved.
 
