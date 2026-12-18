@@ -15,9 +15,9 @@ import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { ID_RE } from "../../daemon/src/core/refs.ts";
-import type { RecordingMeta } from "../../daemon/src/core/types.ts";
-import { MAX_CHUNK_BYTES, NEVER_SENT, UPLOAD_FILES } from "../../daemon/src/core/upload.ts";
+import { ID_RE } from "@tape/daemon/refs";
+import type { RecordingMeta } from "@tape/daemon/types";
+import { MAX_CHUNK_BYTES, NEVER_SENT, UPLOAD_FILES } from "@tape/daemon/upload";
 import type { ServerStore } from "./store.ts";
 
 /** The largest file the server takes: a long 4K screen recording. */

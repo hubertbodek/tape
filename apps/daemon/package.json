@@ -7,7 +7,11 @@
   "exports": {
     "./types": "./src/core/types.ts",
     "./refs": "./src/core/refs.ts",
-    "./search": "./src/core/search.ts"
+    "./search": "./src/core/search.ts",
+    "./store": "./src/core/store.ts",
+    "./upload": "./src/core/upload.ts",
+    "./mcp": "./src/mcp/server.ts",
+    "./daemon": "./src/daemon/server.ts"
   },
   "scripts": {
     "start": "node src/daemon/main.ts",

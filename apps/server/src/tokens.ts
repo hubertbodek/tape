@@ -4,7 +4,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { ServerToken, TokenKind } from "../../daemon/src/core/types.ts";
+import type { ServerToken, TokenKind } from "@tape/daemon/types";
 
 export type { ServerToken, TokenKind };
 

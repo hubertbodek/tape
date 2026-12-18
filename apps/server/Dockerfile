@@ -1,7 +1,10 @@
 # Tape Server in a container. Build from the repository root, since the server reuses the daemon's store and MCP tools:
 #   docker build -f apps/server/Dockerfile -t tape-server .
 # or `docker compose -f apps/server/compose.yaml up -d`. See apps/server/README.md.
-FROM node:24-slim
+# Bun only installs: Node runs the server (AGENTS.md → Bun and Node).
+FROM docker.io/oven/bun:1.4.5 AS bun
+
+FROM docker.io/library/node:24-slim
 
 # ffprobe reads a video's length and ffmpeg cuts the frames get_frames returns. Nothing else is installed: the server
 # does no transcoding, transcription or OCR (the Mac sends those results).
@@ -10,16 +13,24 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-# The two runtime dependencies, at /app/node_modules where both apps/server and apps/daemon/src resolve them.
-COPY apps/server/package.json ./package.json
-RUN npm install --omit=dev --no-audit --no-fund --no-package-lock && npm cache clean --force
+# The versions bun.lock pins, for the server and the daemon code it reuses. A frozen lockfile needs every workspace's
+# package.json, so they all come along; only those two are installed.
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+COPY package.json bun.lock bunfig.toml ./
+COPY apps/daemon/package.json apps/daemon/
+COPY apps/extension/package.json apps/extension/
+COPY apps/macos/package.json apps/macos/
+COPY apps/server/package.json apps/server/
+COPY apps/site/package.json apps/site/
+COPY apps/ui/package.json apps/ui/
+COPY e2e/package.json e2e/
+RUN bun install --production --frozen-lockfile --filter @tape/server --filter @tape/daemon \
+  && bun pm cache rm
 
 # Node runs the TypeScript sources directly. Only the daemon's store, refs and MCP tools come along: no capture,
 # no transcription, no viewer.
-COPY apps/daemon/package.json apps/daemon/package.json
 COPY apps/daemon/src/core apps/daemon/src/core
 COPY apps/daemon/src/mcp apps/daemon/src/mcp
-COPY apps/server/package.json apps/server/package.json
 COPY apps/server/src apps/server/src
 
 ENV NODE_ENV=production \
