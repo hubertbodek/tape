@@ -326,6 +326,29 @@ describe("time range", () => {
     await expect(browser.locator("[data-slot=range-ref]")).toHaveText(RANGE_REF);
   });
 
+  test("beside the side panel the ref keeps its full text, on a line of its own when the controls leave no room", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    // From about 1024 px the side panel narrows the player, and the ref used to shrink to "ta…" beside the controls.
+    for (const width of [1024, 1100, 1180, 1440]) {
+      await browser.setViewport({ width, height: 900 });
+      await app.open(RANGE_LINK);
+      await ready(screen);
+
+      await expect(browser.locator("[data-slot=range-ref]")).toHaveText(RANGE_REF);
+      await expect
+        .poll(() =>
+          browser.evaluate(() => {
+            const ref = document.querySelector<HTMLElement>("[data-slot=range-ref]")!;
+            return ref.clientWidth > 0 && ref.scrollWidth <= ref.clientWidth;
+          }),
+        )
+        .toBe(true);
+    }
+  });
+
   test("the range button pressed from the keyboard hands focus to Start", async ({ app, browser, screen }) => {
     await app.open(RECORDING);
     await ready(screen);

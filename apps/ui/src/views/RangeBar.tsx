@@ -348,9 +348,11 @@ export const RangeBar = memo(function RangeBar({
       <span className="type-code whitespace-nowrap text-muted-foreground" data-slot="range-length">
         {isRange ? spanLength(shown(toMs, "end") - shown(fromMs, "start")) : "one moment"}
       </span>
-      {/* On a narrow screen the ref takes a line of its own under the controls, so it still shows before it is copied. */}
+      {/* The ref asks for room for its whole text (a long one still fits 36ch), so where the controls leave less,
+          beside the side panel, it wraps to a line of its own with Copy and Clear instead of shrinking to "ta…".
+          On a narrow screen it takes the last line alone. Either way it shows before it is copied. */}
       <span
-        className="min-w-0 flex-1 truncate type-code text-muted-foreground max-md:order-last max-md:basis-full"
+        className="min-w-0 grow basis-[36ch] truncate type-code text-muted-foreground max-md:order-last max-md:basis-full"
         data-slot="range-ref"
         title={rangeRef}
       >
