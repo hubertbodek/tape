@@ -151,6 +151,10 @@ describe("time range", () => {
   test("a range link deep into a long recording scrolls the list to the range's first row", async ({ app, browser }) => {
     // 35 minutes into a recording with an event every 0.7 s: three thousand rows down.
     await app.open("/r/h0huge?data=huge&at=2100000&to=2102100");
+    // React mounts all four thousand rows in one commit. WebKit takes about 2 s for it, and more when four workers
+    // share the machine, which is past expect.poll's 5 s. Wait for the range's row under the action timeout first, so
+    // the poll below times only the scroll.
+    await browser.locator(".v-panel [data-in-range]").first().waitFor();
 
     await expect
       .poll(() =>
