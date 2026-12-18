@@ -9,16 +9,27 @@ import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { Embedder } from "./embeddings.ts";
-import { oneLine } from "./format.ts";
+import { ellipsize, oneLine } from "./format.ts";
 import { mapLimit } from "./media.ts";
 import { isFailure } from "./query.ts";
 import { recordingRef, viewerPathFor } from "./refs.ts";
 import type { RecordingStore } from "./store.ts";
 import { cleanPageUrl } from "./title.ts";
-import type { IndexedEvent, RecordingMeta, SearchMatch, SearchMode, SearchResponse, SearchResult, TranscriptSegment } from "./types.ts";
+import type {
+  HitSource,
+  IndexedEvent,
+  OcrFrame,
+  RecordingMeta,
+  SearchHit,
+  SearchMatch,
+  SearchMode,
+  SearchResponse,
+  SearchResult,
+  TranscriptSegment,
+} from "./types.ts";
 
 /** Bumped when chunking or the schema changes: the daemon then rebuilds the index from the recordings. */
-export const INDEX_VERSION = 2;
+export const INDEX_VERSION = 3;
 export const WINDOW_MS = 20_000;
 /** `atMs` of the title chunk: a title match points at the whole recording, not a moment. */
 export const TITLE_AT = -1;
@@ -29,90 +40,100 @@ const MAX_CANDIDATES = 1000;
 const MAX_SEMANTIC = 50;
 /** Below this cosine similarity a chunk is not about the query, whatever its rank. */
 const MIN_SIMILARITY = 0.3;
+/** How many matching lines a result lists per recording. */
+export const MAX_HITS = 50;
 /** How many unindexed recordings a search scans file by file. */
 const MAX_SCAN = 200;
 
 export const indexFile = (home: string): string => join(home, "index.db");
 export const ocrFile = (dir: string): string => join(dir, "ocr.json");
 
-export interface OcrEntry {
+/** Where one line of a chunk came from: what the Library shows beside a hit, and what its ref points at. */
+export interface LineSource {
+  /** ms into the recording; TITLE_AT for the title. */
   ms: number;
-  text: string;
+  source: HitSource;
+  /** The event's index (`#N`) for a line that came from one event: never guessed from a time. */
+  event?: number;
 }
 
 export interface Chunk {
   atMs: number;
   /** One item per line. */
   text: string;
-  /** When each line happened, so a result points at the line that matched, not at the window's start. */
-  times: number[];
+  /** Where each line came from, so a hit points at the event or moment that holds it, not at the window's start. */
+  lines: LineSource[];
 }
+
+/** What a line says before its text; dropped from snippets, where the hit's source says it. */
+const LINE_PREFIX = /^(?:Page|Console error|Console warn|Failed request|On screen): /;
 
 /**
  * The line an event adds to its window. Matches #79's privacy rule for local models: no request or response bodies,
  * no headers, no typed values, no query strings.
  */
-function eventLine(e: IndexedEvent): string | null {
+function eventLine(e: IndexedEvent): { line: string; source: HitSource } | null {
   switch (e.kind) {
     case "navigation":
-      return `Page: ${cleanPageUrl(e.url)}`;
+      return { line: `Page: ${cleanPageUrl(e.url)}`, source: "page" };
     case "tab":
-      return `Page: ${e.title?.trim() ? `${oneLine(e.title, 120)} (${cleanPageUrl(e.url)})` : cleanPageUrl(e.url)}`;
+      return {
+        line: `Page: ${e.title?.trim() ? `${oneLine(e.title, 120)} (${cleanPageUrl(e.url)})` : cleanPageUrl(e.url)}`,
+        source: "page",
+      };
     case "click":
-      return e.text?.trim() ? `Clicked "${oneLine(e.text, 80)}"` : null;
+      return e.text?.trim() ? { line: `Clicked "${oneLine(e.text, 80)}"`, source: "click" } : null;
     case "console":
-      return e.level === "error" || e.level === "warn" ? `Console ${e.level}: ${oneLine(e.message, 300)}` : null;
+      return e.level === "error" || e.level === "warn"
+        ? { line: `Console ${e.level}: ${oneLine(e.message, 300)}`, source: e.level === "error" ? "error" : "warning" }
+        : null;
     case "network":
-      return isFailure(e) ? `Failed request: ${e.method} ${cleanPageUrl(e.url)} → ${e.status ?? e.error ?? "failed"}` : null;
-    case "input":
+      return isFailure(e)
+        ? { line: `Failed request: ${e.method} ${cleanPageUrl(e.url)} → ${e.status ?? e.error ?? "failed"}`, source: "request" }
+        : null;
+    default:
       return null;
   }
 }
 
-/** A recording's chunks: the title, then one per 20 s window that has anything in it, at its first item's time. */
+/**
+ * A recording's chunks: the title, then one per 20 s window that has anything in it, at its first item's time. A
+ * line repeated within a window is kept once, at its first time and event. Screen text goes in line by line, so a
+ * line that stays on screen across keyframes counts once, at the keyframe it appeared.
+ */
 export function buildChunks(
   meta: Pick<RecordingMeta, "title">,
   transcript: TranscriptSegment[] | null,
   events: IndexedEvent[],
-  ocr: OcrEntry[] | null,
+  ocr: ReadonlyArray<Pick<OcrFrame, "ms" | "text">> | null,
 ): Chunk[] {
-  const items: Array<{ ms: number; line: string }> = [];
-  for (const seg of transcript ?? []) if (seg.text?.trim()) items.push({ ms: seg.startMs, line: oneLine(seg.text, 500) });
+  const items: Array<{ line: string } & LineSource> = [];
+  for (const seg of transcript ?? []) if (seg.text?.trim()) items.push({ ms: seg.startMs, line: oneLine(seg.text, 500), source: "voice" });
   for (const e of events) {
-    const line = eventLine(e);
-    if (line) items.push({ ms: e.ms, line });
+    const found = eventLine(e);
+    if (found) items.push({ ms: e.ms, ...found, event: e.index });
   }
-  for (const o of ocr ?? []) if (o.text?.trim()) items.push({ ms: o.ms, line: `On screen: ${oneLine(o.text, 500)}` });
+  for (const frame of ocr ?? []) {
+    for (const text of frame.text?.split("\n") ?? []) {
+      if (text.trim()) items.push({ ms: frame.ms, line: `On screen: ${oneLine(text, 500)}`, source: "screen" });
+    }
+  }
+  // Stable: items at one time keep their order (voice, events by index, screen).
   items.sort((a, b) => a.ms - b.ms);
 
-  const windows = new Map<number, { lines: string[]; times: number[] }>();
-  for (const { ms, line } of items) {
-    const key = Math.floor(ms / WINDOW_MS);
-    const w = windows.get(key) ?? { lines: [], times: [] };
+  const windows = new Map<number, { lines: string[]; sources: LineSource[] }>();
+  for (const { line, ...source } of items) {
+    const key = Math.floor(source.ms / WINDOW_MS);
+    const w = windows.get(key) ?? { lines: [], sources: [] };
     windows.set(key, w);
     if (w.lines.includes(line)) continue;
     w.lines.push(line);
-    w.times.push(ms);
+    w.sources.push(source);
   }
   const chunks: Chunk[] = [];
-  if (meta.title?.trim()) chunks.push({ atMs: TITLE_AT, text: oneLine(meta.title, 200), times: [TITLE_AT] });
-  for (const w of windows.values()) chunks.push({ atMs: w.times[0]!, text: w.lines.join("\n"), times: w.times });
+  if (meta.title?.trim()) chunks.push({ atMs: TITLE_AT, text: oneLine(meta.title, 200), lines: [{ ms: TITLE_AT, source: "title" }] });
+  for (const w of windows.values()) chunks.push({ atMs: w.sources[0]!.ms, text: w.lines.join("\n"), lines: w.sources });
   return chunks;
-}
-
-/** Reads `<dir>/ocr.json` (#87) when it exists: `{ ms, text }` entries, or an object holding them under `entries`. */
-export async function readOcr(dir: string): Promise<OcrEntry[] | null> {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(await readFile(ocrFile(dir), "utf8"));
-  } catch {
-    return null;
-  }
-  const list = Array.isArray(raw) ? raw : (raw as { entries?: unknown } | null)?.entries;
-  if (!Array.isArray(list)) return null;
-  return list.filter(
-    (e): e is OcrEntry => !!e && typeof e === "object" && Number.isFinite((e as OcrEntry).ms) && typeof (e as OcrEntry).text === "string",
-  );
 }
 
 /** What a recording's chunks are made from; a change means the recording is indexed again. */
@@ -139,24 +160,39 @@ export function fold(text: string): string {
 
 const words = (text: string): string[] => fold(text).match(/[\p{L}\p{N}]+/gu) ?? [];
 
+const holds = (have: string[], term: string) => have.some((w) => (term.length >= 3 ? w.startsWith(term) : w === term));
+
 /**
- * The line of a chunk that shows why it matched: the one holding the whole query, else the most query words (the
- * first of equals), else the first line.
+ * The lines of a chunk that show why it matched: each line holding the whole query, or every word of it (`full`).
+ * Without one, the line holding the most query words (the first of equals); without any, the first line (a match by
+ * meaning only).
  */
-function matchingLine(text: string, query: string): { line: string; index: number } {
+export function matchingLines(text: string, query: string): { lines: number[]; full: boolean } {
   const terms = [...new Set(words(query))];
   const whole = fold(query).trim();
   const lines = text.split("\n");
+  const full: number[] = [];
   let index = 0;
   let best = 0;
   lines.forEach((line, i) => {
     const have = words(line);
-    const score =
-      terms.filter((t) => have.some((w) => (t.length >= 3 ? w.startsWith(t) : w === t))).length +
-      (whole && fold(line).includes(whole) ? terms.length + 1 : 0);
-    if (score > best) [index, best] = [i, score];
+    const count = terms.filter((t) => holds(have, t)).length;
+    if ((whole && fold(line).includes(whole)) || (terms.length > 0 && count === terms.length)) full.push(i);
+    if (count > best) [index, best] = [i, count];
   });
-  return { line: oneLine(lines[index] ?? "", 200), index };
+  return full.length ? { lines: full, full: true } : { lines: [index], full: false };
+}
+
+/** A line as a snippet: without its prefix (the hit's source says it), and cut around the match when it is long. */
+export function snippetOf(line: string, query: string, max = 200): string {
+  const text = line.replace(LINE_PREFIX, "").replace(/\s+/g, " ").trim();
+  if (text.length <= max) return text;
+  const folded = fold(text);
+  const whole = fold(query).trim();
+  let at = whole ? folded.indexOf(whole) : -1;
+  for (const term of words(query)) if (at < 0) at = folded.indexOf(term);
+  const start = at > max / 3 ? Math.min(at - Math.floor(max / 3), text.length - max + 1) : 0;
+  return start > 0 ? `…${ellipsize(text.slice(start).trimStart(), max - 1)}` : ellipsize(text, max);
 }
 
 /** SQLite says the file is damaged: the index is a cache, so it is built again. */
@@ -193,11 +229,18 @@ export interface IndexedChunk extends Chunk {
   embedding: Float32Array | null;
 }
 
+/** One line that matched, with where it came from. */
+export interface LineHit extends LineSource {
+  snippet: string;
+}
+
+/** A recording that matched, with its matching lines: the best chunk's first, the title before all. */
 export interface Hit {
   id: string;
-  atMs?: number;
-  snippet: string;
   match: Exclude<SearchMatch, "substring">;
+  hits: LineHit[];
+  /** Every matching line, `hits` holds at most MAX_HITS of them. */
+  totalHits: number;
 }
 
 const SCHEMA = `
@@ -207,7 +250,7 @@ const SCHEMA = `
     recording_id TEXT NOT NULL,
     at_ms INTEGER NOT NULL,
     text TEXT NOT NULL,
-    times TEXT NOT NULL,
+    lines TEXT NOT NULL,
     hash TEXT NOT NULL,
     model TEXT,
     embedding BLOB
@@ -318,7 +361,7 @@ export class SearchIndex {
     try {
       this.deleteRows(id);
       const insert = this.db.prepare(
-        "INSERT INTO chunks (recording_id, at_ms, text, times, hash, model, embedding) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO chunks (recording_id, at_ms, text, lines, hash, model, embedding) VALUES (?, ?, ?, ?, ?, ?, ?)",
       );
       const fts = this.db.prepare("INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)");
       for (const c of chunks) {
@@ -326,7 +369,7 @@ export class SearchIndex {
           id,
           c.atMs,
           c.text,
-          JSON.stringify(c.times),
+          JSON.stringify(c.lines),
           c.hash,
           c.embedding ? c.model : null,
           c.embedding ? toBlob(c.embedding) : null,
@@ -398,7 +441,7 @@ export class SearchIndex {
       id: string;
       atMs: number;
       text: string;
-      times: string;
+      lines: string;
       score: number;
       keyword: boolean;
       semantic: boolean;
@@ -408,12 +451,12 @@ export class SearchIndex {
     // One read snapshot for both queries: the daemon may replace chunks (and reuse their row ids) in between.
     this.db.exec("BEGIN");
     try {
-      type Row = { cid: number; id: string; atMs: number; text: string; times: string };
+      type Row = { cid: number; id: string; atMs: number; text: string; lines: string };
       let rows: Row[] = [];
       if (fts) {
         rows = this.db
           .prepare(
-            `SELECT c.id AS cid, c.recording_id AS id, c.at_ms AS atMs, c.text AS text, c.times AS times
+            `SELECT c.id AS cid, c.recording_id AS id, c.at_ms AS atMs, c.text AS text, c.lines AS lines
            FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid
            WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts) LIMIT ${MAX_CANDIDATES}`,
           )
@@ -427,7 +470,7 @@ export class SearchIndex {
         whole.length >= 2
           ? (this.db
               .prepare(
-                `SELECT c.id AS cid, c.recording_id AS id, c.at_ms AS atMs, c.text AS text, c.times AS times
+                `SELECT c.id AS cid, c.recording_id AS id, c.at_ms AS atMs, c.text AS text, c.lines AS lines
                  FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid
                  WHERE chunks_fts.text LIKE ? ESCAPE '\\' ORDER BY c.id DESC LIMIT ${MAX_CANDIDATES}`,
               )
@@ -439,7 +482,7 @@ export class SearchIndex {
           id: r.id,
           atMs: r.atMs,
           text: r.text,
-          times: r.times,
+          lines: r.lines,
           score: 1 / (RRF_K + rank + 1),
           keyword: true,
           semantic: false,
@@ -448,14 +491,14 @@ export class SearchIndex {
       if (vector && model) {
         const rows = this.db
           .prepare(
-            "SELECT id AS cid, recording_id AS id, at_ms AS atMs, text, times, embedding FROM chunks WHERE model = ? AND embedding IS NOT NULL",
+            "SELECT id AS cid, recording_id AS id, at_ms AS atMs, text, lines, embedding FROM chunks WHERE model = ? AND embedding IS NOT NULL",
           )
           .all(model) as Array<{
           cid: number;
           id: string;
           atMs: number;
           text: string;
-          times: string;
+          lines: string;
           embedding: Uint8Array;
         }>;
         const sims: Array<{ row: (typeof rows)[number]; sim: number }> = [];
@@ -478,7 +521,7 @@ export class SearchIndex {
               id: row.id,
               atMs: row.atMs,
               text: row.text,
-              times: row.times,
+              lines: row.lines,
               score: add,
               keyword: false,
               semantic: true,
@@ -489,22 +532,37 @@ export class SearchIndex {
       this.db.exec("COMMIT");
     }
 
-    const best = new Map<string, Scored>();
-    for (const c of scored.values()) {
-      const prev = best.get(c.id);
-      if (!prev || c.score > prev.score) best.set(c.id, c);
-    }
-    return [...best.values()]
-      .sort((a, b) => b.score - a.score)
-      .map((c) => {
-        const { line, index } = matchingLine(c.text, query);
-        const atMs = (JSON.parse(c.times) as number[])[index] ?? c.atMs;
+    const byRecording = new Map<string, Scored[]>();
+    for (const c of scored.values()) byRecording.set(c.id, [...(byRecording.get(c.id) ?? []), c]);
+    const top = (chunks: Scored[]) => Math.max(...chunks.map((c) => c.score));
+    return [...byRecording.entries()]
+      .sort(([, a], [, b]) => top(b) - top(a))
+      .map(([id, chunks]) => {
+        // Lines that hold the query, in time order (the title first); then, best first, the closest line of each
+        // window that matched without one (by meaning, or by some of the query's words).
+        const exact: LineHit[] = [];
+        const near: Array<LineHit & { score: number }> = [];
+        for (const c of chunks) {
+          const lines = c.text.split("\n");
+          const sources = JSON.parse(c.lines) as LineSource[];
+          const found = matchingLines(c.text, query);
+          for (const i of found.lines) {
+            const hit = { ...sources[i]!, snippet: snippetOf(lines[i]!, query) };
+            if (found.full) exact.push(hit);
+            else near.push({ ...hit, score: c.score });
+          }
+        }
+        exact.sort((a, b) => a.ms - b.ms);
+        near.sort((a, b) => b.score - a.score);
+        const hits = [...exact, ...near.map(({ score: _, ...hit }) => hit)];
+        const keyword = chunks.some((c) => c.keyword);
+        const semantic = chunks.some((c) => c.semantic);
         return {
-          id: c.id,
-          ...(atMs !== TITLE_AT && { atMs }),
-          snippet: line,
-          match: c.keyword && c.semantic ? "both" : c.keyword ? "keyword" : "semantic",
-        };
+          id,
+          match: keyword && semantic ? "both" : keyword ? "keyword" : "semantic",
+          hits: hits.slice(0, MAX_HITS),
+          totalHits: hits.length,
+        } satisfies Hit;
       });
   }
 
@@ -516,38 +574,46 @@ export class SearchIndex {
 // ---- Substring scan: recordings the index does not hold (just processed, or no index at all) ----
 
 /**
- * A substring match over the text the index would hold (so the same privacy rule applies: no typed values, bodies or
- * headers), for a recording the index does not hold yet. Unlike #73's `findRecordingMatch` behind list_recordings, which reads everything.
+ * Every line holding `needle`, over the text the index would hold (so the same privacy rule applies: no typed values,
+ * bodies or headers), for a recording the index does not hold yet. Unlike #73's `findRecordingMatch` behind
+ * list_recordings, which reads everything.
  */
-async function scanRecording(
-  store: RecordingStore,
-  meta: RecordingMeta,
-  needle: string,
-): Promise<{ atMs?: number; snippet: string } | null> {
-  const dir = store.dir(meta.id);
-  const [transcript, events, ocr] = await Promise.all([store.readTranscript(meta.id), store.readEvents(meta.id, meta), readOcr(dir)]);
+async function scanRecording(store: RecordingStore, meta: RecordingMeta, needle: string): Promise<LineHit[]> {
+  const [transcript, events, ocr] = await Promise.all([
+    store.readTranscript(meta.id),
+    store.readEvents(meta.id, meta),
+    store.readOcr(meta.id),
+  ]);
   const want = fold(needle);
-  for (const chunk of buildChunks(meta, transcript, events, ocr)) {
-    const lines = chunk.text.split("\n");
-    const i = lines.findIndex((line) => fold(line).includes(want));
-    if (i === -1) continue;
-    const atMs = chunk.times[i]!;
-    return { ...(atMs !== TITLE_AT && { atMs }), snippet: oneLine(lines[i]!, 200) };
-  }
-  return null;
+  return buildChunks(meta, transcript, events, ocr).flatMap((chunk) =>
+    chunk.text
+      .split("\n")
+      .flatMap((line, i) => (fold(line).includes(want) ? [{ ...chunk.lines[i]!, snippet: snippetOf(line, needle) }] : [])),
+  );
 }
 
-function toResult(meta: RecordingMeta, atMs: number | undefined, snippet: string, match: SearchMatch): SearchResult {
+/** A hit's ref and viewer path: the event when it came from one, else its moment, else (the title) the recording. */
+function toHit(meta: RecordingMeta, h: LineHit): SearchHit {
+  const anchor = h.event !== undefined ? { eventIndex: h.event } : h.ms !== TITLE_AT ? { atMs: h.ms } : {};
+  return {
+    source: h.source,
+    ...(h.ms !== TITLE_AT && { atMs: h.ms }),
+    ...(h.event !== undefined && { event: h.event }),
+    snippet: h.snippet,
+    ref: recordingRef(meta, h.ms === TITLE_AT ? { slug: true } : anchor),
+    viewerPath: viewerPathFor(meta.id, anchor),
+  };
+}
+
+function toResult(meta: RecordingMeta, match: SearchMatch, hits: LineHit[], totalHits = hits.length): SearchResult {
   return {
     id: meta.id,
     ...(meta.number !== undefined && { number: meta.number }),
     ...(meta.title && { title: meta.title }),
     createdAt: meta.createdAt,
-    ...(atMs !== undefined && { atMs }),
-    ref: recordingRef(meta, atMs !== undefined ? { atMs } : { slug: true }),
-    viewerPath: viewerPathFor(meta.id, { atMs }),
-    snippet,
     match,
+    hits: hits.slice(0, MAX_HITS).map((h) => toHit(meta, h)),
+    totalHits,
   };
 }
 
@@ -589,7 +655,7 @@ export async function searchRecordings(
       if (vector) model = indexModel!;
       for (const hit of opts.index.search(query, { vector, model: indexModel })) {
         const meta = byId.get(hit.id);
-        if (meta) results.push(toResult(meta, hit.atMs, hit.snippet, hit.match));
+        if (meta) results.push(toResult(meta, hit.match, hit.hits, hit.totalHits));
         if (results.length >= limit) break;
       }
     }
@@ -608,10 +674,10 @@ export async function searchRecordings(
   if (needle && results.length < limit && unindexed.length) {
     const pool = unindexed.slice(0, MAX_SCAN);
     if (unindexed.length > pool.length) scanned = { searched: pool.length, total: unindexed.length };
-    const matches = await mapLimit(pool, 4, (m) => scanRecording(store, m, needle).catch(() => null));
+    const matches = await mapLimit(pool, 4, (m) => scanRecording(store, m, needle).catch(() => []));
     pool.forEach((m, i) => {
-      const found = matches[i];
-      if (found && results.length < limit) results.push(toResult(m, found.atMs, found.snippet, "substring"));
+      const hits = matches[i];
+      if (hits?.length && results.length < limit) results.push(toResult(m, "substring", hits));
     });
   }
   return {

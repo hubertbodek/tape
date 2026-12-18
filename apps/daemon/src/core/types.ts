@@ -409,19 +409,36 @@ export type SearchMode = "hybrid" | "keyword" | "substring";
 /** Why one result matched: a keyword hit, a semantic (embedding) hit, both, or a plain substring hit. */
 export type SearchMatch = "keyword" | "semantic" | "both" | "substring";
 
+/**
+ * Where a search hit's text came from: the title, the voiceover, text on screen (OCR), a page visited, a click, a
+ * console error or warning, or a failed request.
+ */
+export type HitSource = "title" | "voice" | "screen" | "page" | "click" | "error" | "warning" | "request";
+
+/** One matching line of a recording, with the exact ref that points at it. */
+export interface SearchHit {
+  source: HitSource;
+  /** ms into the recording; absent for the title. */
+  atMs?: number;
+  /** The event the line came from (`#N`): set for pages, clicks, console messages and requests. */
+  event?: number;
+  snippet: string;
+  /** tape://N#E for an event, tape://N/@M:SS for the voiceover or the screen, tape://N/slug for the title. */
+  ref: string;
+  /** The viewer path that opens the recording at the event (expanded) or the moment. */
+  viewerPath: string;
+}
+
 export interface SearchResult {
   id: string;
   number?: number;
   title?: string;
   createdAt: string;
-  /** The best-matching moment, ms into the recording; absent when the title matched. */
-  atMs?: number;
-  /** tape:// ref, with an @M:SS anchor when `atMs` is set. */
-  ref: string;
-  /** The viewer path that opens the recording at `atMs`. */
-  viewerPath: string;
-  snippet: string;
   match: SearchMatch;
+  /** The matching lines: the title first, then the best-ranked window's, in time order within a window. */
+  hits: SearchHit[];
+  /** Every matching line; `hits` holds the first 50. */
+  totalHits: number;
 }
 
 export interface SearchResponse {

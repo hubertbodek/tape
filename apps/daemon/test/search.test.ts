@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { embeddingModels, ollamaEmbedder } from "../src/core/embeddings.ts";
 import { buildChunks, ftsQuery, indexFile, SearchIndex, searchRecordings, TITLE_AT, textHash } from "../src/core/search-index.ts";
 import { indexEvents, RecordingStore } from "../src/core/store.ts";
-import type { CapturedEvent, RecordingMeta, TranscriptSegment } from "../src/core/types.ts";
+import type { CapturedEvent, OcrFrame, RecordingMeta, TranscriptSegment } from "../src/core/types.ts";
 import { createIndexer, type Indexer } from "../src/daemon/indexer.ts";
 import { startDaemon, type Daemon } from "../src/daemon/server.ts";
 import { createServer as createMcpServer } from "../src/mcp/server.ts";
@@ -80,6 +80,7 @@ interface Seed {
   title?: string;
   transcript?: TranscriptSegment[];
   events?: Array<{ ms: number; event: DistributiveOmit<CapturedEvent, "t"> }>;
+  ocr?: OcrFrame[];
 }
 
 async function seed(store: RecordingStore, s: Seed): Promise<RecordingMeta> {
@@ -89,6 +90,7 @@ async function seed(store: RecordingStore, s: Seed): Promise<RecordingMeta> {
     (s.events ?? []).map(({ ms, event }) => ({ ...event, t: START + ms }) as CapturedEvent),
   );
   if (s.transcript) await writeFile(store.file(meta.id, "transcript.json"), JSON.stringify(s.transcript));
+  if (s.ocr) await writeFile(store.file(meta.id, "ocr.json"), JSON.stringify(s.ocr));
   return store.updateMeta(meta.id, (m) => {
     m.status = "ready";
     m.durationMs = 90_000;
@@ -193,17 +195,29 @@ describe("search: chunks", () => {
       meta,
     );
     const chunks = buildChunks(meta, [{ startMs: 200, endMs: 900, text: "Płacę kartą" }], events, [
-      { ms: 22_000, text: "Card declined" },
+      { ms: 22_000, text: "Card declined\nTotal 49.00" },
       { ms: 23_000, text: "Card declined" },
     ]);
     expect(chunks).toEqual([
-      { atMs: TITLE_AT, text: "Checkout", times: [TITLE_AT] },
+      { atMs: TITLE_AT, text: "Checkout", lines: [{ ms: TITLE_AT, source: "title" }] },
       {
         atMs: 200,
         text: "Płacę kartą\nPage: shop.test/cart\nFailed request: POST shop.test/api/pay → 422",
-        times: [200, 500, 1_500],
+        lines: [
+          { ms: 200, source: "voice" },
+          { ms: 500, source: "page", event: 0 },
+          { ms: 1_500, source: "request", event: 2 },
+        ],
       },
-      { atMs: 21_000, text: 'Clicked "Pay now"\nOn screen: Card declined', times: [21_000, 22_000] },
+      {
+        atMs: 21_000,
+        text: 'Clicked "Pay now"\nOn screen: Card declined\nOn screen: Total 49.00',
+        lines: [
+          { ms: 21_000, source: "click", event: 5 },
+          { ms: 22_000, source: "screen" },
+          { ms: 22_000, source: "screen" },
+        ],
+      },
     ]);
     const all = chunks.map((c) => c.text).join("\n");
     for (const secret of ["secret", "4111", "Bearer", 'declined"}', "debug noise", "api/ok"]) expect(all).not.toContain(secret);
@@ -233,7 +247,7 @@ describe("search: index and ranking", () => {
       "sig",
       chunks.map((c) => ({
         ...c,
-        times: c.text.split("\n").map(() => c.atMs),
+        lines: c.text.split("\n").map(() => ({ ms: c.atMs, source: "voice" as const })),
         hash: textHash(c.text),
         model,
         embedding: model ? Float32Array.from(normalize(conceptVector(c.text))) : null,
@@ -256,12 +270,7 @@ describe("search: index and ranking", () => {
       null,
     );
     expect(index.search("platnosci")).toEqual([
-      {
-        id: "rec1",
-        atMs: 24_000,
-        snippet: "Okno płatności skacze",
-        match: "keyword",
-      },
+      { id: "rec1", match: "keyword", hits: [{ ms: 24_000, source: "voice", snippet: "Okno płatności skacze" }], totalHits: 1 },
     ]);
     expect(index.search("econnrefused").map((h) => h.id)).toEqual(["rec2"]);
     expect(index.search("ECONN").map((h) => h.id)).toEqual(["rec2"]);
@@ -286,15 +295,19 @@ describe("search: index and ranking", () => {
       ["english", "both"],
       ["polish", "semantic"],
     ]);
-    expect(hits.find((h) => h.id === "polish")!.atMs).toBe(24_000);
+    expect(hits.find((h) => h.id === "polish")!.hits[0]!.ms).toBe(24_000);
   });
 
   it("points at the line that matched, not at the start of its window", async () => {
     const { index } = await openIndex();
     const text = "Opening the dashboard\nConsole error: connect ECONNREFUSED";
-    index.replace("rec", "sig", [{ atMs: 1_000, text, times: [1_000, 19_000], hash: textHash(text), model: null, embedding: null }], null);
+    const lines = [
+      { ms: 1_000, source: "page" as const, event: 0 },
+      { ms: 19_000, source: "error" as const, event: 3 },
+    ];
+    index.replace("rec", "sig", [{ atMs: 1_000, text, lines, hash: textHash(text), model: null, embedding: null }], null);
     expect(index.search("econnrefused")).toEqual([
-      { id: "rec", atMs: 19_000, snippet: "Console error: connect ECONNREFUSED", match: "keyword" },
+      { id: "rec", match: "keyword", hits: [{ ms: 19_000, source: "error", event: 3, snippet: "connect ECONNREFUSED" }], totalHits: 1 },
     ]);
   });
 
@@ -337,14 +350,31 @@ describe("search: index and ranking", () => {
     index.replace(
       "rec",
       "sig",
-      [{ atMs: 1_000, text, times: [1_000, 17_000, 18_000], hash: textHash(text), model: null, embedding: null }],
+      [
+        {
+          atMs: 1_000,
+          text,
+          lines: [
+            { ms: 1_000, source: "click", event: 1 },
+            { ms: 17_000, source: "error", event: 2 },
+            { ms: 18_000, source: "page", event: 3 },
+          ],
+          hash: textHash(text),
+          model: null,
+          embedding: null,
+        },
+      ],
       null,
     );
-    expect(index.search("save ECONNREFUSED")[0]).toMatchObject({ atMs: 17_000, snippet: "Console error: ECONNREFUSED after save" });
-    expect(index.search("space")[0]).toMatchObject({ atMs: 18_000, snippet: "Page: app.test/workspace", match: "keyword" });
+    expect(index.search("save ECONNREFUSED")[0]!.hits).toEqual([
+      { ms: 17_000, source: "error", event: 2, snippet: "ECONNREFUSED after save" },
+    ]);
+    expect(index.search("space")[0]).toMatchObject({ hits: [{ ms: 18_000, snippet: "app.test/workspace" }], match: "keyword" });
+    // Every line holding the query is a hit, each at its own event.
+    expect(index.search("save")[0]!.hits.map((h) => h.event)).toEqual([1, 2]);
     // Short text and text with no words, as the scan of an unindexed recording finds them.
-    expect(index.search("pa")[0]).toMatchObject({ atMs: 18_000 });
-    expect(index.search("/w")[0]).toMatchObject({ atMs: 18_000 });
+    expect(index.search("pa")[0]!.hits).toMatchObject([{ ms: 18_000 }]);
+    expect(index.search("/w")[0]!.hits).toMatchObject([{ ms: 18_000 }]);
     expect(index.search("\0=")).toEqual([]);
   });
 
@@ -448,19 +478,27 @@ describe("search: the indexer", () => {
     const found = await indexer.search("billing dialog flickers on submit");
     expect(found.mode).toBe("hybrid");
     expect(found.model).toBe("bge-m3:latest");
-    expect(found.results[0]).toMatchObject({
-      id: billing.id,
+    expect(found.results[0]).toMatchObject({ id: billing.id, match: "semantic" });
+    expect(found.results[0]!.hits[0]).toMatchObject({
+      source: "voice",
       atMs: 24_000,
       ref: "tape://1/@0:24",
       viewerPath: `/r/${billing.id}?at=24000`,
-      match: "semantic",
     });
-    expect(found.results[0]!.snippet).toContain("Okno płatności skacze");
+    expect(found.results[0]!.hits[0]!.snippet).toContain("Okno płatności skacze");
 
     const exact = await indexer.search("ECONNREFUSED");
-    expect(exact.results[0]).toMatchObject({ ref: "tape://2/@0:41" });
+    expect(exact.results[0]!.hits).toEqual([
+      {
+        source: "error",
+        atMs: 41_000,
+        event: 1,
+        ref: "tape://2#1",
+        viewerPath: `/r/${exact.results[0]!.id}?event=1`,
+        snippet: "connect ECONNREFUSED 127.0.0.1:5432",
+      },
+    ]);
     expect(exact.results[0]!.match).not.toBe("semantic");
-    expect(exact.results[0]!.snippet).toContain("ECONNREFUSED");
   });
 
   it("indexes keywords only without an embedding model", async () => {
@@ -470,7 +508,12 @@ describe("search: the indexer", () => {
     const found = await indexer.search("logowanie");
     expect(found.mode).toBe("keyword");
     expect(found.results.map((r) => r.id)).toEqual([login.id]);
-    expect(found.results[0]!.ref).toBe("tape://3/logowanie-przez-google");
+    expect(found.results[0]!.hits[0]).toMatchObject({
+      source: "title",
+      ref: "tape://3/logowanie-przez-google",
+      viewerPath: `/r/${login.id}`,
+    });
+    expect(found.results[0]!.hits[0]!.atMs).toBeUndefined();
     expect((await indexer.search("billing dialog flickers")).results).toEqual([]);
   });
 
@@ -485,10 +528,9 @@ describe("search: the indexer", () => {
     indexer.schedule(econn.id);
     await indexer.idle();
     expect(ollama.seen.embedded).toEqual(["Database refuses connections"]);
-    expect((await indexer.search("refuses")).results[0]).toMatchObject({
-      id: econn.id,
-      ref: "tape://2/database-refuses-connections",
-    });
+    const renamed = (await indexer.search("refuses")).results[0]!;
+    expect(renamed.id).toBe(econn.id);
+    expect(renamed.hits[0]).toMatchObject({ source: "title", ref: "tape://2/database-refuses-connections" });
   });
 
   it("prunes a deleted recording, and one removed behind its back on the next pass", async () => {
@@ -543,7 +585,7 @@ describe("search: the indexer", () => {
     });
     expect((await searchRecordings(store, "hunter22", { index: null, embedder: null })).results).toEqual([]);
     expect((await searchRecordings(store, "login", { index: null, embedder: null })).results).toMatchObject([
-      { atMs: 2_000, snippet: "Failed request: POST x.test/login → 401" },
+      { hits: [{ source: "request", atMs: 2_000, event: 1, ref: "tape://1#1", snippet: "POST x.test/login → 401" }] },
     ]);
   });
 
@@ -564,7 +606,7 @@ describe("search: the indexer", () => {
     await again.idle();
     expect(logs.some((m) => m.includes("building it again"))).toBe(true);
     const found = await again.search("econnrefused");
-    expect(found).toMatchObject({ mode: "keyword", results: [{ id: econn.id, atMs: 41_000 }] });
+    expect(found).toMatchObject({ mode: "keyword", results: [{ id: econn.id, hits: [{ atMs: 41_000, event: 1 }] }] });
   });
 
   it("scans files when the index fails mid-search, and says so", async () => {
@@ -577,7 +619,7 @@ describe("search: the indexer", () => {
       },
     } as unknown as SearchIndex;
     const found = await searchRecordings(store, "econnrefused", { index: broken, embedder: null, onIndexError: (e) => errors.push(e) });
-    expect(found).toMatchObject({ mode: "substring", results: [{ id: econn.id, atMs: 41_000 }] });
+    expect(found).toMatchObject({ mode: "substring", results: [{ id: econn.id, hits: [{ atMs: 41_000, event: 1 }] }] });
     expect(errors).toHaveLength(1);
   });
 
@@ -590,8 +632,151 @@ describe("search: the indexer", () => {
       embedder: null,
     });
     expect(found.mode).toBe("substring");
-    expect(found.results).toMatchObject([{ id: econn.id, atMs: 41_000, ref: "tape://1/@0:41", match: "substring" }]);
+    expect(found.results).toMatchObject([{ id: econn.id, match: "substring", hits: [{ atMs: 41_000, ref: "tape://1#1" }] }]);
   });
+});
+
+/** The viewer's demo recording (apps/ui/src/dev/fixtures.ts): a save that fails twice at 0:10, and a terminal on screen. */
+const DEMO: Seed = {
+  title: "Checkout fails on save",
+  transcript: [
+    { startMs: 500, endMs: 4_200, text: "Okay, I'm on the checkout page." },
+    { startMs: 9_000, endMs: 13_500, text: "I click save and nothing happens." },
+  ],
+  events: [
+    { ms: 800, event: { kind: "navigation", url: "https://shop.example.com/checkout" } },
+    {
+      ms: 1_200,
+      event: {
+        kind: "network",
+        requestId: "1",
+        method: "GET",
+        url: "https://shop.example.com/api/cart",
+        resourceType: "fetch",
+        status: 200,
+        responseBody: '{"items":2,"total":"49.00"}',
+      },
+    },
+    { ms: 6_400, event: { kind: "input", selector: "input#email", value: "jane@acme.com" } },
+    { ms: 9_800, event: { kind: "click", selector: "button.save", text: "Save changes" } },
+    {
+      ms: 10_100,
+      event: {
+        kind: "network",
+        requestId: "2",
+        method: "POST",
+        url: "https://shop.example.com/api/save",
+        resourceType: "fetch",
+        status: 500,
+        statusText: "Internal Server Error",
+        requestBody: '{"email":"jane@acme.com"}',
+        responseBody: '{"error":"db timeout"}',
+      },
+    },
+    { ms: 10_400, event: { kind: "console", level: "error", message: "Save failed: 500" } },
+    { ms: 14_000, event: { kind: "console", level: "log", message: "retrying" } },
+  ],
+  ocr: [
+    { ms: 0, text: "Checkout\nSave", blocks: [] },
+    { ms: 11_000, text: "$ npm run dev\nError: connect ECONNREFUSED 127.0.0.1:5432", blocks: [] },
+  ],
+};
+
+describe("search: hits at the exact event", () => {
+  const open: Indexer[] = [];
+  afterEach(async () => {
+    await Promise.all(open.splice(0).map((i) => i.close()));
+  });
+
+  /** The demo recording, searched through the index (keywords) or, with `indexed: false`, by the substring scan. */
+  async function demo(indexed: boolean, extra?: Seed) {
+    const home = await tempHome();
+    const store = new RecordingStore(home);
+    const meta = await seed(store, extra ?? DEMO);
+    if (!indexed) return { meta, search: (q: string) => searchRecordings(store, q, { index: null, embedder: null }) };
+    const indexer = await createIndexer({ home, store, log: () => {}, embed: { ollamaUrl: null } });
+    open.push(indexer);
+    indexer.reconcile();
+    await indexer.idle();
+    return { meta, search: (q: string) => indexer.search(q) };
+  }
+
+  for (const indexed of [true, false]) {
+    describe(indexed ? "from the index" : "from the substring scan", () => {
+      it("gives the failed request and the console error their own refs, though both are at 0:10", async () => {
+        const { meta, search } = await demo(indexed);
+        const found = await search("500");
+        expect(found.mode).toBe(indexed ? "keyword" : "substring");
+        expect(found.results).toHaveLength(1);
+        expect(found.results[0]!.hits).toEqual([
+          {
+            source: "request",
+            atMs: 10_100,
+            event: 4,
+            ref: "tape://1#4",
+            viewerPath: `/r/${meta.id}?event=4`,
+            snippet: "POST shop.example.com/api/save → 500",
+          },
+          {
+            source: "error",
+            atMs: 10_400,
+            event: 5,
+            ref: "tape://1#5",
+            viewerPath: `/r/${meta.id}?event=5`,
+            snippet: "Save failed: 500",
+          },
+        ]);
+        expect(found.results[0]!.totalHits).toBe(2);
+      });
+
+      it("points text on screen at its moment, with no event", async () => {
+        const { meta, search } = await demo(indexed);
+        expect((await search("ECONNREFUSED")).results[0]!.hits).toEqual([
+          {
+            source: "screen",
+            atMs: 11_000,
+            ref: "tape://1/@0:11",
+            viewerPath: `/r/${meta.id}?at=11000`,
+            snippet: "Error: connect ECONNREFUSED 127.0.0.1:5432",
+          },
+        ]);
+      });
+
+      it("links a title match to the whole recording, before the moments", async () => {
+        const { meta, search } = await demo(indexed);
+        const hits = (await search("save")).results[0]!.hits;
+        expect(hits[0]).toEqual({
+          source: "title",
+          ref: "tape://1/checkout-fails-on-save",
+          viewerPath: `/r/${meta.id}`,
+          snippet: "Checkout fails on save",
+        });
+        expect(hits.map((h) => h.ref)).toEqual(
+          expect.arrayContaining(["tape://1#3", "tape://1#4", "tape://1#5", "tape://1/@0:09", "tape://1/@0:00"]),
+        );
+        // Typed values and bodies stay out, even where they hold the query.
+        expect((await search("jane")).results).toEqual([]);
+      });
+
+      it("keeps each event's own index for the same line at another time", async () => {
+        const { search } = await demo(indexed, {
+          title: "Retries",
+          events: [
+            { ms: 1_000, event: { kind: "console", level: "error", message: "Save failed: 500" } },
+            { ms: 2_000, event: { kind: "console", level: "error", message: "Save failed: 500" } },
+            { ms: 2_100, event: { kind: "console", level: "warn", message: "slow" } },
+            { ms: 21_000, event: { kind: "console", level: "error", message: "Save failed: 500" } },
+          ],
+        });
+        // The repeat within a window is kept once, at its first event; the one in the next window keeps its own.
+        // Lines that hold the query come in time order.
+        expect((await search("save failed")).results[0]!.hits.map((h) => [h.ref, h.atMs])).toEqual([
+          ["tape://1#0", 1_000],
+          ["tape://1#3", 21_000],
+        ]);
+      });
+    });
+  }
 });
 
 describe("search over MCP and HTTP", () => {
@@ -635,13 +820,7 @@ describe("search over MCP and HTTP", () => {
     const search = async (q: string) => (await fetch(`${daemon.url}/api/search?q=${encodeURIComponent(q)}`)).json();
     expect(await search("payment glitch")).toMatchObject({
       mode: "hybrid",
-      results: [
-        {
-          id: ids.billing,
-          ref: "tape://1/@0:24",
-          viewerPath: `/r/${ids.billing}?at=24000`,
-        },
-      ],
+      results: [{ id: ids.billing, hits: [{ source: "voice", ref: "tape://1/@0:24", viewerPath: `/r/${ids.billing}?at=24000` }] }],
     });
     expect((await fetch(`${daemon.url}/api/search?q=`)).status).toBe(400);
 
@@ -670,9 +849,8 @@ describe("search over MCP and HTTP", () => {
       };
       const text = res.content[0]!.text;
       expect(text).toContain("Search: keywords + meaning (bge-m3:latest)");
-      expect(text).toContain(`tape://1/@0:24`);
-      expect(text).toContain("meaning match at 0:24: ");
-      expect(text).toContain("Okno płatności skacze");
+      expect(text).toContain("meaning match)");
+      expect(text).toContain("0:24 voice  tape://1/@0:24  Okno płatności skacze");
       const none = (await client.callTool({
         name: "search_recordings",
         arguments: { query: "zzzqqq" },

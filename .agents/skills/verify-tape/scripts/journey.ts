@@ -1068,10 +1068,8 @@ try {
     model?: string;
     results: Array<{
       id: string;
-      ref: string;
-      atMs?: number;
       match: string;
-      snippet: string;
+      hits: Array<{ source: string; atMs?: number; event?: number; ref: string; viewerPath: string; snippet: string }>;
     }>;
   };
   let found: Found = { mode: "", results: [] };
@@ -1081,13 +1079,18 @@ try {
   }
   await writeFile(join(EVIDENCE, "search.json"), JSON.stringify(found, null, 2) + "\n");
   const hit = found.results.find((r) => r.id === created.id);
+  // The exception is one event: the hit points at it by index (tape://1#N), not at a rounded moment.
+  const boom = events.find((e) => e.kind === "console" && String(e.message).includes("Boom after save"));
+  const boomHit = hit?.hits.find((h) => /Boom after save/.test(h.snippet));
   check(
-    "GET /api/search finds the recording in the index, at the matching moment (#92)",
+    "GET /api/search finds the recording in the index, at the exact event that matched (#92)",
     !!hit &&
+      !!boom &&
       hit.match !== "substring" &&
-      hit.atMs !== undefined &&
-      hit.ref.startsWith("tape://1/@") &&
-      /Boom after save/.test(hit.snippet) &&
+      boomHit?.source === "error" &&
+      boomHit.event === boom.index &&
+      boomHit.ref === `tape://1#${boom.index}` &&
+      boomHit.viewerPath === `/r/${created.id}?event=${boom.index}` &&
       (found.mode === "hybrid" || found.mode === "keyword"),
     JSON.stringify(found),
   );
@@ -1103,8 +1106,8 @@ try {
   );
   const searched = await call("search_recordings", { query: "boom" });
   check(
-    "MCP search_recordings returns tape://1/@M:SS and why it matched",
-    !searched.res.isError && /tape:\/\/1\/@\d+:\d\d/.test(searched.text) && / match at \d+:\d\d: /.test(searched.text),
+    "MCP search_recordings returns the exact event ref and why it matched",
+    !searched.res.isError && !!boom && searched.text.includes(` error  tape://1#${boom.index}  `) && / match\)/.test(searched.text),
     searched.text,
   );
   const overview = await call("get_recording", { recording: "tape://1" });

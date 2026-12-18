@@ -7,7 +7,6 @@ import {
   contentSignature,
   embedInput,
   isCorrupt,
-  readOcr,
   SearchIndex,
   searchRecordings,
   textHash,
@@ -98,7 +97,7 @@ export async function createIndexer(opts: IndexerOptions): Promise<Indexer> {
     const prev = index!.state().get(id);
     if (prev && prev.signature === signature && (!engine || prev.model === engine.model)) return;
 
-    const [transcript, events, ocr] = await Promise.all([store.readTranscript(id), store.readEvents(id, meta), readOcr(dir)]);
+    const [transcript, events, ocr] = await Promise.all([store.readTranscript(id), store.readEvents(id, meta), store.readOcr(id)]);
     const known = index!.embeddings(id);
     const chunks: IndexedChunk[] = buildChunks(meta, transcript, events, ocr).map((c) => {
       const hash = textHash(c.text);
