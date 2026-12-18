@@ -10,6 +10,7 @@ const LABEL: Record<Dataset | "live", string> = {
   empty: "Empty",
   one: "One",
   huge: "1,000 rows",
+  server: "Tape Server",
 };
 
 export function DataToggle() {

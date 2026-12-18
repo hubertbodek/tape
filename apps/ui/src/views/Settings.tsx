@@ -11,6 +11,7 @@ import { Header } from "../Header.tsx";
 import { canSetCaptureHotkey } from "../native.ts";
 import { useCaptureHotkey, useChangeCaptureHotkey, useRecordings, useSaveSettings, useSettings } from "../queries.ts";
 import { Link, navigate } from "../router.tsx";
+import { ServerSettings } from "./ServerSettings.tsx";
 
 const DAY_MS = 86_400_000;
 
@@ -159,6 +160,7 @@ export function Settings() {
             )
           )}
         </section>
+        <ServerSettings />
         {canSetCaptureHotkey() && <ScreenshotShortcut />}
       </main>
     </>

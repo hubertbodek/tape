@@ -134,6 +134,79 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
       f.settings = next;
       return later(next);
     },
+    server: () => later(f.server ?? { connected: false, mode: "manual" }),
+    saveServer: (body) => {
+      if (body.url !== undefined) {
+        // The fixture's way to show a refusal: any token that says so.
+        if (body.token?.includes("wrong"))
+          return fail("The server refused the token (this token is unknown or was revoked). Check Settings → Server.");
+        f.server = {
+          connected: true,
+          url: body.url.replace(/\/+$/, ""),
+          mode: f.server?.mode ?? "manual",
+          info: {
+            name: "tape-server",
+            version: "0.1.0",
+            freeBytes: 812_000_000_000,
+            recordings: 0,
+            token: { name: "Owner", kind: "owner" },
+          },
+        };
+      }
+      if (body.mode && f.server?.connected) f.server = { ...f.server, mode: body.mode };
+      return later(f.server ?? { connected: false, mode: "manual" });
+    },
+    disconnectServer: () => {
+      f.server = { connected: false, mode: "manual" };
+      for (const r of f.recordings) delete r.upload;
+      return later(f.server);
+    },
+    send: (id) => {
+      const r = find(id);
+      if (!r) return fail(`recording ${id} not found`);
+      r.upload = { state: "queued", readable: false, ref: `tape://r/${id}` };
+      return later(r.upload);
+    },
+    cancelSend: (id) => {
+      const r = find(id);
+      if (r) delete r.upload;
+      return later({ ok: true });
+    },
+    serverTokens: () => later(f.tokens ?? []),
+    mintToken: (name) => {
+      const token = { id: "9a8b7c6d5e4f", name, kind: "read" as const, createdAt: new Date().toISOString() };
+      f.tokens = [...(f.tokens ?? []), token];
+      const secret = `tape-${"0123456789abcdef".repeat(4)}`;
+      const url = `${f.server?.url ?? "http://nas.local:47830"}/mcp`;
+      const headers = { Authorization: `Bearer ${secret}` };
+      return later({
+        token: { ...token, secret },
+        url,
+        agents: [
+          {
+            id: "claude-code" as const,
+            name: "Claude Code",
+            manual: {
+              kind: "command" as const,
+              text: `claude mcp add -s user --transport http tape ${url} --header 'Authorization: Bearer ${secret}'`,
+            },
+          },
+          {
+            id: "cursor" as const,
+            name: "Cursor",
+            manual: {
+              kind: "json" as const,
+              file: "~/.cursor/mcp.json",
+              text: JSON.stringify({ mcpServers: { tape: { url, headers } } }, null, 2),
+            },
+          },
+        ],
+      });
+    },
+    revokeToken: (id) => {
+      f.tokens = (f.tokens ?? []).filter((t) => t.id !== id);
+      return later({ ok: true });
+    },
     // No fixtures for these yet: model downloads and diagnostics still talk to the daemon.
     downloadModels: real.downloadModels,
     pauseModels: real.pauseModels,

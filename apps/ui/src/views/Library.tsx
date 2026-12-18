@@ -11,6 +11,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { api, type Recording } from "../api.ts";
 import { TapeMark } from "../brand.tsx";
 import { CopyButton } from "../CopyButton.tsx";
+import { pasteRef, UploadMark } from "../Upload.tsx";
 import { clock, count, language, when } from "../format.ts";
 import { Header, RecordButton } from "../Header.tsx";
 import { StatusBadge } from "../StatusBadge.tsx";
@@ -170,6 +171,7 @@ function RecordingCard({ r }: { r: Recording }) {
             </Badge>
           )
         )}
+        <UploadMark upload={r.upload} className="absolute bottom-2 left-2" />
         {/* The status sits on the poster, which a card that is not ready leaves empty, so the title keeps the row's width. */}
         {!ready && <StatusBadge status={r.status} className="absolute top-2 left-2" />}
         {(ready || r.status === "failed") && <DeleteButton id={r.id} />}
@@ -197,7 +199,14 @@ function RecordingCard({ r }: { r: Recording }) {
           </CardDescription>
         )}
         <CardAction>
-          <CopyButton text={r.ref} title={r.ref} variant="outline" size="sm" className="relative" aria-label="Copy ref for an agent">
+          <CopyButton
+            text={pasteRef(r)}
+            title={pasteRef(r)}
+            variant="outline"
+            size="sm"
+            className="relative"
+            aria-label="Copy ref for an agent"
+          >
             Copy ref
           </CopyButton>
         </CardAction>

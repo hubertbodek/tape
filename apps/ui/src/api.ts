@@ -6,13 +6,18 @@ import type {
   ModelState,
   OcrFrame,
   RecordingMeta,
+  RemoteAgentSetup,
   RetentionDays,
+  ServerConnection,
+  ServerMode,
+  ServerToken,
   SettingsPatch,
   SetupReport,
   StreamLog,
   TapeSettings,
   TitleStatus,
   TranscriptSegment,
+  UploadState,
 } from "@tape/daemon/types";
 
 export type {
@@ -21,15 +26,21 @@ export type {
   ModelState,
   OcrFrame,
   RecordingMeta,
+  RemoteAgentSetup,
   RetentionDays,
+  ServerConnection,
+  ServerMode,
+  ServerToken,
   SettingsPatch,
   SetupReport,
   StreamLog,
   TapeSettings,
   TitleStatus,
   TranscriptSegment,
+  UploadState,
 };
-export type Recording = RecordingMeta & { link: string; ref: string };
+/** A library item as the daemon answers: `upload` once it was sent to a Tape Server (absent: only on this Mac). */
+export type Recording = RecordingMeta & { link: string; ref: string; upload?: UploadState };
 
 export interface Health {
   ok: boolean;
@@ -105,6 +116,29 @@ const daemonApi = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(model ? { model } : {}),
     }),
+  /** The Tape Server this Mac sends to. Never carries the token. */
+  server: (signal?: AbortSignal) => get<ServerConnection>("/api/server", { signal }),
+  /** Test & save (url and token), or a mode change. */
+  saveServer: (body: { url?: string; token?: string; mode?: ServerMode }) =>
+    get<ServerConnection>("/api/server", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  disconnectServer: () => get<ServerConnection>("/api/server", { method: "DELETE" }),
+  /** Sends an item to the Tape Server (also Retry). */
+  send: (id: string) => get<UploadState>(`/api/recordings/${id}/send`, { method: "POST" }),
+  /** Stops sending an item and removes what reached the server. */
+  cancelSend: (id: string) => get<{ ok: boolean }>(`/api/recordings/${id}/send`, { method: "DELETE" }),
+  serverTokens: (signal?: AbortSignal) => get<ServerToken[]>("/api/server/tokens", { signal }),
+  /** A read token for another machine, with each agent's setup. The secret is in this answer only. */
+  mintToken: (name: string) =>
+    get<RemoteAgentSetup>("/api/server/tokens", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name }),
+    }),
+  revokeToken: (id: string) => get<{ ok: boolean }>(`/api/server/tokens/${id}`, { method: "DELETE" }),
   videoUrl: (id: string) => `/api/recordings/${id}/video`,
   /** A screenshot's poster is made again with each save: its `revision` makes an open library fetch the new one. */
   posterUrl: (id: string, revision?: number) => `/api/recordings/${id}/poster.jpg${revision === undefined ? "" : `?v=${revision}`}`,

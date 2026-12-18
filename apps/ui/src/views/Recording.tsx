@@ -17,6 +17,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { api, type IndexedEvent, type OcrFrame, type Recording as Meta, type StreamLog, type TranscriptSegment } from "../api.ts";
 import { CopyButton } from "../CopyButton.tsx";
+import { pasteRef, ServerStatus } from "../Upload.tsx";
 import { clock, count, durationClock } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { StatusBadge } from "../StatusBadge.tsx";
@@ -454,7 +455,12 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
           <span className="flex-1" />
           {meta && meta.status !== "ready" && <StatusBadge status={meta.status} compact />}
           {meta && <RefTokens meta={meta} />}
-          <CopyButton text={meta?.ref ?? ""} title={meta?.ref} disabled={!meta} onMouseDown={noFocusOnPress}>
+          <CopyButton
+            text={meta ? pasteRef(meta) : ""}
+            title={meta ? pasteRef(meta) : undefined}
+            disabled={!meta}
+            onMouseDown={noFocusOnPress}
+          >
             Copy ref<span className="max-sm:hidden"> for agent</span>
           </CopyButton>
         </Header>
@@ -462,6 +468,7 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
 
       <div className="v-title flex flex-col gap-3">
         {meta ? <TitleInput meta={meta} /> : <TitleSkeleton />}
+        {meta && <ServerStatus rec={meta} />}
         {meta?.status === "failed" && (
           <Alert variant="destructive">
             <AlertTitle>This recording failed</AlertTitle>

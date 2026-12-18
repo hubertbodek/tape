@@ -14,6 +14,7 @@ import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { api, type IndexedEvent, type Recording as Meta } from "../api.ts";
 import { CopyButton } from "../CopyButton.tsx";
+import { pasteRef, ServerStatus } from "../Upload.tsx";
 import { count } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { StatusBadge } from "../StatusBadge.tsx";
@@ -95,12 +96,13 @@ function Screenshot({ id, eventIndex }: { id: string; eventIndex?: number }) {
           </Button>
         )}
         {meta && <RefTokens meta={meta} />}
-        <CopyButton text={meta?.ref ?? ""} title={meta?.ref} disabled={!meta}>
+        <CopyButton text={meta ? pasteRef(meta) : ""} title={meta ? pasteRef(meta) : undefined} disabled={!meta}>
           Copy ref<span className="max-sm:hidden"> for agent</span>
         </CopyButton>
       </Header>
       <main className="mx-auto flex w-full max-w-[1180px] flex-col gap-4 px-5 pt-4 pb-16">
         {meta ? <TitleInput meta={meta} /> : <Skeleton className="h-[calc(1.75rem+2px)] w-2/3 max-w-96" />}
+        {meta && <ServerStatus rec={meta} />}
         {meta?.status === "failed" && (
           <Alert variant="destructive">
             <AlertTitle>This screenshot failed</AlertTitle>
