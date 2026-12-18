@@ -8,6 +8,8 @@ const RECORDING = "/r/k3x9demo?data=demo";
 /** The ref the demo's "500 → console error" range copies as, and the viewer link it opens as. */
 const RANGE_REF = "tape://1/@0:10.100-0:10.400";
 const RANGE_LINK = `${RECORDING}&at=10100&to=10400`;
+/** The demo recording made by Tape.app: its event times have a fraction (9799.25), and two share a millisecond. */
+const APP_RECORDING = "/r/q8r1demo?data=demo";
 
 /**
  * Runs before the page's scripts: keeps what the page writes to the clipboard in `window.__copied`. This suite has no
@@ -22,6 +24,15 @@ function keepCopies() {
     },
   };
   Object.defineProperty(Navigator.prototype, "clipboard", { get: () => clipboard, configurable: true });
+}
+/**
+ * The props React last committed to the range bar's root. A new object means the bar rendered again: its parent
+ * renders on every playhead tick, and a long recording's bar holds thousands of points.
+ */
+function rangeBarProps() {
+  const bar = document.querySelector("[data-slot=range]") as unknown as Record<string, unknown> | null;
+  const key = bar && Object.keys(bar).find((k) => k.startsWith("__reactProps$"));
+  return key ? bar[key] : null;
 }
 /** The shortcuts and the controls wake once the recording's meta has loaded; its Copy moment button shows it has. */
 const ready = (screen: Screen) => screen.getByRole("button", "Copy moment ref").waitFor();
@@ -194,5 +205,145 @@ describe("time range", () => {
     // 75% of the demo's 42 s.
     await expect.poll(async () => Number(await strip.getAttribute("aria-valuenow"))).toBeGreaterThan(30_000);
     await expect(browser.locator("[data-slot=range-ref]")).toHaveText(RANGE_REF);
+  });
+  test("scrubbing the tape leaves the range bar as it is, after its list has been open", async ({ app, browser, screen }) => {
+    await app.open(RANGE_LINK);
+    await ready(screen);
+    await screen.getByRole("combobox", "Start").tap();
+    await screen.getByRole("listbox").waitFor();
+    await browser.keyboard.press("Escape");
+    await expect(screen.getByRole("listbox")).toHaveCount(0);
+    await browser.evaluate(`(() => { window.__rangeBar = (${rangeBarProps.toString()})(); return null; })()`);
+    const strip = screen.getByRole("slider", "Tape position");
+    const box = await browser.evaluate(() => {
+      const r = document.querySelector(".v-tape [role=slider]")!.getBoundingClientRect();
+      return { x: r.left, y: r.top, width: r.width, height: r.height };
+    });
+
+    // Every step of the drag moves the playhead, and the recording renders again around the bar.
+    await browser.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2);
+    await browser.mouse.down();
+    for (let i = 1; i <= 8; i++) await browser.mouse.move(box.x + box.width * (0.3 + i * 0.05), box.y + box.height / 2);
+    await browser.mouse.up();
+    await expect.poll(async () => Number(await strip.getAttribute("aria-valuenow"))).toBeGreaterThan(25_000);
+
+    const same = await browser.evaluate(`(() => window.__rangeBar !== null && window.__rangeBar === (${rangeBarProps.toString()})())()`);
+    expect(same).toBe(true);
+  });
+
+  test("a long recording's list draws only the options in view, and the keys still reach every one", async ({ app, browser }) => {
+    // 35 minutes into a recording with an event every 0.7 s: about 2,400 points before the range's end.
+    await app.open("/r/h0huge?data=huge&at=2100000&to=2102100");
+    // The side panel's five thousand rows take WebKit seconds to read after every step: filter them down to one first.
+    // The lists offer every point whatever the filter shows.
+    await browser.locator(".v-panel [data-in-range]").first().waitFor();
+    await browser.locator("input[aria-label='Filter events']").fill("api/items/3001");
+    await expect.poll(() => browser.evaluate(() => document.querySelectorAll(".v-panel [data-event]").length)).toBe(1);
+    const list = () =>
+      browser.evaluate(() => {
+        const content = document.querySelector("[data-slot=select-content][data-open]");
+        if (!content) return null;
+        const box = content.getBoundingClientRect();
+        const options = [...content.querySelectorAll("[role=option]")];
+        const inView = options.filter((o) => {
+          const r = o.getBoundingClientRect();
+          return r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
+        });
+        return {
+          drawn: options.length,
+          setSize: Number(options[0]?.getAttribute("aria-setsize")),
+          inView: inView.map((o) => o.textContent ?? ""),
+          highlighted: content.querySelector("[role=option][data-highlighted]")?.textContent ?? null,
+        };
+      });
+    const highlightedInView = async () => {
+      const l = await list();
+      return l?.highlighted && l.inView.includes(l.highlighted) ? l.highlighted : null;
+    };
+    await browser.locator("[data-slot=range] [role=combobox]").first().tap();
+
+    // It opens on the range's start, drawing a few dozen of its options.
+    await expect.poll(async () => (await list())?.inView.some((t) => t.startsWith("35:00.000"))).toBe(true);
+    const opened = await list();
+    expect(opened!.drawn).toBeLessThan(100);
+    expect(opened!.setSize).toBeGreaterThan(2000);
+
+    await browser.keyboard.press("End");
+    await expect.poll(highlightedInView).toMatch(/^35:01\.400/);
+    await browser.keyboard.press("Home");
+    await expect.poll(highlightedInView).toBe("At the playhead");
+    await browser.keyboard.press("ArrowDown");
+    await browser.keyboard.press("Enter");
+
+    await expect
+      .poll(() => browser.evaluate(() => document.querySelector("[data-slot=range] [role=combobox]")?.textContent ?? null))
+      .toContain("0:00.000 start");
+  });
+
+  test("a range link to an app recording's events, rounded as the ref rounds them, opens on those events", async ({ app, screen }) => {
+    // The click at 9799.25 ms and the error at 10149.25 ms copy as 0:09.799-0:10.150.
+    await app.open(`${APP_RECORDING}&at=9799&to=10150`);
+    await ready(screen);
+
+    await expect(screen.getByRole("combobox", "Start")).toContainText("0:09.799 click");
+    await expect(screen.getByRole("combobox", "End")).toContainText("0:10.150 error");
+    await screen.getByRole("combobox", "Start").tap();
+    await expect(screen.getByRole("option", /^0:09\.799/)).toHaveCount(1);
+  });
+
+  test("two events in the same millisecond are two options", async ({ app, screen }) => {
+    await app.open(`${APP_RECORDING}&at=1000&to=2000`);
+    await ready(screen);
+    await screen.getByRole("combobox", "Start").tap();
+
+    await expect(screen.getByRole("option", /^0:01\.708 input/)).toHaveCount(1);
+    await screen.getByRole("option", /^0:01\.708 click/).tap();
+
+    await expect(screen.getByRole("combobox", "Start")).toContainText("0:01.708 click");
+  });
+
+  test("a range link past the recording's end stops at its last point, and one wholly past it selects nothing", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    // The video ends at 1:01; a warning comes at 1:01.799, and the End list offers it.
+    await app.open(`${APP_RECORDING}&at=9799&to=999999999999`);
+    await ready(screen);
+    await expect(browser.locator("[data-slot=range-ref]")).toHaveText("tape://3/@0:09.799-1:01.800");
+
+    await app.open(`${APP_RECORDING}&at=999999999999&to=9999999999999`);
+    await ready(screen);
+    await expect(screen.getByRole("group", "Time range")).toHaveCount(0);
+  });
+
+  test("on a phone the ref shows under the range's controls", async ({ app, browser, screen }) => {
+    await browser.setViewport({ width: 390, height: 844 });
+    await app.open(RANGE_LINK);
+    await ready(screen);
+
+    await expect(browser.locator("[data-slot=range-ref]")).toBeVisible();
+    await expect(browser.locator("[data-slot=range-ref]")).toHaveText(RANGE_REF);
+  });
+
+  test("the range button pressed from the keyboard hands focus to Start", async ({ app, browser, screen }) => {
+    await app.open(RECORDING);
+    await ready(screen);
+    await browser.evaluate(() => {
+      document.querySelector<HTMLElement>("[data-slot=transport] [aria-label='Select a range']")!.focus();
+      return null;
+    });
+
+    await browser.keyboard.press("Enter");
+
+    await expect(screen.getByRole("group", "Time range")).toHaveCount(1);
+    await expect
+      .poll(() =>
+        browser.evaluate(() => {
+          const focused = document.activeElement;
+          return focused?.closest("[data-slot=range]") ? focused.getAttribute("role") : null;
+        }),
+      )
+      .toBe("combobox");
   });
 });

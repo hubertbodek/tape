@@ -463,9 +463,9 @@ export function Transport({
   stats: Stats;
   momentRef?: string;
   onCopyMoment?: () => Promise<boolean>;
-  /** Whether a time range is selected; with onRange, the button that starts or clears one. */
+  /** Whether a time range is selected; with onRange, the button that starts or clears one (and whether a key pressed it). */
   ranging?: boolean;
-  onRange?: () => void;
+  onRange?: (fromKeyboard: boolean) => void;
 }) {
   const { paused, muted, volume, rate } = player;
   const silent = muted || volume === 0 || !hasAudio;
@@ -503,7 +503,12 @@ export function Transport({
       )}
       {onRange && (
         <Tip label={ranging ? "Clear range" : "Select a range"} keys={[ranging ? "Esc" : "R"]}>
-          <Toggle size="icon-sm" aria-label="Select a range" pressed={!!ranging} onPressedChange={onRange}>
+          <Toggle
+            size="icon-sm"
+            aria-label="Select a range"
+            pressed={!!ranging}
+            onPressedChange={(_, d) => onRange(d.source === "keyboard")}
+          >
             <BracketsIcon />
           </Toggle>
         </Tip>

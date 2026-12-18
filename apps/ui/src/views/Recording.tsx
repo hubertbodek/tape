@@ -36,7 +36,7 @@ import {
   useViewerKeys,
   type KeyMap,
 } from "./Player.tsx";
-import { isInRange, RangeBar, rangePoints, startAt, type TimeRange } from "./RangeBar.tsx";
+import { clampRange, isInRange, RangeBar, rangePoints, startAt, type TimeRange } from "./RangeBar.tsx";
 import { TapeDock } from "./TapeDock.tsx";
 import { isApi, TapeStrip } from "./TapeStrip.tsx";
 import "./viewer.css";
@@ -115,7 +115,7 @@ export function Recording({ id, atMs, toMs, eventIndex }: { id: string; atMs?: n
   const [sheet, setSheet] = useState(false);
   // The selected time range. A range link (tape://42/@0:10.100-0:10.400) opens with it already selected, at once.
   const linkRange: TimeRange | null = atMs !== undefined && toMs !== undefined && toMs > atMs ? { fromMs: atMs, toMs } : null;
-  const [range, setRange] = useState<TimeRange | null>(linkRange);
+  const [rangeState, setRange] = useState<TimeRange | null>(linkRange);
   const [rangeLink, setRangeLink] = useState(`${atMs}-${toMs}`);
   if (rangeLink !== `${atMs}-${toMs}`) {
     setRangeLink(`${atMs}-${toMs}`);
@@ -214,22 +214,38 @@ export function Recording({ id, atMs, toMs, eventIndex }: { id: string; atMs?: n
     }
   }, [meta, readNow, showHud]);
 
+  // The range stays inside the recording: a link can name any time. Its end may reach the last point the End list
+  // offers, which can sit a moment past the video's end.
+  const limitMs = meta ? Math.max(durationMs, Math.ceil(points.at(-1)?.ms ?? 0)) : 0;
+  const range = useMemo(() => clampRange(rangeState, limitMs), [rangeState, limitMs]);
+  // Set when the range button is pressed from the keyboard: the range bar's Start takes focus once it is there.
+  const focusStart = useRef(false);
+
   /** Clears the selection. Focus inside the range bar, which goes with it, moves to the button that opens it again. */
-  function clearRange() {
+  const clearRange = useCallback(() => {
     const fromBar = document.activeElement?.closest("[data-slot=range]");
     setRange(null);
     if (fromBar) document.querySelector<HTMLElement>("[data-slot=transport] [aria-label='Select a range']")?.focus();
-  }
-  function toggleRange() {
+  }, []);
+  function toggleRange(fromKeyboard = false) {
     if (range) return clearRange();
     const start = startAt(points, readNow(), durationMs);
+    focusStart.current = fromKeyboard;
     setRange({ fromMs: start.ms });
     if (start.snapped) seekTo(start.ms);
   }
-  function changeRange(next: TimeRange, seekMs?: number) {
-    setRange(next);
-    if (seekMs !== undefined) seekTo(seekMs);
-  }
+  const changeRange = useCallback(
+    (next: TimeRange, seekMs?: number) => {
+      setRange(next);
+      if (seekMs !== undefined) seekTo(seekMs);
+    },
+    [seekTo],
+  );
+  useEffect(() => {
+    if (!range || !focusStart.current) return;
+    focusStart.current = false;
+    document.querySelector<HTMLElement>("[data-slot=range] [role=combobox]")?.focus();
+  }, [range]);
   const rangeRef = range && meta ? recordingRef(meta, { atMs: range.fromMs, toMs: range.toMs }) : undefined;
 
   const keys: KeyMap = {
@@ -265,7 +281,7 @@ export function Recording({ id, atMs, toMs, eventIndex }: { id: string; atMs?: n
     "=": () => zoomBy(1.4),
     "0": () => zoomBy(0),
     "?": () => setSheet((s) => !s),
-    r: toggleRange,
+    r: () => toggleRange(),
     Escape: () => {
       if (range) return clearRange();
       if (view.mode === "full") view.toggleFull();
