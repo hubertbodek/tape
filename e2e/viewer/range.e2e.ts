@@ -59,6 +59,68 @@ describe("time range", () => {
     await expect.poll(() => copied(browser)).toBe("tape://1/@0:00.500");
   });
 
+  test("an end set to the playhead takes where the tape was scrubbed to", async ({ app, browser, screen }) => {
+    await app.open(RANGE_LINK);
+    await ready(screen);
+    const box = await browser.evaluate(() => {
+      const r = document.querySelector(".v-tape [role=slider]")!.getBoundingClientRect();
+      return { x: r.left, y: r.top, width: r.width, height: r.height };
+    });
+    // 75% of 42 s: 0:31.500. The mouse API has no click, so press and release in place.
+    await browser.mouse.move(box.x + box.width * 0.75, box.y + box.height / 2);
+    await browser.mouse.down();
+    await browser.mouse.up();
+
+    await screen.getByRole("combobox", "End").tap();
+    await screen.getByRole("option", "At the playhead").tap();
+
+    await expect(browser.locator("[data-slot=range-ref]")).toHaveText("tape://1/@0:10.100-0:31.500");
+  });
+
+  test("the end can be the recording's own end, with no event there", async ({ app, screen }) => {
+    await app.open(RANGE_LINK);
+    await ready(screen);
+
+    await screen.getByRole("combobox", "End").tap();
+    await screen.getByRole("option", /^0:42\.000 end/).tap();
+
+    await expect(screen.getByRole("combobox", "End")).toContainText("0:42.000");
+  });
+
+  test("letters typed in an open Start list stay with the list", async ({ app, browser, screen }) => {
+    await app.open(RANGE_LINK);
+    await ready(screen);
+    await screen.getByRole("combobox", "Start").tap();
+    await screen.getByRole("listbox").waitFor();
+
+    // R would clear the range and K would play, if the viewer's shortcuts took them.
+    await browser.keyboard.press("r");
+    await browser.keyboard.press("k");
+
+    await expect(screen.getByRole("group", "Time range")).toHaveCount(1);
+    await expect(screen.getByRole("button", "Play")).toHaveCount(1);
+  });
+
+  test("Clear from the keyboard hands focus back to the button that selects a range", async ({ app, browser, screen }) => {
+    await app.open(RANGE_LINK);
+    await ready(screen);
+    await browser.evaluate(() => {
+      document.querySelector<HTMLElement>("[aria-label='Clear range']")!.focus();
+      return null;
+    });
+
+    await browser.keyboard.press("Enter");
+
+    await expect(screen.getByRole("group", "Time range")).toHaveCount(0);
+    await expect.poll(() => browser.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? null)).toBe("Select a range");
+  });
+
+  test("a voice line's ref keeps the milliseconds it starts at", async ({ app, browser }) => {
+    await app.open(RECORDING);
+
+    await expect(browser.locator("[data-event='say']").first()).toHaveAttribute("data-ref", "tape://1/@0:00.500");
+  });
+
   test("a range link opens with its range selected on the tape and in the list", async ({ app, browser, screen }) => {
     await app.open(RANGE_LINK);
 

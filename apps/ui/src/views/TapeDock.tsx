@@ -544,9 +544,14 @@ export function TapeDock({
                 </>
               )}
               {selected && (
+                // Cut at the recording's end, as the compact tape does: a band past it would widen the scroll.
                 <RangeBand
-                  left={`${X(selected.fromMs)}px`}
-                  width={selected.toMs === undefined ? undefined : `${Math.max(2, X(selected.toMs - selected.fromMs))}px`}
+                  left={`${X(Math.min(selected.fromMs, total))}px`}
+                  width={
+                    selected.toMs === undefined
+                      ? undefined
+                      : `${Math.max(2, X(Math.min(selected.toMs, total) - Math.min(selected.fromMs, total)))}px`
+                  }
                 />
               )}
               <div

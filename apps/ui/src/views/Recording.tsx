@@ -36,7 +36,7 @@ import {
   useViewerKeys,
   type KeyMap,
 } from "./Player.tsx";
-import { isInRange, nearestPoint, RangeBar, rangePoints, type TimeRange } from "./RangeBar.tsx";
+import { isInRange, RangeBar, rangePoints, startAt, type TimeRange } from "./RangeBar.tsx";
 import { TapeDock } from "./TapeDock.tsx";
 import { isApi, TapeStrip } from "./TapeStrip.tsx";
 import "./viewer.css";
@@ -214,16 +214,21 @@ export function Recording({ id, atMs, toMs, eventIndex }: { id: string; atMs?: n
     }
   }, [meta, readNow, showHud]);
 
-  function toggleRange() {
-    if (range) return setRange(null);
-    const fromMs = nearestPoint(points, readNow());
-    setRange({ fromMs });
-    seekTo(fromMs);
+  /** Clears the selection. Focus inside the range bar, which goes with it, moves to the button that opens it again. */
+  function clearRange() {
+    const fromBar = document.activeElement?.closest("[data-slot=range]");
+    setRange(null);
+    if (fromBar) document.querySelector<HTMLElement>("[data-slot=transport] [aria-label='Select a range']")?.focus();
   }
-  function changeRange(next: TimeRange, moved: "start" | "end") {
+  function toggleRange() {
+    if (range) return clearRange();
+    const start = startAt(points, readNow());
+    setRange({ fromMs: start.ms });
+    if (start.snapped) seekTo(start.ms);
+  }
+  function changeRange(next: TimeRange, seekMs?: number) {
     setRange(next);
-    const at = moved === "start" ? next.fromMs : next.toMs;
-    if (at !== undefined) seekTo(at);
+    if (seekMs !== undefined) seekTo(seekMs);
   }
   const rangeRef = range && meta ? recordingRef(meta, { atMs: range.fromMs, toMs: range.toMs }) : undefined;
 
@@ -262,7 +267,7 @@ export function Recording({ id, atMs, toMs, eventIndex }: { id: string; atMs?: n
     "?": () => setSheet((s) => !s),
     r: toggleRange,
     Escape: () => {
-      if (range) return setRange(null);
+      if (range) return clearRange();
       if (view.mode === "full") view.toggleFull();
     },
   };
@@ -575,7 +580,17 @@ export function Recording({ id, atMs, toMs, eventIndex }: { id: string; atMs?: n
             ranging={!!range}
             onRange={toggleRange}
           />
-          {range && <RangeBar range={range} points={points} rangeRef={rangeRef} onChange={changeRange} onClear={() => setRange(null)} />}
+          {range && (
+            <RangeBar
+              range={range}
+              points={points}
+              durationMs={durationMs}
+              readNow={readNow}
+              rangeRef={rangeRef}
+              onChange={changeRange}
+              onClear={clearRange}
+            />
+          )}
           {tape !== "expanded" && (
             <TapeStrip
               variant={tape}
@@ -911,7 +926,8 @@ const EventRow = memo(function EventRow({
       className={cn(
         "group relative border-b",
         !eager && "[contain-intrinsic-size:auto_31px] [content-visibility:auto]",
-        inRange && "bg-foreground/5 after:absolute after:inset-y-0 after:left-0 after:w-0.5 after:bg-foreground/60",
+        // The range's edge on the right: the left edge is the playhead's ("now").
+        inRange && "bg-foreground/5 after:absolute after:inset-y-0 after:right-0 after:w-0.5 after:bg-foreground/60",
         now && "bg-record/10 before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-record",
       )}
     >

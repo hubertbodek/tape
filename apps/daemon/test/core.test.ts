@@ -113,8 +113,8 @@ describe("recording refs", () => {
     expect(recordingRef(ref42, { atMs: 9800, toMs: 10_100 })).toBe("tape://42/@0:09.800-0:10.100");
     expect(recordingRef(ref42, { atMs: 10_100, toMs: 10_400 })).toBe("tape://42/@0:10.100-0:10.400");
     expect(recordingRef(ref42, { atMs: 10_100 })).toBe("tape://42/@0:10.100");
-    // Two ends that write the same are one moment, never a "0:10-0:10" range.
-    expect(recordingRef(ref42, { atMs: 10_000.2, toMs: 10_000.7 })).toBe("tape://42/@0:10");
+    // Ends round outward, so two ends under a millisecond apart still write a range, never "0:10-0:10".
+    expect(recordingRef(ref42, { atMs: 10_000.2, toMs: 10_000.7 })).toBe("tape://42/@0:10-0:10.001");
   });
 
   it("reads precise ranges back exactly, and old second-only refs as before", () => {
@@ -156,6 +156,22 @@ describe("recording refs", () => {
     expect(focus).toContain("Focused window: 1500–1600 ms");
     // Whole seconds read as before.
     expect(focusOf("tape://7/@0:01-0:03")).toContain("## Focused moment (0:01–0:03)");
+  });
+
+  it("keeps an event inside its range when the recording's start time has a fraction, as the app's does", () => {
+    // Tape.app sends startedAtMs as a Double, so every event's ms has the same fraction.
+    const m7 = { ...meta, number: 7, startedAtMs: START - 0.25 };
+    const fractional = indexEvents(sampleEvents(START), m7);
+    const click = fractional.find((e) => e.kind === "click")!;
+    const failed = fractional.find((e) => e.kind === "network" && e.status === 500)!;
+    expect([click.ms, failed.ms]).toEqual([1500.25, 1600.25]);
+
+    const ref = recordingRef(m7, { atMs: click.ms, toMs: failed.ms });
+    expect(ref).toBe("tape://7/@0:01.500-0:01.601");
+    const text = renderOverview(m7, fractional, [], parseRecordingRef(ref));
+    const focus = text.slice(text.indexOf("## Focused"), text.indexOf("## Timeline"));
+    expect(focus).toContain("POST /api/settings → 500");
+    expect(focus).not.toContain("Save failed");
   });
 });
 

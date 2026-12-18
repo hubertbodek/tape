@@ -85,9 +85,10 @@ export function recordingRef(meta: Pick<RecordingMeta, "id" | "number" | "title"
   let out = base;
   if (opts.atMs !== undefined) {
     const start = formatTimeAnchor(opts.atMs);
-    const end = opts.toMs !== undefined && opts.toMs > opts.atMs ? formatTimeAnchor(opts.toMs) : start;
-    // Ends that write the same are one moment: "0:10-0:10" would read back as a moment anyway.
-    out += `/@${end === start ? start : `${start}-${end}`}`;
+    // The start rounds down and the end up, so an event at 10_100.75 ms (the app's start time has a fraction) stays
+    // inside "0:10.100-0:10.101". Two ends a millisecond apart or more never write the same.
+    const range = opts.toMs !== undefined && opts.toMs > opts.atMs ? `${start}-${formatTimeAnchor(Math.ceil(opts.toMs))}` : start;
+    out += `/@${range}`;
   } else if (opts.slug && typeof meta.title === "string" && meta.title) {
     const slug = slugifyTitle(meta.title);
     if (slug) out += `/${slug}`;

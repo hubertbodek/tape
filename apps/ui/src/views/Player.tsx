@@ -315,7 +315,7 @@ const MOVES = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home"
 
 /**
  * One window listener for the viewer's shortcuts. Skipped while typing (title, filter), with ⌘/⌃/⌥ held, inside an
- * open menu or dialog (except ? and Esc), and for keys the focused control already handled (the TapeStrip's arrows,
+ * open menu, dialog or select list (except ? and Esc), and for keys the focused control already handled (the TapeStrip's arrows,
  * the tabs). Space keeps its meaning on a control focused from the keyboard; arrows on sliders and with Shift.
  */
 export function useViewerKeys(enabled: boolean, keys: KeyMap, onHud: (text: string) => void) {
@@ -328,7 +328,9 @@ export function useViewerKeys(enabled: boolean, keys: KeyMap, onHud: (text: stri
       const name = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       const t = e.target instanceof HTMLElement ? e.target : null;
       if (t?.isContentEditable || t?.closest("textarea, select, input:not([type=range], [type=checkbox], [type=radio])")) return;
-      if (t?.closest("[role=menu], [role=dialog]") && name !== "?" && name !== "Escape") return;
+      // An open select's list (the range's Start and End) reads letters for its typeahead and arrows for its options.
+      const popup = "[role=menu], [role=dialog], [role=listbox], [role=combobox][aria-expanded=true]";
+      if (t?.closest(popup) && name !== "?" && name !== "Escape") return;
       if (name === " " && t?.closest("button, a[href], [role=tab], [role=menuitem], [role=radio]")) return;
       if (MOVES.has(name) && (e.shiftKey || t?.closest("input, [role=slider]"))) return;
       const action = (e.shiftKey ? latest.current.keys[`Shift+${name}`] : undefined) ?? latest.current.keys[name];

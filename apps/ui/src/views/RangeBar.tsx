@@ -17,8 +17,11 @@ export type TimeRange = { fromMs: number; toMs?: number };
 /** A time a range can start or end at. */
 export type RangePoint = { ms: number; kind: string; text: string; bad?: boolean };
 
-/** The end select's "no end" choice. */
+/** The end select's "no end" choice, and either select's "the playhead" choice: neither is a time. */
 const NO_END = -1;
+const PLAYHEAD = -2;
+/** How far from the playhead R looks for a point to start at. Further away, it starts at the playhead itself. */
+const SNAP_MS = 1500;
 
 function shortUrl(url: string): string {
   try {
@@ -72,28 +75,46 @@ export function rangePoints(events: IndexedEvent[], transcript: TranscriptSegmen
   return all.filter((p, i) => i === 0 || p.ms !== all[i - 1]!.ms);
 }
 
-/** The point nearest `ms`, where a new selection starts. */
-export function nearestPoint(points: RangePoint[], ms: number): number {
-  let best = Math.max(0, Math.round(ms));
-  let gap = Infinity;
+/** The playhead as a range end: to a tenth of a second, since its milliseconds are wherever the video stopped. */
+export const playheadMs = (ms: number) => Math.max(0, Math.round(ms / 100) * 100);
+
+/** Where R starts a selection: a point within SNAP_MS of the playhead (snapped), else the playhead itself. */
+export function startAt(points: RangePoint[], ms: number): { ms: number; snapped: boolean } {
+  let best: RangePoint | undefined;
+  let gap = SNAP_MS;
   for (const p of points) {
     const d = Math.abs(p.ms - ms);
-    if (d < gap) [best, gap] = [p.ms, d];
+    if (d <= gap) [best, gap] = [p, d];
   }
-  return best;
+  return best ? { ms: Math.floor(best.ms), snapped: true } : { ms: playheadMs(ms), snapped: false };
+}
+
+/** Two times as a range in order; the same time twice is one moment. */
+export function spanOf(a: number, b?: number): TimeRange {
+  if (b === undefined || a === b) return { fromMs: a };
+  return a < b ? { fromMs: a, toMs: b } : { fromMs: b, toMs: a };
 }
 
 /** Whether a row (an event at `ms`, or a voice line from `ms` to `end`) falls inside the selection. */
 export function isInRange(range: TimeRange | null, ms: number, end = ms): boolean {
   if (!range) return false;
-  if (range.toMs === undefined) return ms <= range.fromMs && range.fromMs <= end;
+  if (range.toMs === undefined) return Math.floor(ms) <= range.fromMs && range.fromMs <= Math.ceil(end);
   return ms <= range.toMs && end >= range.fromMs;
 }
 
-/** A time from the link that is none of the recording's points still has to be an option, or the select shows nothing. */
-function withTime(points: RangePoint[], ms: number | undefined): RangePoint[] {
-  if (ms === undefined || points.some((p) => p.ms === ms)) return points;
-  return [...points, { ms, kind: "time", text: "from the link" }].sort((a, b) => a.ms - b.ms);
+/**
+ * The times one end can take, in whole milliseconds: a start rounds down and an end up, so an event whose time has a
+ * fraction (the app's start time has one) stays inside the range. The recording's own start and end are always there,
+ * so a recording with no events and no voice still has a range to pick. A current time that is none of them (from a
+ * link, or the playhead) is added, or the select would show nothing.
+ */
+function optionsFor(points: RangePoint[], side: "start" | "end", durationMs: number, current?: number): RangePoint[] {
+  const round = side === "start" ? Math.floor : Math.ceil;
+  const all: RangePoint[] = [{ ms: 0, kind: "start", text: "Recording starts" }, ...points.map((p) => ({ ...p, ms: round(p.ms) }))];
+  if (durationMs > 0) all.push({ ms: Math.round(durationMs), kind: "end", text: "Recording ends" });
+  if (current !== undefined) all.push({ ms: current, kind: "time", text: "" });
+  all.sort((a, b) => a.ms - b.ms || Number(a.kind === "time") - Number(b.kind === "time"));
+  return all.filter((p, i) => i === 0 || p.ms !== all[i - 1]!.ms);
 }
 
 const optionLabel = (p: RangePoint) => `${preciseClock(p.ms)} ${p.kind}`;
@@ -108,27 +129,52 @@ function PointItem({ p }: { p: RangePoint }) {
   );
 }
 
+function PlayheadItem() {
+  return (
+    <SelectItem value={PLAYHEAD} label="Playhead">
+      <span className="text-muted-foreground">At the playhead</span>
+    </SelectItem>
+  );
+}
+
 export function RangeBar({
   range,
   points,
+  durationMs,
+  readNow,
   rangeRef,
   onChange,
   onClear,
 }: {
   range: TimeRange;
   points: RangePoint[];
+  durationMs: number;
+  /** The video's current time, read when an end is set to the playhead. */
+  readNow: () => number;
   /** The ref the copy button writes; none until the recording's meta has loaded. */
   rangeRef?: string;
-  onChange: (range: TimeRange, moved: "start" | "end") => void;
+  /** A new selection, and where to seek to show it (none when it came from the playhead). */
+  onChange: (range: TimeRange, seekMs?: number) => void;
   onClear: () => void;
 }) {
   const { fromMs, toMs } = range;
-  const options = withTime(withTime(points, fromMs), toMs);
-  const starts = options.filter((p) => toMs === undefined || p.ms < toMs);
-  const ends = options.filter((p) => p.ms > fromMs);
-  const startItems = starts.map((p) => ({ value: p.ms, label: optionLabel(p) }));
-  const endItems = [{ value: NO_END, label: "No end" }, ...ends.map((p) => ({ value: p.ms, label: optionLabel(p) }))];
+  const starts = optionsFor(points, "start", durationMs, fromMs).filter((p) => toMs === undefined || p.ms < toMs);
+  const ends = optionsFor(points, "end", durationMs, toMs).filter((p) => p.ms > fromMs);
+  const playhead = { value: PLAYHEAD, label: "Playhead" };
+  const startItems = [playhead, ...starts.map((p) => ({ value: p.ms, label: optionLabel(p) }))];
+  const endItems = [{ value: NO_END, label: "No end" }, playhead, ...ends.map((p) => ({ value: p.ms, label: optionLabel(p) }))];
   const isRange = toMs !== undefined;
+  function pickStart(v: number | null) {
+    if (v === null) return;
+    if (v === PLAYHEAD) return onChange(spanOf(playheadMs(readNow()), toMs));
+    onChange({ fromMs: v, toMs }, v);
+  }
+  function pickEnd(v: number | null) {
+    if (v === null) return;
+    if (v === NO_END) return onChange({ fromMs });
+    if (v === PLAYHEAD) return onChange(spanOf(fromMs, playheadMs(readNow())));
+    onChange({ fromMs, toMs: v }, v);
+  }
   return (
     <div
       role="group"
@@ -136,22 +182,19 @@ export function RangeBar({
       data-slot="range"
       className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-t py-2"
     >
-      <Select<number> items={startItems} value={fromMs} onValueChange={(v) => v != null && onChange({ fromMs: v, toMs }, "start")}>
+      <Select<number> items={startItems} value={fromMs} onValueChange={pickStart}>
         <SelectFieldLabel>Start</SelectFieldLabel>
         <SelectTrigger size="sm" className="max-w-44" onMouseDown={noFocusOnPress}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent className="w-auto max-w-[min(30rem,var(--available-width))]">
+          <PlayheadItem />
           {starts.map((p) => (
             <PointItem key={p.ms} p={p} />
           ))}
         </SelectContent>
       </Select>
-      <Select<number>
-        items={endItems}
-        value={toMs ?? NO_END}
-        onValueChange={(v) => v != null && onChange({ fromMs, toMs: v === NO_END ? undefined : v }, "end")}
-      >
+      <Select<number> items={endItems} value={toMs ?? NO_END} onValueChange={pickEnd}>
         <SelectFieldLabel>End</SelectFieldLabel>
         <SelectTrigger size="sm" className="max-w-44" onMouseDown={noFocusOnPress}>
           <SelectValue />
@@ -160,6 +203,7 @@ export function RangeBar({
           <SelectItem value={NO_END} label="No end">
             <span className="text-muted-foreground">No end: copy one moment</span>
           </SelectItem>
+          <PlayheadItem />
           {ends.map((p) => (
             <PointItem key={p.ms} p={p} />
           ))}
