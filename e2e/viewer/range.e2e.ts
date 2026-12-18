@@ -77,6 +77,23 @@ describe("time range", () => {
     await expect(browser.locator("[data-slot=range-ref]")).toHaveText("tape://1/@0:10.100-0:31.500");
   });
 
+  test("the playhead rounds outward to a tenth of a second, so what is under it stays inside", async ({ app, browser, screen }) => {
+    await app.open(RANGE_LINK);
+    await ready(screen);
+    const playAt = (s: number) =>
+      browser.evaluate(`(() => { document.querySelector("section.v-stage video").currentTime = ${s}; return null; })()`);
+
+    await playAt(31.44);
+    await screen.getByRole("combobox", "End").tap();
+    await screen.getByRole("option", "At the playhead").tap();
+    await expect(browser.locator("[data-slot=range-ref]")).toHaveText("tape://1/@0:10.100-0:31.500");
+
+    await playAt(9.96);
+    await screen.getByRole("combobox", "Start").tap();
+    await screen.getByRole("option", "At the playhead").tap();
+    await expect(browser.locator("[data-slot=range-ref]")).toHaveText("tape://1/@0:09.900-0:31.500");
+  });
+
   test("the end can be the recording's own end, with no event there", async ({ app, screen }) => {
     await app.open(RANGE_LINK);
     await ready(screen);

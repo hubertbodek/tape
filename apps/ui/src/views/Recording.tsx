@@ -222,7 +222,7 @@ export function Recording({ id, atMs, toMs, eventIndex }: { id: string; atMs?: n
   }
   function toggleRange() {
     if (range) return clearRange();
-    const start = startAt(points, readNow());
+    const start = startAt(points, readNow(), durationMs);
     setRange({ fromMs: start.ms });
     if (start.snapped) seekTo(start.ms);
   }
