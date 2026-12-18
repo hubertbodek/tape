@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { copyFile, readFile, readdir } from "node:fs/promises";
+import { connect } from "node:net";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -219,6 +220,29 @@ describe("Tape Server: record on the Mac, read from another machine", () => {
     const list = await call(remote, "list_recordings", {});
     expect(list.content[0]!.text).toContain(`tape://r/${rec.id}`);
     await Promise.all([remote.close(), local.close()]);
+  });
+
+  it("a client that drops a download halfway into the request takes neither the server nor the Mac's daemon down", async () => {
+    const [rec] = await server.store.list();
+    // The request arrives, then the connection is reset while the file is being opened.
+    const drop = (port: number, path: string) =>
+      new Promise<void>((done) => {
+        const socket = connect(port, "127.0.0.1", () => {
+          socket.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nAuthorization: Bearer ${read}\r\n\r\n`, () => {
+            socket.resetAndDestroy();
+            done();
+          });
+        });
+        socket.on("error", () => done());
+      });
+    const daemonPort = Number(new URL(daemon.url).port);
+    for (let i = 0; i < 150; i++) {
+      await drop(server.port, `/api/recordings/${rec!.id}/video`);
+      await drop(daemonPort, `/api/recordings/${rec!.id}/video`);
+    }
+    await sleep(200);
+    expect((await fetch(`${serverUrl()}/api/health`)).ok).toBe(true);
+    expect((await fetch(`${daemon.url}/api/health`)).ok).toBe(true);
   });
 
   it("refuses a Mac number, and has no save_frames", async () => {

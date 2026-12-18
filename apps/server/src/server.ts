@@ -75,7 +75,10 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, file: string,
   } catch {
     return json(res, 404, { error: "not found" });
   }
-  const { size } = await handle.stat();
+  const { size } = await handle.stat().catch(async (err: Error) => {
+    await handle.close();
+    throw err;
+  });
   const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
   let start = 0;
   let end = size - 1;
@@ -95,7 +98,14 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, file: string,
     await handle.close();
     return res.end();
   }
-  pipeline(handle.createReadStream({ start, end }), res, () => {});
+  const body = handle.createReadStream({ start, end });
+  try {
+    pipeline(body, res, () => {});
+  } catch {
+    // The client went while the file was being opened: pipeline throws on a response that is already closed, and
+    // nothing above catches it, which would end the server. Destroying the stream closes the file.
+    body.destroy();
+  }
 }
 
 const bearer = (req: IncomingMessage) => req.headers.authorization?.match(/^Bearer[ \t]+(\S+)$/i)?.[1];

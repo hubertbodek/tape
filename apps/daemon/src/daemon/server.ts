@@ -189,7 +189,14 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, file: string,
   }
   // pipeline, not pipe: a client that goes away (a seek drops its range request) closes the file too, and a read that
   // fails midway ends the response, which the client sees cut short.
-  pipeline(handle.createReadStream({ start, end }), res, () => {});
+  const body = handle.createReadStream({ start, end });
+  try {
+    pipeline(body, res, () => {});
+  } catch {
+    // The client went while the file was being opened: pipeline throws on a response that is already closed, and
+    // nothing above catches it, which would end the daemon. Destroying the stream closes the file.
+    body.destroy();
+  }
 }
 
 export { EXTENSION_IDS };
