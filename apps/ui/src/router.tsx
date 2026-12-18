@@ -134,8 +134,10 @@ export function replaceParam(name: string, value: string) {
   const url = new URL(location.href);
   if (value) url.searchParams.set(name, value);
   else url.searchParams.delete(name);
+  const to = url.pathname + url.search + url.hash;
+  if (to === location.pathname + location.search + location.hash) return;
   try {
-    history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+    history.replaceState(history.state, "", to);
   } catch {}
 }
 
