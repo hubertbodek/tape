@@ -131,20 +131,27 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
     [counts.timeline, events],
   );
 
+  // Voiceover never fails: on Transcript the Failed toggle hides and its state is ignored, so the tab never empties.
+  const failedOn = failedOnly && tab !== "transcript";
+  // The tab's rows that match the typed filter, before the Failed toggle: what its count counts.
+  const typed = useMemo(() => {
+    const q = needle.trim().toLowerCase();
+    return rowsFor(tab, events, transcript).filter((e) => !q || JSON.stringify(e).toLowerCase().includes(q));
+  }, [tab, events, transcript, needle]);
+  const failedHere = useMemo(() => typed.filter((e) => failed(e) || isError(e)).length, [typed]);
+
   const rows = useMemo(() => {
     const q = needle.trim().toLowerCase();
-    const matched: Row[] = rowsFor(tab, events, transcript).filter(
-      (e) => (!q || JSON.stringify(e).toLowerCase().includes(q)) && (!failedOnly || failed(e) || isError(e)),
-    );
+    const matched: Row[] = failedOn ? typed.filter((e) => failed(e) || isError(e)) : typed;
     // Screen text joins the timeline only while filtering: unfiltered, every keyframe would be a row.
-    if (!q || tab !== "timeline" || failedOnly) return matched;
+    if (!q || tab !== "timeline" || failedOn) return matched;
     const onScreen: ScreenRow[] = matchScreenText(screen, q).map((m) => ({
       kind: "screen",
       ms: m.ms,
       text: m.line,
     }));
     return onScreen.length ? [...matched, ...onScreen].sort((a, b) => a.ms - b.ms) : matched;
-  }, [tab, events, transcript, screen, needle, failedOnly]);
+  }, [tab, typed, screen, needle, failedOn]);
 
   // One "current" event: the last one at or before the playhead. Voiceover rows light up while spoken.
   const currentKey = useMemo(() => {
@@ -586,9 +593,10 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
                 <SearchIcon />
               </InputGroupAddon>
             </InputGroup>
-            {(stats.failed > 0 || stats.errors > 0) && (
+            {/* Shown while the recording has any failure, even when this tab or the filter has none: it may be on. */}
+            {tab !== "transcript" && (stats.failed > 0 || stats.errors > 0) && (
               <Toggle variant="destructive" pressed={failedOnly} onMouseDown={noFocusOnPress} onPressedChange={setFailedOnly}>
-                Failed {count(stats.failed + stats.errors)}
+                Failed {count(failedHere)}
               </Toggle>
             )}
           </div>
@@ -598,8 +606,8 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
                 <Empty>
                   <EmptyHeader>
                     <EmptyDescription className="wrap-anywhere">
-                      {needle.trim() || failedOnly
-                        ? `No ${failedOnly ? "failed " : ""}${t.label.toLowerCase()} events${needle.trim() ? ` match “${needle.trim()}”` : ""}.`
+                      {needle.trim() || failedOn
+                        ? `No ${failedOn ? "failed " : ""}${t.label.toLowerCase()} events${needle.trim() ? ` match “${needle.trim()}”` : ""}.`
                         : "Nothing here."}
                     </EmptyDescription>
                   </EmptyHeader>
@@ -911,6 +919,18 @@ const EventRow = memo(function EventRow({
       {open && e.kind !== "say" && e.kind !== "screen" && (
         <div className="mx-2.5 mb-2 max-h-[340px] overflow-auto rounded-md border bg-background px-2.5 py-2 type-code whitespace-pre-wrap wrap-anywhere">
           <Detail e={e} />
+        </div>
+      )}
+      {/* The exact link, in sight: events at the same second (a 500 and the error it logs) differ only by it. */}
+      {open && rowRef && (
+        <div className="mx-2.5 mb-2 flex min-w-0 items-center gap-2" data-slot="event-link">
+          {/* type-code, not type-tag: a link is copied as written, so never shown in upper case. */}
+          <code className="min-w-0 flex-1 truncate type-code text-muted-foreground" title={rowRef}>
+            {rowRef}
+          </code>
+          <CopyButton text={rowRef} size="xs" variant="outline" onMouseDown={noFocusOnPress}>
+            {e.kind === "say" || e.kind === "screen" ? "Copy moment link" : "Copy event link"}
+          </CopyButton>
         </div>
       )}
     </div>
