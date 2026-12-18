@@ -232,6 +232,37 @@ describe("library search", () => {
     await expect.poll(() => browser.evaluate(() => Math.round(window.scrollY))).toBe(y);
   });
 
+  test("Connect agent opens over the search and keeps it; the logo clears it", async ({ app, browser, screen }) => {
+    await app.open("/?data=demo");
+    await screen.getByRole("searchbox", SEARCH).fill("redirect");
+    await expect(browser).toHaveURL("/?data=demo&q=redirect");
+
+    await screen.getByRole("button", "Connect agent").tap();
+    await screen.getByRole("dialog", "Connect your agent").waitFor();
+    await expect(browser).toHaveURL("/connect?q=redirect&data=demo");
+    await screen.getByRole("dialog", "Connect your agent").press("Escape");
+
+    await expect(browser).toHaveURL("/?q=redirect&data=demo");
+    await expect(hitsOf(screen, "Login redirect loop")).toHaveCount(1);
+
+    await screen.getByRole("link", "Tape, all recordings").tap();
+
+    await expect(screen.getByRole("searchbox", SEARCH)).toHaveValue("");
+    await expect(screen.getByRole("main").getByRole("link")).toHaveCount(3);
+  });
+
+  test("tells a screen reader how many recordings match", async ({ app, browser, screen }) => {
+    await app.open("/?data=demo");
+    const search = screen.getByRole("searchbox", SEARCH);
+    const status = browser.locator("main [role=status]");
+
+    await search.fill("redirect");
+    await expect(status).toHaveText("1 recording matches");
+
+    await search.fill("zzzqqq");
+    await expect(status).toHaveText("No recordings match");
+  });
+
   test("a search with no match offers to clear it", async ({ app, screen }) => {
     await app.open("/?data=demo");
     await screen.getByRole("searchbox", SEARCH).fill("zzzqqq");

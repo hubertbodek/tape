@@ -11,6 +11,8 @@ import type { DatabaseSync } from "node:sqlite";
 import type { Embedder } from "./embeddings.ts";
 import { ellipsize, oneLine } from "./format.ts";
 import { mapLimit } from "./media.ts";
+// Lower case without diacritics: FTS5's own folding misses letters Unicode does not decompose, like the Polish ł.
+import { fold, foldWithOffsets } from "./search.ts";
 import { isFailure } from "./query.ts";
 import { recordingRef, viewerPathFor } from "./refs.ts";
 import type { RecordingStore } from "./store.ts";
@@ -69,6 +71,13 @@ export interface Chunk {
 const LINE_PREFIX = /^(?:Page|Console error|Console warn|Failed request|On screen): /;
 
 /**
+ * What keyword search reads of a line: its text without the prefix, so "login screen" matches a line of screen text
+ * only when it holds both words. Embeddings read the prefix too: it tells a model what the line is.
+ */
+export const bodyOf = (line: string): string => line.replace(LINE_PREFIX, "");
+const keywordText = (text: string): string => text.split("\n").map(bodyOf).join("\n");
+
+/**
  * The line an event adds to its window. Matches #79's privacy rule for local models: no request or response bodies,
  * no headers, no typed values, no query strings.
  */
@@ -89,7 +98,10 @@ function eventLine(e: IndexedEvent): { line: string; source: HitSource } | null 
         : null;
     case "network":
       return isFailure(e)
-        ? { line: `Failed request: ${e.method} ${cleanPageUrl(e.url)} → ${e.status ?? e.error ?? "failed"}`, source: "request" }
+        ? {
+            line: oneLine(`Failed request: ${e.method} ${cleanPageUrl(e.url)} → ${e.status ?? e.error ?? "failed"}`, 400),
+            source: "request",
+          }
         : null;
     default:
       return null;
@@ -150,14 +162,6 @@ export async function contentSignature(meta: RecordingMeta, dir: string): Promis
 
 export const textHash = (text: string): string => createHash("sha1").update(text).digest("hex");
 
-/**
- * Lower case without diacritics, for keyword matching. FTS5's own folding misses letters Unicode does not decompose,
- * like the Polish ł, so a query for "platnosci" would not find "płatności".
- */
-export function fold(text: string): string {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").replace(/[łŁ]/g, "l").replace(/[øØ]/g, "o").replace(/[đĐ]/g, "d").toLowerCase();
-}
-
 const words = (text: string): string[] => fold(text).match(/[\p{L}\p{N}]+/gu) ?? [];
 
 const holds = (have: string[], term: string) => have.some((w) => (term.length >= 3 ? w.startsWith(term) : w === term));
@@ -170,7 +174,7 @@ const holds = (have: string[], term: string) => have.some((w) => (term.length >=
 export function matchingLines(text: string, query: string): { lines: number[]; full: boolean } {
   const terms = [...new Set(words(query))];
   const whole = fold(query).trim();
-  const lines = text.split("\n");
+  const lines = text.split("\n").map(bodyOf);
   const full: number[] = [];
   let index = 0;
   let best = 0;
@@ -185,12 +189,13 @@ export function matchingLines(text: string, query: string): { lines: number[]; f
 
 /** A line as a snippet: without its prefix (the hit's source says it), and cut around the match when it is long. */
 export function snippetOf(line: string, query: string, max = 200): string {
-  const text = line.replace(LINE_PREFIX, "").replace(/\s+/g, " ").trim();
+  const text = bodyOf(line).replace(/\s+/g, " ").trim();
   if (text.length <= max) return text;
-  const folded = fold(text);
+  const { folded, from } = foldWithOffsets(text);
   const whole = fold(query).trim();
-  let at = whole ? folded.indexOf(whole) : -1;
-  for (const term of words(query)) if (at < 0) at = folded.indexOf(term);
+  let found = whole ? folded.indexOf(whole) : -1;
+  for (const term of words(query)) if (found < 0) found = folded.indexOf(term);
+  const at = found < 0 ? -1 : from[found]!;
   const start = at > max / 3 ? Math.min(at - Math.floor(max / 3), text.length - max + 1) : 0;
   return start > 0 ? `…${ellipsize(text.slice(start).trimStart(), max - 1)}` : ellipsize(text, max);
 }
@@ -374,7 +379,7 @@ export class SearchIndex {
           c.embedding ? c.model : null,
           c.embedding ? toBlob(c.embedding) : null,
         );
-        fts.run(lastInsertRowid, fold(c.text));
+        fts.run(lastInsertRowid, fold(keywordText(c.text)));
       }
       this.db.prepare("INSERT INTO recordings (id, signature, model) VALUES (?, ?, ?)").run(id, signature, model);
       this.db.exec("COMMIT");
@@ -433,10 +438,14 @@ export class SearchIndex {
   }
 
   /**
-   * Recordings ranked for `query`, each at its best chunk. Keyword ranks come from FTS5's bm25; with `vector` (the
-   * query embedded with `model`), similarity ranks join them through reciprocal rank fusion.
+   * The `limit` recordings ranked best for `query`, by their best chunk, each with every line that holds the query.
+   * Keyword ranks come from FTS5's bm25; with `vector` (the query embedded with `model`), similarity ranks join them
+   * through reciprocal rank fusion.
    */
-  search(query: string, { vector = null, model = null }: { vector?: Float32Array | null; model?: string | null } = {}): Hit[] {
+  search(
+    query: string,
+    { vector = null, model = null, limit = 50 }: { vector?: Float32Array | null; model?: string | null; limit?: number } = {},
+  ): Hit[] {
     type Scored = {
       id: string;
       atMs: number;
@@ -528,42 +537,48 @@ export class SearchIndex {
             });
         });
       }
+      const byRecording = new Map<string, Scored[]>();
+      for (const c of scored.values()) byRecording.set(c.id, [...(byRecording.get(c.id) ?? []), c]);
+      const top = (chunks: Scored[]) => Math.max(...chunks.map((c) => c.score));
+      // Every chunk of each recording shown, not only the candidates: a common word can fill the candidate list with
+      // other recordings' chunks and leave out some of this one's matching lines.
+      const allChunks = this.db.prepare("SELECT at_ms AS atMs, text, lines FROM chunks WHERE recording_id = ?");
+      return [...byRecording.entries()]
+        .sort(([, a], [, b]) => top(b) - top(a))
+        .slice(0, limit)
+        .map(([id, chunks]) => {
+          // Lines that hold the query, in time order (the title first); then, best first, the closest line of each
+          // candidate window that matched without one (by meaning, or by some of the query's words).
+          const exact: LineHit[] = [];
+          for (const c of allChunks.all(id) as Array<{ atMs: number; text: string; lines: string }>) {
+            const found = matchingLines(c.text, query);
+            if (!found.full) continue;
+            const lines = c.text.split("\n");
+            const sources = JSON.parse(c.lines) as LineSource[];
+            for (const i of found.lines) exact.push({ ...sources[i]!, snippet: snippetOf(lines[i]!, query) });
+          }
+          const near = chunks
+            .map((c) => ({ c, found: matchingLines(c.text, query) }))
+            .filter(({ found }) => !found.full)
+            .sort((a, b) => b.c.score - a.c.score)
+            .map(({ c, found }) => {
+              const i = found.lines[0]!;
+              return { ...(JSON.parse(c.lines) as LineSource[])[i]!, snippet: snippetOf(c.text.split("\n")[i]!, query) };
+            });
+          exact.sort((a, b) => a.ms - b.ms);
+          const hits = [...exact, ...near];
+          const keyword = chunks.some((c) => c.keyword);
+          const semantic = chunks.some((c) => c.semantic);
+          return {
+            id,
+            match: keyword && semantic ? "both" : keyword ? "keyword" : "semantic",
+            hits: hits.slice(0, MAX_HITS),
+            totalHits: hits.length,
+          } satisfies Hit;
+        });
     } finally {
       this.db.exec("COMMIT");
     }
-
-    const byRecording = new Map<string, Scored[]>();
-    for (const c of scored.values()) byRecording.set(c.id, [...(byRecording.get(c.id) ?? []), c]);
-    const top = (chunks: Scored[]) => Math.max(...chunks.map((c) => c.score));
-    return [...byRecording.entries()]
-      .sort(([, a], [, b]) => top(b) - top(a))
-      .map(([id, chunks]) => {
-        // Lines that hold the query, in time order (the title first); then, best first, the closest line of each
-        // window that matched without one (by meaning, or by some of the query's words).
-        const exact: LineHit[] = [];
-        const near: Array<LineHit & { score: number }> = [];
-        for (const c of chunks) {
-          const lines = c.text.split("\n");
-          const sources = JSON.parse(c.lines) as LineSource[];
-          const found = matchingLines(c.text, query);
-          for (const i of found.lines) {
-            const hit = { ...sources[i]!, snippet: snippetOf(lines[i]!, query) };
-            if (found.full) exact.push(hit);
-            else near.push({ ...hit, score: c.score });
-          }
-        }
-        exact.sort((a, b) => a.ms - b.ms);
-        near.sort((a, b) => b.score - a.score);
-        const hits = [...exact, ...near.map(({ score: _, ...hit }) => hit)];
-        const keyword = chunks.some((c) => c.keyword);
-        const semantic = chunks.some((c) => c.semantic);
-        return {
-          id,
-          match: keyword && semantic ? "both" : keyword ? "keyword" : "semantic",
-          hits: hits.slice(0, MAX_HITS),
-          totalHits: hits.length,
-        } satisfies Hit;
-      });
   }
 
   close(): void {
@@ -586,9 +601,12 @@ async function scanRecording(store: RecordingStore, meta: RecordingMeta, needle:
   ]);
   const want = fold(needle);
   return buildChunks(meta, transcript, events, ocr).flatMap((chunk) =>
-    chunk.text
-      .split("\n")
-      .flatMap((line, i) => (fold(line).includes(want) ? [{ ...chunk.lines[i]!, snippet: snippetOf(line, needle) }] : [])),
+    chunk.text.split("\n").flatMap((line, i) => {
+      if (!fold(bodyOf(line)).includes(want)) return [];
+      // Until processing ends, late events can still arrive and renumber the ones after them: point at the moment.
+      const { event, ...source } = chunk.lines[i]!;
+      return [{ ...source, ...(event !== undefined && meta.status === "ready" && { event }), snippet: snippetOf(line, needle) }];
+    }),
   );
 }
 
@@ -653,7 +671,7 @@ export async function searchRecordings(
       }
       mode = vector ? "hybrid" : "keyword";
       if (vector) model = indexModel!;
-      for (const hit of opts.index.search(query, { vector, model: indexModel })) {
+      for (const hit of opts.index.search(query, { vector, model: indexModel, limit: limit + 10 })) {
         const meta = byId.get(hit.id);
         if (meta) results.push(toResult(meta, hit.match, hit.hits, hit.totalHits));
         if (results.length >= limit) break;

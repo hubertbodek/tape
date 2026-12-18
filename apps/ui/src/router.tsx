@@ -122,14 +122,15 @@ export function navigate(to: string) {
 }
 
 /**
- * Sets one query parameter of the page on screen, in place: no navigation, no new history entry. The Library keeps
- * its search there, so Back from a recording returns to it.
+ * Sets one query parameter of the page on screen, in place: no new history entry. The Library keeps its search there,
+ * so Back from a recording returns to it, and a link to / clears it.
  */
 export function replaceParam(name: string, value: string) {
   const url = new URL(location.href);
   if (value) url.searchParams.set(name, value);
   else url.searchParams.delete(name);
   history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+  window.dispatchEvent(new Event(NAV_EVENT));
 }
 
 function subscribe(onChange: () => void) {
@@ -149,6 +150,11 @@ export function useRoute(): Route {
     const [pathname = "/", search = "", hash = ""] = key.split("\0");
     return parse(pathname, search, hash);
   }, [key]);
+}
+
+/** One query parameter of the page on screen ("" when absent), following navigation and replaceParam. */
+export function useSearchParam(name: string): string {
+  return useSyncExternalStore(subscribe, () => new URLSearchParams(location.search).get(name) ?? "");
 }
 
 /** An <a> that navigates in place; modified clicks (⌘, middle button) keep their browser meaning. */

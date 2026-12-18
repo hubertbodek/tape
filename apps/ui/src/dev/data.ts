@@ -73,7 +73,9 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
       const results = f.recordings.flatMap((r) => {
         const hits = searchLines(r, f.transcript[r.id], f.events[r.id], f.ocr?.[r.id])
           .filter((l) => fold(l.snippet).includes(needle))
-          .map(({ ms, source, event, snippet }) => {
+          .map(({ ms, source, event: index, snippet }) => {
+            // As the daemon: a recording still processing can renumber its events, so its hits point at moments.
+            const event = r.status === "ready" ? index : undefined;
             const anchor = event !== undefined ? { eventIndex: event } : ms >= 0 ? { atMs: ms } : {};
             return {
               source,

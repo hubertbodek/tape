@@ -420,7 +420,10 @@ export interface SearchHit {
   source: HitSource;
   /** ms into the recording; absent for the title. */
   atMs?: number;
-  /** The event the line came from (`#N`): set for pages, clicks, console messages and requests. */
+  /**
+   * The event the line came from (`#N`): set for pages, clicks, console messages and requests once the recording is
+   * ready. While it processes, late events can still renumber the others, so its hits point at the moment.
+   */
   event?: number;
   snippet: string;
   /** tape://N#E for an event, tape://N/@M:SS for the voiceover or the screen, tape://N/slug for the title. */
@@ -435,7 +438,10 @@ export interface SearchResult {
   title?: string;
   createdAt: string;
   match: SearchMatch;
-  /** The matching lines: the title first, then the best-ranked window's, in time order within a window. */
+  /**
+   * The lines that hold the query, in time order with the title first; then, best first, the closest line of each
+   * window that matched without one (by meaning, or by some of the query's words).
+   */
   hits: SearchHit[];
   /** Every matching line; `hits` holds the first 50. */
   totalHits: number;

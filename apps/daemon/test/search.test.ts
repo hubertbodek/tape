@@ -6,7 +6,16 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { embeddingModels, ollamaEmbedder } from "../src/core/embeddings.ts";
-import { buildChunks, ftsQuery, indexFile, SearchIndex, searchRecordings, TITLE_AT, textHash } from "../src/core/search-index.ts";
+import {
+  buildChunks,
+  ftsQuery,
+  indexFile,
+  SearchIndex,
+  searchRecordings,
+  snippetOf,
+  TITLE_AT,
+  textHash,
+} from "../src/core/search-index.ts";
 import { indexEvents, RecordingStore } from "../src/core/store.ts";
 import type { CapturedEvent, OcrFrame, RecordingMeta, TranscriptSegment } from "../src/core/types.ts";
 import { createIndexer, type Indexer } from "../src/daemon/indexer.ts";
@@ -775,8 +784,74 @@ describe("search: hits at the exact event", () => {
           ["tape://1#3", 21_000],
         ]);
       });
+
+      it("keeps a multiline request error on one line, so the events after it keep their refs", async () => {
+        const { search } = await demo(indexed, {
+          title: "Offline",
+          events: [
+            {
+              ms: 1_000,
+              event: {
+                kind: "network",
+                requestId: "1",
+                method: "GET",
+                url: "https://shop.example.com/api/cart",
+                resourceType: "fetch",
+                error: "net::ERR_FAILED\n  at fetch (app.js:1)",
+              },
+            },
+            { ms: 2_000, event: { kind: "console", level: "error", message: "Cart is empty" } },
+          ],
+        });
+        expect((await search("cart is empty")).results[0]!.hits).toMatchObject([{ source: "error", event: 1, ref: "tape://1#1" }]);
+        expect((await search("ERR_FAILED")).results[0]!.hits).toMatchObject([
+          { source: "request", event: 0, snippet: "GET shop.example.com/api/cart → net::ERR_FAILED at fetch (app.js:1)" },
+        ]);
+      });
+
+      it("matches what a line says, not the kind of line it is", async () => {
+        const { search } = await demo(indexed, {
+          title: "Frozen",
+          transcript: [{ startMs: 1_000, endMs: 3_000, text: "The screen froze." }],
+          ocr: [{ ms: 2_000, text: "Login failed", blocks: [] }],
+        });
+        expect((await search("screen")).results[0]!.hits.map((h) => h.source)).toEqual(["voice"]);
+      });
+
+      it("gives two lines of one frame a hit each, at the same ref", async () => {
+        const { search } = await demo(indexed, { title: "Retry", ocr: [{ ms: 5_000, text: "Upload failed\nRetry upload", blocks: [] }] });
+        expect((await search("upload")).results[0]!.hits.map((h) => [h.ref, h.snippet])).toEqual([
+          ["tape://1/@0:05", "Upload failed"],
+          ["tape://1/@0:05", "Retry upload"],
+        ]);
+      });
     });
   }
+
+  it("points a recording still processing at moments: late events can renumber the others", async () => {
+    const home = await tempHome();
+    const store = new RecordingStore(home);
+    const meta = await seed(store, DEMO);
+    await store.updateMeta(meta.id, (m) => {
+      m.status = "processing";
+    });
+    const found = await searchRecordings(store, "500", { index: null, embedder: null });
+    expect(found.results[0]!.hits.map((h) => [h.source, h.event, h.ref, h.viewerPath])).toEqual([
+      ["request", undefined, "tape://1/@0:10", `/r/${meta.id}?at=10100`],
+      ["error", undefined, "tape://1/@0:10", `/r/${meta.id}?at=10400`],
+    ]);
+  });
+});
+
+describe("search: snippets", () => {
+  it("cuts a long line around the match, counted in the line's own characters", () => {
+    // Each Hangul syllable folds to two letters: a position found in the folded text is further along than in the line.
+    const line = `On screen: ${"가".repeat(150)} ECONNREFUSED ${"x".repeat(300)}`;
+    const snippet = snippetOf(line, "econnrefused");
+    expect(snippet).toContain("ECONNREFUSED");
+    expect(snippet.startsWith("…")).toBe(true);
+    expect(snippet.length).toBeLessThanOrEqual(200);
+  });
 });
 
 describe("search over MCP and HTTP", () => {

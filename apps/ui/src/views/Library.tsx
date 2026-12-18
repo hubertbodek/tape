@@ -1,5 +1,5 @@
 import { formatTimeAnchor } from "@tape/daemon/refs";
-import { fold } from "@tape/daemon/search";
+import { fold, foldWithOffsets } from "@tape/daemon/search";
 import { PlugIcon, SearchIcon, SparklesIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -18,7 +18,7 @@ import { clock, count, language, when } from "../format.ts";
 import { Header, RecordButton } from "../Header.tsx";
 import { StatusBadge } from "../StatusBadge.tsx";
 import { useDeleteRecording, useHealth, useRecordings, useSearch, useSettings, useSetupReport } from "../queries.ts";
-import { Link, navigate, replaceParam } from "../router.tsx";
+import { Link, navigate, replaceParam, useSearchParam } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
 import { LocalTitles } from "./LocalTitles.tsx";
 import { RetentionNotice } from "./Settings.tsx";
@@ -43,12 +43,12 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
   const setupPending = useSetupReport().isPending;
   const settingsPending = useSettings().isPending;
   const bannersPending = setupPending || settingsPending;
-  // The search lives in the URL (?q=), so Back from a recording opened from a hit returns to the same results.
-  const [query, setQueryState] = useState(() => new URLSearchParams(location.search).get("q") ?? "");
-  const setQuery = (q: string) => {
-    setQueryState(q);
-    replaceParam("q", q.trim() ? q : "");
-  };
+  // The search lives in the URL (?q=), so Back from a recording opened from a hit returns to the same results, and
+  // the logo's link to / clears it.
+  const query = useSearchParam("q");
+  const setQuery = (q: string) => replaceParam("q", q);
+  // The dialogs open over the results, so their URLs keep the search.
+  const withQuery = (path: string) => (query ? `${path}?q=${encodeURIComponent(query)}` : path);
   const searching = query.trim().length > 0;
   const settled = useDebounced(query, 200);
   const search = useSearch(settled);
@@ -68,11 +68,11 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
             {browserLine}
           </span>
         )}
-        <Button variant="outline" aria-label="Local AI titles" onClick={() => navigate("/titles")}>
+        <Button variant="outline" aria-label="Local AI titles" onClick={() => navigate(withQuery("/titles"))}>
           <SparklesIcon data-icon="inline-start" className="max-sm:m-0" />
           <span className="max-sm:hidden">Titles</span>
         </Button>
-        <Button variant="outline" aria-label="Connect agent" onClick={() => navigate("/connect")}>
+        <Button variant="outline" aria-label="Connect agent" onClick={() => navigate(withQuery("/connect"))}>
           <PlugIcon data-icon="inline-start" className="max-sm:m-0" />
           <span className="max-sm:hidden">Connect agent</span>
         </Button>
@@ -118,10 +118,12 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
+                  // Keys that pick or cancel an input method's candidate are not for the search.
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === "Escape") setQuery("");
-                  // The first hit on screen, once the results answer what is typed.
+                  // The first hit on screen, once the results answer what is typed (a failed search shows none).
                   const first = found[0]?.result.hits[0];
-                  if (e.key === "Enter" && !stale && first) navigate(first.viewerPath);
+                  if (e.key === "Enter" && !stale && !search.error && first) navigate(first.viewerPath);
                 }}
               />
               <InputGroupAddon>
@@ -168,8 +170,8 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
           </>
         )}
       </main>
-      <ConnectAgent open={connect} onClose={() => navigate("/")} />
-      <LocalTitles open={titles} onClose={() => navigate("/")} />
+      <ConnectAgent open={connect} onClose={() => navigate(withQuery("/"))} />
+      <LocalTitles open={titles} onClose={() => navigate(withQuery("/"))} />
     </>
   );
 }
@@ -202,6 +204,41 @@ const SEARCH_MODE: Record<SearchResponse["mode"], (model?: string) => string> = 
 };
 
 function SearchResults({
+  query,
+  data,
+  found,
+  stale,
+  error,
+  onRetry,
+  onClear,
+}: {
+  query: string;
+  data?: SearchResponse;
+  found: Match[];
+  stale: boolean;
+  error: Error | null;
+  onRetry: () => void;
+  onClear: () => void;
+}) {
+  // Read out by screen readers as the results change; the error, the empty state and the cards say it to the eye.
+  const status = error
+    ? "Search failed"
+    : !data || stale
+      ? ""
+      : found.length
+        ? `${count(found.length)} ${found.length === 1 ? "recording matches" : "recordings match"}`
+        : "No recordings match";
+  return (
+    <>
+      <p role="status" className="sr-only">
+        {status}
+      </p>
+      <SearchBody query={query} data={data} found={found} stale={stale} error={error} onRetry={onRetry} onClear={onClear} />
+    </>
+  );
+}
+
+function SearchBody({
   query,
   data,
   found,
@@ -302,8 +339,9 @@ function SearchResultCard({ r, result, query }: { r: Recording; result: SearchRe
       </CardHeader>
       <CardContent>
         <ul aria-label={`Matches in ${title}`}>
-          {hits.map((hit) => (
-            <li key={hit.ref} data-hit={hit.ref} className="flex items-center gap-2 border-t py-1">
+          {/* Lines of one moment share a ref (two lines of screen text in one frame), so the key adds the position. */}
+          {hits.map((hit, i) => (
+            <li key={`${i}|${hit.ref}`} data-hit={hit.ref} className="flex items-center gap-2 border-t py-1">
               <Link
                 href={hit.viewerPath}
                 className="grid min-w-0 flex-1 grid-cols-[2.75rem_minmax(0,1fr)] items-baseline gap-x-2 gap-y-0.5 rounded-md px-1.5 py-1.5 no-underline outline-none hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring/50 sm:grid-cols-[2.75rem_3.75rem_minmax(0,1fr)]"
@@ -343,17 +381,7 @@ function SearchResultCard({ r, result, query }: { r: Recording; result: SearchRe
  * or diacritics, like the search ("platnosci" marks "płatności").
  */
 function highlight(text: string, query: string): ReactNode {
-  // Folded text, and for each folded character the offset of the character it came from.
-  let folded = "";
-  const from: number[] = [];
-  let offset = 0;
-  for (const ch of text) {
-    const f = fold(ch);
-    folded += f;
-    for (let i = 0; i < f.length; i++) from.push(offset);
-    offset += ch.length;
-  }
-  from.push(text.length);
+  const { folded, from } = foldWithOffsets(text);
   const whole = fold(query).replace(/\s+/g, " ").trim();
   const needles = folded.includes(whole) ? [whole] : (whole.match(/[\p{L}\p{N}]+/gu) ?? []);
   const ranges: Array<[number, number]> = [];
