@@ -80,6 +80,8 @@ function keepScroll() {
   }
   scrollByEntry.set(currentEntry, window.scrollY);
 }
+/** Navigations so far (navigate, Back, Forward): not replaceParam, which only records what is on screen. */
+let navigations = 0;
 const STOP_ON = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
 let stopRestoring = () => {};
 
@@ -105,6 +107,7 @@ function restoreScroll(y: number) {
 // Registered before any useRoute listener, so the page leaving is still on screen when its position is kept.
 // An entry left without a key (only one never left through navigate) keeps no position.
 window.addEventListener("popstate", () => {
+  navigations++;
   if (currentEntry) scrollByEntry.set(currentEntry, window.scrollY);
   currentEntry = stateKey();
   restoreScroll((currentEntry && scrollByEntry.get(currentEntry)) || 0);
@@ -113,6 +116,7 @@ window.addEventListener("popstate", () => {
 export function navigate(to: string) {
   to = keepDevQuery(to);
   if (to === location.pathname + location.search) return;
+  navigations++;
   keepScroll();
   currentEntry = newKey();
   stopRestoring();
@@ -122,16 +126,21 @@ export function navigate(to: string) {
 }
 
 /**
- * Sets one query parameter of the page on screen, in place: no new history entry. The Library keeps its search there,
- * so Back from a recording returns to it, and a link to / clears it.
+ * Sets one query parameter of the page on screen, in place: no navigation, no new history entry. The Library keeps its
+ * search there, so Back from a recording returns to it. Best effort: WebKit (the Tape window) refuses history calls
+ * past 100 in 30 s, and a URL that falls behind is better than an error in a keystroke's handler.
  */
 export function replaceParam(name: string, value: string) {
   const url = new URL(location.href);
   if (value) url.searchParams.set(name, value);
   else url.searchParams.delete(name);
-  history.replaceState(history.state, "", url.pathname + url.search + url.hash);
-  window.dispatchEvent(new Event(NAV_EVENT));
+  try {
+    history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+  } catch {}
 }
+
+/** One query parameter of the page on screen ("" when absent). */
+export const searchParam = (name: string): string => new URLSearchParams(location.search).get(name) ?? "";
 
 function subscribe(onChange: () => void) {
   window.addEventListener("popstate", onChange);
@@ -152,9 +161,9 @@ export function useRoute(): Route {
   }, [key]);
 }
 
-/** One query parameter of the page on screen ("" when absent), following navigation and replaceParam. */
-export function useSearchParam(name: string): string {
-  return useSyncExternalStore(subscribe, () => new URLSearchParams(location.search).get(name) ?? "");
+/** Counts navigations, so a page can tell its own state from what a navigation brought (see `navigations`). */
+export function useNavigations(): number {
+  return useSyncExternalStore(subscribe, () => navigations);
 }
 
 /** An <a> that navigates in place; modified clicks (⌘, middle button) keep their browser meaning. */

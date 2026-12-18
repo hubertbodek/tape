@@ -251,6 +251,23 @@ describe("library search", () => {
     await expect(screen.getByRole("main").getByRole("link")).toHaveCount(3);
   });
 
+  test("typing keeps working when the browser refuses history calls", async ({ app, browser, screen }) => {
+    await app.open("/?data=demo");
+    // WebKit (the Tape window) throws past 100 history calls in 30 s.
+    await browser.evaluate(() => {
+      history.replaceState = () => {
+        throw new DOMException("Attempt to use history.replaceState() more than 100 times per 30 seconds", "SecurityError");
+      };
+      return null;
+    });
+    const search = screen.getByRole("searchbox", SEARCH);
+
+    await search.fill("redirect");
+
+    await expect(search).toHaveValue("redirect");
+    await expect(hitsOf(screen, "Login redirect loop")).toHaveCount(1);
+  });
+
   test("tells a screen reader how many recordings match", async ({ app, browser, screen }) => {
     await app.open("/?data=demo");
     const search = screen.getByRole("searchbox", SEARCH);

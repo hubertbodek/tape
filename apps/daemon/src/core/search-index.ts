@@ -99,7 +99,8 @@ function eventLine(e: IndexedEvent): { line: string; source: HitSource } | null 
     case "network":
       return isFailure(e)
         ? {
-            line: oneLine(`Failed request: ${e.method} ${cleanPageUrl(e.url)} → ${e.status ?? e.error ?? "failed"}`, 400),
+            // One line, so the lines after it keep their sources; not cut, so an error code at its end stays searchable.
+            line: `Failed request: ${e.method} ${cleanPageUrl(e.url)} → ${e.status ?? e.error ?? "failed"}`.replace(/\s+/g, " ").trim(),
             source: "request",
           }
         : null;
@@ -438,13 +439,19 @@ export class SearchIndex {
   }
 
   /**
-   * The `limit` recordings ranked best for `query`, by their best chunk, each with every line that holds the query.
+   * The `limit` recordings ranked best for `query` (of those `keep` accepts), by their best chunk, each with every line
+   * that holds the query.
    * Keyword ranks come from FTS5's bm25; with `vector` (the query embedded with `model`), similarity ranks join them
    * through reciprocal rank fusion.
    */
   search(
     query: string,
-    { vector = null, model = null, limit = 50 }: { vector?: Float32Array | null; model?: string | null; limit?: number } = {},
+    {
+      vector = null,
+      model = null,
+      limit = 50,
+      keep = () => true,
+    }: { vector?: Float32Array | null; model?: string | null; limit?: number; keep?: (id: string) => boolean } = {},
   ): Hit[] {
     type Scored = {
       id: string;
@@ -475,6 +482,7 @@ export class SearchIndex {
       // search found them.
       // SQLite reads a pattern up to its first NUL: without them, "\0=" cannot turn into "%".
       const whole = fold(query).replace(/\0/g, "").trim();
+      const pattern = `%${whole.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
       const inside =
         whole.length >= 2
           ? (this.db
@@ -483,7 +491,7 @@ export class SearchIndex {
                  FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid
                  WHERE chunks_fts.text LIKE ? ESCAPE '\\' ORDER BY c.id DESC LIMIT ${MAX_CANDIDATES}`,
               )
-              .all(`%${whole.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`) as Row[])
+              .all(pattern) as Row[])
           : [];
       const ranked = new Set(rows.map((r) => r.cid));
       [...rows, ...inside.filter((r) => !ranked.has(r.cid))].forEach((r, rank) =>
@@ -540,17 +548,36 @@ export class SearchIndex {
       const byRecording = new Map<string, Scored[]>();
       for (const c of scored.values()) byRecording.set(c.id, [...(byRecording.get(c.id) ?? []), c]);
       const top = (chunks: Scored[]) => Math.max(...chunks.map((c) => c.score));
-      // Every chunk of each recording shown, not only the candidates: a common word can fill the candidate list with
-      // other recordings' chunks and leave out some of this one's matching lines.
-      const allChunks = this.db.prepare("SELECT at_ms AS atMs, text, lines FROM chunks WHERE recording_id = ?");
+      // Each shown recording's matching chunks, not only the candidates: a common word can fill the candidate list with
+      // other recordings' chunks and leave out some of this one's matching lines. Only chunks the keyword queries
+      // match: a line that holds the query is in one of them, and long recordings hold thousands of chunks.
+      type Lines = { cid: number; text: string; lines: string };
+      const ftsIn = this.db.prepare(
+        `SELECT c.id AS cid, c.text AS text, c.lines AS lines FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid
+         WHERE chunks_fts MATCH ? AND c.recording_id = ?`,
+      );
+      const likeIn = this.db.prepare(
+        `SELECT c.id AS cid, c.text AS text, c.lines AS lines FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid
+         WHERE chunks_fts.text LIKE ? ESCAPE '\\' AND c.recording_id = ?`,
+      );
+      const allIn = this.db.prepare("SELECT id AS cid, text, lines FROM chunks WHERE recording_id = ?");
+      const matchingChunks = (id: string): Lines[] => {
+        // A query of one character with no word in it ("=") is in neither: read the recording.
+        if (!fts && whole.length < 2) return allIn.all(id) as Lines[];
+        const byCid = new Map<number, Lines>();
+        if (fts) for (const c of ftsIn.all(fts, id) as Lines[]) byCid.set(c.cid, c);
+        if (whole.length >= 2) for (const c of likeIn.all(pattern, id) as Lines[]) byCid.set(c.cid, c);
+        return [...byCid.values()];
+      };
       return [...byRecording.entries()]
+        .filter(([id]) => keep(id))
         .sort(([, a], [, b]) => top(b) - top(a))
         .slice(0, limit)
         .map(([id, chunks]) => {
           // Lines that hold the query, in time order (the title first); then, best first, the closest line of each
           // candidate window that matched without one (by meaning, or by some of the query's words).
           const exact: LineHit[] = [];
-          for (const c of allChunks.all(id) as Array<{ atMs: number; text: string; lines: string }>) {
+          for (const c of matchingChunks(id)) {
             const found = matchingLines(c.text, query);
             if (!found.full) continue;
             const lines = c.text.split("\n");
@@ -604,8 +631,10 @@ async function scanRecording(store: RecordingStore, meta: RecordingMeta, needle:
     chunk.text.split("\n").flatMap((line, i) => {
       if (!fold(bodyOf(line)).includes(want)) return [];
       // Until processing ends, late events can still arrive and renumber the ones after them: point at the moment.
+      // Ready and failed recordings take no more events (the daemon's addEvents).
       const { event, ...source } = chunk.lines[i]!;
-      return [{ ...source, ...(event !== undefined && meta.status === "ready" && { event }), snippet: snippetOf(line, needle) }];
+      const frozen = meta.status === "ready" || meta.status === "failed";
+      return [{ ...source, ...(event !== undefined && frozen && { event }), snippet: snippetOf(line, needle) }];
     }),
   );
 }
@@ -671,7 +700,7 @@ export async function searchRecordings(
       }
       mode = vector ? "hybrid" : "keyword";
       if (vector) model = indexModel!;
-      for (const hit of opts.index.search(query, { vector, model: indexModel, limit: limit + 10 })) {
+      for (const hit of opts.index.search(query, { vector, model: indexModel, limit, keep: (id) => byId.has(id) })) {
         const meta = byId.get(hit.id);
         if (meta) results.push(toResult(meta, hit.match, hit.hits, hit.totalHits));
         if (results.length >= limit) break;

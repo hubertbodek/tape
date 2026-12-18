@@ -131,6 +131,8 @@ describe("screen text search", () => {
     expect(fold("Zażółć GĘŚLĄ jaźń Łódź")).toBe("zazolc gesla jazn lodz");
     // No decomposition for these either: mapped by hand, so the index, the scan and the viewer's highlight agree.
     expect(fold("Øresund Đakovo")).toBe("oresund dakovo");
+    // Σ lowers to ς at a word's end only in context: folding letter by letter (the highlight) must give the same.
+    expect(fold("ΟΔΟΣ")).toBe([..."ΟΔΟΣ"].map(fold).join(""));
     expect(matchScreenText(frames, "błąd zapisu")).toEqual([{ ms: 2000, line: "Blad zapisu faktury" }]);
     expect(matchScreenText(frames, "econnrefused 127")).toEqual([{ ms: 2000, line: "connect ECONNREFUSED 127.0.0.1:5432" }]);
   });

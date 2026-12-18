@@ -18,7 +18,7 @@ import { clock, count, language, when } from "../format.ts";
 import { Header, RecordButton } from "../Header.tsx";
 import { StatusBadge } from "../StatusBadge.tsx";
 import { useDeleteRecording, useHealth, useRecordings, useSearch, useSettings, useSetupReport } from "../queries.ts";
-import { Link, navigate, replaceParam, useSearchParam } from "../router.tsx";
+import { Link, navigate, replaceParam, searchParam, useNavigations } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
 import { LocalTitles } from "./LocalTitles.tsx";
 import { RetentionNotice } from "./Settings.tsx";
@@ -43,14 +43,19 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
   const setupPending = useSetupReport().isPending;
   const settingsPending = useSettings().isPending;
   const bannersPending = setupPending || settingsPending;
-  // The search lives in the URL (?q=), so Back from a recording opened from a hit returns to the same results, and
-  // the logo's link to / clears it.
-  const query = useSearchParam("q");
-  const setQuery = (q: string) => replaceParam("q", q);
+  // What is typed, kept in the URL too (?q=), so Back from a recording opened from a hit returns to the same results.
+  // A navigation (the logo, Back, a dialog) brings its own ?q=. The URL alone cannot hold the box's value: WebKit
+  // refuses history calls past 100 in 30 s, and the box would then drop keystrokes.
+  const navigations = useNavigations();
+  const [typed, setTyped] = useState<{ at: number; q: string } | null>(null);
+  const query = typed?.at === navigations ? typed.q : searchParam("q");
+  const setQuery = (q: string) => setTyped({ at: navigations, q });
   // The dialogs open over the results, so their URLs keep the search.
   const withQuery = (path: string) => (query ? `${path}?q=${encodeURIComponent(query)}` : path);
   const searching = query.trim().length > 0;
   const settled = useDebounced(query, 200);
+  // The URL follows once typing pauses: one history call per search, not one per keystroke.
+  useEffect(() => replaceParam("q", settled), [settled]);
   const search = useSearch(settled);
   // The results on screen answer an earlier query while the next one is typed or loads.
   const stale = search.isPlaceholderData || settled.trim() !== query.trim();

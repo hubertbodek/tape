@@ -286,6 +286,25 @@ describe("search: index and ranking", () => {
     expect(index.search("billing modal flickers")).toEqual([]);
   });
 
+  it("fills the limit from the recordings it may show", async () => {
+    const { index } = await openIndex();
+    put(index, "stale", [{ atMs: 1_000, text: "timeout\ntimeout again" }], null);
+    put(index, "live", [{ atMs: 2_000, text: "a timeout" }], null);
+    expect(index.search("timeout").map((h) => h.id)).toEqual(["stale", "live"]);
+    // A recording deleted from disk but still in the index takes no place in the results.
+    expect(index.search("timeout", { limit: 1, keep: (id) => id !== "stale" }).map((h) => h.id)).toEqual(["live"]);
+  });
+
+  it("counts every matching line of a recording, past the candidate list", async () => {
+    const { index } = await openIndex();
+    const windows = Array.from({ length: 1_100 }, (_, i) => ({ atMs: i * 20_000, text: `db timeout ${i}` }));
+    put(index, "long", windows, null);
+    // Words in another order: only FTS5 finds them, and it hands over at most 1,000 candidates.
+    const [hit] = index.search("timeout db");
+    expect(hit!.totalHits).toBe(1_100);
+    expect(hit!.hits).toHaveLength(50);
+  });
+
   it("ranks by meaning with embeddings, and a keyword and meaning match above either alone", async () => {
     const { index } = await openIndex();
     const model = "fake-embed";
@@ -809,6 +828,26 @@ describe("search: hits at the exact event", () => {
         ]);
       });
 
+      it("keeps a long request error whole, so the code at its end is found", async () => {
+        const { search } = await demo(indexed, {
+          title: "Reset",
+          events: [
+            {
+              ms: 1_000,
+              event: {
+                kind: "network",
+                requestId: "1",
+                method: "GET",
+                url: "https://shop.example.com/api/cart",
+                resourceType: "fetch",
+                error: `${"socket hang up, ".repeat(30)}ECONNRESET`,
+              },
+            },
+          ],
+        });
+        expect((await search("ECONNRESET")).results[0]!.hits).toMatchObject([{ source: "request", event: 0 }]);
+      });
+
       it("matches what a line says, not the kind of line it is", async () => {
         const { search } = await demo(indexed, {
           title: "Frozen",
@@ -840,6 +879,16 @@ describe("search: hits at the exact event", () => {
       ["request", undefined, "tape://1/@0:10", `/r/${meta.id}?at=10100`],
       ["error", undefined, "tape://1/@0:10", `/r/${meta.id}?at=10400`],
     ]);
+  });
+
+  it("keeps event refs for a recording whose processing failed: it takes no more events", async () => {
+    const store = new RecordingStore(await tempHome());
+    const meta = await seed(store, DEMO);
+    await store.updateMeta(meta.id, (m) => {
+      m.status = "failed";
+    });
+    const found = await searchRecordings(store, "500", { index: null, embedder: null });
+    expect(found.results[0]!.hits.map((h) => h.ref)).toEqual(["tape://1#4", "tape://1#5"]);
   });
 });
 

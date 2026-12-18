@@ -9,13 +9,17 @@ import type { OcrFrame } from "./types.ts";
  * and the viewer's highlight fold with this too, so all three agree on what matches.
  */
 export function fold(text: string): string {
-  return text
-    .normalize("NFD")
-    .replace(/\p{M}+/gu, "")
-    .replace(/[łŁ]/g, "l")
-    .replace(/[øØ]/g, "o")
-    .replace(/[đĐ]/g, "d")
-    .toLowerCase();
+  return (
+    text
+      .normalize("NFD")
+      .replace(/\p{M}+/gu, "")
+      .replace(/[łŁ]/g, "l")
+      .replace(/[øØ]/g, "o")
+      .replace(/[đĐ]/g, "d")
+      .toLowerCase()
+      // Σ lowers to ς at a word's end only when the whole text is lowered at once: one form, so a letter folds alike alone.
+      .replace(/ς/g, "σ")
+  );
 }
 
 /**
