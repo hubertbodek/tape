@@ -7,7 +7,7 @@ import Play from "./Play.astro";
 <div class="intro">
   <Pitch />
   <div class="actions">
-    <GetTape place="hero" compact />
+    <GetTape />
     <a class="watch" href={`${import.meta.env.BASE_URL}demo.mp4`} data-play="0" aria-haspopup="dialog">
       <Play /> Watch demo <span class="mono">0:24</span>
     </a>
@@ -15,11 +15,9 @@ import Play from "./Play.astro";
 </div>
 <style>
   .intro {
-    --headline-size: clamp(48px, min(8.35vw, 10svh), 128px);
-    --lead-size: clamp(17px, min(1.48vw, 2.45svh), 23px);
-    --lead-gap: clamp(14px, 1.8svh, 24px);
+    --pitch-size: clamp(30px, min(3.5vw, 5.6svh), 60px);
     margin-inline: auto;
-    padding: clamp(12px, 2.4svh, 64px) var(--gutter) clamp(26px, 4.6svh, 78px);
+    padding: clamp(18px, 4.4svh, 84px) var(--gutter) clamp(28px, 5svh, 84px);
     text-align: center;
   }
   .actions,
@@ -29,7 +27,7 @@ import Play from "./Play.astro";
     justify-content: center;
   }
   .actions {
-    margin-top: clamp(18px, 2.6svh, 34px);
+    margin-top: clamp(20px, 3.4svh, 40px);
     gap: 12px;
   }
   .watch {
@@ -67,25 +65,13 @@ import Play from "./Play.astro";
       transform: scale(0.97);
     }
   }
-  @media (max-height: 800px) and (min-width: 791px) {
-    .intro {
-      --lead-size: 18px;
-      --lead-gap: 12px;
-      padding-block: clamp(5px, 10svh - 66px, 14px) clamp(24px, 10svh - 46px, 34px);
-    }
-    .actions {
-      margin-top: 18px;
-    }
-  }
   @media (max-width: 790px) {
     .intro {
-      --headline-size: min(12.7vw, 76px);
-      --lead-size: clamp(16px, 4.25vw, 19px);
-      --lead-gap: 13px;
-      padding-block: clamp(14px, 2.1svh, 36px) clamp(23px, 3.4svh, 46px);
+      --pitch-size: clamp(23px, 6.7vw, 36px);
+      padding-block: clamp(16px, 3svh, 44px) clamp(24px, 3.6svh, 46px);
     }
     .actions {
-      margin-top: 19px;
+      margin-top: 20px;
       gap: 9px;
     }
     .watch {
@@ -105,13 +91,9 @@ import Play from "./Play.astro";
     .watch {
       padding-inline: 9px;
     }
-    .intro {
-      --lead-size: 15px;
-    }
   }
   @media (max-width: 310px) {
     .intro {
-      --lead-size: 13px;
       padding-inline: 12px;
     }
     .actions {
@@ -121,29 +103,17 @@ import Play from "./Play.astro";
       min-width: 175px;
     }
   }
-  @media (max-width: 380px) and (max-height: 610px) {
-    .intro {
-      --lead-gap: 9px;
-      padding-block: 4px 17px;
-    }
-    .actions {
-      margin-top: 13px;
-    }
-  }
+  /* A short window: one line of pitch leaves room for the preview. */
   @media (min-width: 791px) and (max-height: 650px) {
     .intro {
-      --headline-size: min(9svh, 64px);
-      --lead-size: 16px;
-      --lead-gap: 10px;
-      padding-block: 4px 22px;
+      --pitch-size: clamp(20px, 5.4svh, 28px);
+      padding-block: 6px 22px;
+    }
+    .intro :global(h1) {
+      max-width: none;
     }
     .actions {
       margin-top: 16px;
-    }
-  }
-  @media (min-width: 791px) and (min-height: 1100px) {
-    .intro {
-      padding-block: min(5svh, 108px) min(5.5svh, 86px);
     }
   }
 </style>

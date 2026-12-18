@@ -10,10 +10,7 @@ import { UMAMI } from "../links";
 import "../styles/global.css";
 import "../styles/type.css";
 import display from "../fonts/newsreader.woff2?url";
-import italic from "../fonts/newsreader-italic.woff2?url";
 import text from "../fonts/instrument-sans.woff2?url";
-
-const review = Astro.slots.has("picker");
 
 const title = "Tape: screen recordings your coding agent can read";
 const description =
@@ -28,9 +25,7 @@ const ogImage = new URL(`${base}/og.png`, Astro.site).href;
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{review ? "Tape · Typografia" : title}</title>
-    {review && <meta name="robots" content="noindex" />}
-    <slot name="head" />
+    <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
     <link rel="preload" href={`${base}/desktop.webp`} as="image" fetchpriority="high" />
@@ -46,24 +41,21 @@ const ogImage = new URL(`${base}/og.png`, Astro.site).href;
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="Just hit record. Tape reveals why an agent dashboard shows a week of spend under the one-hour filter."
+      content="Tape reveals why an agent dashboard shows a week of spend under the one-hour filter."
     />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preload" href={display} as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href={italic} as="font" type="font/woff2" crossorigin />
     <link rel="preload" href={text} as="font" type="font/woff2" crossorigin />
     <Font cssVariable="--font-geist" preload />
     <Font cssVariable="--font-geist-mono" preload />
-    {!review && <script is:inline defer src={UMAMI.src} data-website-id={UMAMI.websiteId} data-domains={UMAMI.domains}></script>}
+    <script is:inline defer src={UMAMI.src} data-website-id={UMAMI.websiteId} data-domains={UMAMI.domains}></script>
   </head>
   <body id="top">
-    <Header>
-      <slot name="picker" />
-    </Header>
+    <Header />
     <main>
       <Hero />
       <Preview />
-      <Questions compact />
+      <Questions />
     </main>
     <Footer />
     <Cinema />

@@ -1,18 +1,9 @@
 ---
 import { GITHUB, INSTALL } from "../links";
-interface Props {
-  compact?: boolean;
-}
-const { compact } = Astro.props;
 ---
 
-<section class:list={["wrap", { compact }]} id="faq" aria-labelledby="questions">
-  <div class="heading">
-    <h2 id="questions">
-      <slot name="title">FAQ</slot>
-    </h2>
-    <slot />
-  </div>
+<section class="wrap" id="faq" aria-labelledby="questions">
+  <h2 id="questions">FAQ</h2>
   <div class="questions">
     <details>
       <summary>What do I need to run Tape?</summary>
@@ -54,10 +45,19 @@ const { compact } = Astro.props;
 <style>
   section {
     display: grid;
-    grid-template-columns: 2fr 3fr;
+    grid-template-columns: 1fr 2fr;
     align-items: start;
     gap: 42px;
-    padding-block: clamp(70px, 9.5vw, 174px);
+    width: min(var(--preview-width), 100% - var(--gutter) * 2);
+    padding-block: clamp(84px, 12svh, 150px);
+    scroll-margin-top: 20px;
+  }
+  h2 {
+    font-family: var(--display);
+    font-size: 36px;
+    font-weight: 460;
+    letter-spacing: -0.052em;
+    font-variation-settings: "opsz" 68;
   }
   details {
     border-top: 1px solid var(--line);
@@ -71,10 +71,10 @@ const { compact } = Astro.props;
     align-items: center;
     justify-content: space-between;
     gap: 25px;
-    font-size: clamp(18px, 1.68vw, 30px);
-    letter-spacing: -0.035em;
+    font-size: clamp(17px, 1.2vw, 20px);
+    letter-spacing: -0.02em;
     font-weight: 500;
-    padding-block: clamp(19px, 1.95vw, 36px);
+    padding-block: 22px;
     list-style: none;
   }
   summary::-webkit-details-marker {
@@ -83,9 +83,9 @@ const { compact } = Astro.props;
   summary::after {
     content: "";
     background:
-      linear-gradient(currentColor 0 0) center / 100% 2px no-repeat,
-      linear-gradient(currentColor 0 0) center / 2px 100% no-repeat;
-    width: 0.84em;
+      linear-gradient(currentColor 0 0) center / 100% 1.5px no-repeat,
+      linear-gradient(currentColor 0 0) center / 1.5px 100% no-repeat;
+    width: 14px;
     aspect-ratio: 1;
     flex: none;
   }
@@ -93,11 +93,11 @@ const { compact } = Astro.props;
     transform: rotate(45deg);
   }
   p {
-    margin: -4px 0 27px;
-    font-size: clamp(16px, 1.3vw, 23px);
-    line-height: 1.5;
-    letter-spacing: -0.02em;
-    max-width: 54ch;
+    margin: -4px 0 24px;
+    font-size: 15.5px;
+    line-height: 1.55;
+    letter-spacing: -0.01em;
+    max-width: 57ch;
     color: var(--graphite);
   }
   code {
@@ -108,56 +108,17 @@ const { compact } = Astro.props;
       transition: transform 230ms var(--ease-out);
     }
   }
-  @media (max-width: 780px) {
-    section {
-      grid-template-columns: 1fr;
-      gap: 32px;
-    }
-  }
-
-  .compact {
-    width: min(var(--preview-width), 100% - var(--gutter) * 2);
-    grid-template-columns: 1fr 2fr;
-    padding-block: clamp(84px, 12svh, 150px);
-    scroll-margin-top: 20px;
-  }
-  .compact h2 {
-    font-family: var(--display);
-    font-size: calc(34px * var(--heading-scale));
-    font-weight: var(--heading-weight);
-    letter-spacing: var(--heading-tracking);
-    font-variation-settings: var(--heading-axis);
-  }
-  .compact summary {
-    padding-block: 22px;
-    font-size: clamp(17px, 1.2vw, 20px);
-    letter-spacing: -0.02em;
-  }
-  .compact summary::after {
-    width: 14px;
-    background-size:
-      100% 1.5px,
-      1.5px 100%;
-  }
-  .compact p {
-    font-family: var(--lead);
-    font-size: calc(16px * var(--lead-scale));
-    line-height: 1.55;
-    margin: -4px 0 24px;
-    letter-spacing: -0.01em;
-    max-width: 57ch;
-  }
   @media (max-width: 790px) {
-    .compact {
+    section {
       width: min(540px, 100% - var(--gutter) * 2);
       grid-template-columns: 1fr;
       gap: 24px;
       padding-block: 66px;
     }
-    .compact h2 {
+    h2 {
       font-size: 26px;
     }
-    .compact summary {
+    summary {
       font-size: 16px;
       padding-block: 18px;
     }

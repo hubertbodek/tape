@@ -1,47 +1,31 @@
----
-interface Props {
-  sample?: boolean;
-}
-const Heading = Astro.props.sample ? "span" : "h1";
----
-
-<Heading class="headline">
-  <span class="claim">
-    Just hit <em>record</em>
-    <span class="lamp">.</span>
-  </span>
-</Heading>
-<span class="subtitle">
-  <span>Give your coding agent one link with your screen, voice, and browser activity.</span>
-</span>
+<h1>
+  Give your coding agent one link with your screen, voice, and browser{" "}<span class="end"
+    >activity<span class="lamp">.</span></span
+  >
+</h1>
 
 <style>
-  .headline {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: var(--headline-size);
-    height: 1.04em;
-    line-height: 1.04;
-    font-weight: 400;
-  }
-  .claim {
-    white-space: nowrap;
+  h1 {
+    max-width: 21em;
+    margin-inline: auto;
     font-family: var(--display);
-    font-size: calc(1em * var(--heading-scale));
-    font-weight: var(--heading-weight);
-    font-variation-settings: var(--heading-axis);
-    text-transform: var(--heading-case);
-    letter-spacing: var(--heading-tracking);
+    font-size: var(--pitch-size);
+    font-weight: 440;
+    font-variation-settings: "opsz" 44;
+    line-height: 1.12;
+    letter-spacing: -0.034em;
+    text-wrap: balance;
   }
-  em {
-    font-style: var(--emphasis);
+  /* The lamp stays on the last word's line. */
+  .end {
+    white-space: nowrap;
   }
+  /* The sentence ends on Tape's recording lamp. It lights up while the example plays. */
   .lamp {
     display: inline-block;
-    width: var(--lamp-size);
+    width: 0.17em;
     aspect-ratio: 1;
-    margin-left: 0.055em;
+    margin-left: 0.07em;
     color: transparent;
     background: var(--record);
     border-radius: 50%;
@@ -52,25 +36,8 @@ const Heading = Astro.props.sample ? "span" : "h1";
     .lamp {
       transition: box-shadow 230ms var(--ease-out);
     }
-    :global(body:has([data-playing])) h1 .lamp {
-      box-shadow: 0 0 0 0.065em color-mix(in srgb, var(--record) 18%, transparent);
+    :global(body:has([data-playing])) .lamp {
+      box-shadow: 0 0 0 0.1em color-mix(in srgb, var(--record) 18%, transparent);
     }
-  }
-  .subtitle {
-    display: block;
-    margin: var(--lead-gap) auto 0;
-    max-width: 24em;
-    font-size: var(--lead-size);
-    line-height: 1.36;
-    text-wrap: balance;
-    color: var(--muted);
-  }
-  .subtitle span {
-    display: block;
-    font-family: var(--lead);
-    font-weight: var(--lead-weight);
-    font-size: calc(1em * var(--lead-scale));
-    letter-spacing: var(--lead-tracking);
-    line-height: calc(var(--lead-size) * 1.36);
   }
 </style>

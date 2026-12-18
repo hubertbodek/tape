@@ -5,13 +5,6 @@
   src: url("../fonts/newsreader.woff2") format("woff2");
 }
 @font-face {
-  font-family: "Newsreader";
-  font-weight: 200 800;
-  font-style: italic;
-  font-display: swap;
-  src: url("../fonts/newsreader-italic.woff2") format("woff2");
-}
-@font-face {
   font-family: "Instrument Sans";
   font-weight: 400 700;
   font-display: swap;
@@ -20,21 +13,9 @@
 
 /* The marketing copy has its own type. Tape's wordmark, player and event
    labels always use the viewer's Geist and Geist Mono. */
-:root,
-.type-specimen {
+:root {
   --display: "Newsreader", Georgia, serif;
   --text: "Instrument Sans", var(--sans);
-  --lead: var(--text);
-  --heading-scale: 1.055;
-  --heading-weight: 460;
-  --heading-tracking: -0.052em;
-  --heading-axis: "opsz" 68;
-  --heading-case: none;
-  --emphasis: italic;
-  --lamp-size: 0.123em;
-  --lead-scale: 0.96;
-  --lead-tracking: -0.02em;
-  --lead-weight: 440;
 }
 
 body {
