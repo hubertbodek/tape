@@ -2,7 +2,8 @@
 // a browser tab with the real extension → recording started and stopped through the same HTTP
 // calls Tape.app makes → processing (ffprobe, poster, whisper) → an agent reads it over stdio MCP
 // → the viewer renders it. Every check is written to <evidence>/summary.json. A screenshot goes the same
-// way: the real extension's context, the app's HTTP calls, MCP, the viewer.
+// way: the real extension's context, the app's HTTP calls, MCP, the viewer. Then both go to a Tape Server started from
+// this checkout, and an agent reads them there over remote MCP.
 //
 //   node .agents/skills/verify-tape/scripts/journey.ts <run-dir> [--no-speech] [--headed]
 //
@@ -25,6 +26,7 @@ import { createServer as createNetServer } from "node:net";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { chromium } from "playwright";
 import { WebSocketServer } from "ws";
 import { extensionHash } from "../../../../apps/daemon/src/core/checkout.ts";
@@ -236,6 +238,7 @@ let storeDaemonProc: ChildProcess | undefined;
 let retentionProc: ChildProcess | undefined;
 let models: ReturnType<typeof createServer> | undefined;
 let viteDev: ChildProcess | undefined;
+let tapeServer: ChildProcess | undefined;
 try {
   if (RES) {
     // The release app: its own Node and daemon bundle, no checkout, and the extension the browser
@@ -2518,7 +2521,7 @@ try {
     fullPage: true,
   });
   await retPage
-    .getByRole("button", { name: "Save" })
+    .getByRole("button", { name: "Save", exact: true })
     .click({ timeout: 5_000 })
     .catch(() => {});
   const movedOnSave = await waitFor(async () => (await retTrashed("retold30")) && !(await retIds()).includes("retold30"));
@@ -2659,7 +2662,7 @@ try {
     .click({ timeout: 10_000 })
     .catch(() => {});
   await neverPage
-    .getByRole("button", { name: "Save" })
+    .getByRole("button", { name: "Save", exact: true })
     .click({ timeout: 5_000 })
     .catch(() => {});
   const neverSaved = await waitFor(async () => (await retSettings())?.retentionDays === null);
@@ -3202,6 +3205,261 @@ try {
     await shotPage.close();
   }
 
+  // 13d. Tape Server: the owner's own server, started from this checkout on a free port with a data dir of its own.
+  //      The run's daemon connects with the owner token the server prints on first start, the person sends the
+  //      journey's recording from the viewer (Send & copy ref) and a screenshot, and an agent on another machine
+  //      reads them over remote MCP (Streamable HTTP) with a read token from Connect agent → Remote machine.
+  //      Interrupted uploads, a daemon restart mid-queue and Auto are apps/server/test/remote.test.ts; the viewer's
+  //      states on fixture data are e2e/viewer/server.e2e.ts.
+  {
+    await mkdir(join(EVIDENCE, "server"), { recursive: true });
+    const serverData = join(runDir, "tape-server");
+    tapeServer = spawn(process.execPath, [join(REPO, "apps", "server", "src", "main.ts")], {
+      env: { ...process.env, TAPE_SERVER_DATA: serverData, TAPE_SERVER_PORT: "0", TAPE_SERVER_HOST: "127.0.0.1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    tapeServer.stdout!.on("data", (d) => (out += d));
+    tapeServer.stderr!.on("data", (d) => (out += d));
+    for (let end = Date.now() + 15_000; !/Pairing link: \S+/.test(out) && Date.now() < end;) await sleep(100);
+    const serverPort = Number(out.match(/listening on port (\d+)/)?.[1]);
+    const owner = out.match(/Owner token:\s+(tape-[0-9a-f]{64})/)?.[1] ?? "";
+    const SERVER = `http://127.0.0.1:${serverPort}`;
+    const redact = (s: string) => s.replaceAll(/tape-[0-9a-f]{64}/g, "tape-<redacted>");
+    await writeFile(join(EVIDENCE, "server", "first-start.txt"), redact(out));
+    const tokensFile = join(serverData, "tokens.json");
+    const tokensRaw = await readFile(tokensFile, "utf8").catch(() => "");
+    check(
+      "server: first start prints the owner token once with a tape://connect-server pairing link; tokens.json is 0600 and holds only hashes",
+      !!serverPort &&
+        !!owner &&
+        out.includes(`tape://connect-server?url=`) &&
+        out.includes(`token=${owner}`) &&
+        ((await stat(tokensFile)).mode & 0o777) === 0o600 &&
+        !tokensRaw.includes(owner),
+      redact(out),
+    );
+    const health = await fetch(`${SERVER}/api/health`).then((r) => r.json() as Promise<{ ok: boolean; name: string }>);
+    check("server: GET /api/health answers without a token", health.ok && health.name === "tape-server", JSON.stringify(health));
+
+    // Settings → Server: Test & save with the URL and the owner token. The token never comes back.
+    const json = { "content-type": "application/json" };
+    const connected = await fetch(`${BASE}/api/server`, {
+      method: "PUT",
+      headers: json,
+      body: JSON.stringify({ url: SERVER, token: owner }),
+    });
+    const connectedText = await connected.text();
+    const configFile = join(env.TAPE_HOME!, "server", "config.json");
+    const diag = await fetch(`${BASE}/api/diagnostics`).then((r) => r.text());
+    await writeFile(join(EVIDENCE, "server", "diagnostics.txt"), redact(diag));
+    check(
+      "server: the daemon connects with the owner token (Manual), keeps it in a 0600 file and never returns it, not in diagnostics either",
+      connected.status === 200 &&
+        JSON.parse(connectedText).connected === true &&
+        JSON.parse(connectedText).mode === "manual" &&
+        !connectedText.includes(owner) &&
+        ((await stat(configFile)).mode & 0o777) === 0o600 &&
+        !(await fetch(`${BASE}/api/server`).then((r) => r.text())).includes(owner) &&
+        !diag.includes(owner) &&
+        diag.includes(SERVER),
+      connectedText,
+    );
+    const wrong = await fetch(`${BASE}/api/server`, {
+      method: "PUT",
+      headers: json,
+      body: JSON.stringify({ url: SERVER, token: "tape-" + "0".repeat(64) }),
+    });
+    check(
+      "server: a wrong token is refused at Test & save, and the saved connection stays",
+      wrong.status === 400 && (await api<{ connected: boolean }>("/api/server")).connected,
+      wrong.status,
+    );
+
+    const serverRecordings = () =>
+      fetch(`${SERVER}/api/recordings`, { headers: { authorization: `Bearer ${owner}` } }).then(
+        (r) => r.json() as Promise<Array<{ id: string }>>,
+      );
+    await sleep(1000);
+    check("server: connecting sends nothing (Manual)", (await serverRecordings()).length === 0);
+
+    // The person opens the recording and chooses Send & copy ref.
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
+    const page = await context.newPage();
+    await page.goto(`${BASE}/r/${created.id}`);
+    const state = page.getByTestId("upload-state");
+    await state.filter({ hasText: "Saved on this Mac" }).waitFor({ timeout: 15_000 });
+    await page.getByRole("button", { name: "Send & copy ref" }).click();
+    const serverRef = `tape://r/${created.id}`;
+    let pasted = "";
+    for (let end = Date.now() + 5_000; pasted !== serverRef && Date.now() < end; await sleep(100))
+      pasted = await page.evaluate(() => navigator.clipboard.readText()).catch(() => "");
+    await state.filter({ hasText: "On your server" }).waitFor({ timeout: 60_000 });
+    await page.screenshot({ path: join(EVIDENCE, "ui", "server-recording.png") });
+    check(
+      "server: Send & copy ref puts tape://r/<id> on the clipboard, and the page says On your server",
+      pasted === serverRef && (await page.getByRole("button", { name: /^Copy ref/ }).getAttribute("title")) === serverRef,
+      JSON.stringify({ pasted, title: await page.getByRole("button", { name: /^Copy ref/ }).getAttribute("title") }),
+    );
+
+    // What arrived: the same bytes, no number, nothing the Mac keeps to itself.
+    const localDir = join(env.TAPE_HOME!, "recordings", created.id);
+    const remoteDir = join(serverData, "recordings", created.id);
+    const sha = async (f: string) =>
+      createHash("sha256")
+        .update(await readFile(f))
+        .digest("hex");
+    const sent = [
+      "meta.json",
+      "events.jsonl",
+      "transcript.json",
+      "transcript.vtt",
+      "keyframes.json",
+      "ocr.json",
+      "poster.jpg",
+      "video.mp4",
+    ];
+    const expected = sent.filter((f) => existsSync(join(localDir, f))).sort();
+    const arrived = (await readdir(remoteDir)).sort();
+    const remoteMeta = JSON.parse(await readFile(join(remoteDir, "meta.json"), "utf8")) as Record<string, unknown>;
+    const sameBytes = await Promise.all(
+      expected.filter((f) => f !== "meta.json").map(async (f) => (await sha(join(localDir, f))) === (await sha(join(remoteDir, f)))),
+    );
+    await writeFile(join(EVIDENCE, "server", "recording-files.json"), JSON.stringify({ expected, arrived, remoteMeta }, null, 2));
+    check(
+      "server: the recording arrives whole (meta, events, poster, video, …), byte-identical, with no library number and the video available",
+      JSON.stringify(arrived) === JSON.stringify(expected) &&
+        sameBytes.every(Boolean) &&
+        remoteMeta.number === undefined &&
+        (remoteMeta.delivery as { video?: string } | undefined)?.video === "available",
+      JSON.stringify({ expected, arrived, sameBytes, delivery: remoteMeta.delivery, number: remoteMeta.number }),
+    );
+
+    // Connect agent → Remote machine: a read token for one machine, with the command for each agent.
+    const minted = await api<{
+      token: { id: string; secret: string };
+      url: string;
+      agents: Array<{ id: string; manual: { text: string } }>;
+    }>("/api/server/tokens", { method: "POST", headers: json, body: JSON.stringify({ name: "Linux box" }) });
+    const claudeCmd = minted.agents.find((a) => a.id === "claude-code")?.manual.text ?? "";
+    await writeFile(join(EVIDENCE, "server", "remote-agent-setup.json"), redact(JSON.stringify(minted, null, 2)));
+    check(
+      "server: Remote machine mints a read token and a ready claude mcp add --transport http command",
+      claudeCmd.includes(`--transport http tape ${SERVER}/mcp`) && claudeCmd.includes(`Bearer ${minted.token.secret}`),
+      redact(claudeCmd),
+    );
+
+    // The agent on the other machine.
+    const remote = new Client({ name: "verify-tape-remote", version: "1" });
+    await remote.connect(
+      new StreamableHTTPClientTransport(new URL(`${SERVER}/mcp`), {
+        requestInit: { headers: { authorization: `Bearer ${minted.token.secret}` } },
+      }),
+    );
+    const local = new Client({ name: "verify-tape-local", version: "1" });
+    await local.connect(
+      new StdioClientTransport({ command: process.execPath, args: [join(REPO, "apps", "daemon", "src", "mcp", "main.ts")], env: tapeEnv }),
+    );
+    const call = async (c: Client, name: string, a: Record<string, unknown>, file?: string) => {
+      const res = (await c.callTool({ name, arguments: a })) as {
+        isError?: boolean;
+        content: Array<{ type: string; text?: string; data?: string }>;
+      };
+      const text = res.content.map((x) => x.text ?? "").join("\n");
+      if (file) await writeFile(join(EVIDENCE, "mcp", `${file}.txt`), text + "\n");
+      return { text, isError: !!res.isError, images: res.content.filter((x) => x.type === "image") };
+    };
+    const tools = (await remote.listTools()).tools.map((t) => t.name);
+    check(
+      "server: remote MCP lists the local tools minus save_frames",
+      !tools.includes("save_frames") && ["list_recordings", "get_recording", "get_frames", "get_network"].every((t) => tools.includes(t)),
+      tools.join(","),
+    );
+    const failing = JSON.parse((await call(local, "get_network", { recording: created.id, statusCode: ["5xx"], format: "json" })).text) as {
+      events: Array<{ index: number; url: string }>;
+    };
+    const n = failing.events.find((e) => e.url.endsWith("/api/save"))?.index;
+    const remoteAt = await call(remote, "get_recording", { recording: `${serverRef}#${n}` }, "server-get_recording-event");
+    const localAt = await call(local, "get_recording", { recording: `${serverRef}#${n}` });
+    check(
+      "server: get_recording on tape://r/<id>#N reads the same event on the server as on the Mac; only the header names it by id, not number",
+      n !== undefined &&
+        !remoteAt.isError &&
+        remoteAt.text.split("\n").slice(2).join("\n") === localAt.text.split("\n").slice(2).join("\n") &&
+        remoteAt.text.split("\n")[1]!.startsWith(`${serverRef} · `) &&
+        remoteAt.text.includes("500"),
+      remoteAt.text.slice(0, 600),
+    );
+    const net = await call(remote, "get_network", { recording: serverRef, statusCode: ["5xx"] }, "server-get_network-5xx");
+    check("server: get_network over remote MCP has the failed save", /POST \S+\/api\/save → 500/.test(net.text), net.text.slice(0, 400));
+    const frames = await call(remote, "get_frames", { recording: serverRef, mode: "at", at: [1000], size: "small" });
+    if (frames.images[0]?.data) await writeFile(join(EVIDENCE, "frames", "server-frame.jpg"), Buffer.from(frames.images[0].data, "base64"));
+    check("server: get_frames returns a frame cut by the server's ffmpeg", !frames.isError && frames.images.length === 1, frames.text);
+    const numbered = await call(remote, "get_recording", { recording: "tape://42" }, "server-get_recording-numbered");
+    check(
+      "server: tape://42 is refused with a message that asks for the tape://r/<id> ref",
+      numbered.isError && numbered.text.includes("tape://r/<id>"),
+      numbered.text,
+    );
+    const listed = await call(remote, "list_recordings", {}, "server-list_recordings");
+    const latest = await call(remote, "get_recording", { recording: "tape://latest" });
+    check(
+      "server: list_recordings and tape://latest resolve on the server",
+      listed.text.includes(serverRef) && !latest.isError,
+      listed.text.slice(0, 400),
+    );
+    await local.close();
+    await remote.close();
+
+    // A screenshot sends its picture and poster, never the original capture or its annotations.
+    const shots = (await api<Array<{ id: string; kind?: string }>>("/api/recordings")).filter((r) => r.kind === "screenshot");
+    const shotId = shots[0]?.id ?? "";
+    await api(`/api/recordings/${shotId}/send`, { method: "POST" });
+    let shotUpload: { state?: string } | undefined;
+    for (let end = Date.now() + 30_000; shotUpload?.state !== "done" && Date.now() < end; await sleep(200))
+      shotUpload = (await api<{ upload?: { state: string } }>(`/api/recordings/${shotId}`)).upload;
+    const shotFiles = existsSync(join(serverData, "recordings", shotId))
+      ? (await readdir(join(serverData, "recordings", shotId))).sort()
+      : [];
+    check(
+      "server: a screenshot sends events, image.png, poster.jpg and meta; original.png and annotations stay on the Mac",
+      shotUpload?.state === "done" &&
+        JSON.stringify(shotFiles) === JSON.stringify(["events.jsonl", "image.png", "meta.json", "poster.jpg"]) &&
+        existsSync(join(env.TAPE_HOME!, "recordings", shotId, "original.png")),
+      JSON.stringify({ shotId, shotUpload, shotFiles }),
+    );
+
+    // The library marks both.
+    await page.goto(`${BASE}/`);
+    const mark = page.locator(`[data-slot=card]:has(a[href="/r/${created.id}"]) [data-testid=upload-mark]`);
+    await mark.waitFor({ timeout: 15_000 });
+    await page.screenshot({ path: join(EVIDENCE, "ui", "server-library.png") });
+    check("server: the library card marks the recording On server", (await mark.getAttribute("data-state")) === "done");
+
+    // Revoke the machine: its next call is refused.
+    await api(`/api/server/tokens/${minted.token.id}`, { method: "DELETE" });
+    const revoked = await fetch(`${SERVER}/mcp`, {
+      method: "POST",
+      headers: { ...json, accept: "application/json, text/event-stream", authorization: `Bearer ${minted.token.secret}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    const anonymous = await fetch(`${SERVER}/mcp`, { method: "POST", headers: json, body: "{}" });
+    check("server: a revoked read token and no token both get 401", revoked.status === 401 && anonymous.status === 401, [
+      revoked.status,
+      anonymous.status,
+    ]);
+
+    // Disconnect: the Mac forgets the server; what was sent stays there.
+    const bye = await fetch(`${BASE}/api/server`, { method: "DELETE" });
+    check(
+      "server: Disconnect removes the config, and the server keeps what was sent",
+      bye.status === 200 && !existsSync(configFile) && (await serverRecordings()).length === 2,
+      bye.status,
+    );
+    await page.close();
+    tapeServer.kill("SIGTERM");
+  }
+
   await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${created.ref}\n`);
 
   // 14. Against a release app: Connect Agent → Add, then the person moves Tape.app to another folder
@@ -3294,6 +3552,7 @@ try {
   storeDaemonProc?.kill("SIGTERM");
   retentionProc?.kill("SIGTERM");
   viteDev?.kill("SIGTERM");
+  tapeServer?.kill("SIGTERM");
   const failed = checks.filter((c) => !c.ok);
   exitCode = failed.length ? 1 : 0;
   await writeFile(

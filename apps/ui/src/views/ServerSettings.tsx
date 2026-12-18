@@ -65,87 +65,83 @@ export function ServerSettings() {
         <code className="type-code">tape://r/…</code> ref while this Mac sleeps. Nothing leaves this Mac until you send it, or switch on
         Auto.
       </p>
-      {server && (
-        <>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field>
-              <FieldLabel htmlFor={urlId}>Server URL</FieldLabel>
-              <Input
-                id={urlId}
-                type="url"
-                inputMode="url"
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="http://my-server:47830"
-                value={url}
-                onChange={(e) => setUrlDraft(e.currentTarget.value)}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor={tokenId}>Owner token</FieldLabel>
-              <Input
-                id={tokenId}
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                placeholder={connected && !needsToken ? "Saved on this Mac" : "tape-…"}
-                value={token}
-                onChange={(e) => setToken(e.currentTarget.value)}
-              />
-            </Field>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <p
-              data-testid="server-state"
-              aria-live="polite"
-              className={error ? "flex-1 type-body-sm text-destructive" : "flex-1 type-body-sm text-muted-foreground"}
-            >
-              {error ?? stateLine(server)}
-            </p>
-            {connected && (
-              <Button
-                variant="ghost"
-                disabled={disconnect.isPending}
-                onClick={() =>
-                  disconnect.mutate(undefined, {
-                    onSuccess: () => {
-                      setUrlDraft(null);
-                      setToken("");
-                      toast.success("Disconnected. Recordings already sent stay on the server.");
-                    },
-                    onError: (err) => toast.error(err.message),
-                  })
-                }
-              >
-                Disconnect
-              </Button>
-            )}
-            <Button disabled={!url.trim() || (needsToken && !token.trim()) || save.isPending} onClick={testAndSave}>
-              Test &amp; save
-            </Button>
-          </div>
-          {connected && (
-            <div className="border-t pt-4">
-              <Field orientation="horizontal" className="flex-wrap items-center">
-                <FieldLabel id={`${urlId}-mode`}>Send recordings</FieldLabel>
-                <SegmentedControl
-                  aria-labelledby={`${urlId}-mode`}
-                  value={server.mode}
-                  onValueChange={(next) => next && next !== server.mode && setMode(next as ServerMode)}
-                >
-                  <SegmentedControlItem value="manual">Manual</SegmentedControlItem>
-                  <SegmentedControlItem value="auto">Auto</SegmentedControlItem>
-                </SegmentedControl>
-                <FieldDescription data-testid="server-mode" className="basis-full">
-                  {server.mode === "auto"
-                    ? "Each new recording and screenshot goes to the server once it is ready. What you had before Auto stays here."
-                    : "Nothing is sent until you choose Send & copy ref on a recording or screenshot."}
-                </FieldDescription>
-              </Field>
-            </div>
-          )}
-        </>
-      )}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field>
+          <FieldLabel htmlFor={urlId}>Server URL</FieldLabel>
+          <Input
+            id={urlId}
+            type="url"
+            inputMode="url"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="http://my-server:47830"
+            value={url}
+            onChange={(e) => setUrlDraft(e.currentTarget.value)}
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor={tokenId}>Owner token</FieldLabel>
+          <Input
+            id={tokenId}
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={connected && !needsToken ? "Saved on this Mac" : "tape-…"}
+            value={token}
+            onChange={(e) => setToken(e.currentTarget.value)}
+          />
+        </Field>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <p
+          data-testid="server-state"
+          aria-live="polite"
+          className={error ? "flex-1 type-body-sm text-destructive" : "flex-1 type-body-sm text-muted-foreground"}
+        >
+          {error ?? (server ? stateLine(server) : "Checking the server connection…")}
+        </p>
+        {connected && (
+          <Button
+            variant="ghost"
+            disabled={disconnect.isPending}
+            onClick={() =>
+              disconnect.mutate(undefined, {
+                onSuccess: () => {
+                  setUrlDraft(null);
+                  setToken("");
+                  toast.success("Disconnected. Recordings already sent stay on the server.");
+                },
+                onError: (err) => toast.error(err.message),
+              })
+            }
+          >
+            Disconnect
+          </Button>
+        )}
+        <Button disabled={!url.trim() || (needsToken && !token.trim()) || save.isPending} onClick={testAndSave}>
+          Test &amp; save
+        </Button>
+      </div>
+      {/* Always there, so the card keeps its height while /api/server answers; it applies once a server is connected. */}
+      <div className="border-t pt-4">
+        <Field orientation="horizontal" className="flex-wrap items-center">
+          <FieldLabel id={`${urlId}-mode`}>Send recordings</FieldLabel>
+          <SegmentedControl
+            aria-labelledby={`${urlId}-mode`}
+            value={server?.mode ?? "manual"}
+            disabled={!connected || save.isPending}
+            onValueChange={(next) => next && next !== server?.mode && setMode(next as ServerMode)}
+          >
+            <SegmentedControlItem value="manual">Manual</SegmentedControlItem>
+            <SegmentedControlItem value="auto">Auto</SegmentedControlItem>
+          </SegmentedControl>
+          <FieldDescription data-testid="server-mode" className="basis-full">
+            {server?.mode === "auto"
+              ? "Each new recording and screenshot goes to the server once it is ready. What you had before Auto stays here."
+              : "Nothing is sent until you choose Send & copy ref on a recording or screenshot."}
+          </FieldDescription>
+        </Field>
+      </div>
     </section>
   );
 }

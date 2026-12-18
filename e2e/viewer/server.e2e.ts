@@ -127,8 +127,17 @@ describe("tape server", () => {
     await screen.getByRole("button", "Disconnect").tap();
 
     await expect(state).toHaveText("Not connected. Nothing leaves this Mac.");
-    await expect(screen.getByRole("radio", "Auto")).toHaveCount(0);
+    await expect(screen.getByRole("radio", "Auto")).toBeDisabled();
     await expect(screen.getByRole("button", "Disconnect")).toHaveCount(0);
+  });
+
+  test("with no server, Settings says nothing leaves this Mac and Manual/Auto waits for a connection", async ({ app, browser, screen }) => {
+    await app.open("/settings?data=demo");
+
+    await expect(browser.locator("[data-testid=server-state]")).toHaveText("Not connected. Nothing leaves this Mac.");
+    await expect(screen.getByRole("radio", "Manual")).toBeChecked();
+    await expect(screen.getByRole("radio", "Auto")).toBeDisabled();
+    await expect(screen.getByRole("button", "Test & save")).toBeDisabled();
   });
 
   test("a refused token shows the server's answer in place of the state", async ({ app, browser, screen }) => {
