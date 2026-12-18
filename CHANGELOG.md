@@ -4,6 +4,10 @@ Each release's section becomes its notes on GitHub Releases. Write new entries u
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
+The first public release: signed with an Apple Developer ID and notarized, downloadable from [hubertbodek.github.io/tape](https://hubertbodek.github.io/tape/), for macOS 15 or newer on Apple silicon.
+
 ### Changed
 
 - Tape is signed with an Apple Developer ID and notarized by Apple: the DMG from the website or GitHub Releases opens with a double-click, without **Open Anyway**. If you ran an earlier self-signed build, macOS asks for Microphone and Screen Recording once more.

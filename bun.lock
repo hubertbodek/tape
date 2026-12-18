@@ -11,7 +11,7 @@
     },
     "apps/daemon": {
       "name": "@tape/daemon",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@modelcontextprotocol/sdk": "^1.32.2",
         "ws": "^8.23.1",
@@ -30,11 +30,11 @@
     },
     "apps/extension": {
       "name": "@tape/extension",
-      "version": "0.1.0",
+      "version": "0.2.0",
     },
     "apps/macos": {
       "name": "@tape/macos",
-      "version": "0.1.0",
+      "version": "0.2.0",
     },
     "apps/site": {
       "name": "@tape/site",
@@ -50,7 +50,7 @@
     },
     "apps/ui": {
       "name": "@tape/ui",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@fontsource-variable/geist": "^5.3.0",
         "@fontsource-variable/geist-mono": "^5.3.0",
