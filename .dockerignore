@@ -1,0 +1,7 @@
+# Only what apps/server/Dockerfile copies: the build context is the repository root.
+*
+!apps/server/package.json
+!apps/server/src
+!apps/daemon/package.json
+!apps/daemon/src/core
+!apps/daemon/src/mcp
