@@ -3319,15 +3319,18 @@ try {
     await state.filter({ hasText: "Saved on this Mac" }).waitFor({ timeout: 15_000 });
     await page.getByRole("button", { name: "Send & copy ref" }).click();
     const serverRef = `tape://r/${created.id}`;
+    // The ref carries the title's slug when the recording has a title, as a numbered ref does (tape://42/slug).
+    const named = (ref: string | null) => ref === serverRef || !!ref?.startsWith(`${serverRef}/`);
     let pasted = "";
-    for (let end = Date.now() + 5_000; pasted !== serverRef && Date.now() < end; await sleep(100))
+    for (let end = Date.now() + 5_000; !named(pasted) && Date.now() < end; await sleep(100))
       pasted = await page.evaluate(() => navigator.clipboard.readText()).catch(() => "");
     await state.filter({ hasText: "On your server" }).waitFor({ timeout: 60_000 });
     await page.screenshot({ path: join(EVIDENCE, "ui", "server-recording.png") });
+    const copyTitle = await page.getByRole("button", { name: /^Copy ref/ }).getAttribute("title");
     check(
-      "server: Send & copy ref puts tape://r/<id> on the clipboard, and the page says On your server",
-      pasted === serverRef && (await page.getByRole("button", { name: /^Copy ref/ }).getAttribute("title")) === serverRef,
-      JSON.stringify({ pasted, title: await page.getByRole("button", { name: /^Copy ref/ }).getAttribute("title") }),
+      "server: Send & copy ref puts the tape://r/<id> ref on the clipboard, the same one Copy ref gives, and the page says On your server",
+      named(pasted) && copyTitle === pasted,
+      JSON.stringify({ pasted, title: copyTitle }),
     );
 
     // What arrived: the same bytes, no number, nothing the Mac keeps to itself.
@@ -3436,6 +3439,37 @@ try {
       listed.text.includes(serverRef) && !latest.isError,
       listed.text.slice(0, 400),
     );
+
+    // Auto: the ref is the server's from the moment the recording starts, so the one Tape.app copies at Stop is
+    // already the one the other machine resolves. The server knows the id while the Mac still processes.
+    await api("/api/server", { method: "PUT", headers: json, body: JSON.stringify({ mode: "auto" }) });
+    const auto = await api<{ id: string; ref: string; videoPath: string; startedAtMs: number; upload?: { waiting?: boolean } }>(
+      "/api/recordings",
+      { method: "POST", headers: json, body: JSON.stringify({ title: "Sent by Auto" }) },
+    );
+    await copyFile(join(media, "video.mp4"), auto.videoPath);
+    await api(`/api/recordings/${auto.id}/stop`, {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ startedAtMs: auto.startedAtMs }),
+    });
+    for (let end = Date.now() + 10_000; !(await serverRecordings()).some((r) => r.id === auto.id) && Date.now() < end;) await sleep(50);
+    const autoEarly = await call(remote, "get_recording", { recording: `tape://r/${auto.id}` }, "server-get_recording-auto-early");
+    let autoUpload: { state?: string } | undefined;
+    for (let end = Date.now() + 90_000; autoUpload?.state !== "done" && Date.now() < end; await sleep(200))
+      autoUpload = (await api<{ upload?: { state: string } }>(`/api/recordings/${auto.id}`)).upload;
+    const autoReady = await call(remote, "get_recording", { recording: `tape://r/${auto.id}` }, "server-get_recording-auto-ready");
+    await api("/api/server", { method: "PUT", headers: json, body: JSON.stringify({ mode: "manual" }) });
+    check(
+      "server: in Auto the ref is tape://r/<id> from the start, the server answers it right after Stop (never not found), and the recording arrives by itself",
+      auto.ref === `tape://r/${auto.id}` &&
+        auto.upload?.waiting === true &&
+        !autoEarly.isError &&
+        autoUpload?.state === "done" &&
+        !autoReady.isError &&
+        !autoReady.text.includes("still processing"),
+      JSON.stringify({ ref: auto.ref, upload: auto.upload, early: autoEarly.text.slice(0, 300), state: autoUpload?.state }),
+    );
     await local.close();
     await remote.close();
 
@@ -3481,7 +3515,7 @@ try {
     const bye = await fetch(`${BASE}/api/server`, { method: "DELETE" });
     check(
       "server: Disconnect removes the config, and the server keeps what was sent",
-      bye.status === 200 && !existsSync(configFile) && (await serverRecordings()).length === 2,
+      bye.status === 200 && !existsSync(configFile) && (await serverRecordings()).length === 3,
       bye.status,
     );
     await page.close();

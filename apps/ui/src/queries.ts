@@ -223,7 +223,7 @@ export function useRename(id: string) {
       qc.setQueryData<Recording>(keys.recording(id), (m) => {
         if (!m) return m;
         const next = { ...m, title: nextTitle };
-        return { ...next, ref: recordingRef(next, { slug: true }) };
+        return { ...next, ref: recordingRef(next.upload ? { ...next, number: undefined } : next, { slug: true }) };
       });
       return { previous };
     },

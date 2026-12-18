@@ -17,7 +17,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { api, type IndexedEvent, type OcrFrame, type Recording as Meta, type StreamLog, type TranscriptSegment } from "../api.ts";
 import { CopyButton } from "../CopyButton.tsx";
-import { pasteRef, ServerStatus } from "../Upload.tsx";
+import { pasteRef, refMeta, ServerStatus } from "../Upload.tsx";
 import { clock, count, durationClock } from "../format.ts";
 import { Header } from "../Header.tsx";
 import { StatusBadge } from "../StatusBadge.tsx";
@@ -192,7 +192,7 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   const copyMoment = useCallback(async () => {
     if (!meta) return false;
     const ms = readNow();
-    const ref = recordingRef(meta, { atMs: ms });
+    const ref = recordingRef(refMeta(meta), { atMs: ms });
     try {
       await native.copy(ref);
       showHud(`Copied @${clock(ms)}`);
@@ -398,7 +398,9 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
     for (const e of rows) {
       map.set(
         keyOf(e),
-        e.kind === "say" || e.kind === "screen" ? recordingRef(meta, { atMs: e.ms }) : recordingRef(meta, { eventIndex: e.index }),
+        e.kind === "say" || e.kind === "screen"
+          ? recordingRef(refMeta(meta), { atMs: e.ms })
+          : recordingRef(refMeta(meta), { eventIndex: e.index }),
       );
     }
     return map;
@@ -446,8 +448,8 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
           ) : (
             // The recording's ref and its facts: what it is, when it was made and how. The title row below stays the title's.
             <span className="flex min-w-0 items-baseline gap-3">
-              <span className="min-w-0 truncate type-code text-muted-foreground max-sm:hidden" title={meta?.ref}>
-                {meta ? (meta.number != null ? `tape://${meta.number}` : `tape://r/${id}`) : id}
+              <span className="min-w-0 truncate type-code text-muted-foreground max-sm:hidden" title={meta ? pasteRef(meta) : undefined}>
+                {meta ? recordingRef(refMeta(meta)) : id}
               </span>
               {meta && <Facts meta={meta} className="min-w-0 max-md:hidden" />}
             </span>
@@ -538,7 +540,7 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
             durationMs={durationMs}
             hasAudio={hasAudio}
             stats={stats}
-            momentRef={meta ? recordingRef(meta, { atMs: nowMs }) : undefined}
+            momentRef={meta ? recordingRef(refMeta(meta), { atMs: nowMs }) : undefined}
             onCopyMoment={meta ? copyMoment : undefined}
           />
           {tape !== "expanded" && (

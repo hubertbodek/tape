@@ -526,6 +526,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         host: { os: `macOS` },
       })
       .finally(() => (starting = false));
+    remote.created(meta); // before any answer carries its ref: in Auto that ref is tape://r/<id> from the start
     activeId = meta.id;
     activeStartedAt = meta.startedAtMs;
     activeScope = captureScope;
@@ -556,6 +557,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         m.status = "processing";
       });
       broadcastUi(meta);
+      remote.stopped(meta);
       log(`recording ${id} stopped, processing`);
       const job = track(
         id,
@@ -578,7 +580,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     const upload = remote.stateOf(meta.id);
     return {
       ...meta,
-      ref: recordingRef(meta, { slug }),
+      // An item sent to the Tape Server, or headed there, is named by id everywhere: a Mac's number resolves only here.
+      ref: recordingRef(upload ? { ...meta, number: undefined } : meta, { slug }),
       link: recordingLink(meta.id, `http://localhost:${port}`),
       ...(upload && { upload }),
     };
@@ -596,6 +599,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     withRefs,
     trustedOrigin: (req) => trustedOrigin(req, port, extensions),
     snapshotWaitMs: opts.snapshotWaitMs,
+    created: (meta) => remote.created(meta),
     edited: (meta, files) => remote.onReady(meta, files),
   });
 

@@ -361,7 +361,12 @@ export function renderOverview(
       .join(" · "),
   );
   if (meta.status === "processing") {
-    out.push("Note: processing in progress; transcript may not be ready yet. Call get_recording again shortly.");
+    out.push(
+      meta.delivery
+        ? // A Tape Server was told to expect it at Stop; the Mac sends the rest once it has processed it.
+          "Note: the owner's Mac is still processing this recording. Its events, transcript and video arrive here when it finishes. Call get_recording again shortly."
+        : "Note: processing in progress; transcript may not be ready yet. Call get_recording again shortly.",
+    );
   }
   if (origin) out.push(`Origin: ${origin}`);
 

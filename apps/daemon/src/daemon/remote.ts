@@ -30,6 +30,8 @@ interface Entry {
   /** The server this entry is for: a queue survives switching servers, but only the current one's entries count. */
   server: string;
   state: UploadState["state"];
+  /** Made in Auto and not ready yet (recording or processing): the queue leaves it until onReady. */
+  waiting?: boolean;
   /** Files already on the server. */
   done: Partial<Record<UploadFile, true>>;
   readable: boolean;
@@ -102,6 +104,8 @@ export function createRemote(opts: RemoteOptions) {
   /** The entry being sent and how to stop it. */
   let current: { id: string; abort: AbortController } | null = null;
   let writes: Promise<void> = Promise.resolve();
+  /** Placeholder metas on their way (stopped): the upload and a cancel wait for theirs. */
+  const announcing = new Map<string, Promise<void>>();
 
   async function writePrivate(file: string, data: string) {
     await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -130,6 +134,7 @@ export function createRemote(opts: RemoteOptions) {
       state: e.state,
       readable: e.readable,
       ref: isRefPart(e.id),
+      ...(e.waiting && { waiting: true }),
       ...(e.offline && { offline: true }),
       ...(e.video && { video: e.video }),
       ...(e.error && { error: e.error }),
@@ -213,6 +218,8 @@ export function createRemote(opts: RemoteOptions) {
       if (mode === "auto") config.autoSince = new Date().toISOString();
       else delete config.autoSince;
       await saveConfig();
+      // Manual means nothing goes until the user sends it: an item Auto was waiting on stays on this Mac.
+      if (mode === "manual") for (const e of queue.filter((q) => forCurrent(q) && q.waiting)) await cancel(e.id);
       log(`Tape Server mode: ${mode}`);
       opts.connectionChanged?.(connection());
     }
@@ -256,6 +263,7 @@ export function createRemote(opts: RemoteOptions) {
       // Retry keeps what already arrived; a change sends its files again.
       for (const name of resend ?? []) delete e.done[name];
       if (e.state === "done" && !resend) return view(e);
+      delete e.waiting;
       e.state = "queued";
       delete e.error;
       delete e.retryAt;
@@ -276,8 +284,35 @@ export function createRemote(opts: RemoteOptions) {
     await persist();
     opts.changed(id, null);
     if (e.state !== "done") {
+      await announcing.get(id); // a placeholder still on its way must not land after the delete
       await call(`/api/recordings/${id}`, { method: "DELETE" }).catch(() => {});
     }
+  }
+
+  /**
+   * An item was just made. In Auto it is headed for the server from this moment, so its ref is tape://r/<id>
+   * already: the ref Tape.app copies at Stop is the one the agent on the other machine resolves. It waits in the
+   * queue until it is ready (onReady).
+   */
+  function created(meta: Pick<RecordingMeta, "id">) {
+    if (!config || config.mode !== "auto" || entryFor(meta.id)) return;
+    const e: Entry = { id: meta.id, server: config.url, state: "queued", waiting: true, done: {}, readable: false };
+    queue.push(e);
+    void persist();
+    emit(e);
+  }
+
+  /**
+   * A recording stopped and is processing. The server learns its id now (meta.json as it stands, nothing else), so
+   * an agent given the ref before the upload starts is told to wait instead of "not found". Never awaited by Stop.
+   */
+  function stopped(meta: Pick<RecordingMeta, "id">) {
+    const e = entryFor(meta.id);
+    if (!e?.waiting) return;
+    const run = sendFile(e, "meta.json", AbortSignal.timeout(15_000))
+      .catch((err) => log(`server: could not announce ${meta.id} (${causeOf(err)}); it goes with the upload`))
+      .finally(() => announcing.delete(meta.id));
+    announcing.set(meta.id, run);
   }
 
   /**
@@ -285,17 +320,19 @@ export function createRemote(opts: RemoteOptions) {
    * the server gets the files that changed (a waiting transcript, an edited picture, a new title).
    */
   function onReady(meta: RecordingMeta, changed?: readonly UploadFile[]) {
-    if (!config || meta.status !== "ready") return;
+    if (!config) return;
     const e = entryFor(meta.id);
+    if (meta.status !== "ready") {
+      // Processing failed: nothing will be sent, so the server forgets the id it was told to expect.
+      if (e?.waiting && meta.status === "failed") void cancel(meta.id);
+      return;
+    }
     if (e) {
       const files = changed ?? uploadPlan(meta).filter((f) => f !== "video.mp4");
       void send(meta.id, files).catch((err: Error) => log(`server: could not queue ${meta.id}: ${err.message}`));
       return;
     }
-    if (changed) return; // an edit of something never sent sends nothing
-    if (config.mode === "auto" && config.autoSince && Date.parse(meta.createdAt) >= Date.parse(config.autoSince)) {
-      void send(meta.id).catch((err: Error) => log(`server: could not queue ${meta.id}: ${err.message}`));
-    }
+    // No entry: it was made in Manual, before Auto was switched on, or the user kept it on this Mac. Nothing goes.
   }
 
   function kick() {
@@ -327,7 +364,9 @@ export function createRemote(opts: RemoteOptions) {
     for (;;) {
       if (closed || !config) return;
       const now = Date.now();
-      const next = queue.find((e) => forCurrent(e) && (e.state === "queued" || e.state === "uploading") && (e.retryAt ?? 0) <= now);
+      const next = queue.find(
+        (e) => forCurrent(e) && !e.waiting && (e.state === "queued" || e.state === "uploading") && (e.retryAt ?? 0) <= now,
+      );
       if (!next) return;
       await runOne(next);
     }
@@ -337,6 +376,7 @@ export function createRemote(opts: RemoteOptions) {
     const abort = new AbortController();
     current = { id: e.id, abort };
     try {
+      await announcing.get(e.id); // the placeholder meta lands before the files, never after the real meta
       let meta: RecordingMeta;
       try {
         meta = await store.readMeta(e.id);
@@ -513,6 +553,16 @@ export function createRemote(opts: RemoteOptions) {
     }
     // An upload cut by the restart goes on now, not after a backoff it never earned.
     for (const e of queue) if (e.state === "uploading") e.state = "queued";
+    // What Auto was waiting on when the daemon stopped: ready by now goes, gone or failed is dropped, and the rest
+    // waits on for the processing pass that follows.
+    for (const e of queue.filter((q) => q.waiting)) {
+      const meta = await store.readMeta(e.id).catch(() => null);
+      if (meta?.status === "ready") delete e.waiting;
+      else if (!meta || meta.status === "failed") {
+        queue = queue.filter((q) => q !== e);
+        if (forCurrent(e)) void call(`/api/recordings/${e.id}`, { method: "DELETE" }).catch(() => {});
+      }
+    }
     const waiting = queue.filter((e) => forCurrent(e) && e.state === "queued").length;
     if (config) log(`Tape Server ${config.url} (${config.mode})${waiting ? `: ${waiting} to send` : ""}`);
     kick();
@@ -530,7 +580,9 @@ export function createRemote(opts: RemoteOptions) {
   async function idle(): Promise<void> {
     for (;;) {
       await pumping?.catch(() => {});
-      if (!pumping && !queue.some((e) => forCurrent(e) && (e.state === "uploading" || (e.state === "queued" && !e.retryAt)))) return;
+      await Promise.all(announcing.values());
+      if (!pumping && !queue.some((e) => forCurrent(e) && !e.waiting && (e.state === "uploading" || (e.state === "queued" && !e.retryAt))))
+        return;
       await new Promise((r) => setTimeout(r, 20));
     }
   }
@@ -546,6 +598,8 @@ export function createRemote(opts: RemoteOptions) {
     stateOf,
     send,
     cancel,
+    created,
+    stopped,
     onReady,
     mintReadToken,
     listTokens,

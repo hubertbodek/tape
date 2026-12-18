@@ -449,6 +449,8 @@ export interface ServerToken {
  */
 export interface UploadState {
   state: "queued" | "uploading" | "done" | "failed";
+  /** Made in Auto and still recording or processing: it goes by itself once it is ready. */
+  waiting?: boolean;
   /** The last attempt could not reach the server; the queue tries again by itself. */
   offline?: boolean;
   /** Meta and events are on the server: an agent can read the item by `ref`. */

@@ -67,10 +67,10 @@ docker compose -f apps/server/compose.yaml exec tape-server node apps/server/src
 
 The Mac sends nothing until you ask it to.
 
-- **Manual** (the default): on a recording or screenshot, choose **Send & copy ref**. The ref `tape://r/<id>` goes on the clipboard right away.
-- **Auto**: every recording and screenshot finished after you switch Auto on is sent. Items made before that stay on the Mac.
+- **Manual** (the default): on a recording or screenshot, choose **Send & copy ref**. The ref goes on the clipboard right away: `tape://r/<id>`, followed by the title when the item has one (`tape://r/<id>/coupon-returns-422`).
+- **Auto**: every recording and screenshot made after you switch Auto on is sent when it is ready. Items made before that stay on the Mac. A recording made in Auto is named `tape://r/<id>` from its start, so the ref Tape copies at Stop already works on the other machine. Until the Mac has processed it, the server answers that the recording is still processing. To hold one item back, choose **Keep on this Mac** while it waits.
 
-The upload is chunked and resumes where it stopped. It survives a lost network and a restart of the Mac's daemon. The small files go first (meta, events, transcript, OCR, keyframes, poster), so an agent can read the events and the transcript while the video is still uploading. `get_frames` waits for the video and says so plainly when the video has not arrived. A screenshot sends only `image.png` and `poster.jpg`. The original capture and its annotations never leave the Mac. When you edit a screenshot again, the server's copy is replaced.
+The upload is chunked and resumes where it stopped. It survives a lost network and a restart of the Mac's daemon. The small files go first (meta, events, transcript, OCR, keyframes, poster), so an agent can read the events and the transcript while the video is still uploading. `get_frames` waits for the video and says so plainly when the video has not arrived. A screenshot sends its picture (`image.png`, `poster.jpg`) with its page context (events and meta). The original capture and its annotations never leave the Mac. When you edit a screenshot again, the server's copy is replaced.
 
 ## Connect an agent on another machine
 
@@ -82,7 +82,7 @@ claude mcp add -s user --transport http tape http://my-server:47830/mcp --header
 
 A read token can call MCP and read recordings. It cannot send, delete or manage tokens. Revoke a machine's token there and only that machine loses access.
 
-The server's MCP tools are the same as on the Mac, except `save_frames`, which writes to the agent's own disk. Refs name recordings by id: `tape://r/<id>`, `tape://r/<id>/@0:09`, `tape://r/<id>/@0:05-0:12`, `tape://r/<id>#12`, and `tape://latest`. A numbered ref like `tape://42` belongs to one Mac's library, so the server refuses it and asks for the `tape://r/<id>` ref.
+The server's MCP tools are the same as on the Mac, except `save_frames`, which writes to the agent's own disk. Refs name recordings by id: `tape://r/<id>`, `tape://r/<id>/@0:09`, `tape://r/<id>/@0:05-0:12`, `tape://r/<id>#12`, and `tape://latest`. A numbered ref like `tape://42` belongs to one Mac's library, so the server refuses it and asks for the `tape://r/<id>` ref. A `tape://r/<id>` the server does not have gets an answer that says the recording was not sent yet or was deleted there.
 
 ## HTTP API
 

@@ -10,10 +10,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { RecordingStore } from "../../daemon/src/core/store.ts";
-import type { IndexedEvent, RecordingMeta, ServerConnection, UploadState } from "../../daemon/src/core/types.ts";
-import { startDaemon, type Daemon, type DaemonOptions } from "../../daemon/src/daemon/server.ts";
-import { createServer as createLocalMcp } from "../../daemon/src/mcp/server.ts";
+import { RecordingStore } from "@tape/daemon/store";
+import type { IndexedEvent, RecordingMeta, ServerConnection, UploadState } from "@tape/daemon/types";
+import { startDaemon, type Daemon, type DaemonOptions } from "@tape/daemon/daemon";
+import { createServer as createLocalMcp } from "@tape/daemon/mcp";
 import { sampleEvents, silentVideo, solidPng, tempHome } from "../../daemon/test/helpers.ts";
 import { startTapeServer, type TapeServer } from "../src/server.ts";
 
@@ -74,18 +74,30 @@ describe("Tape Server: record on the Mac, read from another machine", () => {
   let read: string;
   let readId: string;
   const net = steeredFetch();
+  let processingGate: Promise<void> | null = null;
   const daemonOpts = (h: string): DaemonOptions => ({
     store: new RecordingStore(h),
     port: 0,
     process: { transcribe: false, screen: false, title: { enabled: false } },
     flushMs: 50,
+    // A test holds a recording in "processing" by setting `processingGate` before it stops it.
+    flushWindow: async () => {
+      await (processingGate ?? sleep(50));
+    },
     log: () => {},
     // Small chunks, so a test can cut a file halfway; quick retries.
     remote: { chunkBytes: 64 * 1024, retryDelayMs: () => 100, fetch: net.fetch },
   });
 
   beforeAll(async () => {
-    server = await startTapeServer({ data: await tempHome(), port: 0, host: "127.0.0.1", videoWaitMs: 300, log: () => {} });
+    server = await startTapeServer({
+      data: await tempHome(),
+      port: 0,
+      host: "127.0.0.1",
+      videoWaitMs: 300,
+      processingWaitMs: 300,
+      log: () => {},
+    });
     owner = (await server.tokens.mint("Owner", "owner")).secret;
     const minted = await server.tokens.mint("Linux box", "read");
     read = minted.secret;
@@ -390,6 +402,110 @@ describe("Tape Server: record on the Mac, read from another machine", () => {
     expect(await upload(before.id)).toBeUndefined();
     expect(await server.store.exists(before.id)).toBe(false);
     await put("/api/server", { mode: "manual" });
+  });
+
+  it("in Auto the ref is tape://r/<id> from the start, and the server tells an agent to wait while the Mac processes", async () => {
+    await put("/api/server", { mode: "auto" });
+    let done = () => {};
+    processingGate = new Promise((r) => (done = r));
+    try {
+      // The ref Tape.app copies comes from this answer: it must already be the one the other machine resolves.
+      const started = await api<Rec & { videoPath: string }>("/api/recordings", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "Pasted right after Stop", startedAtMs: Date.now() }),
+      });
+      expect(started.ref).toBe(`tape://r/${started.id}`);
+      expect(started.upload).toMatchObject({ state: "queued", waiting: true, readable: false });
+      await api(`/api/recordings/${started.id}/events`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ events: sampleEvents(started.startedAtMs), source: { id: "ext1", name: "Chromium", kind: "chromium" } }),
+      });
+      await copyFile(silentVideo(), started.videoPath);
+      await api(`/api/recordings/${started.id}/stop`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ startedAtMs: started.startedAtMs }),
+      });
+
+      // The Mac still processes: the server knows the id and nothing else, and says so instead of "not found".
+      await until(() => server.store.exists(started.id));
+      expect((await server.store.readMeta(started.id)).status).toBe("processing");
+      expect(existsSync(server.store.file(started.id, "events.jsonl"))).toBe(false);
+      const client = await agent();
+      const early = await call(client, "get_recording", { recording: `tape://r/${started.id}` });
+      expect(early.isError).toBeFalsy();
+      expect(early.content[0]!.text).toContain("the owner's Mac is still processing this recording");
+
+      done();
+      await until(async () => (await upload(started.id))?.state === "done");
+      const ready = await call(client, "get_recording", { recording: `tape://r/${started.id}` });
+      expect(ready.content[0]!.text).toContain("ready");
+      expect(ready.content[0]!.text).not.toContain("still processing");
+      expect((await server.store.readEvents(started.id)).length).toBeGreaterThan(0);
+      await client.close();
+    } finally {
+      done();
+      processingGate = null;
+      await put("/api/server", { mode: "manual" });
+    }
+  });
+
+  it("an item Auto waits on can be kept on this Mac, and switching to Manual keeps the rest", async () => {
+    await put("/api/server", { mode: "auto" });
+    let done = () => {};
+    processingGate = new Promise((r) => (done = r));
+    try {
+      const start = (title: string) =>
+        api<Rec & { videoPath: string }>("/api/recordings", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ title, startedAtMs: Date.now() }),
+        });
+      const stop = async (rec: Rec & { videoPath: string }) => {
+        await copyFile(silentVideo(), rec.videoPath);
+        await api(`/api/recordings/${rec.id}/stop`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ startedAtMs: rec.startedAtMs }),
+        });
+      };
+      const kept = await start("Kept here");
+      await stop(kept);
+      await until(() => server.store.exists(kept.id));
+      await api(`/api/recordings/${kept.id}/send`, { method: "DELETE" });
+      expect(await upload(kept.id)).toBeUndefined();
+      expect((await api<Rec>(`/api/recordings/${kept.id}`)).ref).toMatch(/^tape:\/\/\d+/);
+      expect(await server.store.exists(kept.id)).toBe(false);
+
+      const other = await start("Mode changed");
+      await stop(other);
+      await until(() => server.store.exists(other.id));
+      await put("/api/server", { mode: "manual" });
+      expect(await upload(other.id)).toBeUndefined();
+      expect(await server.store.exists(other.id)).toBe(false);
+
+      done();
+      expect((await daemon.processed(kept.id)).status).toBe("ready");
+      expect((await daemon.processed(other.id)).status).toBe("ready");
+      await daemon.remote.idle();
+      expect(await upload(kept.id)).toBeUndefined();
+      expect(await server.store.exists(kept.id)).toBe(false);
+      expect(await server.store.exists(other.id)).toBe(false);
+    } finally {
+      done();
+      processingGate = null;
+      await put("/api/server", { mode: "manual" });
+    }
+  });
+
+  it("says a recording was not sent yet instead of a bare not found", async () => {
+    const client = await agent();
+    const res = await call(client, "get_recording", { recording: "tape://r/zzzzzzzzzz" });
+    expect(res.isError).toBe(true);
+    expect(res.content[0]!.text).toContain("is not on this Tape Server");
+    await client.close();
   });
 
   it("Cancel stops an upload and removes what reached the server", async () => {

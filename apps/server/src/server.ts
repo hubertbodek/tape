@@ -11,10 +11,10 @@ import { createServer as createHttpServer, type IncomingMessage, type Server, ty
 import { join } from "node:path";
 import { pipeline } from "node:stream";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { createServer as createMcpServer } from "../../daemon/src/mcp/server.ts";
-import { recordingRef } from "../../daemon/src/core/refs.ts";
-import { RecordingNotFoundError } from "../../daemon/src/core/store.ts";
-import type { RecordingMeta, ServerInfo, ServerToken, TokenKind } from "../../daemon/src/core/types.ts";
+import { createServer as createMcpServer } from "@tape/daemon/mcp";
+import { recordingRef } from "@tape/daemon/refs";
+import { RecordingNotFoundError } from "@tape/daemon/store";
+import type { RecordingMeta, ServerInfo, ServerToken, TokenKind } from "@tape/daemon/types";
 import pkg from "../package.json" with { type: "json" };
 import { ServerStore } from "./store.ts";
 import { TokenStore } from "./tokens.ts";
@@ -32,6 +32,8 @@ export interface TapeServerOptions {
   allowedOrigins?: string[];
   /** How long get_frames waits for a video still uploading. */
   videoWaitMs?: number;
+  /** How long a read waits for a recording the Mac still processes (its id arrives at Stop, the rest after). */
+  processingWaitMs?: number;
   log?: (msg: string) => void;
 }
 
@@ -149,7 +151,7 @@ export async function startTapeServer(opts: TapeServerOptions): Promise<TapeServ
       return json(res, 405, { jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null }, { allow: "POST" });
     }
     const body = await readJson(req);
-    const server = createMcpServer(store, { remote: true, videoWaitMs: opts.videoWaitMs });
+    const server = createMcpServer(store, { remote: true, videoWaitMs: opts.videoWaitMs, processingWaitMs: opts.processingWaitMs });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on("close", () => {
       void transport.close();

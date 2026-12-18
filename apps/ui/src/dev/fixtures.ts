@@ -804,6 +804,14 @@ const serverRecordings: Recording[] = [
     upload: { state: "failed", readable: false, ref: "tape://r/s4failed", error: "The server answered 507: the disk is full" },
   }),
   rec("s5local", { title: "Only on this Mac", createdAt: ago(50 * MIN), durationMs: 30_000 }),
+  // Made in Auto and still processing: it goes by itself once it is ready, and is named by id already.
+  rec("s6waiting", {
+    title: "Just stopped",
+    createdAt: ago(1 * MIN),
+    durationMs: 18_000,
+    status: "processing",
+    upload: { state: "queued", waiting: true, readable: false, ref: "tape://r/s6waiting" },
+  }),
 ];
 const server: Fixture = {
   health: demoHealth,

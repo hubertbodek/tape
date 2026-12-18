@@ -24,7 +24,7 @@ describe("tape server", () => {
 
     await expect(browser.locator(`${card("s2uploading")} button[aria-label="Copy ref for an agent"]`)).toHaveAttribute(
       "title",
-      "tape://r/s2uploading",
+      "tape://r/s2uploading/coupon-returns-422",
     );
     await expect(browser.locator(`${card("s5local")} button[aria-label="Copy ref for an agent"]`)).not.toHaveAttribute(
       "title",
@@ -32,11 +32,28 @@ describe("tape server", () => {
     );
   });
 
-  test("a recording still uploading says what an agent can read already", async ({ app, screen }) => {
+  test("a recording still uploading says what an agent can read already", async ({ app, browser, screen }) => {
     await app.open("/r/s2uploading?data=server");
 
     await expect(screen.getByRole("status").filter({ hasText: /Agent can read/ })).toHaveText("Agent can read events · Video 38%");
-    await expect(screen.getByRole("button", "Copy ref for agent")).toHaveAttribute("title", "tape://r/s2uploading");
+    await expect(screen.getByRole("button", "Copy ref for agent")).toHaveAttribute("title", "tape://r/s2uploading/coupon-returns-422");
+    // The header names it the way the copied ref does: by id, never by this Mac's number.
+    await expect(browser.locator('header span[title="tape://r/s2uploading/coupon-returns-422"]')).toHaveText("tape://r/s2uploading");
+  });
+
+  test("an item Auto waits on says so, is named by id already, and can be kept on this Mac", async ({ app, browser, screen }) => {
+    const state = browser.locator("[data-testid=upload-state]");
+    await app.open("/?data=server");
+    await expect(browser.locator(`${card("s6waiting")} [data-testid=upload-mark]`)).toHaveText(/^Will send$/i);
+
+    await app.open("/r/s6waiting?data=server");
+    await expect(state).toHaveText("Sends to your server when ready");
+    await expect(screen.getByRole("button", "Copy ref for agent")).toHaveAttribute("title", "tape://r/s6waiting/just-stopped");
+
+    await screen.getByRole("button", "Keep on this Mac").tap();
+
+    await expect(state).toHaveText("Saved on this Mac");
+    await expect(screen.getByRole("button", "Copy ref for agent")).not.toHaveAttribute("title", /tape:\/\/r\//);
   });
 
   test("a recording on the server says so and offers no send", async ({ app, browser, screen }) => {

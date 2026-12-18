@@ -1,5 +1,6 @@
 // An item's way to the owner's Tape Server, in words: on the recording and screenshot pages (with Send, Retry and
 // Cancel), and as a small mark on the library's cards. The state arrives on the daemon's stream (queries.ts, `upload`).
+import { recordingRef } from "@tape/daemon/refs";
 import { CloudAlertIcon, CloudCheckIcon, CloudOffIcon, CloudUploadIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -8,9 +9,17 @@ import type { Recording, UploadState } from "./api.ts";
 import { native } from "./native.ts";
 import { useCancelSend, useSend, useServer } from "./queries.ts";
 
-/** The ref to paste: once the item is on the server, tape://r/<id>, which both the server and this Mac resolve. */
-export function pasteRef(r: Pick<Recording, "ref" | "upload">): string {
-  return r.upload?.readable ? r.upload.ref : r.ref;
+/**
+ * What an item's refs are built from. Once it is sent to the server, or waits to go, it is named by id
+ * (tape://r/<id>): the server and this Mac both resolve that, and a Mac's number only resolves here.
+ */
+export function refMeta<T extends Pick<Recording, "id" | "number" | "title" | "upload">>(r: T): T {
+  return r.upload ? { ...r, number: undefined } : r;
+}
+
+/** The ref to paste. */
+export function pasteRef(r: Pick<Recording, "id" | "number" | "title" | "ref" | "upload">): string {
+  return r.upload ? recordingRef(refMeta(r), { slug: true }) : r.ref;
 }
 
 const percent = (v: { sent: number; total: number }) => (v.total ? Math.floor((v.sent / v.total) * 100) : 0);
@@ -20,6 +29,7 @@ export function uploadWords(u: UploadState | undefined): string {
   if (!u) return "Saved on this Mac";
   if (u.state === "done") return "On your server";
   if (u.state === "failed") return "Upload failed";
+  if (u.waiting) return "Sends to your server when ready";
   if (u.offline) return "Offline · will resume";
   if (u.readable) return u.video ? `Agent can read events · Video ${percent(u.video)}%` : "Agent can read events · Sending the rest";
   return u.state === "queued" ? "Waiting to send" : "Sending events";
@@ -37,9 +47,11 @@ export function UploadMark({ upload, className }: { upload?: UploadState; classN
         ? "Upload failed"
         : upload.offline
           ? "Offline"
-          : upload.video
-            ? `Uploading ${percent(upload.video)}%`
-            : "Uploading";
+          : upload.waiting
+            ? "Will send"
+            : upload.video
+              ? `Uploading ${percent(upload.video)}%`
+              : "Uploading";
   return (
     <Badge
       variant={upload.state === "failed" ? "destructive" : "overlay"}
@@ -68,7 +80,8 @@ export function ServerStatus({ rec }: { rec: Recording }) {
 
   async function sendAndCopy() {
     // The ref is known before anything is sent, and the clipboard wants the click's gesture: copy first.
-    const ref = `tape://r/${rec.id}`;
+    // It is the ref Copy ref gives once the item is on its way: by id, with the title's slug.
+    const ref = recordingRef({ ...rec, number: undefined }, { slug: true });
     try {
       await native.copy(ref);
     } catch {
@@ -103,7 +116,7 @@ export function ServerStatus({ rec }: { rec: Recording }) {
           Retry
         </Button>
       )}
-      {stuck && (
+      {(stuck || u?.waiting) && (
         <Button
           size="sm"
           variant="ghost"
@@ -115,7 +128,7 @@ export function ServerStatus({ rec }: { rec: Recording }) {
             })
           }
         >
-          Cancel
+          {u?.waiting ? "Keep on this Mac" : "Cancel"}
         </Button>
       )}
     </div>
