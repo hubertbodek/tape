@@ -1,0 +1,71 @@
+---
+import { Font } from "astro:assets";
+import Hero from "./Hero.astro";
+import Header from "./Header.astro";
+import Preview from "./Preview.astro";
+import Cinema from "./Cinema.astro";
+import Questions from "./Questions.astro";
+import Footer from "./Footer.astro";
+import { UMAMI } from "../links";
+import "../styles/global.css";
+import "../styles/type.css";
+import display from "../fonts/newsreader.woff2?url";
+import italic from "../fonts/newsreader-italic.woff2?url";
+import text from "../fonts/instrument-sans.woff2?url";
+
+const review = Astro.slots.has("picker");
+
+const title = "Tape: screen recordings your coding agent can read";
+const description =
+  "Record your screen and talk through the bug. Tape captures your voice, clicks, network and console on your Mac, and turns them into one link your coding agent can read.";
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const canonical = new URL(`${base}/`, Astro.site).href;
+const ogImage = new URL(`${base}/og.png`, Astro.site).href;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{review ? "Tape · Typografia" : title}</title>
+    {review && <meta name="robots" content="noindex" />}
+    <slot name="head" />
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    <link rel="preload" href={`${base}/desktop.webp`} as="image" fetchpriority="high" />
+    <link rel="icon" type="image/svg+xml" href={`${base}/favicon.svg`} />
+    <link rel="sitemap" href={`${base}/sitemap-index.xml`} />
+    <meta name="theme-color" content="#0a0a0a" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Just hit record. Tape reveals why an agent dashboard shows a week of spend under the one-hour filter."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preload" href={display} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={italic} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={text} as="font" type="font/woff2" crossorigin />
+    <Font cssVariable="--font-geist" preload />
+    <Font cssVariable="--font-geist-mono" preload />
+    {!review && <script is:inline defer src={UMAMI.src} data-website-id={UMAMI.websiteId} data-domains={UMAMI.domains}></script>}
+  </head>
+  <body id="top">
+    <Header>
+      <slot name="picker" />
+    </Header>
+    <main>
+      <Hero />
+      <Preview />
+      <Questions compact />
+    </main>
+    <Footer />
+    <Cinema />
+  </body>
+</html>

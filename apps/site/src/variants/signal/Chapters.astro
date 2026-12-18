@@ -1,0 +1,119 @@
+---
+import record from "./record.webp";
+import inspect from "./inspect.webp";
+import ask from "./ask.webp";
+import Play from "../../components/Play.astro";
+
+const demo = `${import.meta.env.BASE_URL}demo.mp4`;
+const scenes = [
+  {
+    start: 0,
+    image: record,
+    label: "Record the bug",
+    detail: "Press ⌃⌥⌘R, show the problem, and talk as you go. Tape transcribes your voice on your Mac.",
+  },
+  {
+    start: 6,
+    image: inspect,
+    label: "Compare the requests",
+    detail: "Tape lines up the clicks and requests. Both returned 200, but the weekly data arrived 1.5 seconds after the hourly data.",
+  },
+  {
+    start: 14,
+    image: ask,
+    label: "Ask your agent",
+    detail: "Paste the link from your clipboard. Your agent can read both responses over MCP and explain the jump in spend.",
+  },
+];
+---
+
+<section id="how" class="wrap" aria-labelledby="how-title">
+  <h2 id="how-title">How it works</h2>
+  <div class="chapters">
+    {scenes.map(({ start, image, label, detail }) => (
+      <a href={`${demo}#t=${start}`} data-play={start} aria-haspopup="dialog">
+        <div class="frame">
+          <img src={image.src} alt="" width={image.width} height={image.height} loading="lazy" decoding="async" />
+          <span class="mono">
+            <Play />
+            00:{String(start).padStart(2, "0")}
+          </span>
+        </div>
+        <h3>{label}</h3>
+        <p>{detail}</p>
+      </a>
+    ))}
+  </div>
+</section>
+<style>
+  #how {
+    border-block: 1px solid var(--line);
+    padding-block: clamp(72px, 8.5vw, 165px);
+  }
+  .chapters {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: clamp(20px, 2.45vw, 60px);
+    margin-top: clamp(38px, 4vw, 78px);
+  }
+  a {
+    display: block;
+    text-decoration: none;
+  }
+  .frame {
+    position: relative;
+  }
+  img {
+    display: block;
+    border-radius: 0.8vw;
+    width: 100%;
+    height: auto;
+  }
+  span {
+    display: flex;
+    align-items: center;
+    width: fit-content;
+    gap: 7px;
+    color: #ff8454;
+    font-size: clamp(13px, 0.99vw, 19px);
+    margin-top: clamp(20px, 2vw, 42px);
+  }
+  span :global(svg) {
+    width: 18px;
+    height: auto;
+  }
+  h3 {
+    font-size: clamp(26px, 2.37vw, 48px);
+    font-weight: 525;
+    letter-spacing: -0.045em;
+    margin-top: 0.33em;
+  }
+  p {
+    color: var(--graphite);
+    font-size: clamp(16px, 1.3vw, 26px);
+    line-height: 1.45;
+    letter-spacing: -0.023em;
+    margin-top: 0.53em;
+    text-wrap: pretty;
+  }
+  @media (max-width: 760px) {
+    .chapters {
+      grid-template-columns: 1fr;
+      gap: 52px;
+    }
+    img {
+      border-radius: 12px;
+    }
+    a {
+      max-width: 540px;
+    }
+  }
+  @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    img {
+      transition: transform 280ms var(--ease-out);
+    }
+    a:hover img {
+      transform: translateY(-4px);
+    }
+  }
+</style>

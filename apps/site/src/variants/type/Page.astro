@@ -1,0 +1,443 @@
+---
+import Landing from "../../components/Landing.astro";
+import Pitch from "../../components/Pitch.astro";
+import "./pairings.css";
+
+const styles = [
+  ["1", "Bricolage", "Bricolage Grotesque", "Hanken Grotesk"],
+  ["2", "Newsreader", "Newsreader", "Instrument Sans"],
+  ["3", "Space", "Space Grotesk", "IBM Plex Mono"],
+  ["4", "Anton", "Anton", "Space Grotesk"],
+  ["5", "Syne", "Syne", "Manrope"],
+  ["0", "Geist", "Geist", "Oryginał"],
+];
+---
+
+<Landing>
+  <script slot="head" is:inline>
+    const choice = new URLSearchParams(location.search).get("font");
+    if (choice && /^[0-5]$/.test(choice)) document.documentElement.dataset.type = choice;
+  </script>
+  <div class="type-picker" slot="picker" lang="pl">
+    <div class="stepper" role="group" aria-label="Typografia">
+      <button type="button" class="previous" aria-label="Poprzedni krój" title="Poprzedni krój (←)">
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m15 6-6 6 6 6" />
+        </svg>
+      </button>
+      <button class="choose" type="button" aria-haspopup="dialog" aria-controls="specimens" title="Porównaj wszystkie kroje">
+        <span class="current" aria-live="polite" aria-atomic="true">
+          <span class="number mono">2</span>
+          <span class="name">Newsreader</span>
+        </span>
+        <span class="all">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+            <rect x="1.5" y="1.5" width="5" height="5" rx="1" />
+            <rect x="9.5" y="1.5" width="5" height="5" rx="1" />
+            <rect x="1.5" y="9.5" width="5" height="5" rx="1" />
+            <rect x="9.5" y="9.5" width="5" height="5" rx="1" />
+          </svg>
+          <span>Porównaj</span>
+        </span>
+      </button>
+      <button type="button" class="next" aria-label="Następny krój" title="Następny krój (→)">
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m9 6 6 6-6 6" />
+        </svg>
+      </button>
+    </div>
+    <dialog id="specimens" aria-labelledby="type-label">
+      <div class="board">
+        <div class="top">
+          <h2 id="type-label">Wybierz typografię</h2>
+          <span class="keys">Zmieniaj krój strzałkami lub klawiszami 0–5.</span>
+          <button type="button" class="dismiss" aria-label="Zamknij porównanie" autofocus>
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="M5 5l14 14m-14 0L19 5" />
+            </svg>
+          </button>
+        </div>
+        <div class="options">
+          {styles.map(([number, short, display, body]) => (
+            <button type="button" class="type-specimen" data-type={number} data-label={short} aria-pressed="false">
+              <span class="sample" lang="en" aria-hidden="true">
+                <Pitch sample />
+              </span>
+              <span class="caption">
+                <span class="number mono">{number}</span>
+                <span>{display}</span>
+                <span class="body">{body}</span>
+                <svg
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  width="18"
+                  height="18"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="1.8"
+                  aria-hidden="true"
+                >
+                  <path d="m4 10 4 4 8-8" />
+                </svg>
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </dialog>
+  </div>
+</Landing>
+
+<script>
+  const root = document.documentElement;
+  const picker = document.querySelector<HTMLElement>(".type-picker")!;
+  const board = picker.querySelector<HTMLDialogElement>("dialog")!;
+  const options = [...board.querySelectorAll<HTMLButtonElement>(".type-specimen")];
+  const trigger = picker.querySelector<HTMLButtonElement>(".choose")!;
+  const current = picker.querySelector<HTMLElement>(".current")!;
+  let urlUpdate = 0;
+
+  function select(option: HTMLButtonElement, updateUrl = true) {
+    const id = option.dataset.type!;
+    root.dataset.type = id;
+    for (const item of options) item.setAttribute("aria-pressed", String(item === option));
+    current.querySelector(".number")!.textContent = id;
+    current.querySelector(".name")!.textContent = option.dataset.label!;
+    if (board.open) board.close();
+    if (updateUrl && location.protocol.startsWith("http")) {
+      // Holding an arrow key would otherwise hit WebKit's history update limit.
+      clearTimeout(urlUpdate);
+      urlUpdate = window.setTimeout(() => {
+        const url = new URL(location.href);
+        url.searchParams.set("font", id);
+        history.replaceState(null, "", url);
+      }, 140);
+    }
+  }
+
+  function step(delta: number) {
+    const i = options.findIndex((item) => item.dataset.type === root.dataset.type);
+    select(options[(i + delta + options.length) % options.length]);
+  }
+
+  select(options.find((item) => item.dataset.type === root.dataset.type) ?? options[1], false);
+  picker.querySelector(".previous")!.addEventListener("click", () => step(-1));
+  picker.querySelector(".next")!.addEventListener("click", () => step(1));
+  for (const item of options) item.addEventListener("click", () => select(item));
+
+  trigger.addEventListener("click", () => {
+    board.showModal();
+    board.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+  });
+  board.querySelector(".dismiss")!.addEventListener("click", () => board.close());
+  board.addEventListener("close", () => trigger.focus({ preventScroll: true }));
+  board.addEventListener("click", (event) => {
+    if (event.target === board) board.close();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.target instanceof HTMLInputElement || document.querySelector("#cinema[open]")) return;
+    const match = options.find((item) => item.dataset.type === event.key);
+    if (match) select(match);
+    else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      const direction = event.key === "ArrowRight" ? 1 : -1;
+      if (board.open) {
+        const index = options.findIndex((item) => item === document.activeElement);
+        options[(index + direction + options.length) % options.length].focus();
+      } else step(direction);
+    }
+  });
+</script>
+<style>
+  .type-picker,
+  dialog {
+    font-family: var(--sans);
+    color: var(--ink);
+  }
+  .stepper,
+  .stepper button,
+  .current,
+  .all,
+  .top,
+  .caption {
+    display: flex;
+    align-items: center;
+  }
+  .stepper {
+    font-size: 13px;
+    font-weight: 500;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    box-shadow: 0 1px 3px #00000006;
+    padding: 2px;
+    gap: 2px;
+  }
+  .stepper button,
+  .dismiss {
+    border-radius: 6px;
+    height: 30px;
+    min-width: 32px;
+    justify-content: center;
+    transition: background-color 120ms ease;
+  }
+  .choose {
+    padding-inline: 5px 10px;
+    gap: 5px;
+  }
+  .current {
+    gap: 9px;
+    width: 113px;
+    letter-spacing: -0.02em;
+  }
+  .number {
+    display: inline-grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    font-size: 11px;
+    border-radius: 5px;
+    background: var(--secondary);
+    color: var(--ink);
+  }
+  .all {
+    gap: 7px;
+    font-size: 12px;
+    color: var(--muted);
+    padding-left: 12px;
+    border-left: 1px solid var(--line);
+  }
+  .all svg {
+    display: block;
+  }
+  .dismiss {
+    display: grid;
+    place-items: center;
+    margin-left: auto;
+  }
+  @media (min-width: 800px) {
+    .type-picker {
+      position: absolute;
+      left: 50%;
+      translate: -50% 0;
+    }
+  }
+  :global(html:has(#specimens[open])) {
+    overflow: hidden;
+  }
+  dialog {
+    background: var(--paper);
+    width: min(940px, 96vw);
+    max-width: none;
+    max-height: 94dvh;
+    padding: 0;
+    border-radius: 16px;
+    border: 1px solid var(--line);
+    box-shadow: 0 20px 70px #0003;
+    overscroll-behavior: contain;
+  }
+  dialog::backdrop {
+    background: #0006;
+  }
+  .board {
+    padding: 0 16px 16px;
+  }
+  .top {
+    background: var(--paper);
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    gap: 16px;
+    padding: 14px 0 14px 6px;
+  }
+  h2 {
+    font-size: 17px;
+    line-height: 1.2;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+  }
+  .keys {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .type-specimen {
+    container-type: inline-size;
+    color: var(--ink);
+    display: block;
+    text-align: center;
+    border-radius: 10px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    transition: border-color 120ms ease;
+    scroll-margin-top: 64px;
+  }
+  .type-specimen[aria-pressed="true"] {
+    border-color: var(--ink);
+    box-shadow: inset 0 0 0 1px var(--ink);
+  }
+  .type-specimen:focus-visible {
+    outline-offset: 2px;
+    outline-width: 1px;
+  }
+  .type-specimen[aria-pressed="true"]:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--ink);
+  }
+  .sample {
+    --headline-size: 11.6cqi;
+    --lead-size: 3.3cqi;
+    --lead-gap: 2.65cqi;
+    display: block;
+    padding: 6.5cqi 3cqi 5.7cqi;
+  }
+  .caption {
+    height: 42px;
+    gap: 9px;
+    margin-inline: 13px;
+    border-top: 1px solid var(--line);
+    font-size: 12px;
+    font-weight: 550;
+    letter-spacing: -0.015em;
+  }
+  .body {
+    color: var(--muted);
+    font-weight: 400;
+  }
+  .caption svg {
+    margin-left: auto;
+    visibility: hidden;
+  }
+  [aria-pressed="true"] .caption svg {
+    visibility: visible;
+  }
+  [aria-pressed="true"] .caption .number {
+    background: var(--ink);
+    color: var(--primary-text);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .stepper button:hover,
+    .dismiss:hover {
+      background: var(--secondary);
+    }
+    .type-specimen:hover {
+      border-color: var(--ink);
+    }
+  }
+  @media (max-width: 800px) {
+    .all span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .all {
+      padding-left: 0;
+      border-left: none;
+    }
+    .current {
+      width: 104px;
+      gap: 6px;
+    }
+    .stepper {
+      font-size: 12px;
+    }
+    .choose {
+      gap: 0;
+      padding-inline: 3px 4px;
+    }
+    .type-specimen .caption {
+      font-size: 11px;
+      gap: 6px;
+      margin-inline: 10px;
+    }
+  }
+  @media (min-width: 691px) and (max-height: 780px) {
+    .sample {
+      padding-block: 4.5cqi 4cqi;
+    }
+    .caption {
+      height: 38px;
+    }
+  }
+  @media (max-width: 690px) {
+    .keys {
+      display: none;
+    }
+    .options {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    dialog {
+      width: min(458px, 96vw);
+    }
+    .board {
+      padding: 0 10px 10px;
+    }
+    .top {
+      padding-block: 9px;
+    }
+    .sample {
+      --lead-size: 3.6cqi;
+    }
+  }
+  @media (max-width: 415px) {
+    .stepper button {
+      min-width: 28px;
+    }
+    .current {
+      width: 98px;
+    }
+  }
+  @media (max-width: 355px) {
+    .current {
+      width: auto;
+    }
+    .current .name,
+    .caption .body {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .choose {
+      gap: 7px;
+    }
+  }
+</style>

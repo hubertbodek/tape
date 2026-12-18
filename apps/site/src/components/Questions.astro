@@ -1,0 +1,165 @@
+---
+import { GET_TAPE, GITHUB } from "../links";
+interface Props {
+  compact?: boolean;
+}
+const { compact } = Astro.props;
+---
+
+<section class:list={["wrap", { compact }]} id="faq" aria-labelledby="questions">
+  <div class="heading">
+    <h2 id="questions">
+      <slot name="title">FAQ</slot>
+    </h2>
+    <slot />
+  </div>
+  <div class="questions">
+    <details>
+      <summary>What do I need to run Tape?</summary>
+      <p>
+        An Apple silicon Mac with macOS 15 or later. Tape is free and open source. The <a href={GET_TAPE.href}>install guide</a> covers the
+        download and setup.
+      </p>
+    </details>
+    <details>
+      <summary>Which agents can read my recordings?</summary>
+      <p>
+        Open Connect Agent in Tape to set up Claude Code, Codex, Cursor, Claude Desktop, VS Code, or Antigravity. You can also copy the
+        configuration for any agent that supports MCP over stdio.
+      </p>
+    </details>
+    <details>
+      <summary>Do I need a browser extension?</summary>
+      <p>
+        Tape can record your screen and microphone on its own. Install Tape Capture in Chrome, Arc, Brave, or another Chromium browser to
+        include clicks, requests, and console logs from the active tab.
+      </p>
+    </details>
+    <details>
+      <summary>Where does my recording go?</summary>
+      <p>
+        Tape saves and transcribes recordings on your Mac. A <code>tape://</code> link only works there. When a connected agent reads a
+        recording, it may send the data it reads to its model provider.{" "}
+        <a href={`${GITHUB}/blob/main/PRIVACY.md`}>Read the privacy policy</a>.
+      </p>
+    </details>
+    <details>
+      <summary>Can I send a screenshot instead?</summary>
+      <p>
+        Yes. Press <kbd>⌃⌥⌘S</kbd>, select an area, and annotate it. Tape copies a link to the screenshot for your agent.
+      </p>
+    </details>
+  </div>
+</section>
+<style>
+  section {
+    display: grid;
+    grid-template-columns: 2fr 3fr;
+    align-items: start;
+    gap: 42px;
+    padding-block: clamp(70px, 9.5vw, 174px);
+  }
+  details {
+    border-top: 1px solid var(--line);
+  }
+  details:last-child {
+    border-bottom: 1px solid var(--line);
+  }
+  summary {
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 25px;
+    font-size: clamp(18px, 1.68vw, 30px);
+    letter-spacing: -0.035em;
+    font-weight: 500;
+    padding-block: clamp(19px, 1.95vw, 36px);
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary::after {
+    content: "";
+    background:
+      linear-gradient(currentColor 0 0) center / 100% 2px no-repeat,
+      linear-gradient(currentColor 0 0) center / 2px 100% no-repeat;
+    width: 0.84em;
+    aspect-ratio: 1;
+    flex: none;
+  }
+  details[open] summary::after {
+    transform: rotate(45deg);
+  }
+  p {
+    margin: -4px 0 27px;
+    font-size: clamp(16px, 1.3vw, 23px);
+    line-height: 1.5;
+    letter-spacing: -0.02em;
+    max-width: 54ch;
+    color: var(--graphite);
+  }
+  code {
+    font-size: 0.9em;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    summary::after {
+      transition: transform 230ms var(--ease-out);
+    }
+  }
+  @media (max-width: 780px) {
+    section {
+      grid-template-columns: 1fr;
+      gap: 32px;
+    }
+  }
+
+  .compact {
+    width: min(var(--preview-width), 100% - var(--gutter) * 2);
+    grid-template-columns: 1fr 2fr;
+    padding-block: clamp(84px, 12svh, 150px);
+    scroll-margin-top: 20px;
+  }
+  .compact h2 {
+    font-family: var(--display);
+    font-size: calc(34px * var(--heading-scale));
+    font-weight: var(--heading-weight);
+    letter-spacing: var(--heading-tracking);
+    font-variation-settings: var(--heading-axis);
+  }
+  .compact summary {
+    padding-block: 22px;
+    font-size: clamp(17px, 1.2vw, 20px);
+    letter-spacing: -0.02em;
+  }
+  .compact summary::after {
+    width: 14px;
+    background-size:
+      100% 1.5px,
+      1.5px 100%;
+  }
+  .compact p {
+    font-family: var(--lead);
+    font-size: calc(16px * var(--lead-scale));
+    line-height: 1.55;
+    margin: -4px 0 24px;
+    letter-spacing: -0.01em;
+    max-width: 57ch;
+  }
+  @media (max-width: 790px) {
+    .compact {
+      width: min(540px, 100% - var(--gutter) * 2);
+      grid-template-columns: 1fr;
+      gap: 24px;
+      padding-block: 66px;
+    }
+    .compact h2 {
+      font-size: 26px;
+    }
+    .compact summary {
+      font-size: 16px;
+      padding-block: 18px;
+    }
+  }
+</style>

@@ -1,49 +1,54 @@
 ---
+import { GITHUB } from "../links";
 import Logotype from "./Logotype.astro";
-import { GET_TAPE, GITHUB } from "../links";
 ---
 
-<footer>
-  <div class="wrap">
-    <Logotype class="logo" ink="#f2f2f2" hub="#ff4a3d" />
-    <div class="links">
-      <a class="get" href={GET_TAPE.href} data-umami-event="get-tape" data-umami-event-place="footer">{GET_TAPE.label}</a>
-      <a href={GITHUB} data-umami-event="github" data-umami-event-place="footer">GitHub</a>
-      <span>MIT</span>
-    </div>
-  </div>
+<footer class="wrap">
+  <a class="brand" href="#top" aria-label="Tape, back to top">
+    <Logotype />
+  </a>
+  <nav aria-label="Footer">
+    <a href={GITHUB} data-umami-event="github" data-umami-event-place="footer">
+      GitHub
+    </a>
+    <a href={`${GITHUB}/blob/main/PRIVACY.md`}>Privacy</a>
+    <a href={`${GITHUB}/blob/main/LICENSE`}>MIT license</a>
+  </nav>
 </footer>
-
 <style>
-  footer {
-    background: var(--night);
-    border-top: 1px solid var(--night-line);
-  }
-  .wrap {
-    max-width: 1200px;
-    margin: 0 auto;
-    padding: 28px 24px;
+  footer,
+  nav,
+  a {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
+  }
+  footer {
     justify-content: space-between;
-    gap: 16px 32px;
+    padding-block: 26px 34px;
+    border-top: 1px solid var(--line);
+  }
+  nav {
+    gap: clamp(14px, 2.8vw, 32px);
+    color: var(--muted);
     font-size: 14px;
+    letter-spacing: -0.01em;
   }
-  .wrap :global(.logo) {
-    width: 88px;
-  }
-  .links {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px 28px;
-    color: var(--night-ink-3);
+  .brand {
+    font-size: 21px;
   }
   a {
-    color: var(--night-ink-3);
+    text-decoration: none;
+    min-height: 40px;
   }
-  a.get,
-  a:hover {
-    color: var(--night-ink);
+  nav a:hover {
+    text-decoration: underline;
+  }
+  @media (max-width: 440px) {
+    .brand {
+      font-size: 19px;
+    }
+    nav {
+      font-size: 12px;
+    }
   }
 </style>

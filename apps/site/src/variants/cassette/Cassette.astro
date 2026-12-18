@@ -1,0 +1,151 @@
+---
+import poster from "./cassette.webp?url";
+import film from "./cassette.mp4?url";
+import small from "./cassette-small.mp4?url";
+---
+
+<div class="art">
+  <img src={poster} alt="" width="1536" height="992" fetchpriority="high" />
+  <video
+    class="cassette"
+    aria-hidden="true"
+    width="1536"
+    height="992"
+    muted
+    playsinline
+    preload="none"
+    data-src={film}
+    data-small-src={small}
+  ></video>
+  <a href="#demo" data-demo aria-label="Watch the Tape demo"></a>
+</div>
+
+<script>
+  const film = document.querySelector<HTMLVideoElement>(".cassette")!;
+  const link = film.nextElementSibling!;
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const canHover = matchMedia("(hover: hover) and (pointer: fine)");
+  let visible = false;
+
+  // Play once on arrival and loop while the pointer is over the cassette.
+  function sync() {
+    if (!visible || document.hidden || still.matches) {
+      film.pause();
+    } else if (!film.ended || film.loop) {
+      if (!film.hasAttribute("src")) film.src = matchMedia("(max-width: 640px)").matches ? film.dataset.smallSrc! : film.dataset.src!;
+      film.play().catch(() => {
+        // The still stays visible when autoplay is blocked.
+      });
+    }
+  }
+
+  new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    sync();
+  }).observe(film);
+  film.addEventListener("playing", () => film.classList.add("ready"));
+  film.addEventListener("error", () => film.classList.remove("ready"));
+  still.addEventListener("change", sync);
+  document.addEventListener("visibilitychange", sync);
+  link.addEventListener("pointerenter", () => {
+    if (!canHover.matches) return;
+    film.loop = true;
+    sync();
+  });
+  link.addEventListener("pointerleave", () => {
+    film.loop = false;
+  });
+</script>
+
+<style>
+  .art {
+    position: absolute;
+    top: 50%;
+    width: 80.5%;
+    left: 34%;
+    transform: translateY(-51%);
+    mix-blend-mode: multiply;
+  }
+  .art::after {
+    content: "";
+    position: absolute;
+    inset: auto 13% 1% 23%;
+    height: 13%;
+    background: radial-gradient(closest-side, #37271a24, #36271d0d 48%, transparent);
+    filter: blur(11px);
+    transform: rotate(-6deg);
+    pointer-events: none;
+  }
+  img,
+  video {
+    display: block;
+    width: 100%;
+    height: auto;
+    pointer-events: none;
+  }
+  video {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+  }
+  video.ready {
+    opacity: 1;
+  }
+  a {
+    position: absolute;
+    inset: 20% 22% 30% 26%;
+    transform: rotate(-14deg);
+    border-radius: 5%;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    a {
+      cursor:
+        url("./play.svg") 29 29,
+        pointer;
+    }
+  }
+  @media (min-aspect-ratio: 1.65) and (min-width: 1000px) {
+    .art {
+      width: 75%;
+      left: 37%;
+    }
+  }
+  @media (min-aspect-ratio: 2) and (min-width: 1000px) {
+    .art {
+      width: 70%;
+      left: 42%;
+    }
+  }
+  @media (min-width: 641px) and (max-height: 520px) {
+    .art {
+      width: 62%;
+      left: 49%;
+      top: 51%;
+    }
+  }
+  @media (max-width: 640px), (max-width: 1024px) and (max-aspect-ratio: 0.9) {
+    .art {
+      position: relative;
+      top: auto;
+      width: clamp(102%, 83svh, 131%);
+      left: auto;
+      align-self: end;
+      margin-right: -8%;
+      transform: none;
+    }
+  }
+  @media (max-width: 519px) {
+    .art {
+      width: 136%;
+      left: -10%;
+      margin-right: 0;
+      align-self: start;
+    }
+  }
+  @media (max-height: 740px) and (max-width: 519px) {
+    .art {
+      width: 124%;
+      left: -6%;
+    }
+  }
+</style>

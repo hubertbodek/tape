@@ -1,0 +1,239 @@
+---
+import seek from "../demo-seek.webp?url";
+---
+
+<div class="transport wrap">
+  <a class="play" href="#demo" data-demo>
+    <span>
+      <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22" aria-hidden="true">
+        <path d="M6 4.65A1.6 1.6 0 0 1 8.44 3.3l12 7.35a1.6 1.6 0 0 1 0 2.7l-12 7.35A1.6 1.6 0 0 1 6 19.35Z" />
+      </svg>
+    </span>
+    Play demo
+  </a>
+  <div class="track" style={`--frames: url("${seek}")`}>
+    <span class="wave"></span>
+    <span class="head"></span>
+    <input
+      hidden
+      type="range"
+      min="0"
+      max="24"
+      value="0"
+      step="0.1"
+      aria-label="Seek in the demo"
+      aria-controls="demo"
+      aria-valuetext="00:00 of 00:24"
+      aria-describedby="seek-help"
+    />
+    <span hidden id="seek-help">
+      Use the arrow keys to seek. Press Enter or Space to play from that point.
+    </span>
+    <span class="preview" aria-hidden="true">
+      <span class="mono"></span>
+    </span>
+  </div>
+  <span class="time mono">
+    <span>
+      <span id="elapsed">00:00</span> /{" "}
+    </span>
+    00:24
+  </span>
+  <a class="expand" href="#demo" data-demo data-full aria-label="Play demo in full screen">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+      <path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" />
+    </svg>
+  </a>
+</div>
+
+<style>
+  .transport,
+  .play,
+  .expand,
+  .track {
+    display: flex;
+    align-items: center;
+  }
+  .transport {
+    padding-block: clamp(24px, 3.8svh, 58px);
+    gap: clamp(24px, 2.5vw, 46px);
+  }
+  .play {
+    gap: 16px;
+    font-weight: 550;
+    font-size: 17px;
+    letter-spacing: -0.03em;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .play span {
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    color: #fff;
+    background: var(--record);
+    transition: background-color 160ms ease;
+  }
+  .track {
+    --played: 0%;
+    flex: 1;
+    position: relative;
+    height: 64px;
+  }
+  .track input {
+    position: absolute;
+    margin: 0;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+    touch-action: pan-y;
+  }
+  .track:has(input:focus-visible) {
+    outline: 3px solid #2966de;
+    outline-offset: 4px;
+  }
+  /* The same audio envelope, sampled through evenly spaced slits at every viewport width. */
+  .wave {
+    width: 100%;
+    height: 48px;
+    background: linear-gradient(to right, var(--record) var(--played), #565651 var(--played));
+    mask:
+      url("./demo-wave.svg") center / 100% 100% no-repeat,
+      repeating-linear-gradient(to right, #000 0 2px, transparent 2px 4px);
+    mask-composite: intersect;
+  }
+  .head {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    width: 2px;
+    background: var(--record);
+    left: var(--played);
+  }
+  .head::before {
+    content: "";
+    position: absolute;
+    left: -4px;
+    top: 0;
+    background: var(--record);
+    width: 10px;
+    height: 9px;
+    clip-path: polygon(0 0, 100% 0, 100% 54%, 50% 100%, 0 54%);
+  }
+  .preview {
+    position: absolute;
+    left: var(--position);
+    bottom: calc(100% + 10px);
+    width: clamp(128px, 14vw, 200px);
+    aspect-ratio: 16/9;
+    border-radius: 10px;
+    background-color: var(--ink);
+    background-size: 600% 400%;
+    box-shadow: 0 6px 24px #0002;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateX(-50%);
+    transition: opacity 125ms var(--ease-out);
+  }
+  .preview .mono {
+    position: absolute;
+    bottom: 6px;
+    right: 6px;
+    color: white;
+    background: #10100ede;
+    border-radius: 4px;
+    font-size: 11px;
+    padding: 2px 5px;
+  }
+  .track[data-preview] .preview {
+    background-image: var(--frames);
+    opacity: 1;
+  }
+  .track[data-preview]::after {
+    content: "";
+    position: absolute;
+    left: var(--position);
+    width: 1px;
+    height: 100%;
+    background: var(--ink);
+    pointer-events: none;
+  }
+  .time {
+    font-size: 14px;
+    color: var(--muted);
+    letter-spacing: -0.025em;
+    white-space: nowrap;
+  }
+  #elapsed {
+    color: var(--ink);
+  }
+  .expand {
+    min-height: 44px;
+    padding: 8px;
+    margin-right: -8px;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .play:hover span {
+      background: var(--ink);
+    }
+    .expand:hover {
+      color: var(--record);
+    }
+  }
+  @media (min-width: 1000px) and (min-aspect-ratio: 1.65) {
+    .transport {
+      padding-block: 2.35svh;
+    }
+  }
+  @media (min-width: 1000px) and (min-aspect-ratio: 2) {
+    .transport {
+      padding-block: 1.5svh;
+    }
+  }
+  @media (max-width: 1024px) and (max-aspect-ratio: 0.9) {
+    .transport {
+      padding-block: 2svh;
+    }
+  }
+  @media (max-width: 750px), (max-height: 520px) {
+    .transport {
+      gap: 16px;
+      padding-block: 16px 22px;
+    }
+    .play {
+      font-size: 15px;
+      gap: 10px;
+    }
+    .play span {
+      width: 42px;
+      height: 42px;
+    }
+    .play svg {
+      width: 18px;
+    }
+    .time {
+      font-size: 12px;
+    }
+    .time > span {
+      display: none;
+    }
+    .track {
+      height: 44px;
+    }
+    .wave {
+      height: 36px;
+    }
+    .expand {
+      display: none;
+    }
+  }
+  @media (max-height: 600px) {
+    .transport {
+      padding-block: 5px 2.6svh;
+    }
+  }
+</style>

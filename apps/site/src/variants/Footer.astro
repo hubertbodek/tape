@@ -1,0 +1,61 @@
+---
+import Logotype from "./Logotype.astro";
+import GetTape from "../components/GetTape.astro";
+import { GITHUB } from "../links";
+---
+
+<footer class="wrap">
+  <a href="#top" aria-label="Back to top">
+    <Logotype class="logo" ink="currentColor" hub="var(--record)" />
+  </a>
+  <nav aria-label="Footer">
+    <a href={GITHUB} data-umami-event="github" data-umami-event-place="footer">
+      GitHub
+    </a>
+    <a href={`${GITHUB}/blob/main/PRIVACY.md`}>Privacy</a>
+    <a href={`${GITHUB}/blob/main/LICENSE`}>MIT license</a>
+  </nav>
+  <GetTape place="footer" />
+</footer>
+
+<style>
+  footer,
+  nav {
+    display: flex;
+    align-items: center;
+  }
+  footer {
+    gap: 18px 4vw;
+    padding-block: 42px;
+    border-top: 1px solid var(--line);
+  }
+  footer :global(.logo) {
+    width: clamp(80px, 7.8vw, 123px);
+  }
+  nav {
+    margin-left: auto;
+    gap: clamp(22px, 2.4vw, 42px);
+    font-weight: 500;
+    letter-spacing: -0.025em;
+    font-size: clamp(14px, 1.12vw, 18px);
+  }
+  nav a {
+    padding-block: 12px;
+    text-decoration: none;
+  }
+  nav a:hover {
+    text-decoration: underline;
+  }
+  @media (max-width: 700px) {
+    footer {
+      padding-block: 30px;
+      flex-wrap: wrap;
+      justify-content: space-between;
+    }
+    nav {
+      order: 1;
+      width: 100%;
+      justify-content: space-between;
+    }
+  }
+</style>

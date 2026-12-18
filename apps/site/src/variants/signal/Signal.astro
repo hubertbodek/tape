@@ -1,0 +1,296 @@
+---
+import Page from "../Page.astro";
+import Logotype from "../Logotype.astro";
+import GetTape from "../../components/GetTape.astro";
+import Play from "../../components/Play.astro";
+import Questions from "../../components/Questions.astro";
+import Chapters from "./Chapters.astro";
+import Ruler from "./Ruler.astro";
+import { GITHUB } from "../../links";
+const demo = `${import.meta.env.BASE_URL}demo.mp4`;
+---
+
+<Page title="Give your agent eyes" color="#070707">
+  <div class="hero">
+    <header class="wrap">
+      <a href="#top" aria-label="Tape home">
+        <Logotype ink="currentColor" hub="var(--record)" class="logo" />
+      </a>
+      <nav aria-label="Main">
+        <a href="#how">How it works</a>
+        <a href="#faq">FAQ</a>
+        <a class="source" href={GITHUB}>
+          GitHub{" "}
+          <svg width="15" height="15" viewBox="0 0 16 16" stroke="currentColor" fill="none" stroke-width="1.7" aria-hidden="true">
+            <path d="M3 13 13 3M3.5 3H13v9.5" />
+          </svg>
+        </a>
+      </nav>
+      <GetTape place="hero" />
+    </header>
+    <div class="intro">
+      <h1>Give your agent eyes.</h1>
+      <p>
+        Record your screen, voice, and browser activity. <br />
+        Paste one link into your coding agent.
+      </p>
+    </div>
+    <div class="field">
+      <canvas id="signal" aria-hidden="true" hidden></canvas>
+      <button class="motion-toggle" type="button" aria-label="Pause motion" hidden>
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 16 16"
+          stroke="currentColor"
+          stroke-width="2.1"
+          stroke-linecap="round"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path d="M5 3V13M11 3V13" />
+        </svg>
+        <Play />
+        Motion
+      </button>
+      <a class="watch" href={demo} data-play="0" aria-haspopup="dialog">
+        <span>
+          <Play />
+        </span>
+        <div>
+          Play demo <small class="mono">00:24</small>
+        </div>
+      </a>
+    </div>
+    <Ruler />
+  </div>
+  <Chapters />
+  <Questions />
+</Page>
+<script>
+  import "./wave";
+</script>
+<style is:global>
+  :root {
+    color-scheme: dark;
+    --paper: #070707;
+    --ink: #faf9f7;
+    --graphite: #b7b7b9;
+    --line: #333;
+    --record: #ff551d;
+    --gutter: clamp(24px, 4.65vw, 100px);
+  }
+  html :is(footer, header) a[data-umami-event="get-tape"] {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  header .logo {
+    width: clamp(88px, 7vw, 154px);
+  }
+  html :focus-visible {
+    outline-color: #ff763e;
+  }
+</style>
+<style>
+  .hero {
+    position: relative;
+    min-height: max(650px, 100svh);
+    display: flex;
+    flex-direction: column;
+    text-align: center;
+    overflow: clip;
+  }
+  header,
+  nav,
+  nav a {
+    display: flex;
+    align-items: center;
+  }
+  header {
+    gap: clamp(28px, 3.5vw, 72px);
+    padding-block: clamp(24px, 3.8svh, 64px);
+  }
+  header :global(a:last-child[data-umami-event]) {
+    font-size: clamp(15px, 1.12vw, 22px);
+    min-height: clamp(44px, 5.25svh, 62px);
+    padding-inline: 1.28em;
+  }
+  header :global(a:last-child[data-umami-event] svg) {
+    width: 1.1em;
+  }
+  nav {
+    margin-left: auto;
+    gap: clamp(26px, 2.7vw, 48px);
+  }
+  nav a {
+    font-size: clamp(15px, 1.09vw, 23px);
+    font-weight: 475;
+    letter-spacing: -0.025em;
+    gap: 7px;
+    color: #e4e3e1;
+    text-decoration: none;
+    padding-block: 10px;
+  }
+  .intro {
+    padding: clamp(34px, 6svh, 100px) var(--gutter) 0;
+    z-index: 1;
+  }
+  h1 {
+    font-size: min(8.32vw, 13.7svh, 190px);
+    font-weight: 525;
+    letter-spacing: -0.061em;
+    line-height: 1;
+    margin-left: -0.04em;
+  }
+  p {
+    color: #b4b4b5;
+    margin-top: clamp(20px, 2.9svh, 45px);
+    letter-spacing: -0.03em;
+    font-weight: 420;
+    line-height: 1.39;
+    font-size: clamp(18px, min(1.6vw, 2.8svh), 35px);
+  }
+  .field {
+    flex: 1;
+    min-height: 290px;
+    position: relative;
+    display: grid;
+    place-items: center;
+  }
+  canvas {
+    position: absolute;
+    inset: -6% 0;
+    width: 100%;
+    height: 112%;
+  }
+  .watch {
+    position: relative;
+    text-decoration: none;
+    border-radius: 100%;
+  }
+  .watch span {
+    display: grid;
+    place-items: center;
+    width: clamp(85px, min(7.7vw, 12.5svh), 170px);
+    aspect-ratio: 1;
+    background: linear-gradient(to bottom, #272525, #0c0b0b 85%);
+    box-shadow:
+      inset 0 1px 2px #ffffff38,
+      0 0 0 1px #ffffff42,
+      0 0 0 9px #08070899,
+      0 0 60px #7f1f0a6b;
+    border-radius: 50%;
+  }
+  .watch span :global(svg) {
+    width: 38%;
+    height: auto;
+  }
+  .watch div {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    top: calc(100% + 28px);
+    display: flex;
+    gap: 13px;
+    align-items: center;
+    white-space: nowrap;
+    font-size: clamp(16px, 1.3vw, 26px);
+    letter-spacing: -0.025em;
+    font-weight: 500;
+  }
+  small {
+    font-size: 0.72em;
+    color: var(--graphite);
+  }
+  .field::before {
+    content: "";
+    position: absolute;
+    inset: -6% 0;
+    background: url("./ribbon.webp") center / 100% 100% no-repeat;
+  }
+  .motion-toggle:not([hidden]) {
+    display: flex;
+    align-items: center;
+    position: absolute;
+    bottom: 16px;
+    right: calc(var(--gutter) - 12px);
+    gap: 7px;
+    padding: 11px 12px;
+    font-size: 13px;
+    letter-spacing: -0.02em;
+    color: #ccc;
+    border-radius: 50px;
+    background: #07070790;
+    z-index: 1;
+  }
+  .motion-toggle[aria-label^="Pause"] :global(svg:last-of-type),
+  .motion-toggle[aria-label^="Resume"] :global(svg:first-of-type) {
+    display: none;
+  }
+  .motion-toggle :global(svg) {
+    width: 15px;
+    height: 15px;
+  }
+  @media (max-aspect-ratio: 1/1) {
+    .field::before {
+      background-image: url("./ribbon-portrait.webp");
+    }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    nav a:hover {
+      color: white;
+      text-decoration: underline;
+    }
+    .motion-toggle:hover {
+      color: white;
+    }
+    header :global(a:last-child[data-umami-event]:hover) {
+      background: #ebe9e5;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .watch span {
+      transition: transform 250ms var(--ease-out);
+    }
+    .watch:active span {
+      transform: scale(0.94);
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .watch:hover:not(:active) span {
+        transform: scale(1.07);
+      }
+    }
+  }
+  @media (max-width: 720px) {
+    header {
+      justify-content: space-between;
+      gap: 8px;
+      padding-block: 23px;
+    }
+    header :global(a:last-child[data-umami-event]) {
+      font-size: 14px;
+      padding-inline: 1.04em;
+    }
+    header :global(.logo) {
+      width: 78px;
+    }
+    nav {
+      display: none;
+    }
+    h1 {
+      font-size: 16vw;
+      line-height: 0.97;
+      text-wrap: balance;
+    }
+    p {
+      font-size: clamp(16px, 4.7vw, 21px);
+      text-wrap: balance;
+    }
+    p br {
+      display: none;
+    }
+    .intro {
+      padding-top: 5svh;
+    }
+  }
+</style>

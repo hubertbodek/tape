@@ -1,0 +1,205 @@
+---
+import seek from "../demo-seek.webp?url";
+const labels = Array.from({ length: 7 }, (_, i) => String(i * 4).padStart(2, "0"));
+---
+
+<div class="ruler wrap" style={`--frames:url("${seek}")`}>
+  <div class="numbers mono" aria-hidden="true">
+    {labels.map((n) => (
+      <span>00:{n}</span>
+    ))}
+  </div>
+  <div class="track" aria-hidden="true"></div>
+  <div class="preview" aria-hidden="true">
+    <span class="mono"></span>
+  </div>
+  <input
+    type="range"
+    min="0"
+    max="23.9"
+    step="0.1"
+    value="0"
+    aria-label="Seek in the demo"
+    aria-controls="demo"
+    aria-describedby="hint"
+    aria-valuetext="00:00 of 00:24"
+  />
+  <span id="hint" hidden>
+    Use the arrow keys to seek. Press Enter or Space to play from that point.
+  </span>
+</div>
+
+<script>
+  const ruler = document.querySelector<HTMLElement>(".ruler")!;
+  const seek = ruler.querySelector("input")!;
+  const preview = ruler.querySelector<HTMLElement>(".preview")!;
+  const time = preview.querySelector("span")!;
+  const watch = document.querySelector<HTMLAnchorElement>(".watch")!;
+  const clock = (s: number) => "00:" + Math.floor(s).toString().padStart(2, "0");
+
+  function show(seconds: number) {
+    const s = Math.min(23, Math.floor(seconds));
+    ruler.style.setProperty("--position", `${(seconds / 24) * 100}%`);
+    preview.style.backgroundPosition = `${(s % 6) * 20}% ${(Math.floor(s / 6) * 100) / 3}%`;
+    time.textContent = clock(s);
+    ruler.dataset.preview = "";
+  }
+
+  function hide() {
+    delete ruler.dataset.preview;
+  }
+
+  function choose() {
+    const s = seek.valueAsNumber;
+    watch.dataset.play = String(s);
+    seek.setAttribute("aria-valuetext", `${clock(s)} of 00:24`);
+    ruler.style.setProperty("--played", `${(s / 24) * 100}%`);
+  }
+
+  function play() {
+    choose();
+    watch.click();
+    hide();
+  }
+
+  let previous: number | undefined;
+  seek.addEventListener("pointermove", (event) => {
+    if (previous === undefined && event.pointerType === "mouse") show((24 * event.offsetX) / seek.clientWidth);
+  });
+  seek.addEventListener("pointerleave", hide);
+  seek.addEventListener("blur", hide);
+  seek.addEventListener("pointerdown", (event) => {
+    if (event.isPrimary && event.button === 0) previous = seek.valueAsNumber;
+  });
+  seek.addEventListener("pointerup", () => {
+    if (previous === undefined) return;
+    previous = undefined;
+    play();
+  });
+  seek.addEventListener("pointercancel", () => {
+    if (previous === undefined) return;
+    seek.valueAsNumber = previous;
+    previous = undefined;
+    choose();
+    hide();
+  });
+  seek.addEventListener("input", () => {
+    choose();
+    show(seek.valueAsNumber);
+  });
+  seek.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      play();
+    }
+  });
+</script>
+
+<style>
+  .ruler {
+    --played: 0%;
+    --position: 0%;
+    --preview: min(42vw, 208px);
+    position: relative;
+    display: grid;
+    gap: 10px;
+    margin-block: 0 clamp(24px, 4.65svh, 75px);
+    color: #a0a0a2;
+    user-select: none;
+  }
+  .numbers {
+    display: flex;
+    justify-content: space-between;
+    font-size: clamp(11px, 0.86vw, 18px);
+    letter-spacing: -0.03em;
+  }
+  .numbers span {
+    width: 0;
+    display: flex;
+    justify-content: center;
+  }
+  .track {
+    position: relative;
+    height: clamp(20px, 2.95svh, 46px);
+  }
+  .track::before {
+    content: "";
+    position: absolute;
+    inset: 0 -1px 0 0;
+    background:
+      linear-gradient(to right, #c0c0c0 1px, transparent 1px) left bottom / calc((100% - 1px) / 24) 92% repeat-x,
+      linear-gradient(to right, #747475 1px, transparent 1px) left bottom / calc((100% - 1px) / 96) 52% repeat-x;
+  }
+  .track::after {
+    content: "";
+    position: absolute;
+    top: -2px;
+    bottom: -2px;
+    width: 3px;
+    left: var(--played);
+    border-radius: 4px;
+    transform: translateX(-1px);
+    background: var(--record);
+    box-shadow: 0 0 12px #fa4c28a8;
+  }
+  input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .ruler:has(input:focus-visible) {
+    outline: 2px solid #ff763e;
+    outline-offset: 8px;
+  }
+  .preview {
+    position: absolute;
+    bottom: calc(100% + 18px);
+    left: clamp(var(--preview) / 2, var(--position), 100% - var(--preview) / 2);
+    width: var(--preview);
+    aspect-ratio: 16/9;
+    transform: translateX(-50%);
+    background: #101010 var(--frames) no-repeat 0 0/600% 400%;
+    box-shadow:
+      0 3px 25px #000b,
+      0 0 0 1px #ffffff42;
+    border-radius: 8px;
+    pointer-events: none;
+    opacity: 0;
+    z-index: 1;
+  }
+  .preview span {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    color: white;
+    background: #111e;
+    padding: 3px 6px;
+    border-radius: 5px;
+    font-size: 11px;
+  }
+  [data-preview] .preview {
+    opacity: 1;
+  }
+  [data-preview] .track::after {
+    left: var(--position);
+  }
+  @media (max-width: 640px) {
+    .numbers span:nth-child(even) {
+      display: none;
+    }
+    .track::before {
+      background-size:
+        calc((100% - 1px) / 12) 92%,
+        calc((100% - 1px) / 48) 52%;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .preview {
+      transition: opacity 140ms ease;
+    }
+  }
+</style>

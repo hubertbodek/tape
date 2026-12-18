@@ -1,11 +1,9 @@
 export const GITHUB = "https://github.com/hubertbodek/tape";
 
-// Until the release workflow (#19) publishes a DMG, the button sends people to the README's install steps.
-// Once it does: { label: "Download for macOS", href: `${GITHUB}/releases/latest`, icon: "M12 4v12M6 11l6 6 6-6M5 20h14" }.
+// The install section covers both the DMG and building from source.
 export const GET_TAPE = {
-  label: "Get Tape on GitHub",
+  label: "Get Tape for Mac",
   href: `${GITHUB}#install`,
-  icon: "M5 12h14M13 6l6 6-6 6",
 };
 
 // Umami Cloud counts page views and clicks on the links below, without cookies (PRIVACY.md → The Tape website).
