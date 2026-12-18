@@ -28,16 +28,9 @@ macOS app (Swift)        ──HTTP──▶  daemon (Node, :47823)  ◀──We
 
 Requires macOS 15 or newer on Apple silicon.
 
-1. Download `Tape-<version>.dmg` from [Releases](https://github.com/hubertbodek/tape/releases) (or [install from source](#install-from-source) if no release is published yet). To verify a DMG, download `SHA256SUMS` next to it and run `shasum -a 256 --ignore-missing -c SHA256SUMS` in that folder; it must print `Tape-<version>.dmg: OK`.
+1. Download the DMG from [hubertbodek.github.io/tape](https://hubertbodek.github.io/tape/) or `Tape-<version>.dmg` from [Releases](https://github.com/hubertbodek/tape/releases). To verify it, download `SHA256SUMS` next to it and run `shasum -a 256 --ignore-missing -c SHA256SUMS` in that folder; it must print `Tape-<version>.dmg: OK`.
 2. Open the DMG and drag **Tape** onto **Applications**.
-3. Open Tape from Applications. Tape is signed with a self-signed certificate, not an Apple Developer ID yet, so macOS stops it with `"Tape" Not Opened`. Press **Done**.
-   <!-- Screenshot to add (needs a real Gatekeeper prompt): the "Tape" Not Opened dialog. -->
-4. Open **System Settings → Privacy & Security**, scroll to **Security**, and press **Open Anyway** next to `"Tape" was blocked to protect your Mac`.
-   <!-- Screenshot to add (needs a real Gatekeeper prompt): Privacy & Security with the Open Anyway button. -->
-5. macOS asks once more: confirm opening Tape and enter your password or use Touch ID. Tape appears in the menu bar.
-   <!-- Screenshot to add (needs a real Gatekeeper prompt): the confirmation dialog. -->
-
-Instead of steps 3 to 5, in Terminal: `xattr -dr com.apple.quarantine /Applications/Tape.app`, then open Tape.
+3. Open Tape from Applications. Tape is signed with an Apple Developer ID and notarized by Apple, so macOS opens it after one confirmation. Tape appears in the menu bar.
 
 ### First-run setup
 
@@ -55,7 +48,7 @@ To check setup later, open menu bar → **Doctor…** (`tape://doctor`, or `http
 
 ### Updating
 
-Quit Tape, drag the new version onto Applications and replace the old one, then allow it once more with **Open Anyway**. Every release is signed with the same certificate, so Microphone and Screen Recording permissions stay. Changes are in [CHANGELOG.md](CHANGELOG.md).
+Tape checks for updates once a day and installs them when you agree (menu bar → **Check for Updates…** checks at once). You can also drag a newer DMG's Tape onto Applications. Every release is signed with the same Developer ID, so Microphone and Screen Recording permissions stay. Changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ### Install from source
 

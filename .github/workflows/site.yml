@@ -1,7 +1,10 @@
 name: Site
 
 # Builds apps/site on every pull request that touches it, and deploys it to GitHub Pages from main.
+# Publishing a release deploys main again, so the download button points at the new DMG.
 on:
+  release:
+    types: [published]
   pull_request:
     paths: ["apps/site/**", "bun.lock", ".github/workflows/site.yml"]
   push:
@@ -18,7 +21,20 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # A release event runs on the tag, which the github-pages environment does not deploy from: start a
+  # deploy of main instead. GITHUB_TOKEN may trigger workflow_dispatch.
+  redeploy:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   build:
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -35,6 +51,8 @@ jobs:
       - run: bun run --cwd apps/site typecheck
       - run: bun run --cwd apps/site build
         env:
+          # src/release.ts reads the latest release for the download button.
+          GITHUB_TOKEN: ${{ github.token }}
           SITE_URL: ${{ steps.pages.outputs.origin }}
           BASE_PATH: ${{ steps.pages.outputs.base_path }}
       - if: github.ref == 'refs/heads/main'
