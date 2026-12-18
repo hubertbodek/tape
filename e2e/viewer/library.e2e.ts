@@ -157,7 +157,9 @@ describe("library search", () => {
     await app.open("/?data=demo");
     await screen.getByRole("searchbox", SEARCH).fill("500");
 
-    await hitsOf(screen, "Checkout fails on save").getByRole("link", /Save failed: 500/).tap();
+    await hitsOf(screen, "Checkout fails on save")
+      .getByRole("link", /Save failed: 500/)
+      .tap();
 
     await expect(browser).toHaveURL("/r/k3x9demo?event=5&data=demo");
     await expect(
