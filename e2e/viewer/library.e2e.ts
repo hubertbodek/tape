@@ -1,6 +1,6 @@
 // The library on fixture data: what each dataset shows, and the worst case at the narrowest phone width.
 import { describe, test } from "@e2e-dev/web";
-import { expect } from "e2e";
+import { expect, type Screen } from "e2e";
 import { overflow } from "./layout.ts";
 
 describe("library", () => {
@@ -15,45 +15,13 @@ describe("library", () => {
     ]);
   });
 
-  test("search narrows the library to the matches", async ({ app, screen }) => {
+  test("search narrows the library to the matches", async ({ app, browser, screen }) => {
     await app.open("/?data=demo");
 
     await screen.getByRole("searchbox", "Search recordings").fill("redirect");
 
-    await expect(screen.getByRole("main").getByRole("link")).toHaveText(["Login redirect loop"]);
-  });
-
-  test("a search result shows and opens the moment that matched", async ({ app, browser, screen }) => {
-    await app.open("/?data=demo");
-    await screen.getByRole("searchbox", "Search recordings").fill("nothing happens");
-    await screen
-      .getByText(/I click save and nothing happens/)
-      .first()
-      .waitFor();
-
-    await screen.getByRole("link", "Checkout fails on save").tap();
-
-    await expect(browser).toHaveURL("/r/k3x9demo?at=9000&data=demo");
-  });
-
-  test("a search with no match says so", async ({ app, screen }) => {
-    await app.open("/?data=demo");
-
-    await screen.getByRole("searchbox", "Search recordings").fill("zzzqqq");
-
-    await expect(screen.getByText("No recordings match “zzzqqq”.")).toBeVisible();
-    await expect(screen.getByRole("main").getByRole("link")).toHaveCount(0);
-  });
-
-  test("Escape in the search brings the whole library back", async ({ app, screen }) => {
-    await app.open("/?data=demo");
-    const search = screen.getByRole("searchbox", "Search recordings");
-    await search.fill("redirect");
-    await screen.getByText("Matched by text.").waitFor();
-
-    await search.press("Escape");
-
-    await expect(screen.getByRole("main").getByRole("link")).toHaveCount(3);
+    await expect(browser.locator("[data-result]")).toHaveCount(1);
+    await expect(browser.locator("[data-result]")).toContainText("Login redirect loop");
   });
 
   test("an empty library says how to record", async ({ app, screen }) => {
@@ -152,5 +120,145 @@ describe("library", () => {
     const dialog = screen.getByRole("dialog", "Local AI titles");
     await expect(dialog.getByRole("button", "Copy prompt")).toBeVisible();
     await expect(dialog).toContainText(/public weights only/i);
+  });
+});
+
+// Search on the demo recording: a save that fails twice at 0:10 (a request, then a console error) and a terminal on
+// screen. Each hit is its own row with its own ref.
+describe("library search", () => {
+  const SEARCH = "Search recordings";
+  const hitsOf = (screen: Screen, title: string) => screen.getByRole("list", `Matches in ${title}`).getByRole("listitem");
+
+  test("lists each hit with its time, source and exact anchor", async ({ app, screen }) => {
+    await app.open("/?data=demo");
+
+    await screen.getByRole("searchbox", SEARCH).fill("500");
+
+    await expect(hitsOf(screen, "Checkout fails on save")).toHaveText([
+      /^0:10\s*Fetch\s*POST shop\.example\.com\/api\/save → 500\s*#4/,
+      /^0:10\s*Error\s*Save failed: 500\s*#5/,
+    ]);
+    await expect(screen.getByRole("button", "Copy tape://1#4")).toBeVisible();
+    await expect(screen.getByRole("button", "Copy tape://1#5")).toBeVisible();
+  });
+
+  test("text on screen links to its moment", async ({ app, screen }) => {
+    await app.open("/?data=demo");
+
+    await screen.getByRole("searchbox", SEARCH).fill("ECONNREFUSED");
+
+    await expect(hitsOf(screen, "Checkout fails on save")).toHaveText([
+      /^0:11\s*Screen\s*Error: connect ECONNREFUSED 127\.0\.0\.1:5432\s*@0:11/,
+    ]);
+    await expect(screen.getByRole("button", "Copy tape://1/@0:11")).toBeVisible();
+  });
+
+  test("a hit opens the recording with its event expanded", async ({ app, browser, screen }) => {
+    await app.open("/?data=demo");
+    await screen.getByRole("searchbox", SEARCH).fill("500");
+
+    await hitsOf(screen, "Checkout fails on save").getByRole("link", /Save failed: 500/).tap();
+
+    await expect(browser).toHaveURL("/r/k3x9demo?event=5&data=demo");
+    await expect(
+      browser.locator("[data-event='console']").filter({ hasText: "Save failed: 500" }).getByRole("button").first(),
+    ).toHaveAttribute("aria-expanded", "true");
+  });
+
+  test("Copy on a hit copies its exact ref", async ({ app, browser, screen }) => {
+    // The viewer suite has no clipboard permission: keep what the page writes.
+    await browser.addInitScript(() => {
+      navigator.clipboard.writeText = async (text: string) => {
+        (window as unknown as { copied: string }).copied = text;
+      };
+    });
+    await app.open("/?data=demo");
+    await screen.getByRole("searchbox", SEARCH).fill("500");
+
+    await screen.getByRole("button", "Copy tape://1#4").tap();
+
+    await expect.poll(() => browser.evaluate(() => (window as unknown as { copied?: string }).copied ?? null)).toBe("tape://1#4");
+  });
+
+  test("Enter opens the first hit", async ({ app, browser, screen }) => {
+    await app.open("/?data=demo");
+    const search = screen.getByRole("searchbox", SEARCH);
+    await search.fill("500");
+    await screen.getByRole("button", "Copy tape://1#5").waitFor();
+
+    await search.press("Enter");
+
+    await expect(browser).toHaveURL("/r/k3x9demo?event=4&data=demo");
+  });
+
+  test("a title match links to the whole recording", async ({ app, screen }) => {
+    await app.open("/?data=demo");
+
+    await screen.getByRole("searchbox", SEARCH).fill("redirect");
+
+    await expect(hitsOf(screen, "Login redirect loop")).toHaveText([/^Title\s*Login redirect loop\s*tape:\/\/2/]);
+    await expect(hitsOf(screen, "Login redirect loop").getByRole("link")).toHaveAttribute("href", "/r/m2p7demo?data=demo");
+  });
+
+  test("shows three hits, then all of them", async ({ app, screen }) => {
+    await app.open("/?data=demo");
+    await screen.getByRole("searchbox", SEARCH).fill("save");
+    await hitsOf(screen, "Checkout fails on save").nth(2).waitFor();
+
+    await screen.getByRole("button", "Show all 6 matches").tap();
+
+    await expect(hitsOf(screen, "Checkout fails on save")).toHaveCount(6);
+  });
+
+  test("Back from a hit returns to the search at its scroll position", async ({ app, browser, screen }) => {
+    await app.open("/?data=huge");
+    await screen.getByRole("searchbox", SEARCH).fill("Recording 1");
+    const row = screen.getByRole("list", "Matches in Recording 150").getByRole("link");
+    // In view first, so the tap does not scroll: the position kept is the one read here.
+    await row.hover();
+    const y = await browser.evaluate(() => Math.round(window.scrollY));
+    if (y <= 0) throw new Error("the results do not scroll at this height");
+    await row.tap();
+    await browser.locator("video, [data-event]").first().waitFor();
+
+    await browser.evaluate(() => {
+      history.back();
+      return null;
+    });
+
+    await expect(screen.getByRole("searchbox", SEARCH)).toHaveValue("Recording 1");
+    await expect.poll(() => browser.evaluate(() => Math.round(window.scrollY))).toBe(y);
+  });
+
+  test("a search with no match offers to clear it", async ({ app, screen }) => {
+    await app.open("/?data=demo");
+    await screen.getByRole("searchbox", SEARCH).fill("zzzqqq");
+    await screen.getByText("No matches for “zzzqqq”").waitFor();
+
+    await screen.getByRole("button", "Clear search").tap();
+
+    await expect(screen.getByRole("searchbox", SEARCH)).toHaveValue("");
+    await expect(screen.getByRole("main").getByRole("link")).toHaveCount(3);
+  });
+
+  test("Escape in the search brings the whole library back", async ({ app, screen }) => {
+    await app.open("/?data=demo");
+    const search = screen.getByRole("searchbox", SEARCH);
+    await search.fill("redirect");
+    await screen.getByText("Matched by text.").waitFor();
+
+    await search.press("Escape");
+
+    await expect(screen.getByRole("main").getByRole("link")).toHaveCount(3);
+  });
+
+  test("a failed search keeps the query and offers Retry", async ({ app, screen }) => {
+    await app.open("/?data=demo");
+
+    await screen.getByRole("searchbox", SEARCH).fill("!busy");
+
+    await expect(screen.getByText("Search failed: the search index is busy")).toBeVisible();
+    await expect(screen.getByRole("button", "Retry")).toBeVisible();
+    await expect(screen.getByRole("searchbox", SEARCH)).toHaveValue("!busy");
   });
 });

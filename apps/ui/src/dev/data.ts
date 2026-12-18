@@ -1,8 +1,45 @@
 // Swaps the daemon for a fixture when the dev server is opened with `?data=<name>`. Never part of a production build:
 // api.ts imports this module only behind `import.meta.env.DEV`.
 import { recordingRef, viewerPathFor } from "@tape/daemon/refs";
-import type { api as realApi, AgentStatus, Recording } from "../api.ts";
+import { fold } from "@tape/daemon/search";
+import type { api as realApi, AgentStatus, IndexedEvent, OcrFrame, Recording, SearchHit, TranscriptSegment } from "../api.ts";
 import { DATASETS, demoSettings, fixtures, posters, setupOf, type Dataset } from "./fixtures.ts";
+
+const hostPath = (url: string) => {
+  try {
+    const u = new URL(url);
+    return u.host + u.pathname;
+  } catch {
+    return url;
+  }
+};
+
+/** The lines the daemon's index holds for a recording (core/search-index.ts), in its order: title, then by time. */
+function searchLines(
+  r: Recording,
+  transcript: TranscriptSegment[] = [],
+  events: IndexedEvent[] = [],
+  ocr: OcrFrame[] = [],
+): Array<{ ms: number; source: SearchHit["source"]; event?: number; snippet: string }> {
+  const lines: Array<{ ms: number; source: SearchHit["source"]; event?: number; snippet: string }> = [];
+  for (const s of transcript) lines.push({ ms: s.startMs, source: "voice", snippet: s.text });
+  for (const e of events) {
+    const line =
+      e.kind === "navigation" || e.kind === "tab"
+        ? { source: "page" as const, snippet: hostPath(e.url) }
+        : e.kind === "click" && e.text
+          ? { source: "click" as const, snippet: `Clicked "${e.text}"` }
+          : e.kind === "console" && (e.level === "error" || e.level === "warn")
+            ? { source: e.level === "error" ? ("error" as const) : ("warning" as const), snippet: e.message }
+            : e.kind === "network" && ((e.status ?? 0) >= 400 || e.error)
+              ? { source: "request" as const, snippet: `${e.method} ${hostPath(e.url)} → ${e.status ?? e.error}` }
+              : null;
+    if (line) lines.push({ ms: e.ms, event: e.index, ...line });
+  }
+  for (const frame of ocr) for (const text of frame.text.split("\n")) lines.push({ ms: frame.ms, source: "screen", snippet: text });
+  lines.sort((a, b) => a.ms - b.ms);
+  return r.title ? [{ ms: -1, source: "title", snippet: r.title }, ...lines] : lines;
+}
 
 export function datasetFromUrl(): Dataset | null {
   const name = new URLSearchParams(location.search).get("data");
@@ -28,24 +65,35 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
     },
     events: (id) => later(f.events[id] ?? []),
     transcript: (id) => later(f.transcript[id] ?? []),
-    // Fixtures have no index: a substring match on titles and voiceover, the daemon's fallback without one.
+    // Fixtures have no index: the daemon's substring scan over the lines it would index, each hit at its own event
+    // or moment. A query starting with "!" fails, to show the error state.
     search: (query) => {
-      const needle = query.trim().toLowerCase();
+      if (query.trim().startsWith("!")) return fail("the search index is busy");
+      const needle = fold(query.trim());
       const results = f.recordings.flatMap((r) => {
-        const seg = (f.transcript[r.id] ?? []).find((s) => s.text.toLowerCase().includes(needle));
-        if (!r.title?.toLowerCase().includes(needle) && !seg) return [];
-        const atMs = r.title?.toLowerCase().includes(needle) ? undefined : seg?.startMs;
+        const hits = searchLines(r, f.transcript[r.id], f.events[r.id], f.ocr?.[r.id])
+          .filter((l) => fold(l.snippet).includes(needle))
+          .map(({ ms, source, event, snippet }) => {
+            const anchor = event !== undefined ? { eventIndex: event } : ms >= 0 ? { atMs: ms } : {};
+            return {
+              source,
+              ...(ms >= 0 && { atMs: ms }),
+              ...(event !== undefined && { event }),
+              snippet,
+              ref: recordingRef(r, ms < 0 ? { slug: true } : anchor),
+              viewerPath: viewerPathFor(r.id, anchor),
+            };
+          });
+        if (!hits.length) return [];
         return [
           {
             id: r.id,
             ...(r.number !== undefined && { number: r.number }),
             ...(r.title && { title: r.title }),
             createdAt: r.createdAt,
-            ...(atMs !== undefined && { atMs }),
-            ref: recordingRef(r, atMs !== undefined ? { atMs } : { slug: true }),
-            viewerPath: viewerPathFor(r.id, { atMs }),
-            snippet: atMs !== undefined ? seg!.text : r.title!,
             match: "substring" as const,
+            hits: hits.slice(0, 50),
+            totalHits: hits.length,
           },
         ];
       });

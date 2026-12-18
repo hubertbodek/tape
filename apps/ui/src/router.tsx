@@ -121,6 +121,17 @@ export function navigate(to: string) {
   window.scrollTo(0, 0);
 }
 
+/**
+ * Sets one query parameter of the page on screen, in place: no navigation, no new history entry. The Library keeps
+ * its search there, so Back from a recording returns to it.
+ */
+export function replaceParam(name: string, value: string) {
+  const url = new URL(location.href);
+  if (value) url.searchParams.set(name, value);
+  else url.searchParams.delete(name);
+  history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+}
+
 function subscribe(onChange: () => void) {
   window.addEventListener("popstate", onChange);
   window.addEventListener("hashchange", onChange);

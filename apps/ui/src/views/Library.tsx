@@ -1,21 +1,24 @@
-import { PlugIcon, SparklesIcon, Trash2Icon } from "lucide-react";
-import { useState } from "react";
+import { formatTimeAnchor } from "@tape/daemon/refs";
+import { fold } from "@tape/daemon/search";
+import { PlugIcon, SearchIcon, SparklesIcon, Trash2Icon } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { api, type Recording } from "../api.ts";
+import { api, type Recording, type SearchHit, type SearchResponse, type SearchResult } from "../api.ts";
 import { TapeMark } from "../brand.tsx";
 import { CopyButton } from "../CopyButton.tsx";
 import { clock, count, language, when } from "../format.ts";
 import { Header, RecordButton } from "../Header.tsx";
 import { StatusBadge } from "../StatusBadge.tsx";
-import { useDeleteRecording, useHealth, useRecordings, useSettings, useSetupReport } from "../queries.ts";
-import { Link, navigate } from "../router.tsx";
+import { useDeleteRecording, useHealth, useRecordings, useSearch, useSettings, useSetupReport } from "../queries.ts";
+import { Link, navigate, replaceParam } from "../router.tsx";
 import { ConnectAgent } from "./ConnectAgent.tsx";
 import { LocalTitles } from "./LocalTitles.tsx";
 import { RetentionNotice } from "./Settings.tsx";
@@ -40,6 +43,18 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
   const setupPending = useSetupReport().isPending;
   const settingsPending = useSettings().isPending;
   const bannersPending = setupPending || settingsPending;
+  // The search lives in the URL (?q=), so Back from a recording opened from a hit returns to the same results.
+  const [query, setQueryState] = useState(() => new URLSearchParams(location.search).get("q") ?? "");
+  const setQuery = (q: string) => {
+    setQueryState(q);
+    replaceParam("q", q.trim() ? q : "");
+  };
+  const searching = query.trim().length > 0;
+  const settled = useDebounced(query, 200);
+  const search = useSearch(settled);
+  // The results on screen answer an earlier query while the next one is typed or loads.
+  const stale = search.isPlaceholderData || settled.trim() !== query.trim();
+  const found = list && search.data ? matchesIn(list, search.data) : [];
 
   const browsers = health?.extensions ?? [];
   const browserLine = browsers.length ? `Browser: ${browsers.map((e) => e.name).join(", ")}` : "No browser extension connected";
@@ -71,25 +86,6 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
         </p>
         <SetupBanner />
         <RetentionNotice />
-        {all && mixed && !bannersPending && (
-          // Pressed buttons, not tabs: they filter one list and there is no panel to switch.
-          <div role="group" aria-label="Show" data-testid="library-kind" className="mt-4 flex gap-1">
-            {KINDS.map((k) => (
-              <Button
-                key={k.id}
-                size="sm"
-                variant={kind === k.id ? "secondary" : "ghost"}
-                aria-pressed={kind === k.id}
-                onClick={() => setKind(k.id)}
-              >
-                {k.label}
-                <span className="text-muted-foreground">
-                  {count(k.id === "all" ? all.length : all.filter((r) => isScreenshot(r) === (k.id === "screenshot")).length)}
-                </span>
-              </Button>
-            ))}
-          </div>
-        )}
         {/* The banners sit above the list, so nothing renders under the heading until /api/setup and /api/settings
             have answered: skeletons drawn first would be pushed down by a banner. */}
         {bannersPending ? null : all && !all.length ? (
@@ -112,18 +108,275 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
             </EmptyHeader>
           </Empty>
         ) : (
-          <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-4">
-            {list ? list.map((r) => <RecordingCard key={r.id} r={r} />) : [0, 1, 2].map((i) => <CardSkeleton key={i} />)}
-            {list && !list.length && (
-              <p className="type-body-sm text-muted-foreground">No recordings yet: the library holds screenshots only.</p>
+          <>
+            {/* Drawn with the skeletons too: appearing with the cards would push them down. */}
+            <InputGroup className="mt-4 sm:max-w-md">
+              <InputGroupInput
+                type="search"
+                aria-label="Search recordings"
+                placeholder="Search what was said, shown or broken…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setQuery("");
+                  // The first hit on screen, once the results answer what is typed.
+                  const first = found[0]?.result.hits[0];
+                  if (e.key === "Enter" && !stale && first) navigate(first.viewerPath);
+                }}
+              />
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+            </InputGroup>
+            {all && mixed && (
+              // Pressed buttons, not tabs: they filter one list and there is no panel to switch.
+              <div role="group" aria-label="Show" data-testid="library-kind" className="mt-3 flex gap-1">
+                {KINDS.map((k) => (
+                  <Button
+                    key={k.id}
+                    size="sm"
+                    variant={kind === k.id ? "secondary" : "ghost"}
+                    aria-pressed={kind === k.id}
+                    onClick={() => setKind(k.id)}
+                  >
+                    {k.label}
+                    <span className="text-muted-foreground">
+                      {count(k.id === "all" ? all.length : all.filter((r) => isScreenshot(r) === (k.id === "screenshot")).length)}
+                    </span>
+                  </Button>
+                ))}
+              </div>
             )}
-          </div>
+            {list && searching ? (
+              <SearchResults
+                query={query}
+                data={search.data}
+                found={found}
+                stale={stale}
+                error={search.error}
+                onRetry={() => void search.refetch()}
+                onClear={() => setQuery("")}
+              />
+            ) : (
+              <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-4">
+                {list ? list.map((r) => <RecordingCard key={r.id} r={r} />) : [0, 1, 2].map((i) => <CardSkeleton key={i} />)}
+                {list && !list.length && (
+                  <p className="type-body-sm text-muted-foreground">No recordings yet: the library holds screenshots only.</p>
+                )}
+              </div>
+            )}
+          </>
         )}
       </main>
       <ConnectAgent open={connect} onClose={() => navigate("/")} />
       <LocalTitles open={titles} onClose={() => navigate("/")} />
     </>
   );
+}
+
+/** `value`, once it has stopped changing for `ms`: a search runs when typing pauses, not on every key. */
+function useDebounced<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
+
+type Match = { r: Recording; result: SearchResult };
+
+/** The results for recordings this list holds (the kind filter applies; one the list has not caught up with waits). */
+function matchesIn(list: Recording[], data: SearchResponse): Match[] {
+  const byId = new Map(list.map((r) => [r.id, r]));
+  return data.results.flatMap((result) => {
+    const r = byId.get(result.id);
+    return r && result.hits.length ? [{ r, result }] : [];
+  });
+}
+
+const SEARCH_MODE: Record<SearchResponse["mode"], (model?: string) => string> = {
+  hybrid: (model) => `Matched by meaning and keywords (${model}).`,
+  keyword: () => "Matched by keywords. To also match by meaning, install a local embedding model: ollama pull bge-m3",
+  substring: () => "Matched by text.",
+};
+
+function SearchResults({
+  query,
+  data,
+  found,
+  stale,
+  error,
+  onRetry,
+  onClear,
+}: {
+  query: string;
+  data?: SearchResponse;
+  found: Match[];
+  stale: boolean;
+  error: Error | null;
+  onRetry: () => void;
+  onClear: () => void;
+}) {
+  if (error)
+    return (
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <p className="type-body-sm text-destructive">Search failed: {error.message}</p>
+        <Button variant="outline" size="sm" onClick={onRetry}>
+          Retry
+        </Button>
+      </div>
+    );
+  if (!data) return null;
+  return (
+    <>
+      <p className="mt-2 type-body-sm text-muted-foreground" data-search-mode={data.mode}>
+        {SEARCH_MODE[data.mode](data.model)}
+      </p>
+      {found.length ? (
+        <div className="mt-3 flex flex-col gap-4">
+          {found.map(({ r, result }) => (
+            <SearchResultCard key={r.id} r={r} result={result} query={query} />
+          ))}
+        </div>
+      ) : stale ? null : (
+        <Empty className="mt-3 rounded-lg border bg-card py-10">
+          <EmptyHeader>
+            <EmptyTitle className="wrap-anywhere">No matches for “{query.trim()}”</EmptyTitle>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button variant="outline" size="sm" onClick={onClear}>
+              Clear search
+            </Button>
+          </EmptyContent>
+        </Empty>
+      )}
+    </>
+  );
+}
+
+/** A hit's source, as a word. Requests that failed read as Fetch, whatever loaded them. */
+const SOURCE_LABEL: Record<SearchHit["source"], string> = {
+  title: "Title",
+  voice: "Voice",
+  screen: "Screen",
+  page: "Page",
+  click: "Click",
+  error: "Error",
+  warning: "Warning",
+  request: "Fetch",
+};
+
+/** What a hit's ref adds to the recording's: #4 for an event, @0:11 for a moment, the bare ref for the title. */
+function anchorOf(hit: SearchHit, r: Recording): string {
+  if (hit.event !== undefined) return `#${hit.event}`;
+  if (hit.atMs !== undefined) return `@${formatTimeAnchor(hit.atMs)}`;
+  return r.number != null ? `tape://${r.number}` : "Ref";
+}
+
+const SHOWN_HITS = 3;
+
+/** One recording that matched: its hits as rows, each opening the recording at its event or moment. */
+function SearchResultCard({ r, result, query }: { r: Recording; result: SearchResult; query: string }) {
+  const [all, setAll] = useState(false);
+  const title = r.title || (isScreenshot(r) ? "Untitled screenshot" : "Untitled recording");
+  const hits = all ? result.hits : result.hits.slice(0, SHOWN_HITS);
+  return (
+    <Card size="sm" data-result={r.id}>
+      <CardHeader>
+        <CardTitle className="min-w-0 truncate" dir="auto" title={title}>
+          <Link className="no-underline hover:underline" href={`/r/${r.id}`}>
+            {title}
+          </Link>
+        </CardTitle>
+        <CardDescription className="min-w-0 truncate">
+          {r.number != null && (
+            <>
+              <span className="type-code">#{r.number}</span>
+              {" · "}
+            </>
+          )}
+          {when(r.createdAt)}
+          {r.durationMs != null && ` · ${clock(r.durationMs)}`}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ul aria-label={`Matches in ${title}`}>
+          {hits.map((hit) => (
+            <li key={hit.ref} data-hit={hit.ref} className="flex items-center gap-2 border-t py-1">
+              <Link
+                href={hit.viewerPath}
+                className="grid min-w-0 flex-1 grid-cols-[2.75rem_minmax(0,1fr)] items-baseline gap-x-2 gap-y-0.5 rounded-md px-1.5 py-1.5 no-underline outline-none hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring/50 sm:grid-cols-[2.75rem_3.75rem_minmax(0,1fr)]"
+              >
+                <span className="type-code text-muted-foreground">{hit.atMs !== undefined ? clock(hit.atMs) : ""}</span>
+                <span className={hit.source === "error" || hit.source === "request" ? "text-destructive" : "text-muted-foreground"}>
+                  {SOURCE_LABEL[hit.source]}
+                </span>
+                {/* Below the time and source on a phone, beside them from sm up. */}
+                <span className="col-span-full wrap-anywhere text-foreground sm:col-span-1" dir="auto">
+                  {highlight(hit.snippet, query)}
+                </span>
+              </Link>
+              <CopyButton text={hit.ref} title={hit.ref} variant="outline" size="sm" aria-label={`Copy ${hit.ref}`}>
+                <span className="type-code">{anchorOf(hit, r)}</span>
+              </CopyButton>
+            </li>
+          ))}
+        </ul>
+        {result.totalHits > SHOWN_HITS && (
+          <div className="flex flex-wrap items-center gap-2 border-t pt-2">
+            <Button variant="ghost" size="sm" aria-expanded={all} onClick={() => setAll(!all)}>
+              {all ? "Show fewer" : `Show all ${count(result.totalHits)} matches`}
+            </Button>
+            {all && result.totalHits > result.hits.length && (
+              <span className="type-body-sm text-muted-foreground">The first {result.hits.length}; open the recording for the rest.</span>
+            )}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/**
+ * The snippet with the query marked: the whole query where it appears, else each of its words. Matched without case
+ * or diacritics, like the search ("platnosci" marks "płatności").
+ */
+function highlight(text: string, query: string): ReactNode {
+  // Folded text, and for each folded character the offset of the character it came from.
+  let folded = "";
+  const from: number[] = [];
+  let offset = 0;
+  for (const ch of text) {
+    const f = fold(ch);
+    folded += f;
+    for (let i = 0; i < f.length; i++) from.push(offset);
+    offset += ch.length;
+  }
+  from.push(text.length);
+  const whole = fold(query).replace(/\s+/g, " ").trim();
+  const needles = folded.includes(whole) ? [whole] : (whole.match(/[\p{L}\p{N}]+/gu) ?? []);
+  const ranges: Array<[number, number]> = [];
+  for (const needle of needles) {
+    for (let at = folded.indexOf(needle); needle && at !== -1; at = folded.indexOf(needle, at + needle.length)) {
+      ranges.push([from[at]!, from[at + needle.length]!]);
+    }
+  }
+  ranges.sort((a, b) => a[0] - b[0]);
+  const out: ReactNode[] = [];
+  let pos = 0;
+  for (const [start, end] of ranges) {
+    if (start < pos) continue;
+    out.push(
+      text.slice(pos, start),
+      <mark key={start} className="rounded-xs bg-foreground/15 text-foreground">
+        {text.slice(start, end)}
+      </mark>,
+    );
+    pos = end;
+  }
+  out.push(text.slice(pos));
+  return out;
 }
 
 function RecordingCard({ r }: { r: Recording }) {
