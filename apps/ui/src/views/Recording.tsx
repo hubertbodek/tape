@@ -36,6 +36,7 @@ import {
   useViewerKeys,
   type KeyMap,
 } from "./Player.tsx";
+import { isInRange, nearestPoint, RangeBar, rangePoints, type TimeRange } from "./RangeBar.tsx";
 import { TapeDock } from "./TapeDock.tsx";
 import { isApi, TapeStrip } from "./TapeStrip.tsx";
 import "./viewer.css";
@@ -90,7 +91,7 @@ function rowsFor(tab: Tab, events: IndexedEvent[], transcript: TranscriptSegment
   return [...tl, ...say].sort((a, b) => a.ms - b.ms || (a.kind === "say" ? -1 : 1));
 }
 
-export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number; eventIndex?: number }) {
+export function Recording({ id, atMs, toMs, eventIndex }: { id: string; atMs?: number; toMs?: number; eventIndex?: number }) {
   const video = useRef<HTMLVideoElement>(null);
   const tabList = useRef<HTMLDivElement>(null);
   useScrollEdges(tabList);
@@ -112,6 +113,15 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
   const [nowMs, setNowMs] = useState(0);
   const [videoMs, setVideoMs] = useState(0);
   const [sheet, setSheet] = useState(false);
+  // The selected time range. A range link (tape://42/@0:10.100-0:10.400) opens with it already selected, at once.
+  const linkRange: TimeRange | null = atMs !== undefined && toMs !== undefined && toMs > atMs ? { fromMs: atMs, toMs } : null;
+  const [range, setRange] = useState<TimeRange | null>(linkRange);
+  const [rangeLink, setRangeLink] = useState(`${atMs}-${toMs}`);
+  if (rangeLink !== `${atMs}-${toMs}`) {
+    setRangeLink(`${atMs}-${toMs}`);
+    setRange(linkRange);
+  }
+  const points = useMemo(() => rangePoints(events, transcript), [events, transcript]);
 
   const counts = useMemo(
     () => ({
@@ -188,9 +198,11 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
     if (v) seekTo(Math.min(endMs(), Math.max(0, v.currentTime * 1000 + by)));
   };
   const playState = () => (video.current?.paused ? "Paused" : "Play");
+  // A moment from the playhead copies to the second, as it always has: its milliseconds are wherever the video stopped.
+  // A range keeps them (see RangeBar), since its ends are the events picked.
   const copyMoment = useCallback(async () => {
     if (!meta) return false;
-    const ms = readNow();
+    const ms = Math.floor(readNow() / 1000) * 1000;
     const ref = recordingRef(meta, { atMs: ms });
     try {
       await native.copy(ref);
@@ -201,6 +213,19 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
       return false;
     }
   }, [meta, readNow, showHud]);
+
+  function toggleRange() {
+    if (range) return setRange(null);
+    const fromMs = nearestPoint(points, readNow());
+    setRange({ fromMs });
+    seekTo(fromMs);
+  }
+  function changeRange(next: TimeRange, moved: "start" | "end") {
+    setRange(next);
+    const at = moved === "start" ? next.fromMs : next.toMs;
+    if (at !== undefined) seekTo(at);
+  }
+  const rangeRef = range && meta ? recordingRef(meta, { atMs: range.fromMs, toMs: range.toMs }) : undefined;
 
   const keys: KeyMap = {
     " ": () => (player.toggle(), playState()),
@@ -235,7 +260,9 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
     "=": () => zoomBy(1.4),
     "0": () => zoomBy(0),
     "?": () => setSheet((s) => !s),
+    r: toggleRange,
     Escape: () => {
+      if (range) return setRange(null);
       if (view.mode === "full") view.toggleFull();
     },
   };
@@ -347,6 +374,18 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
     viewPanel,
     togglePanel,
   ]);
+
+  // A range link scrolls the side panel to the range's first row once the rows are in (an event anchor wins).
+  const appliedRangeRow = useRef<string | null>(null);
+  useEffect(() => {
+    if (!loaded || atMs === undefined || toMs === undefined || toMs <= atMs || eventIndex !== undefined) return;
+    const anchorKey = `${id}@${atMs}-${toMs}`;
+    if (appliedRangeRow.current === anchorKey) return;
+    const first = rows.find((r) => isInRange({ fromMs: atMs, toMs }, r.ms, r.kind === "say" ? r.end : r.ms));
+    if (!first) return;
+    appliedRangeRow.current = anchorKey;
+    setPendingScrollKey(keyOf(first));
+  }, [id, loaded, atMs, toMs, eventIndex, rows]);
 
   // Scroll the focused deep-link row into view once the panel and target tab have rendered it.
   useEffect(() => {
@@ -531,9 +570,12 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
             durationMs={durationMs}
             hasAudio={hasAudio}
             stats={stats}
-            momentRef={meta ? recordingRef(meta, { atMs: nowMs }) : undefined}
+            momentRef={meta ? recordingRef(meta, { atMs: Math.floor(nowMs / 1000) * 1000 }) : undefined}
             onCopyMoment={meta ? copyMoment : undefined}
+            ranging={!!range}
+            onRange={toggleRange}
           />
+          {range && <RangeBar range={range} points={points} rangeRef={rangeRef} onChange={changeRange} onClear={() => setRange(null)} />}
           {tape !== "expanded" && (
             <TapeStrip
               variant={tape}
@@ -543,6 +585,7 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
               nowMs={nowMs}
               playing={!player.paused}
               readNow={readNow}
+              range={range}
               onSeek={seekTo}
             />
           )}
@@ -617,6 +660,7 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
                       eager={i < EAGER_ROWS}
                       rowRef={rowRefs.get(key)}
                       now={now}
+                      inRange={isInRange(range, e.ms, e.kind === "say" ? e.end : e.ms)}
                       open={open.has(key)}
                       onSeek={seek}
                     />
@@ -640,6 +684,7 @@ export function Recording({ id, atMs, eventIndex }: { id: string; atMs?: number;
           onZoom={view.setZoom}
           follow={view.follow}
           onFollow={view.setFollow}
+          range={range}
           onSeek={seekTo}
           onCollapse={view.toggleTape}
         />
@@ -833,6 +878,7 @@ const EventRow = memo(function EventRow({
   eager,
   rowRef,
   now,
+  inRange,
   open,
   onSeek,
 }: {
@@ -841,6 +887,8 @@ const EventRow = memo(function EventRow({
   eager: boolean;
   rowRef?: string;
   now: boolean;
+  /** Inside the selected time range. */
+  inRange: boolean;
   open: boolean;
   onSeek: (e: Row) => void;
 }) {
@@ -859,9 +907,11 @@ const EventRow = memo(function EventRow({
       data-event={e.kind}
       data-key={keyOf(e)}
       data-ref={rowRef}
+      data-in-range={inRange || undefined}
       className={cn(
         "group relative border-b",
         !eager && "[contain-intrinsic-size:auto_31px] [content-visibility:auto]",
+        inRange && "bg-foreground/5 after:absolute after:inset-y-0 after:left-0 after:w-0.5 after:bg-foreground/60",
         now && "bg-record/10 before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-record",
       )}
     >

@@ -6,6 +6,7 @@ import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type Ke
 import { cn } from "@/lib/utils";
 import type { IndexedEvent, TranscriptSegment } from "../api.ts";
 import { clock } from "../format.ts";
+import type { TimeRange } from "./RangeBar.tsx";
 import { usePlayhead } from "./usePlayhead.ts";
 
 const TRACKS = ["voice", "clicks", "network", "console"] as const;
@@ -140,6 +141,21 @@ function nearest(marks: Record<Track, Mark[]>, ms: number, tolerance: number): M
   return best ?? marks.voice.find((m) => ms >= m.ms && ms <= (m.endMs ?? m.ms)) ?? null;
 }
 
+/** The selection drawn over a tape: a shaded span between two edges, or one line for a moment. Positions are CSS lengths. */
+export function RangeBand({ left, width }: { left: string; width?: string }) {
+  return (
+    <div
+      data-slot="range-band"
+      aria-hidden="true"
+      className={cn(
+        "pointer-events-none absolute inset-y-0 left-(--left) z-[1]",
+        width === undefined ? "-ml-px w-0.5 bg-foreground/70" : "w-(--w) border-x border-foreground/70 bg-foreground/10",
+      )}
+      style={{ "--left": left, "--w": width } as CSSProperties}
+    />
+  );
+}
+
 export function TapeStrip({
   variant,
   durationMs,
@@ -148,6 +164,7 @@ export function TapeStrip({
   nowMs,
   playing,
   readNow,
+  range,
   onSeek,
 }: {
   variant: "tracks" | "bar";
@@ -158,6 +175,8 @@ export function TapeStrip({
   playing: boolean;
   /** The video's current time, read every frame while it plays. */
   readNow: () => number;
+  /** The selected span, drawn over the tracks. Dragging still scrubs: the range is picked in the range bar. */
+  range?: TimeRange | null;
   onSeek: (ms: number) => void;
 }) {
   const area = useRef<HTMLDivElement>(null);
@@ -281,6 +300,9 @@ export function TapeStrip({
             </div>
             <Tracks marks={marks} total={total} />
           </>
+        )}
+        {range && (
+          <RangeBand left={pct(range.fromMs, total)} width={range.toMs === undefined ? undefined : span(range.fromMs, range.toMs, total)} />
         )}
         {hover && (
           <div
