@@ -10,13 +10,14 @@
 - Both: an **Optional → Local AI titles** section under the steps (not counted in "All set"): the engine in use (Apple FoundationModels, local Ollama, or the basic fallback) and a button opening the same **Local AI titles** dialog as the library header (`GET /api/titles`, `POST /api/titles/pull`, SSE `titles` on the shared `/api/stream`).
 - Doctor only: **Environment** (daemon URL, data folder, checkout, ffmpeg / ffprobe / whisper-cli paths; a release app's own `Contents/Helpers` copies come first).
 - **Copy Diagnostics** (menu bar item, and **Copy diagnostics** on `/doctor`): one text block for a bug report. The app writes its version, macOS and permissions; the daemon (`GET /api/diagnostics`, text) writes the setup report, `/api/health`, connected browsers with the extension version and build, and the tail of `~/Library/Logs/Tape/daemon.log`. Tokens, query values and e-mail addresses are redacted; home paths read `~` and what lies under them `<path>`, except Tape's own folders (`apps/daemon/src/core/diagnostics.ts` and its Swift twin, one shared fixture). In a browser the block says the app part was not checked.
+- Setup in progress: the app keeps `setupOpen` in its defaults (`SetupProgress` in `Setup.swift`), set when it opens on `/setup` at launch and cleared when the page posts `setupDone` over the bridge: **Skip for now**, **Open library**, the header's **Library**, or every step done. `/doctor` never posts it.
 - Library: a banner links to setup while the whisper model is missing (with download progress) or a tool is missing.
 - Recording works without the model: the transcript gets status `waiting`, and the daemon transcribes those recordings when the download finishes.
 
 ## How to get to it (user POV)
 
-1. First launch of Tape.app opens the window on **Set up Tape**; so does any launch while a permission, the model or a tool is missing. `open tape://setup`, `open tape://doctor`.
-2. Menu bar → **Doctor…** (reads **Finish Setting Up Tape…** while something is missing).
+1. First launch of Tape.app opens the window on **Set up Tape**; so does any launch while a permission, the model or a tool is missing, and every launch until setup is finished or skipped (the relaunch a screen recording grant forces lands back on it). `open tape://setup`, `open tape://doctor`.
+2. Menu bar → **Doctor…** (reads **Finish Setting Up Tape…** while something is missing or setup is unfinished). In the window: **Settings → Open Doctor**, and the library header's **No browser extension connected**.
 3. In any browser: http://localhost:47823/setup or /doctor (permissions only show in the window).
 
 ## Driving it with Playwright and a fixture server
@@ -54,4 +55,4 @@ Screenshots: `$RUN/evidence/ui/setup-first-run.png`, `setup-downloading.png`, `s
 - Layout shift: the step list, the environment and the footer render only once `/api/setup`, `/api/agents`, `/api/titles` and (in the window) the permissions have answered (the optional Local AI titles section sits between the steps and the footer, so it waits with them), and the library renders nothing under its heading until `/api/setup` has answered (the banner goes above the list). The journey cold-loads `/`, `/setup` and `/doctor` on Slow 4G on both daemons, the fresh one at 1440 and 390px, and wants CLS < 0.01; a failure names the elements that moved.
 - The setup page polls `/api/setup` every 2 s; the extension step turns done within that after the browser connects.
 - Copy diagnostics reads `~/Library/Logs/Tape/daemon.log` under the daemon's HOME: in a run that is `$RUN/fake-home`, where the journey writes a hostile log first. The run's own daemon output is `$RUN/daemon.log`, not that file. The browser copy needs `clipboard-read`/`clipboard-write` granted to the page's origin.
-- TCC prompts, the System Settings panes, **Quit and reopen Tape**, the window opening on launch, and the menu's **Copy Diagnostics** on the real pasteboard need the real app: human steps.
+- TCC prompts, the System Settings panes, **Quit and reopen Tape**, the window opening on launch (and on `/setup` again after the relaunch), and the menu's **Copy Diagnostics** on the real pasteboard need the real app: human steps.

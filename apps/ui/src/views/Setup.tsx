@@ -93,12 +93,22 @@ export function Setup({ doctor }: { doctor: boolean }) {
   const missingTools = report?.tools.filter((t) => !t.path) ?? [];
   const allDone = modelDone && (perms === null || permsDone) && extensionDone && agentDone && !missingTools.length;
 
+  // The app opens on setup at every launch until it is finished or skipped: allowing screen recording makes macOS
+  // quit and reopen Tape halfway through, and the extension and agent steps must still be there afterwards.
+  useEffect(() => {
+    if (!doctor && allDone) native.setupDone();
+  }, [doctor, allDone]);
+  const leave = () => {
+    if (!doctor) native.setupDone();
+    navigate("/");
+  };
+
   return (
     <>
       <title>{doctor ? "Doctor · Tape" : "Set up Tape"}</title>
       <Header>
         <span className="flex-1" />
-        <Button variant="outline" onClick={() => navigate("/")}>
+        <Button variant="outline" onClick={leave}>
           Library
         </Button>
       </Header>
@@ -177,10 +187,10 @@ export function Setup({ doctor }: { doctor: boolean }) {
                   .
                 </>
               ) : (
-                "You can record before every step is done; what is missing stays here and in the menu under Doctor…"
+                "You can record before every step is done. What is missing stays here, under Doctor… in the menu and in Settings."
               )}
             </p>
-            <Button variant={allDone ? "default" : "outline"} onClick={() => navigate("/")}>
+            <Button variant={allDone ? "default" : "outline"} onClick={leave}>
               {allDone ? "Open library" : "Skip for now"}
             </Button>
           </div>

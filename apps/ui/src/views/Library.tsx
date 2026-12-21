@@ -82,11 +82,21 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
       <title>Tape</title>
       <Header>
         <span className="flex-1" />
-        {health && (
-          <span className="min-w-0 truncate type-body-sm text-muted-foreground max-sm:hidden" title={browserLine}>
-            {browserLine}
-          </span>
-        )}
+        {health &&
+          (browsers.length ? (
+            <span className="min-w-0 truncate type-body-sm text-muted-foreground max-sm:hidden" title={browserLine}>
+              {browserLine}
+            </span>
+          ) : (
+            // The way back to the extension step for anyone who left setup before it.
+            <Link
+              href="/doctor"
+              data-testid="no-extension"
+              className="min-w-0 truncate type-body-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline max-sm:hidden"
+            >
+              {browserLine}
+            </Link>
+          ))}
         <Button variant="outline" aria-label="Local AI titles" onClick={() => navigate(withQuery("/titles"))}>
           <SparklesIcon data-icon="inline-start" className="max-sm:m-0" />
           <span className="max-sm:hidden">Titles</span>

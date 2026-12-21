@@ -2164,6 +2164,22 @@ try {
       diagCalls.some((c) => c.type === "copy" && c.text === "Tape diagnostics from the app stand-in"),
     JSON.stringify(diagCalls),
   );
+  // Allowing screen recording makes macOS quit and reopen Tape halfway through setup, so the app keeps opening on
+  // /setup until the page says it is finished or skipped. The doctor never says so; Skip for now does.
+  const setupDone = async () =>
+    ((await perms.evaluate(() => (window as unknown as { __nativeCalls: { type: string }[] }).__nativeCalls)) as { type: string }[]).filter(
+      (c) => c.type === "setupDone",
+    ).length;
+  const fromDoctor = await setupDone();
+  await perms.goto(`http://localhost:${PORT}/setup`);
+  await perms.getByRole("button", { name: "Skip for now" }).click({ timeout: 10_000 });
+  await perms.getByRole("heading", { name: "Recordings" }).waitFor({ timeout: 10_000 });
+  const fromSkip = await setupDone();
+  check(
+    "setup in the window: Skip for now tells the app setup is done (it stops opening on /setup), the doctor does not",
+    fromDoctor === 0 && fromSkip === 1,
+    JSON.stringify({ fromDoctor, fromSkip }),
+  );
   await perms.close();
 
   // 13. The doctor in a browser, against the run's daemon: the extension is connected and the model is in use.
