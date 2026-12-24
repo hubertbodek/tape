@@ -104,8 +104,11 @@ export function createRemote(opts: RemoteOptions) {
   /** The entry being sent and how to stop it. */
   let current: { id: string; abort: AbortController } | null = null;
   let writes: Promise<void> = Promise.resolve();
+  let configWrites: Promise<void> = Promise.resolve();
   /** Placeholder metas on their way (stopped): the upload and a cancel wait for theirs. */
   const announcing = new Map<string, Promise<void>>();
+  /** Questions to the server about what it still has. */
+  const checks = new Set<Promise<void>>();
 
   async function writePrivate(file: string, data: string) {
     await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -122,9 +125,13 @@ export function createRemote(opts: RemoteOptions) {
     return writes;
   }
 
-  async function saveConfig() {
-    if (config) await writePrivate(configFile, JSON.stringify(config, null, 2));
-    else await rm(configFile, { force: true });
+  /** One at a time, each writing the config as it is then: a save still running must not put the token back after Disconnect. */
+  function saveConfig(): Promise<void> {
+    const run = configWrites.then(() =>
+      config ? writePrivate(configFile, JSON.stringify(config, null, 2)) : rm(configFile, { force: true }),
+    );
+    configWrites = run.catch(() => {});
+    return run;
   }
 
   const forCurrent = (e: Entry) => !!config && e.server === config.url;
@@ -206,6 +213,7 @@ export function createRemote(opts: RemoteOptions) {
     // A queue left by an earlier connection to this server goes on.
     for (const e of queue) if (forCurrent(e)) emit(e);
     kick();
+    void reconcile();
     return connection();
   }
 
@@ -239,6 +247,36 @@ export function createRemote(opts: RemoteOptions) {
     log(`disconnected from the Tape Server at ${url}`);
     opts.connectionChanged?.(connection());
     return connection();
+  }
+
+  /**
+   * Asks the server what it still has. A copy it no longer keeps (its retention, or a delete there) is only on this
+   * Mac again, so the page offers Send & copy ref instead of a ref that answers "not found". Never throws: a server
+   * that cannot be reached is asked again later.
+   */
+  function reconcile(): Promise<void> {
+    const run = (async () => {
+      if (!config || closed) return;
+      const { url } = config;
+      const sent = queue.filter((e) => forCurrent(e) && e.state === "done");
+      const info = await answer<ServerInfo>(await call("/api/info"));
+      const there = sent.length ? await answer<RecordingMeta[]>(await call("/api/recordings")) : [];
+      if (closed || config?.url !== url) return;
+      config = { ...config, info };
+      await saveConfig();
+      opts.connectionChanged?.(connection());
+      const ids = new Set(there.map((m) => m.id));
+      // One sent again while the server answered is no longer "done": it stays in the queue.
+      const gone = sent.filter((e) => e.state === "done" && queue.includes(e) && !ids.has(e.id));
+      if (!gone.length) return;
+      queue = queue.filter((e) => !gone.includes(e));
+      await persist();
+      for (const e of gone) opts.changed(e.id, null);
+      log(`server: ${gone.length} sent item${gone.length === 1 ? " is" : "s are"} no longer there`);
+    })().catch(() => {});
+    checks.add(run);
+    void run.then(() => checks.delete(run));
+    return run;
   }
 
   function stateOf(id: string): UploadState | undefined {
@@ -329,7 +367,14 @@ export function createRemote(opts: RemoteOptions) {
     }
     if (e) {
       const files = changed ?? uploadPlan(meta).filter((f) => f !== "video.mp4");
-      void send(meta.id, files).catch((err: Error) => log(`server: could not queue ${meta.id}: ${err.message}`));
+      const resend = async () => {
+        // Only a copy that is still there is updated: a rename must not bring back one the server has cleared.
+        if (e.state === "done") await reconcile();
+        if (entryFor(meta.id) === e) await send(meta.id, files);
+      };
+      const run = resend().catch((err: Error) => log(`server: could not queue ${meta.id}: ${err.message}`));
+      checks.add(run);
+      void run.then(() => checks.delete(run));
       return;
     }
     // No entry: it was made in Manual, before Auto was switched on, or the user kept it on this Mac. Nothing goes.
@@ -389,6 +434,11 @@ export function createRemote(opts: RemoteOptions) {
       e.state = "uploading";
       await persist();
       emit(e);
+      // A long pause can outlast the server's retention, which clears half-sent copies too: then all of it goes again.
+      if (!e.readable || !(await onServer(e.id, abort.signal))) {
+        e.done = {};
+        e.readable = false;
+      }
       for (const name of uploadPlan(meta)) {
         if (e.done[name]) continue;
         await sendFile(e, name, abort.signal);
@@ -426,6 +476,13 @@ export function createRemote(opts: RemoteOptions) {
     } finally {
       if (current?.abort === abort) current = null;
     }
+  }
+
+  async function onServer(id: string, signal: AbortSignal): Promise<boolean> {
+    const res = await call(`/api/recordings/${id}`, { signal });
+    if (res.status === 404) return false;
+    await answer(res);
+    return true;
   }
 
   /** The bytes of one file as they go: meta.json is read once, so it does not change under its own digest. */
@@ -566,6 +623,7 @@ export function createRemote(opts: RemoteOptions) {
     const waiting = queue.filter((e) => forCurrent(e) && e.state === "queued").length;
     if (config) log(`Tape Server ${config.url} (${config.mode})${waiting ? `: ${waiting} to send` : ""}`);
     kick();
+    void reconcile();
   }
 
   async function close() {
@@ -580,7 +638,7 @@ export function createRemote(opts: RemoteOptions) {
   async function idle(): Promise<void> {
     for (;;) {
       await pumping?.catch(() => {});
-      await Promise.all(announcing.values());
+      await Promise.all([...announcing.values(), ...checks]);
       if (!pumping && !queue.some((e) => forCurrent(e) && !e.waiting && (e.state === "uploading" || (e.state === "queued" && !e.retryAt))))
         return;
       await new Promise((r) => setTimeout(r, 20));
@@ -596,6 +654,7 @@ export function createRemote(opts: RemoteOptions) {
     setMode,
     disconnect,
     stateOf,
+    reconcile,
     send,
     cancel,
     created,

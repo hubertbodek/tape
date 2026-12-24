@@ -226,6 +226,7 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
             version: "0.1.0",
             freeBytes: 812_000_000_000,
             recordings: 0,
+            retentionDays: 14,
             token: { name: "Owner", kind: "owner" },
           },
         };

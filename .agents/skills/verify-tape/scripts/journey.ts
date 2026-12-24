@@ -19,7 +19,7 @@
 // come from the app's own ffmpeg, ffprobe and whisper-cli.
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { cp, copyFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { cp, copyFile, mkdir, readdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { createServer as createNetServer } from "node:net";
@@ -3648,11 +3648,43 @@ try {
       anonymous.status,
     ]);
 
+    // Retention: the server clears the screenshot last sent 15 days ago when it starts, and keeps the rest. Renaming
+    // it on the Mac then finds the copy gone, instead of sending half of it back.
+    const shotDir = join(serverData, "recordings", shotId);
+    const longAgo = new Date(Date.now() - 15 * 86_400_000);
+    for (const f of await readdir(shotDir)) await utimes(join(shotDir, f), longAgo, longAgo);
+    await new Promise<void>((r) => {
+      tapeServer!.once("exit", () => r());
+      tapeServer!.kill("SIGTERM");
+    });
+    tapeServer = spawn(process.execPath, [join(REPO, "apps", "server", "src", "main.ts")], {
+      env: { ...process.env, TAPE_SERVER_DATA: serverData, TAPE_SERVER_PORT: String(serverPort), TAPE_SERVER_HOST: "127.0.0.1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let restarted = "";
+    tapeServer.stdout!.on("data", (d) => (restarted += d));
+    tapeServer.stderr!.on("data", (d) => (restarted += d));
+    for (let end = Date.now() + 15_000; !restarted.includes("retention: deleted") && Date.now() < end;) await sleep(100);
+    await api(`/api/recordings/${shotId}`, {
+      method: "PATCH",
+      headers: json,
+      body: JSON.stringify({ title: "Renamed after it was cleared" }),
+    });
+    let cleared: { ref: string; upload?: unknown } | undefined;
+    for (let end = Date.now() + 10_000; (!cleared || cleared.upload) && Date.now() < end; await sleep(100))
+      cleared = await api<{ ref: string; upload?: unknown }>(`/api/recordings/${shotId}`);
+    await writeFile(join(EVIDENCE, "server", "retention.txt"), redact(restarted));
+    check(
+      "server: a copy last sent 15 days ago is deleted at the server's start, the others stay, and the Mac names it by its own ref again",
+      !existsSync(shotDir) && (await serverRecordings()).length === 2 && !cleared?.upload && !!cleared?.ref.match(/^tape:\/\/\d+/),
+      JSON.stringify({ log: redact(restarted), cleared }),
+    );
+
     // Disconnect: the Mac forgets the server; what was sent stays there.
     const bye = await fetch(`${BASE}/api/server`, { method: "DELETE" });
     check(
       "server: Disconnect removes the config, and the server keeps what was sent",
-      bye.status === 200 && !existsSync(configFile) && (await serverRecordings()).length === 3,
+      bye.status === 200 && !existsSync(configFile) && (await serverRecordings()).length === 2,
       bye.status,
     );
     await page.close();

@@ -13,6 +13,8 @@ services:
     environment:
       # The address your Mac and your other machines reach this server at; printed in the pairing link.
       TAPE_SERVER_URL: http://my-server:47830
+      # Days a recording stays after it was last sent, or "never".
+      TAPE_SERVER_RETENTION_DAYS: "14"
     volumes:
       - tape-data:/data
 volumes:

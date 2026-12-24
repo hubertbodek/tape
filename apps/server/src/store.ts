@@ -26,7 +26,8 @@ export class ServerStore extends RecordingStore {
       if (err instanceof RecordingNotFoundError && parsed.target.kind === "id") {
         throw new RecordingNotFoundError(
           `Recording ${parsed.target.id} is not on this Tape Server. It was not sent from the owner's Mac yet ` +
-            "(in Manual mode, Send & copy ref sends it; the Mac may also be offline), or it was deleted here.",
+            "(in Manual mode, Send & copy ref sends it; the Mac may also be offline), or it was deleted here, by hand or " +
+            "by the server's retention. Sending it again from the Mac brings it back under the same ref.",
         );
       }
       throw err;

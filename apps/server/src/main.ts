@@ -4,11 +4,13 @@
 //   TAPE_SERVER_PORT   default 47830
 //   TAPE_SERVER_HOST   default 0.0.0.0
 //   TAPE_SERVER_URL    the address other machines use, printed in the pairing link (default http://<hostname>:<port>)
+//   TAPE_SERVER_RETENTION_DAYS   days a recording stays after it was last sent, or "never" (default 14)
 //   TAPE_SERVER_ALLOWED_ORIGINS  comma-separated origins a browser page may call from (default none)
 //
 // `node src/main.ts owner-token [name]` mints another owner token (a lost one cannot be shown again) and exits.
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
+import { parseRetentionDays } from "./retention.ts";
 import { DEFAULT_PORT, startTapeServer } from "./server.ts";
 import { TokenStore } from "./tokens.ts";
 
@@ -42,6 +44,7 @@ const server = await startTapeServer({
   data,
   port,
   host: process.env.TAPE_SERVER_HOST,
+  retentionDays: parseRetentionDays(process.env.TAPE_SERVER_RETENTION_DAYS),
   allowedOrigins: process.env.TAPE_SERVER_ALLOWED_ORIGINS?.split(",")
     .map((o) => o.trim())
     .filter(Boolean),

@@ -10,7 +10,7 @@ import type { ServerConnection, ServerMode } from "../api.ts";
 import { bytes, count } from "../format.ts";
 import { useDisconnectServer, useSaveServer, useServer } from "../queries.ts";
 
-/** One line of what the server said at the last Test & save. */
+/** One line of what the server said when the daemon last asked. */
 function stateLine(server: ServerConnection): string {
   if (!server.connected) return "Not connected. Nothing leaves this Mac.";
   const info = server.info;
@@ -19,6 +19,7 @@ function stateLine(server: ServerConnection): string {
     parts.push(`Tape Server ${info.version}`);
     if (info.freeBytes !== undefined) parts.push(`${bytes(info.freeBytes)} free`);
     parts.push(`${count(info.recordings)} recording${info.recordings === 1 ? "" : "s"}`);
+    if (info.retentionDays) parts.push(`kept ${count(info.retentionDays)} day${info.retentionDays === 1 ? "" : "s"}`);
   }
   return parts.join(" · ");
 }

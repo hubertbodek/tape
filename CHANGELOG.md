@@ -4,6 +4,10 @@ Each release's section becomes its notes on GitHub Releases. Write new entries u
 
 ## [Unreleased]
 
+### Added
+
+- Agents on another machine can read your recordings. Run your own Tape Server (`apps/server`, Node or Docker), connect it under **Settings… → Server**, and register the agent with the command from **Connect Agent… → Remote machine**. **Send & copy ref** sends a recording or screenshot and copies its `tape://r/<id>` ref; **Auto** sends every new one. The agent reads it over remote MCP while your Mac sleeps. The server deletes a recording 14 days after it was last sent (`TAPE_SERVER_RETENTION_DAYS`).
+
 ## [0.2.0] - 2026-12-18
 
 The first public release: signed with an Apple Developer ID and notarized, downloadable from [hubertbodek.github.io/tape](https://hubertbodek.github.io/tape/), for macOS 15 or newer on Apple silicon.

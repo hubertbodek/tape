@@ -1044,6 +1044,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   // the Mac sleeps, so a 24-hour timer could take days.
   const retentionTimer = setInterval(() => {
     if (now() - lastRetention >= DAY_MS - 3_600_000) void applyRetention();
+    void remote.reconcile();
     // Also picks up an embedding model installed since, and OCR (#87) written next to a recording.
     indexer.reconcile();
   }, opts.retentionCheckMs ?? 3_600_000);

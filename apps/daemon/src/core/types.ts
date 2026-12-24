@@ -426,6 +426,8 @@ export interface ServerInfo {
   /** Bytes free on the server's data disk. */
   freeBytes?: number;
   recordings: number;
+  /** Days the server keeps a recording after it was last sent; null: until it is deleted. */
+  retentionDays?: number | null;
   token: { name: string; kind: TokenKind };
 }
 

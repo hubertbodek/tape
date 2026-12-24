@@ -16,6 +16,7 @@ import { recordingRef } from "@tape/daemon/refs";
 import { RecordingNotFoundError } from "@tape/daemon/store";
 import type { RecordingMeta, ServerInfo, ServerToken, TokenKind } from "@tape/daemon/types";
 import pkg from "../package.json" with { type: "json" };
+import { clearExpired, DEFAULT_RETENTION_DAYS } from "./retention.ts";
 import { ServerStore } from "./store.ts";
 import { TokenStore } from "./tokens.ts";
 import { createUploads, httpError } from "./uploads.ts";
@@ -34,6 +35,8 @@ export interface TapeServerOptions {
   videoWaitMs?: number;
   /** How long a read waits for a recording the Mac still processes (its id arrives at Stop, the rest after). */
   processingWaitMs?: number;
+  /** Days a recording stays after its last file arrived; null keeps it until it is deleted. Default 14. */
+  retentionDays?: number | null;
   log?: (msg: string) => void;
 }
 
@@ -42,6 +45,8 @@ export interface TapeServer {
   port: number;
   store: ServerStore;
   tokens: TokenStore;
+  /** Runs a retention pass as of `now`; resolves with the ids it deleted (for tests). */
+  applyRetention(now?: number): Promise<string[]>;
   close(): Promise<void>;
 }
 
@@ -119,6 +124,8 @@ export async function startTapeServer(opts: TapeServerOptions): Promise<TapeServ
   const store = new ServerStore(opts.data);
   const tokens = await TokenStore.open(join(opts.data, "tokens.json"));
   const uploads = createUploads(store);
+  const retentionDays = opts.retentionDays === undefined ? DEFAULT_RETENTION_DAYS : opts.retentionDays;
+  const applyRetention = (now = Date.now()) => clearExpired(store.root, retentionDays, now, log);
   const allowedOrigins = new Set((opts.allowedOrigins ?? []).map((o) => o.replace(/\/+$/, "")));
 
   /** Who is calling: the live token, or the status to refuse with. */
@@ -140,6 +147,7 @@ export async function startTapeServer(opts: TapeServerOptions): Promise<TapeServ
       version: pkg.version,
       ...(fs && { freeBytes: fs.bavail * fs.bsize }),
       recordings: (await store.list()).length,
+      retentionDays,
       token: { name: token.name, kind: token.kind },
     };
   }
@@ -268,14 +276,19 @@ export async function startTapeServer(opts: TapeServerOptions): Promise<TapeServ
   });
   const addr = server.address();
   port = typeof addr === "object" && addr ? addr.port : port;
+  void applyRetention();
+  const retentionTimer = setInterval(() => void applyRetention(), 3_600_000);
+  retentionTimer.unref();
 
   return {
     server,
     port,
     store,
     tokens,
+    applyRetention,
     close: () =>
       new Promise<void>((resolve) => {
+        clearInterval(retentionTimer);
         server.close(() => resolve());
         server.closeAllConnections();
       }),

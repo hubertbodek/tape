@@ -39,6 +39,7 @@ TAPE_SERVER_URL=http://my-server:47830 node apps/server/src/main.ts
 | `TAPE_SERVER_PORT`            | `47830`                    | Port to listen on                                          |
 | `TAPE_SERVER_HOST`            | `0.0.0.0`                  | Address to bind                                            |
 | `TAPE_SERVER_URL`             | `http://<hostname>:<port>` | The address printed in the pairing link                    |
+| `TAPE_SERVER_RETENTION_DAYS`  | `14`                       | Days a recording stays after it was last sent, or `never`  |
 | `TAPE_SERVER_ALLOWED_ORIGINS` | none                       | Comma-separated browser origins allowed to call the server |
 
 The server speaks plain HTTP. Put it on a network you trust, or behind your own TLS proxy. It does not set up TLS, Tailscale or a public listener for you.
@@ -72,6 +73,10 @@ The Mac sends nothing until you ask it to.
 
 The upload is chunked and resumes where it stopped. It survives a lost network and a restart of the Mac's daemon. The small files go first (meta, events, transcript, OCR, keyframes, poster), so an agent can read the events and the transcript while the video is still uploading. `get_frames` waits for the video and says so plainly when the video has not arrived. A screenshot sends its picture (`image.png`, `poster.jpg`) with its page context (events and meta). The original capture and its annotations never leave the Mac. When you edit a screenshot again, the server's copy is replaced.
 
+## How long recordings stay
+
+The server deletes a recording 14 days after your Mac last sent something of it. There is no Trash on the server. Set `TAPE_SERVER_RETENTION_DAYS` to another number of days, or to `never`. The recording on your Mac follows the Mac's own **Data retention** setting. While it is still there, Tape offers **Send & copy ref** again, and the ref stays the same.
+
 ## Connect an agent on another machine
 
 In Tape, open **Connect agent → Remote machine** and name the machine. This creates a read token for that machine and shows a ready command or config for each agent, for example:
@@ -80,7 +85,7 @@ In Tape, open **Connect agent → Remote machine** and name the machine. This cr
 claude mcp add -s user --transport http tape http://my-server:47830/mcp --header 'Authorization: Bearer tape-…'
 ```
 
-A read token can call MCP and read recordings. It cannot send, delete or manage tokens. Revoke a machine's token there and only that machine loses access.
+A read token can call MCP and read every recording on the server, not only the one whose ref you pasted. It cannot send, delete or manage tokens. Revoke a machine's token there and only that machine loses access.
 
 The server's MCP tools are the same as on the Mac, except `save_frames`, which writes to the agent's own disk. Refs name recordings by id: `tape://r/<id>`, `tape://r/<id>/@0:09`, `tape://r/<id>/@0:05-0:12`, `tape://r/<id>#12`, and `tape://latest`. A numbered ref like `tape://42` belongs to one Mac's library, so the server refuses it and asks for the `tape://r/<id>` ref. A `tape://r/<id>` the server does not have gets an answer that says the recording was not sent yet or was deleted there.
 

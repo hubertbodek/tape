@@ -100,9 +100,13 @@ Tape rewrites that launcher on every start to point at the running `Tape.app`, s
 
 Tape also exposes recordings as MCP resources at `tape://latest` and `tape://{+ref}`.
 
+### Agents on another machine
+
+An agent on a Linux box, a CI runner or a cloud VM cannot run the command above, because the recordings are on your Mac. Run your own [Tape Server](apps/server/README.md) where that agent can reach it, connect it under **Settings… → Server**, and register the agent with the command from **Connect Agent… → Remote machine**. Tape then sends the recordings you choose (**Send & copy ref**, or all new ones with **Auto**), and the agent reads them by `tape://r/<id>` over remote MCP, also while your Mac sleeps.
+
 ## Data, privacy, and security
 
-Everything Tape records stays on your Mac under `~/Library/Application Support/Tape/recordings/<id>/`. Transcription runs locally with `whisper.cpp`, on-screen text is read locally with Apple Vision (no download), and recording titles are generated locally after transcription: Apple FoundationModels on macOS 26+, else a model in a local Ollama on `127.0.0.1` if one runs, else the first spoken sentence or the active tab (set one up from **Local AI titles** in the library or in Setup). Tape has no accounts, no analytics, and no remote servers; the only outbound requests Tape makes are downloading the two pinned speech models from Hugging Face during setup.
+Everything Tape records stays on your Mac under `~/Library/Application Support/Tape/recordings/<id>/`, unless you connect a [Tape Server](apps/server/README.md) of your own and send recordings to it. Transcription runs locally with `whisper.cpp`, on-screen text is read locally with Apple Vision (no download), and recording titles are generated locally after transcription: Apple FoundationModels on macOS 26+, else a model in a local Ollama on `127.0.0.1` if one runs, else the first spoken sentence or the active tab (set one up from **Local AI titles** in the library or in Setup). Tape has no accounts, no analytics, and no servers of ours; [PRIVACY.md](PRIVACY.md) lists every outbound request it makes.
 
 - The local daemon listens on `127.0.0.1` only (`:47823`), rejects unexpected `Host` headers and cross-site write origins, and rejects WebSocket connections from any browser `Origin` other than Tape's pinned extension ID.
 - The extension sends nothing until a recording starts or you take a screenshot. For screenshots it keeps each page's last console errors and failed requests in the browser's memory, and hands them over only when you take one.

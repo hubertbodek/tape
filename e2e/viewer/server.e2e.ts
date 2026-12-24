@@ -116,7 +116,7 @@ describe("tape server", () => {
     await app.open("/settings?data=server");
 
     await expect(browser.locator("[data-testid=server-state]")).toHaveText(
-      "Connected to http://nas.local:47830 · Tape Server 0.1.0 · 812.0 GB free · 2 recordings",
+      "Connected to http://nas.local:47830 · Tape Server 0.1.0 · 812.0 GB free · 2 recordings · kept 14 days",
     );
     await expect(card.getByLabel("Server URL")).toHaveValue("http://nas.local:47830");
     // The e2e policy reads no secure field; the placeholder says the saved token stays on this Mac, out of the field.

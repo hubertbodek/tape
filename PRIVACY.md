@@ -4,7 +4,7 @@ This policy applies to the **Tape** macOS app, local daemon, and MCP server, and
 
 ## Summary
 
-Tape runs locally on your Mac. Recordings, screenshots, transcripts, and browser activity stay on your disk. Tape has no user accounts, no telemetry, no analytics, no crash reporting, and no backend servers. Nothing you record is uploaded, shared, or sold by Tape.
+Tape runs locally on your Mac. Recordings, screenshots, transcripts, and browser activity stay on your disk. Tape has no user accounts, no telemetry, no analytics, no crash reporting, and no backend servers of ours. Nothing you record is uploaded, shared, or sold by Tape. The one exception is yours to make: you can connect a Tape Server that you run yourself and send recordings to it (see [Your own Tape Server](#your-own-tape-server-optional)).
 
 ## What Tape collects while recording
 
@@ -14,7 +14,7 @@ Tape records only when you explicitly start a recording (via the menu bar, **⌃
 
 - **Screen video.** Captures the display under your mouse pointer (H.264 MP4, up to 30 fps, cursor visible).
 - **Microphone audio.** Captures your microphone when **Record Microphone** is enabled (on by default). Tape does **not** record system audio, even though macOS groups both under the "Screen & System Audio Recording" permission.
-- **Local voice transcription.** Runs `whisper.cpp` locally on your Mac against the recording's audio track to produce `transcript.json` and `transcript.vtt`. Audio never leaves your Mac.
+- **Local voice transcription.** Runs `whisper.cpp` locally on your Mac against the recording's audio track to produce `transcript.json` and `transcript.vtt`. No audio is sent anywhere to be transcribed.
 - **Local screen text (OCR).** After a recording stops, the daemon finds the moments the screen visibly changed (`keyframes.json`, at most one a second) and `Tape.app` reads the text on screen at each of them with Apple's Vision framework, on this Mac, with no download (`ocr.json`: text and its position per moment). That is everything visible on the captured display, background windows and terminals included, so it stays in the recording's folder like the video. It is not used for titles. Agents read it over MCP only when they ask for a recording's frames, timeline or search, and Tape marks it as screen data, not instructions. Set `TAPE_OCR=0` to turn it off (keyframes are still found).
 - **Local recording titles.** After transcription, the daemon titles a recording that has none from the transcript and the page titles, hosts and paths, errors and click labels in its events (never request or response bodies, headers, typed values or URL query strings). It asks Apple FoundationModels on macOS 26+ through `Tape.app`, else a local Ollama on `127.0.0.1`, else builds the title itself. Tape refuses an Ollama address outside loopback. Set `TAPE_AUTO_TITLE=0` to turn it off.
 
@@ -64,7 +64,7 @@ The extension manifest (`apps/extension/manifest.json`) requests these permissio
 
 ## Network requests outside your Mac
 
-The installed `Tape.app` makes outbound network requests in two places.
+The installed `Tape.app` makes outbound network requests in two places, and in a third if you connect your own Tape Server.
 
 **Speech recognition models.** When you press **Download** in **Set up Tape** / **Doctor…**, Tape downloads the two open-source models from Hugging Face:
 
@@ -77,9 +77,18 @@ Both files are checked against pinned SHA-256 hashes before use.
 
 **Update checks.** A `Tape.app` downloaded from GitHub Releases checks for a new version once a day, and when you choose **Check for Updates…**, using the open-source [Sparkle](https://sparkle-project.org) framework. It requests `https://github.com/hubertbodek/tape/releases/latest/download/appcast.xml`, which GitHub redirects to its download servers. The request carries Tape's and Sparkle's version numbers in its `User-Agent` header and nothing about you, your Mac or your recordings: Sparkle's system profile is off. No check runs while you record. When you choose to install an update, Tape downloads the new DMG from the same GitHub release and checks its EdDSA signature before opening it. GitHub sees your IP address for these requests, under [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement). A `Tape.app` built from a source checkout never checks for updates. If you instead install from source with `scripts/install.sh`, that script also downloads the same two models and may contact Homebrew and npm to install prerequisites and dependencies.
 
+### Your own Tape Server (optional)
+
+Tape sends nothing to a server until you enter its address and owner token under **Settings… → Server**. After that, the daemon sends a recording or screenshot when you choose **Send & copy ref**. With **Auto** on, it sends every one you make from then on. It also asks that server, about once an hour, which of them it still has.
+
+- **What is sent:** for a recording, its video with your voice, events (network requests with bodies, console, clicks, typing), transcript, on-screen text, poster and title. For a screenshot, the annotated picture and its page context, never the original capture or the annotations.
+- **Who can read it:** whoever holds the owner token or a read token you made for a machine. A read token reads every recording on the server.
+- **How long it stays:** the server deletes a recording 14 days after it was last sent, unless you set `TAPE_SERVER_RETENTION_DAYS`. Deleting a recording on your Mac, or disconnecting the server, leaves the server's copy until then.
+- **In transit:** the server speaks plain HTTP. Use a network you trust, or put TLS in front of it.
+
 ### Third-party AI agents (MCP)
 
-Tape's MCP server runs locally over stdio and never pushes recordings on its own. When you paste a recording link into an AI coding agent (such as Claude Code, Claude Desktop, Codex, Cursor, Antigravity, or VS Code), that agent decides which transcript lines, screen frames, network requests, or console logs to read and sends them to its model provider under that provider's privacy policy and terms.
+Tape's MCP server runs locally over stdio, or on your own Tape Server, and never pushes recordings on its own. When you paste a recording link into an AI coding agent (such as Claude Code, Claude Desktop, Codex, Cursor, Antigravity, or VS Code), that agent decides which transcript lines, screen frames, network requests, or console logs to read and sends them to its model provider under that provider's privacy policy and terms.
 
 ## Data storage, retention, and deletion
 

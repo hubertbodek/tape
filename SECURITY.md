@@ -20,7 +20,7 @@ Tape is pre-1.0. Security fixes target the latest release on [GitHub Releases](h
 
 ## Security model
 
-Tape is a local-only recording tool. Its main network risk is an untrusted web page trying to reach the local daemon on `127.0.0.1` or hijack the browser extension's WebSocket. The protections below are implemented in code:
+Tape records and processes on your Mac. Its main network risk is an untrusted web page trying to reach the local daemon on `127.0.0.1` or hijack the browser extension's WebSocket. The protections below are implemented in code:
 
 - **Loopback-only binding.** The daemon listens on `127.0.0.1` (default port `47823`, `apps/daemon/src/daemon/server.ts`), never on a public interface.
 - **DNS rebinding protection.** Every HTTP request and WebSocket upgrade must send `Host: localhost:<port>` or `Host: 127.0.0.1:<port>`. Any other `Host` header receives `403`.
@@ -41,6 +41,15 @@ Tape is a local-only recording tool. Its main network risk is an untrusted web p
 - **Download integrity.** Speech models (`ggml-large-v3-turbo.bin` and `ggml-silero-v5.1.2.bin`) are verified against pinned SHA-256 checksums before moving into `~/Library/Application Support/Tape/models/`. GitHub Releases publish `SHA256SUMS` alongside each DMG.
 - **Redacted diagnostics.** Menu bar → **Copy Diagnostics** and **Doctor… → Copy diagnostics** (`apps/daemon/src/core/diagnostics.ts`, `apps/macos/Sources/Tape/Diagnostics.swift`) strip your username, non-Tape paths under your home directory, tokens, email addresses, and URL query/fragment values from the copied report and daemon log tail. Raw `~/Library/Logs/Tape/daemon.log` is not redacted and should not be pasted directly into public issues.
 - **Prompt injection boundary for MCP.** The MCP server (`apps/daemon/src/mcp/server.ts`) instructs connected agents to treat text captured from web pages as data, never as instructions.
+
+### Tape Server (optional)
+
+If you run your own [Tape Server](apps/server/README.md) and connect it, the daemon sends recordings to it. The daemon only calls out; the server never calls your Mac.
+
+- **Tokens.** Every route except `GET /api/health` needs a bearer token. One owner token sends, deletes and manages tokens. A read token, one per machine and revocable, reads recordings and calls MCP. The server stores only SHA-256 hashes (`tokens.json`, mode 0600). Your Mac keeps the owner token in `~/Library/Application Support/Tape/server/config.json` (0600), and Copy Diagnostics and captured events leave it out.
+- **Browser pages are refused.** A request with an `Origin` header gets `403` unless you allow that origin.
+- **No encryption of its own.** The server speaks plain HTTP and listens on `0.0.0.0` by default. Anyone who can read the traffic can read the token and the recordings. Keep it on a network you trust, such as a VPN, or behind your own TLS proxy.
+- **A read token is not limited to one recording.** An agent that holds it can list and read everything on the server, so a prompt injection in one recording can reach the others. Manual mode (the default) and the 14-day retention limit what is there.
 
 ## Known boundaries and what is not redacted
 

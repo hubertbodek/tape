@@ -858,6 +858,7 @@ const server: Fixture = {
       version: "0.1.0",
       freeBytes: 812_000_000_000,
       recordings: 2,
+      retentionDays: 14,
       token: { name: "Owner", kind: "owner" },
     },
   },

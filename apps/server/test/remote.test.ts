@@ -3,7 +3,7 @@
 // and Tape.app call it), the server's uploads (as the daemon's queue sends them) and /mcp (as an agent calls it).
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, readFile, readdir } from "node:fs/promises";
+import { copyFile, readFile, readdir, stat, utimes } from "node:fs/promises";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -15,6 +15,7 @@ import type { IndexedEvent, RecordingMeta, ServerConnection, UploadState } from 
 import { startDaemon, type Daemon, type DaemonOptions } from "@tape/daemon/daemon";
 import { createServer as createLocalMcp } from "@tape/daemon/mcp";
 import { sampleEvents, silentVideo, solidPng, tempHome } from "../../daemon/test/helpers.ts";
+import { parseRetentionDays } from "../src/retention.ts";
 import { startTapeServer, type TapeServer } from "../src/server.ts";
 
 type ToolResult = { content: Array<{ type: string; text?: string; data?: string }>; isError?: boolean };
@@ -162,7 +163,12 @@ describe("Tape Server: record on the Mac, read from another machine", () => {
     await expect(put("/api/server", { url: serverUrl(), token: read })).rejects.toThrow(/read token/);
     await expect(put("/api/server", { url: serverUrl(), token: "tape-nope" })).rejects.toThrow(/refused the token/);
     const view = await put("/api/server", { url: `${serverUrl()}/`, token: owner });
-    expect(view).toMatchObject({ connected: true, url: serverUrl(), mode: "manual", info: { name: "tape-server", recordings: 0 } });
+    expect(view).toMatchObject({
+      connected: true,
+      url: serverUrl(),
+      mode: "manual",
+      info: { name: "tape-server", recordings: 0, retentionDays: 14 },
+    });
     expect(view.info?.freeBytes).toBeGreaterThan(0);
     // The token is in a file only the user reads, and in no answer.
     const configFile = join(home, "server", "config.json");
@@ -517,6 +523,79 @@ describe("Tape Server: record on the Mac, read from another machine", () => {
     net.release();
     expect(await upload(rec.id)).toBeUndefined();
     await until(async () => !(await server.store.exists(rec.id)));
+  });
+
+  /** Makes the server's copy of a recording look last sent `days` ago. */
+  async function age(id: string, days: number) {
+    const at = new Date(Date.now() - days * 86_400_000);
+    for (const f of await readdir(server.store.dir(id))) await utimes(server.store.file(id, f), at, at);
+  }
+  async function sent(title: string): Promise<Rec> {
+    const rec = await record(title);
+    await api(`/api/recordings/${rec.id}/send`, { method: "POST" });
+    await until(async () => (await upload(rec.id))?.state === "done");
+    return rec;
+  }
+
+  it("deletes a copy 14 days after it was last sent, and the Mac offers to send it again", async () => {
+    const old = await sent("Sent long ago");
+    const recent = await sent("Sent last week");
+    await age(old.id, 15);
+    await age(recent.id, 13);
+    expect(await server.applyRetention()).toEqual([old.id]);
+    expect(existsSync(server.store.dir(old.id))).toBe(false);
+    expect(await server.store.exists(recent.id)).toBe(true);
+
+    await daemon.remote.reconcile();
+    expect(await upload(old.id)).toBeUndefined();
+    expect((await api<Rec>(`/api/recordings/${old.id}`)).ref).toMatch(/^tape:\/\/\d+/);
+    expect((await upload(recent.id))?.state).toBe("done");
+
+    // The recording itself is still on the Mac: sending it again brings it back whole, under the same ref.
+    await api(`/api/recordings/${old.id}/send`, { method: "POST" });
+    await until(async () => (await upload(old.id))?.state === "done");
+    expect(await sha(server.store.file(old.id, "video.mp4"))).toBe(await sha(daemon.store.file(old.id, "video.mp4")));
+    expect(await server.applyRetention()).toEqual([]);
+  });
+
+  it("a rename on the Mac does not bring back a copy the server cleared", async () => {
+    const rec = await sent("Cleared, then renamed");
+    await age(rec.id, 15);
+    await server.applyRetention();
+    await api(`/api/recordings/${rec.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "New title" }),
+    });
+    await daemon.remote.idle();
+    expect(existsSync(server.store.dir(rec.id))).toBe(false);
+    expect(await upload(rec.id)).toBeUndefined();
+  });
+
+  it("an upload paused for longer than the retention starts over and arrives whole", async () => {
+    const rec = await record("Paused for weeks");
+    net.hold();
+    await api(`/api/recordings/${rec.id}/send`, { method: "POST" });
+    await until(async () => (await upload(rec.id))?.readable === true);
+    const closing = daemon.close();
+    net.release();
+    await closing;
+    // The half-sent copy ages out while the Mac is away.
+    await age(rec.id, 15);
+    expect(await server.applyRetention()).toEqual([rec.id]);
+
+    daemon = await startDaemon(daemonOpts(home));
+    await until(async () => (await upload(rec.id))?.state === "done");
+    for (const name of ["events.jsonl", "video.mp4"])
+      expect(await sha(server.store.file(rec.id, name))).toBe(await sha(daemon.store.file(rec.id, name)));
+    expect((await stat(server.store.file(rec.id, "meta.json"))).size).toBeGreaterThan(0);
+  });
+
+  it("reads TAPE_SERVER_RETENTION_DAYS as days or never, and refuses a typo", () => {
+    expect(parseRetentionDays(undefined)).toBe(14);
+    expect(parseRetentionDays("90")).toBe(90);
+    expect(parseRetentionDays("never")).toBeNull();
+    for (const typo of ["0", "-1", "2w", "1.5"]) expect(() => parseRetentionDays(typo)).toThrow(/TAPE_SERVER_RETENTION_DAYS/);
   });
 
   it("mints a read token for another machine with a ready config per agent", async () => {
