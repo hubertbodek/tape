@@ -141,7 +141,7 @@ To release:
 
 1. In a PR: `bun run version:set -- 0.2.0` (skip when the version is already the one to release), and in `CHANGELOG.md` rename `## [Unreleased]` to `## [0.2.0] - <date>` above a new empty `## [Unreleased]`.
 2. After it merges, tag the merge commit: `git tag v0.2.0 <commit> && git push origin v0.2.0`.
-3. Check the draft on GitHub Releases and publish it: the release job passed, the DMG, `ffmpeg-<version>.tar.xz`, `SHA256SUMS` and `appcast.xml` are attached, `shasum -a 256 -c SHA256SUMS` passes on the downloaded files, and the notes read right. Publishing is what offers the update to installed apps (within a day, or at once from **Check for Updates…**), and it deploys the website again so its **Download for macOS** button fetches the new DMG.
+3. Check the draft on GitHub Releases and publish it: the release job passed, the DMG, `ffmpeg-<version>.tar.xz`, `SHA256SUMS` and `appcast.xml` are attached, `shasum -a 256 -c SHA256SUMS` passes on the downloaded files, and the notes read right. Publishing is what offers the update to installed apps (within a day, or at once from **Check for Updates…**), and it deploys the website again so its **Get Tape for Mac** button fetches the new DMG.
 
 A wrong tag leaves at most a draft: `gh release delete v0.2.0 --cleanup-tag` removes both. When the version check failed, there is no draft; remove the tag with `git push --delete origin v0.2.0`. Either way, also `git tag -d v0.2.0`, or a later `git push --tags` brings it back.
 

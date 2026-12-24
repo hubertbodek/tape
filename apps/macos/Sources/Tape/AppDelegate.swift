@@ -108,9 +108,12 @@ enum TapeURLRoute: Equatable {
         Task { @MainActor in
             daemonError = await daemon.ensureRunning()
             await refresh()
-            // First run, and whenever something is missing later: open on the setup screen,
-            // unless a tape:// deep link already navigated the window.
-            if setupNeeded && navigationGeneration == 0 { window.show(path: "/setup") }
+            // First run, whenever something is missing later, and after the relaunch that a screen recording grant
+            // needs halfway through setup: open on the setup screen, unless a tape:// deep link already navigated the window.
+            if (setupNeeded || SetupProgress.open) && navigationGeneration == 0 {
+                SetupProgress.open = true
+                window.show(path: "/setup")
+            }
         }
     }
 
@@ -459,7 +462,7 @@ enum TapeURLRoute: Equatable {
         connect.target = self
         connect.toolTip = "Add Tape's MCP server to Claude Code, Codex, Cursor and others"
         menu.addItem(connect)
-        let doctor = NSMenuItem(title: setupNeeded ? "Finish Setting Up Tape…" : "Doctor…", action: #selector(openDoctor), keyEquivalent: "")
+        let doctor = NSMenuItem(title: setupNeeded || SetupProgress.open ? "Finish Setting Up Tape…" : "Doctor…", action: #selector(openDoctor), keyEquivalent: "")
         doctor.target = self
         doctor.toolTip = "Model, permissions, browser extension and agents: what Tape needs and what is missing"
         menu.addItem(doctor)
@@ -589,7 +592,7 @@ enum TapeURLRoute: Equatable {
     }
 
     @objc private func openDoctor() {
-        openWindow(path: setupNeeded ? "/setup" : "/doctor")
+        openWindow(path: setupNeeded || SetupProgress.open ? "/setup" : "/doctor")
     }
 
     @objc private func openSettings() {

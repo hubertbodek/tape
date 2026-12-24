@@ -2,6 +2,18 @@ import AppKit
 import AVFoundation
 import CoreGraphics
 
+/// First-run setup that the user has not finished or skipped yet. It is kept across launches because allowing screen
+/// recording makes macOS quit and reopen Tape halfway through setup, and the steps after it (the browser extension,
+/// an agent) still have to be there when Tape comes back. The setup screen clears it ("setupDone", apps/ui/src/native.ts).
+enum SetupProgress {
+    private static let key = "setupOpen"
+
+    static var open: Bool {
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+}
+
 /// macOS privacy (TCC) state for the setup screen and the doctor (apps/ui/src/views/Setup.tsx), and the way to
 /// each switch: the system prompt where macOS still shows one, System Settings otherwise.
 enum Permissions {

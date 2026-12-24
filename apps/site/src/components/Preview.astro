@@ -1,0 +1,496 @@
+---
+import Agent from "./Agent.astro";
+import Logotype from "./Logotype.astro";
+import Timeline from "./Timeline.astro";
+import { moments, teaserEnd } from "../recording";
+
+const base = import.meta.env.BASE_URL;
+---
+
+<section id="how" aria-label="Interactive example of a Tape recording">
+  <div class="window">
+    <div class="bar">
+      <div class="lights" aria-hidden="true">
+        <i></i>
+        <i></i>
+        <i></i>
+      </div>
+      <span class="title source">
+        <Logotype /> <code>tape://42</code>
+      </span>
+      <span class="title destination">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="1" y="1" width="22" height="22" rx="6" fill="currentColor" />
+          <path
+            d="m6.5 8 4 4-4 4m6.5 0h4.5"
+            stroke="var(--primary-text)"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+        Coding agent
+      </span>
+      <button class="switch" type="button" aria-controls="agent" aria-expanded="false" hidden>
+        <span class="ask">
+          Agent view
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 12h16m-7-7 7 7-7 7" />
+          </svg>
+        </span>
+        <span class="back">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M20 12H4m7-7-7 7 7 7" />
+          </svg>
+          Recording
+        </span>
+      </button>
+    </div>
+    <div class="content">
+      <div class="recording">
+        <div class="clip">
+          <video
+            id="dashboard"
+            width="1120"
+            height="630"
+            playsinline
+            muted
+            preload="none"
+            controls
+            data-teaser-end={teaserEnd}
+            poster={`${base}desktop.webp`}
+            src={`${base}desktop.mp4`}
+            aria-label="Agent spend jumps from $48 to $8,412 even though the one-hour filter is selected"
+          ></video>
+        </div>
+        <Timeline />
+        <div class="events" role="group" aria-label="Recording timeline">
+          {moments.map(({ at, kind, text, stale, status }) => (
+            <button type="button" class:list={["moment", { stale }]} data-at={at} data-kind={kind} aria-controls="dashboard" disabled>
+              <span class="time mono">{at.toFixed(2)}s</span>
+              <span class="kind mono">{kind}</span>
+              <span class="event">{text}</span>
+              {status && <span class="status mono">{status}</span>}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div id="agent" aria-label="Example agent response" role="region" inert>
+        <Agent />
+      </div>
+    </div>
+  </div>
+</section>
+<script src="../preview.ts"></script>
+<style>
+  #how {
+    max-width: var(--preview-width);
+    font-family: var(--sans);
+    width: calc(100% - var(--gutter) * 2);
+    margin-inline: auto;
+  }
+  .window {
+    background: light-dark(#f2f2f2, #141414);
+    border-radius: 10px;
+    box-shadow:
+      0 0 0 1px light-dark(rgb(0 0 0 / 13%), #353535),
+      0 2px 6px light-dark(rgb(0 0 0 / 8%), rgb(0 0 0 / 40%)),
+      0 22px 65px -22px light-dark(rgb(0 0 0 / 29%), rgb(0 0 0 / 65%));
+    overflow: clip;
+  }
+  .bar,
+  .lights,
+  .title,
+  .switch span {
+    display: flex;
+    align-items: center;
+  }
+  .bar {
+    padding: 10px 15px 10px 19px;
+    height: 52px;
+    border-bottom: 1px solid var(--line);
+  }
+  .lights {
+    gap: 7px;
+    margin-right: 22px;
+  }
+  .lights i {
+    width: 11px;
+    aspect-ratio: 1;
+    border-radius: 100%;
+    background: light-dark(#d1d1d1, #414141);
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 6%);
+  }
+  .title {
+    font-size: 19px;
+    gap: 14px;
+  }
+  .title code {
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .title.destination {
+    font-size: 15px;
+    font-weight: 570;
+    gap: 8px;
+    letter-spacing: -0.025em;
+  }
+  .bar:has([aria-expanded="true"]) .source,
+  .bar:has([aria-expanded="false"]) .destination {
+    display: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .title {
+      animation: reveal 200ms var(--ease-out);
+    }
+    @keyframes reveal {
+      from {
+        opacity: 0;
+        transform: translateY(3px);
+      }
+    }
+  }
+  .switch {
+    display: grid;
+    position: relative;
+    align-items: center;
+    margin-left: auto;
+    font-weight: 550;
+    font-size: 13px;
+    letter-spacing: -0.015em;
+    border-radius: 8px;
+    padding: 0 12px;
+    min-height: 34px;
+    background: var(--ink);
+    color: var(--primary-text);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+    outline-offset: 3px;
+    transition: background-color 150ms ease;
+  }
+  /* Keep the compact toolbar and give the button a 44px tap target. */
+  .switch::after {
+    content: "";
+    position: absolute;
+    inset: -5px 0;
+  }
+  .switch span {
+    grid-area: 1 / 1;
+    justify-content: center;
+    white-space: nowrap;
+    gap: 7px;
+  }
+  .switch[aria-expanded="true"] .ask,
+  .switch[aria-expanded="false"] .back {
+    visibility: hidden;
+  }
+  .content {
+    display: grid;
+    isolation: isolate;
+  }
+  .recording,
+  #agent {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
+  [inert] {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .recording {
+    overflow: clip;
+    z-index: 1;
+    background: light-dark(#f2f2f2, #141414);
+  }
+  #agent {
+    background: var(--card);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .recording {
+      transition:
+        opacity 120ms ease,
+        transform 320ms var(--ease-out);
+    }
+    .recording[inert] {
+      transform: translate(var(--dx), var(--dy)) scale(var(--ratio));
+      box-shadow:
+        0 0 0 1px var(--line),
+        0 12px 30px -5px rgb(0 0 0 / 15%);
+      transition:
+        opacity 100ms ease 260ms,
+        visibility 0s linear 360ms,
+        transform 375ms cubic-bezier(0.68, 0, 0.23, 1);
+    }
+    #agent[inert] {
+      transition:
+        opacity 120ms ease,
+        visibility 0s linear 120ms;
+    }
+    #agent:not([inert]) {
+      transition: opacity 120ms ease 175ms;
+    }
+  }
+  .recording {
+    display: grid;
+    --inset: 14px;
+    grid-template-columns: minmax(0, 54fr) minmax(0, 46fr);
+    grid-template-areas: "screen events" "controls events";
+    grid-template-rows: 1fr auto;
+  }
+  .clip {
+    grid-area: screen;
+    margin: var(--inset) var(--inset) 10px;
+    position: relative;
+    min-width: 0;
+    overflow: clip;
+    border-radius: 8px;
+  }
+  video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #14141c;
+    cursor: pointer;
+  }
+  [data-focus="Click"] video,
+  [data-focus="Fetch"] video {
+    transform: translate(-20%, 20%) scale(1.4);
+  }
+  [data-focus="Log"] video {
+    transform: translate(18%, 18%) scale(1.36);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    video {
+      transition: transform 275ms cubic-bezier(0.25, 0.68, 0.28, 1);
+    }
+    .moment {
+      transition: background-color 140ms ease;
+    }
+  }
+  .events {
+    grid-area: events;
+    display: grid;
+    position: relative;
+    grid-auto-rows: 1fr;
+    min-width: 0;
+    background: var(--card);
+    border-left: 1px solid var(--line);
+  }
+  .moment {
+    text-align: left;
+    display: grid;
+    grid-template-columns: 48px 65px 1fr auto;
+    align-items: center;
+    font-size: 14px;
+    letter-spacing: -0.015em;
+    line-height: 1.4;
+    padding: 5px 17px;
+    min-height: 35px;
+    position: relative;
+    color: var(--ink);
+  }
+  .moment:not(:last-child) {
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
+  }
+  .moment .mono {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .kind {
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  [data-at] .status {
+    font-size: 12px;
+  }
+  .stale .kind,
+  .stale .event {
+    color: var(--destructive);
+  }
+  .moment[aria-current] {
+    background: color-mix(in srgb, var(--record) 7%, transparent);
+    box-shadow: inset 2px 0 var(--record);
+  }
+  .moment:focus-visible {
+    z-index: 1;
+    outline-offset: -3px;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .moment:not([aria-current]):enabled:hover {
+      background: var(--paper);
+    }
+    .switch:hover {
+      background: var(--graphite);
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .switch {
+      transition:
+        background-color 150ms ease,
+        transform 150ms var(--ease-out);
+    }
+    .switch:active {
+      transform: scale(0.97);
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .switch svg {
+        transition: transform 150ms var(--ease-out);
+      }
+      .switch:hover .ask svg {
+        transform: translateX(2px);
+      }
+      .switch:hover .back svg {
+        transform: translateX(-2px);
+      }
+    }
+  }
+  @media (min-width: 791px) and (max-height: 825px) {
+    .moment {
+      padding-inline: 12px;
+      font-size: 13px;
+      grid-template-columns: 43px 58px 1fr auto;
+    }
+    .bar {
+      height: 46px;
+    }
+  }
+  @media (min-width: 1160px) and (min-height: 990px) {
+    .moment {
+      font-size: 15px;
+      padding-inline: 20px;
+      grid-template-columns: 55px 69px 1fr auto;
+    }
+    .moment .mono {
+      font-size: 12px;
+    }
+    .bar {
+      height: 56px;
+      padding: 10px 18px 10px 22px;
+    }
+    .switch {
+      font-size: 14px;
+      min-height: 36px;
+    }
+    .recording {
+      --inset: 17px;
+    }
+  }
+  @media (max-width: 965px) {
+    .recording {
+      --inset: 10px;
+      grid-template-columns: minmax(0, 52fr) minmax(0, 48fr);
+    }
+    .moment {
+      padding-inline: 10px;
+      min-height: 31px;
+      font-size: 12px;
+      grid-template-columns: 38px 55px 1fr auto;
+    }
+  }
+  @media (max-width: 790px) {
+    .recording {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "screen" "controls" "events";
+      grid-template-rows: 1fr auto auto;
+    }
+    .bar {
+      height: 46px;
+      padding-inline: 14px 10px;
+    }
+    .lights {
+      gap: 5px;
+      margin-right: 14px;
+    }
+    .lights i {
+      width: 9px;
+    }
+    .title {
+      font-size: 17px;
+      gap: 8px;
+    }
+    .title.destination {
+      font-size: 14px;
+      gap: 6px;
+    }
+    .title code {
+      font-size: 11px;
+    }
+    .switch {
+      padding-inline: 10px;
+    }
+    .switch span {
+      gap: 5px;
+    }
+    .events {
+      grid-auto-rows: minmax(32px, auto);
+      max-height: 193px;
+      overflow-y: auto;
+      scrollbar-width: thin;
+      border-left: none;
+      border-top: 1px solid var(--line);
+    }
+    .moment {
+      min-height: 32px;
+    }
+  }
+  @media (max-width: 450px) {
+    #how {
+      width: calc(100% - 32px);
+    }
+    .moment {
+      grid-template-columns: 40px 58px 1fr auto;
+    }
+    .moment .mono {
+      font-size: 10px;
+    }
+    .moment .event {
+      font-size: clamp(12px, 3.35vw, 14px);
+    }
+    .moment .status {
+      font-size: 11px;
+    }
+    .events {
+      max-height: 161px;
+    }
+  }
+  @media (max-width: 375px) {
+    .moment {
+      grid-template-columns: 36px 46px 1fr auto;
+      padding-inline: 8px;
+    }
+  }
+  @media (max-width: 310px) {
+    .title code,
+    .title.destination svg {
+      display: none;
+    }
+  }
+  @media (max-width: 360px) {
+    .lights {
+      display: none;
+    }
+  }
+</style>

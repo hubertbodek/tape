@@ -15,6 +15,8 @@ export type NativeMessage =
   | { type: "editScreenshot"; id: string; number?: number }
   | { type: "copy"; text: string }
   | { type: "openExternal"; url: string }
+  /** First-run setup is finished or skipped, so the app stops opening on it at launch (SetupProgress in Setup.swift). */
+  | { type: "setupDone" }
   /** The header strip the window can be dragged by, minus the controls in it. In CSS px, which are points here. */
   | { type: "titlebar"; height: number; controls: Rect[] };
 
@@ -113,6 +115,8 @@ export const native = {
   recordCaptureHotkey: () => query<CaptureHotkey>({ type: "recordCaptureHotkey" }),
   resetCaptureHotkey: () => query<CaptureHotkey>({ type: "resetCaptureHotkey" }),
   titlebar: (height: number, controls: Rect[]) => post({ type: "titlebar", height, controls }),
+  /** An app build older than this message drops it, and keeps opening on setup only while something is missing. */
+  setupDone: () => post({ type: "setupDone" }),
 
   /** The app writes to the macOS pasteboard; the browser falls back to the Clipboard API. */
   async copy(text: string) {

@@ -212,6 +212,8 @@ final class MainWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
                 NSRect(x: r["x"] as? Double ?? 0, y: r["y"] as? Double ?? 0, width: r["width"] as? Double ?? 0, height: r["height"] as? Double ?? 0)
             }
             dragView?.update(height: CGFloat(height), controls: controls)
+        case "setupDone":
+            SetupProgress.open = false
         case "openExternal":
             guard let s = body["url"] as? String, let url = URL(string: s), url.scheme == "http" || url.scheme == "https" else { return }
             NSWorkspace.shared.open(url)

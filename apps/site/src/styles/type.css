@@ -1,0 +1,23 @@
+@font-face {
+  font-family: "Newsreader";
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("../fonts/newsreader.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Instrument Sans";
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("../fonts/instrument-sans.woff2") format("woff2");
+}
+
+/* The marketing copy has its own type. Tape's wordmark, player and event
+   labels always use the viewer's Geist and Geist Mono. */
+:root {
+  --display: "Newsreader", Georgia, serif;
+  --text: "Instrument Sans", var(--sans);
+}
+
+body {
+  font-family: var(--text);
+}

@@ -163,14 +163,33 @@ export function Settings() {
         </section>
         {/* Below the retention section, which grows once its data is in: these wait for the same answers (and the
             server's), so they arrive with it rather than being pushed down by it. */}
-        {settings && list && !server.isPending && (
+        {(error || (settings && list && !server.isPending)) && (
           <>
-            <ServerSettings />
+            {!error && <ServerSettings />}
             {canSetCaptureHotkey() && <ScreenshotShortcut />}
+            <SetupSection />
           </>
         )}
       </main>
     </>
+  );
+}
+
+/** The way back to the setup steps from inside the window, for anyone who left setup before finishing it. */
+function SetupSection() {
+  return (
+    <section data-testid="settings-setup" className="flex flex-col gap-3 rounded-lg border bg-card p-5">
+      <h2 className="type-heading">Setup</h2>
+      <p className="type-body-sm text-muted-foreground">
+        The transcription model, macOS permissions, the browser extension and agents: the setup steps, with what is still missing and how to
+        fix it.
+      </p>
+      <div>
+        <Button variant="outline" onClick={() => navigate("/doctor")}>
+          Open Doctor
+        </Button>
+      </div>
+    </section>
   );
 }
 
