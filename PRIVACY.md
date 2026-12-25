@@ -77,9 +77,13 @@ Both files are checked against pinned SHA-256 hashes before use.
 
 **Update checks.** A `Tape.app` downloaded from GitHub Releases checks for a new version once a day, and when you choose **Check for Updates…**, using the open-source [Sparkle](https://sparkle-project.org) framework. It requests `https://github.com/hubertbodek/tape/releases/latest/download/appcast.xml`, which GitHub redirects to its download servers. The request carries Tape's and Sparkle's version numbers in its `User-Agent` header and nothing about you, your Mac or your recordings: Sparkle's system profile is off. No check runs while you record. When you choose to install an update, Tape downloads the new DMG from the same GitHub release and checks its EdDSA signature before opening it. GitHub sees your IP address for these requests, under [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement). A `Tape.app` built from a source checkout never checks for updates. If you instead install from source with `scripts/install.sh`, that script also downloads the same two models and may contact Homebrew and npm to install prerequisites and dependencies.
 
+### Your other machines (optional)
+
+No other machine can reach your recordings until you add one under **Connect Agent…** → **Remote machine**. Tape then asks the Tailscale app on your Mac for the computers in your network and has it forward one port to Tape, inside that network only. An agent on a machine you added can read every recording and screenshot in your library, except one still recording, for as long as the machine is on the list, this Mac is awake and Tape is open. What it reads travels directly or through Tailscale's relays, encrypted between your two machines, under [Tailscale's privacy policy](https://tailscale.com/privacy-policy). Tape keeps the machine's name, when you added it, when it last read, and a hash of its token in `~/Library/Application Support/Tape/machines.json`, never the token. **Remove** ends the access at once.
+
 ### Third-party AI agents (MCP)
 
-Tape's MCP server runs locally over stdio and never pushes recordings on its own. When you paste a recording link into an AI coding agent (such as Claude Code, Claude Desktop, Codex, Cursor, Antigravity, or VS Code), that agent decides which transcript lines, screen frames, network requests, or console logs to read and sends them to its model provider under that provider's privacy policy and terms.
+Tape's MCP server runs on your Mac, over stdio or for the machines you added, and never pushes recordings on its own. When you paste a recording link into an AI coding agent (such as Claude Code, Claude Desktop, Codex, Cursor, Antigravity, or VS Code), that agent decides which transcript lines, screen frames, network requests, or console logs to read and sends them to its model provider under that provider's privacy policy and terms.
 
 ## Data storage, retention, and deletion
 
@@ -105,7 +109,7 @@ To remove all Tape data from your Mac:
 4. Empty macOS Trash if you previously deleted recordings from the Tape library (`~/.Trash/tape-*`).
 5. Clear saved app preferences with `defaults delete app.tape.recorder`.
 6. Remove **Tape Capture** from `chrome://extensions`.
-7. Remove the `tape` MCP server entry from any agents you connected.
+7. Remove the `tape` MCP server entry from any agents you connected, on your other machines too. If you deleted Tape while it was running, `tailscale serve status` may still list its port (`47824`); `tailscale serve --https=47824 off` clears it.
 
 ## The Tape website
 

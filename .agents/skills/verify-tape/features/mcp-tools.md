@@ -38,7 +38,7 @@ $S/mcp.sh "$RUN" get_frames '{"recording":"<id>","mode":"at","at":[1000],"size":
 - The journey's video is two stills (the test page, then a terminal rendered in the library's own browser so the extension sees no new tab), so a static screen must add no keyframes; a moving test pattern would make every second one.
 
 - The MCP SDK's `StdioClientTransport` passes only `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `USER` to the child. Without an explicit `env`, `TAPE_HOME` is dropped and the server reads the user's real library. `mcp-call.ts` and `journey.ts` forward it; any new client must too.
-- The `.mcp.json` / Claude Code registration points at the user's default library, so the `tape` MCP tools in an agent session read real recordings. Use `mcp.sh` for verification.
+- `.mcp.json` registers this checkout's MCP server as `tape-dev`, on the default library of the machine the agent runs on. It is not named `tape` because a project's entry wins over the user's: on another machine it would hide the user's Mac (Connect agent → Remote machine) and answer "No recordings yet". The `tape` and `tape-dev` tools in an agent session read real recordings. Use `mcp.sh` for verification.
 - Links use `TAPE_URL`, falling back to `http://localhost:${TAPE_PORT ?? 47823}`. A link on 47823 in a run's output means the env did not reach the server.
 - Indexes are stable per stored events, but the timeline hides some (`console.log`, folded background requests), so `#index` numbers skip; that is expected.
 - A poll that starts within 1.5 s after a click or typing keeps its line (it reads as that action's request), so the journey compares counts: folded + listed = every poll in the stored events.

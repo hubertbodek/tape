@@ -3,6 +3,10 @@
 import type {
   AgentStatus,
   IndexedEvent,
+  Machine,
+  MachineRoute,
+  MachineSetup,
+  MachinesView,
   ModelState,
   OcrFrame,
   RecordingKind,
@@ -14,6 +18,7 @@ import type {
   SettingsPatch,
   SetupReport,
   StreamLog,
+  TailnetPeer,
   TapeSettings,
   TitleStatus,
   TranscriptSegment,
@@ -22,6 +27,10 @@ import type {
 export type {
   AgentStatus,
   IndexedEvent,
+  Machine,
+  MachineRoute,
+  MachineSetup,
+  MachinesView,
   ModelState,
   OcrFrame,
   RecordingMeta,
@@ -32,6 +41,7 @@ export type {
   SettingsPatch,
   SetupReport,
   StreamLog,
+  TailnetPeer,
   TapeSettings,
   TitleStatus,
   TranscriptSegment,
@@ -59,6 +69,16 @@ export interface AgentList {
   agents: AgentStatus[];
 }
 
+/** What the daemon answered instead. `link` is where the user can fix it, when there is such a place. */
+export class ApiError extends Error {
+  readonly link?: string;
+  constructor(message: string, link?: string) {
+    super(message);
+    this.name = "ApiError";
+    if (link) this.link = link;
+  }
+}
+
 async function get<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   // A proxy or a crashed handler can answer with an empty or HTML body: say what failed, not "Unexpected end of JSON input".
@@ -66,7 +86,10 @@ async function get<T>(path: string, init?: RequestInit): Promise<T> {
     if (res.ok) throw new Error(`The daemon sent a response that is not JSON (${path})`);
     return {};
   });
-  if (!res.ok) throw new Error((body as { error?: string }).error ?? `HTTP ${res.status} ${res.statusText}`.trim());
+  if (!res.ok) {
+    const { error, link } = body as { error?: string; link?: string };
+    throw new ApiError(error ?? `HTTP ${res.status} ${res.statusText}`.trim(), link);
+  }
   return body as T;
 }
 
@@ -116,6 +139,15 @@ const daemonApi = {
   downloadModels: () => get<ModelState[]>("/api/models/download", { method: "POST" }),
   pauseModels: () => get<ModelState[]>("/api/models/download", { method: "DELETE" }),
   installAgent: (id: string) => get<AgentStatus>(`/api/agents/${id}/install`, { method: "POST" }),
+  machines: (signal?: AbortSignal) => get<MachinesView>("/api/machines", { signal }),
+  /** Lets a machine read the library. The answer holds its token, which the daemon does not give again. */
+  addMachine: (name: string) =>
+    get<MachineSetup>("/api/machines", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name }),
+    }),
+  removeMachine: (id: string) => get<{ ok: boolean }>(`/api/machines/${id}`, { method: "DELETE" }),
   titles: (signal?: AbortSignal) => get<TitleStatus>("/api/titles", { signal }),
   selectTitleModel: (model: string | null) =>
     get<TitleStatus>("/api/titles/model", {

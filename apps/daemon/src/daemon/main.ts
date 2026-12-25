@@ -7,6 +7,7 @@ import { EXTENSION_DIR, RELEASE } from "../core/layout.ts";
 import { DEFAULT_PORT, tapeHome } from "../core/store.ts";
 import { defaultLauncher, ownsLauncher, writeLauncher } from "./launcher.ts";
 import { startDaemon } from "./server.ts";
+import { createTailscale, noTailscale } from "./tailscale.ts";
 
 const port = Number(process.env.TAPE_PORT ?? DEFAULT_PORT);
 
@@ -36,13 +37,18 @@ if ((RELEASE || (!existsSync(extensionCopy) && existsSync(EXTENSION_DIR))) && !(
 }
 
 const shutdown = () => daemon.close().finally(() => process.exit(0));
-const daemon = await startDaemon({ port, onShutdown: () => void shutdown() }).catch((err: NodeJS.ErrnoException) => {
-  if (err.code === "EADDRINUSE") {
-    console.error(`[tape] port ${port} is taken; another daemon is probably running.`);
-    process.exit(0);
-  }
-  throw err;
-});
+// An isolated run (TAPE_HOME) must not change what the user's own Tailscale serves; TAPE_TAILSCALE gives it a CLI to use.
+const tailscale = process.env.TAPE_HOME && !process.env.TAPE_TAILSCALE ? noTailscale : createTailscale();
+const machinesPort = process.env.TAPE_MACHINES_PORT ? Number(process.env.TAPE_MACHINES_PORT) : undefined;
+const daemon = await startDaemon({ port, tailscale, machinesPort, onShutdown: () => void shutdown() }).catch(
+  (err: NodeJS.ErrnoException) => {
+    if (err.code === "EADDRINUSE") {
+      console.error(`[tape] port ${port} is taken; another daemon is probably running.`);
+      process.exit(0);
+    }
+    throw err;
+  },
+);
 
 // Once it holds the port, the daemon points the MCP launcher agents register (launcher.ts) at its
 // own MCP server, wherever the app moved, when it owns the launcher (see ownsLauncher); any other

@@ -472,6 +472,33 @@ describe("sanitizeEvents", () => {
     expect(con.kind === "console" && con.message).toBe('{"a":1}');
   });
 
+  it("never keeps the token of a remote machine, wherever the page put it", () => {
+    // The viewer is a page too: a machine can be added while a recording runs.
+    const token = `tape-${"ab12".repeat(16)}`;
+    const out = sanitizeEvents([
+      {
+        kind: "network",
+        t: 1,
+        method: "POST",
+        url: "http://localhost:47823/api/machines",
+        resourceType: "fetch",
+        requestBody: JSON.stringify({ name: "Linux box", token }),
+        responseBody: {
+          headers: { Authorization: `Bearer ${token}` },
+          agents: [{ text: `claude mcp add --header "Authorization: Bearer ${token}"` }],
+        },
+      },
+      { kind: "click", t: 2, selector: "button", text: `Copy claude mcp add … Bearer ${token}` },
+      { kind: "console", t: 3, level: "log", message: `minted ${token}` },
+    ]);
+    expect(out).toHaveLength(3);
+    expect(JSON.stringify(out)).not.toContain(token);
+    expect(JSON.stringify(out).match(/tape-\[redacted\]/g)).toHaveLength(5);
+    // Text that only looks similar stays.
+    const [kept] = sanitizeEvents([{ kind: "console", t: 1, level: "log", message: "tape-recorder tape-abc123" }]);
+    expect(kept!.kind === "console" && kept!.message).toBe("tape-recorder tape-abc123");
+  });
+
   it("keeps tab switches with their URL and title", () => {
     const [tab, first] = sanitizeEvents([
       { kind: "tab", t: 5, tabId: 3, url: "https://erli.pl/produkt/1", title: "Mini komputer", initial: "yes", extra: 1 },

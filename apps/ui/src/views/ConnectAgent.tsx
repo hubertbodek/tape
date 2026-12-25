@@ -1,11 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
-import { CheckIcon } from "lucide-react";
+import { useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
@@ -13,6 +13,8 @@ import { api, type AgentList, type AgentStatus } from "../api.ts";
 import { AgentIcon } from "../agentIcons.tsx";
 import { CopyButton } from "../CopyButton.tsx";
 import { keys, useAgents } from "../queries.ts";
+import { ManualSetup, Step } from "./ConnectSteps.tsx";
+import { RemoteMachines } from "./RemoteMachines.tsx";
 
 const PROMPTS = [
   "List my recent Tape recordings",
@@ -22,6 +24,7 @@ const PROMPTS = [
 
 /** "Connect your agent": registers Tape's MCP server with an agent, or shows how to do it by hand. */
 export function ConnectAgent({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [where, setWhere] = useState<"mac" | "remote">("mac");
   return (
     <Dialog
       open={open}
@@ -30,11 +33,22 @@ export function ConnectAgent({ open, onClose }: { open: boolean; onClose: () => 
       }}
     >
       <DialogContent className="flex h-[min(720px,calc(100%-2rem))] w-[min(920px,calc(100%-2rem))] max-w-none flex-col gap-0 p-0 sm:max-w-none">
-        <DialogHeader className="border-b px-6 py-5">
-          <DialogTitle>Connect your agent</DialogTitle>
-          <DialogDescription>Agents read recordings through Tape's MCP server, on this Mac.</DialogDescription>
+        {/* The dialog's close button takes the top right corner. */}
+        <DialogHeader className="flex-row flex-wrap items-center gap-3 border-b py-5 pr-12 pl-6">
+          <div className="flex min-w-60 flex-1 flex-col gap-1">
+            <DialogTitle>Connect your agent</DialogTitle>
+            <DialogDescription>
+              {where === "mac"
+                ? "Agents read recordings through Tape's MCP server, on this Mac."
+                : "Agents on your other machines read this Mac's recordings over Tailscale."}
+            </DialogDescription>
+          </div>
+          <SegmentedControl aria-label="Where the agent runs" value={where} onValueChange={(v) => v && setWhere(v as "mac" | "remote")}>
+            <SegmentedControlItem value="mac">This Mac</SegmentedControlItem>
+            <SegmentedControlItem value="remote">Remote machine</SegmentedControlItem>
+          </SegmentedControl>
         </DialogHeader>
-        <ConnectBody />
+        {where === "mac" ? <ConnectBody /> : <RemoteMachines />}
         <DialogFooter className="border-t px-4 py-3">
           <DialogClose render={<Button />}>Done</DialogClose>
         </DialogFooter>
@@ -192,27 +206,7 @@ function AgentSteps({
           <AccordionItem value="manual">
             <AccordionTrigger>{agent.id === "other" ? "Add this to the agent's MCP config" : "Or, install manually"}</AccordionTrigger>
             <AccordionContent>
-              <div className="flex flex-col gap-2">
-                <p className="text-muted-foreground">
-                  {agent.manual.kind === "command" ? (
-                    "Run in a terminal:"
-                  ) : agent.manual.file ? (
-                    <>
-                      Add to <code className="wrap-anywhere">{tilde(agent.manual.file)}</code>:
-                    </>
-                  ) : (
-                    "Most agents take this shape:"
-                  )}
-                </p>
-                <div className="relative">
-                  <pre className="rounded-md border bg-muted/50 py-2.5 pr-20 pl-3 type-code whitespace-pre-wrap wrap-anywhere">
-                    {agent.manual.text}
-                  </pre>
-                  <CopyButton text={agent.manual.text} variant="outline" size="xs" className="absolute top-1.5 right-1.5">
-                    Copy
-                  </CopyButton>
-                </div>
-              </div>
+              <ManualSetup manual={agent.manual} />
             </AccordionContent>
           </AccordionItem>
         </Accordion>
@@ -246,28 +240,4 @@ function installLine(agent: AgentStatus): string {
   if (agent.connection === "connected") return `Tape is connected to ${agent.name}.`;
   if (agent.connection === "stale") return `${agent.name} has Tape from another location.`;
   return `Add Tape to ${agent.name}.`;
-}
-
-function tilde(path: string): string {
-  const m = path.match(/^\/Users\/[^/]+(\/.*)$/);
-  return m ? `~${m[1]}` : path;
-}
-
-function Step({ done, title, children }: { done?: boolean; title: string; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-2.5">
-      <h3 className="flex items-center gap-2.5 type-heading">
-        <span
-          className={cn(
-            "inline-flex size-5 shrink-0 items-center justify-center rounded-full border-mark",
-            done && "border-success bg-success text-background",
-          )}
-        >
-          {done && <CheckIcon className="size-3" strokeWidth={3} aria-hidden="true" />}
-        </span>
-        {title}
-      </h3>
-      <div className="flex flex-col gap-2.5 pl-7.5 type-body-sm">{children}</div>
-    </section>
-  );
 }
