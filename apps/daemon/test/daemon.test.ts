@@ -1,5 +1,6 @@
 import { chmod, copyFile, writeFile } from "node:fs/promises";
 import { request } from "node:http";
+import { connect } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import pkg from "../package.json" with { type: "json" };
@@ -224,6 +225,43 @@ describe("daemon", () => {
     expect(await status(p, "/api/recordings", { host: `127.0.0.1:${p}` })).toBe(200);
     expect(await status(p, "/ext", { host: `localhost:${p}`, origin: `chrome-extension://${EXTENSION_IDS[0]}` })).toBe(101);
     expect(await status(p, "/ext", { host: `127.0.0.1:${p}` })).toBe(101);
+  });
+
+  it("survives a client that drops a download while the file is being opened (#130)", async () => {
+    const rec = await daemon.store.create({ title: "Dropped download", startedAtMs: Date.now() });
+    await copyFile(silentVideo(), daemon.store.file(rec.id, "video.mp4"));
+    await daemon.store.updateMeta(rec.id, (m) => {
+      m.status = "ready";
+      m.video = { file: "video.mp4", width: 1920, height: 1080, hasAudio: false };
+    });
+    const path = `/api/recordings/${rec.id}/video`;
+    const full = await fetch(`${daemon.url}${path}`);
+    expect(full.status).toBe(200);
+    await full.arrayBuffer();
+    // The request arrives, then the connection is reset before the daemon starts to send.
+    const drop = () =>
+      new Promise<void>((done) => {
+        const socket = connect(daemon.port, "127.0.0.1", () => {
+          socket.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${daemon.port}\r\n\r\n`, () => {
+            socket.resetAndDestroy();
+            done();
+          });
+        });
+        socket.on("error", () => done());
+      });
+    // What pipeline throws on a closed response reaches no caller: without the fix it is an unhandled rejection here,
+    // which ends the daemon's own process.
+    const thrown: unknown[] = [];
+    const collect = (err: unknown) => thrown.push(err);
+    process.on("unhandledRejection", collect);
+    try {
+      for (let i = 0; i < 150; i++) await drop();
+      expect((await fetch(`${daemon.url}/api/health`)).ok).toBe(true);
+      await new Promise((r) => setTimeout(r, 200));
+    } finally {
+      process.off("unhandledRejection", collect);
+    }
+    expect(thrown).toEqual([]);
   });
 
   it("accepts only the pinned extension, plus IDs from TAPE_EXTENSION_IDS", async () => {

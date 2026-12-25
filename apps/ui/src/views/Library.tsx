@@ -114,7 +114,8 @@ export function Library({ connect = false, titles = false }: { connect?: boolean
           console over MCP.
         </p>
         <SetupBanner />
-        <RetentionNotice />
+        {/* Below the setup banner: shown before /api/setup has answered, it would be pushed down when the banner arrives. */}
+        {!setupPending && <RetentionNotice />}
         {/* The banners sit above the list, so nothing renders under the heading until /api/setup and /api/settings
             have answered: skeletons drawn first would be pushed down by a banner. */}
         {bannersPending ? null : all && !all.length ? (
