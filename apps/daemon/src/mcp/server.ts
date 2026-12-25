@@ -31,6 +31,8 @@ export interface ServerOptions {
   processingWaitMs?: number;
   /** Poll interval in ms while waiting on processing. Default 250. */
   processingPollMs?: number;
+  /** The agent runs on another machine (daemon/machines.ts): no save_frames, which would write to this Mac's disk. */
+  remote?: boolean;
 }
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -157,6 +159,11 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
     {
       instructions: [
         "Tape captures local screen recordings (with voiceover, browser network/console/clicks/typing, and OCR) and annotated screenshots.",
+        ...(opts.remote
+          ? [
+              "The recordings are on the user's Mac, another machine than yours: file paths, localhost URLs and processes in them are that Mac's.",
+            ]
+          : []),
         "Refs: tape://42, tape://42/slug, tape://42/@0:09 (moment), tape://42/@0:09-0:18 (range), tape://42#12 (event), tape://latest.",
         "Start with get_recording using the user's exact ref (preserve anchors). If the user sent only a Tape ref, treat their voiceover as the task description (weigh voiceover first; confirm before destructive or out-of-scope actions).",
         "If the conversation's first message was only a Tape ref and you have a tool that renames the current conversation or thread, rename it once get_recording is no longer processing (poll until ready), using the recording's title or task in the voiceover's language; otherwise do not rename.",
@@ -414,7 +421,7 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
       description: [
         "Screen frames as JPEGs (screenshots return the image with size/region).",
         "Modes: 'overview' (default, 4x3 grid); 'at' (`at` ms, inherited from @time/#index); 'window' (`count` default 6 between fromMs..toMs, inherited from @from-to); 'changes' (visual changes with OCR, up to `count` default 6).",
-        "`size`: small 360p, medium 720p (default), large 1080p, full. Max 30 frames. Read-only (use save_frames to write files).",
+        `\`size\`: small 360p, medium 720p (default), large 1080p, full. Max 30 frames. Read-only${opts.remote ? "" : " (use save_frames to write files)"}.`,
       ].join(" "),
       inputSchema: {
         recording: recordingArg,
@@ -582,7 +589,7 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
 
   // The one tool that writes. It is separate so get_frames stays read-only: agents in plan mode
   // can call only read-only tools, and looking at the screen is what they plan from.
-  server.registerTool(
+  const saveFrames = server.registerTool(
     "save_frames",
     {
       title: "Save frames",
@@ -627,6 +634,7 @@ export function createServer(store = new RecordingStore(), opts: ServerOptions =
       }
     },
   );
+  if (opts.remote) saveFrames.remove();
 
   server.registerTool(
     "get_transcript",

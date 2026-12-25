@@ -4,6 +4,10 @@ Each release's section becomes its notes on GitHub Releases. Write new entries u
 
 ## [Unreleased]
 
+### Added
+
+- Agents on your other machines can read your recordings: **Connect Agent…** → **Remote machine** lists the computers in your Tailscale network, and **Add** gives you one command to run there. The same `tape://` refs then work on that machine while this Mac is awake and Tape is open. It reads everything in the library except a recording still running, changes nothing, and **Remove** ends its access at once.
+
 ## [0.2.0] - 2026-12-18
 
 The first public release: signed with an Apple Developer ID and notarized, downloadable from [hubertbodek.github.io/tape](https://hubertbodek.github.io/tape/), for macOS 15 or newer on Apple silicon.

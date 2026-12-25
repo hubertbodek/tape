@@ -400,6 +400,49 @@ export interface SettingsPatch {
   dismissNotice?: true;
 }
 
+/** Another machine whose agents may read this library. The secret of its token is shown once, when it is added. */
+export interface Machine {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastUsedAt?: string;
+}
+
+/** A computer in the user's Tailscale network. */
+export interface TailnetPeer {
+  name: string;
+  os: string;
+  online: boolean;
+}
+
+/**
+ * How other machines reach this Mac.
+ * - ready: at `url` (once a machine is added)
+ * - missing, stopped: Tailscale is not installed, or not running or signed out
+ * - failed: Tailscale refused (`error`); `link` is where the user can allow it
+ */
+export interface MachineRoute {
+  state: "ready" | "missing" | "stopped" | "failed";
+  url?: string;
+  error?: string;
+  link?: string;
+}
+
+/** GET /api/machines */
+export interface MachinesView {
+  machines: Machine[];
+  route: MachineRoute;
+  /** Computers in the network, for picking one by name. */
+  peers: TailnetPeer[];
+}
+
+/** POST /api/machines: the added machine, its token and each agent's setup, shown once. */
+export interface MachineSetup {
+  machine: Machine;
+  url: string;
+  agents: { id: AgentId; name: string; manual: { kind: "command" | "json" | "toml"; text: string; file?: string } }[];
+}
+
 /**
  * How a search ranked its results: "hybrid" mixes the SQLite FTS5 keyword index with local embeddings,
  * "keyword" is the FTS5 index alone (no embedding model), "substring" scans the files (no index yet).

@@ -25,6 +25,7 @@ import { createServer as createNetServer } from "node:net";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { chromium } from "playwright";
 import { WebSocketServer } from "ws";
 import { extensionHash } from "../../../../apps/daemon/src/core/checkout.ts";
@@ -3342,6 +3343,123 @@ try {
     check("screenshot: DELETE moves a screenshot to the Trash", gone.status === 404, gone.status);
     await shotViewer.close();
     await shotPage.close();
+  }
+
+  // 13d. An agent on another machine. The person picks the machine in Connect agent → Remote machine and copies the
+  //      setup; the agent there reads the recording over HTTP with the token in it, and Remove shuts it out. Tailscale
+  //      is the run's stand-in (fake-tailscale.mjs), so the agent here goes to where `tailscale serve` would forward it.
+  {
+    const redact = (s: string) => s.replaceAll(/tape-[0-9a-f]{64}/g, "tape-<redacted>");
+    const servedFile = join(runDir, "bin", "serve.json");
+    const served = async () => JSON.parse(await readFile(servedFile, "utf8").catch(() => "{}")) as Record<string, string>;
+    const connectTab = await context.newPage();
+    await connectTab.goto(`${BASE}/connect`);
+    const dialog = connectTab.getByRole("dialog", { name: "Connect your agent" });
+    await dialog.getByRole("radio", { name: "Remote machine" }).click();
+    await dialog.getByRole("button", { name: "Add linux-box" }).waitFor({ timeout: 10_000 });
+    const before = { served: await served(), phone: await dialog.locator("[data-peer=phone]").count() };
+    await dialog.getByRole("button", { name: "Add linux-box" }).click();
+    const command =
+      (await dialog.locator("[data-testid=remote-setup] [data-agent=claude-code] pre").textContent({ timeout: 10_000 })) ?? "";
+    const [, url = "", token = ""] =
+      command.match(/ tape '?(https:\/\/\S+?)'? --header 'Authorization: Bearer (tape-[0-9a-f]{64})'$/) ?? [];
+    const target = (await served())[env.TAPE_MACHINES_PORT!] ?? "";
+    check(
+      "remote machine: Add gives a Claude Code command with this Mac's Tailscale address and a token; nothing was served before",
+      url === `https://studio.tail1234.ts.net:${env.TAPE_MACHINES_PORT}/mcp` &&
+        !!token &&
+        target === `http://127.0.0.1:${env.TAPE_MACHINES_PORT}` &&
+        Object.keys(before.served).length === 0 &&
+        before.phone === 0,
+      redact(JSON.stringify({ command, target, before })),
+    );
+    const machinesFile = join(env.TAPE_HOME!, "machines.json");
+    const diag = await fetch(`${BASE}/api/diagnostics`).then((r) => r.text());
+    check(
+      "remote machine: the token is not kept: machines.json is 0600 with its hash only, and neither the API nor diagnostics has it",
+      ((await stat(machinesFile)).mode & 0o777) === 0o600 &&
+        !(await readFile(machinesFile, "utf8")).includes(token) &&
+        !(await fetch(`${BASE}/api/machines`).then((r) => r.text())).includes(token) &&
+        !diag.includes(token) &&
+        diag.includes("Remote machines: 1 (ready"),
+      diag.match(/^Remote machines.*$/m)?.[0],
+    );
+
+    const remote = new Client({ name: "verify-tape-remote", version: "1" });
+    await remote.connect(
+      new StreamableHTTPClientTransport(new URL(`${target}/mcp`), { requestInit: { headers: { authorization: `Bearer ${token}` } } }),
+    );
+    const remoteCall = async (name: string, a: Record<string, unknown>) => {
+      const res = (await remote.callTool({ name, arguments: a })) as {
+        content: Array<{ type: string; text?: string; data?: string }>;
+        isError?: boolean;
+      };
+      const text = res.content.map((c) => c.text ?? "").join("\n");
+      await writeFile(join(EVIDENCE, "mcp", `remote-${name}.txt`), text + "\n");
+      return { text, res };
+    };
+    const tools = (await remote.listTools()).tools.map((t) => t.name);
+    const read = await remoteCall("get_recording", { recording: created.ref });
+    const remoteFrames = await remoteCall("get_frames", { recording: created.ref, mode: "overview" });
+    const image = remoteFrames.res.content.find((c) => c.type === "image")?.data;
+    if (image) await writeFile(join(EVIDENCE, "frames", "remote-overview.jpg"), Buffer.from(image, "base64"));
+    check(
+      "remote machine: its agent reads the recording by the same ref, with its errors and frames, and has no tool that writes",
+      !read.res.isError &&
+        read.text.includes("Boom after save") &&
+        !!image &&
+        tools.includes("get_network") &&
+        !tools.includes("save_frames"),
+      JSON.stringify({ tools, text: read.text.slice(0, 400) }),
+    );
+    // The open dialog learns of the read from the stream.
+    const row = dialog.locator("[data-machine=linux-box]");
+    const seen = await row
+      .filter({ hasText: /Last read/ })
+      .waitFor({ timeout: 5000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    await dialog
+      .locator("[data-testid=remote-setup] pre")
+      .first()
+      .evaluate((el) => (el.textContent = "(token hidden for the picture)"));
+    await connectTab.screenshot({ path: join(EVIDENCE, "ui", "remote-machine.png") });
+    check("remote machine: the open list shows that it read", seen, await row.textContent().catch(() => null));
+
+    const post = (path: string, headers: Record<string, string>) =>
+      fetch(`${target}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      }).then(
+        (r) => r.status,
+        () => "refused",
+      );
+    const auth = { authorization: `Bearer ${token}` };
+    const guards = {
+      noToken: await post("/mcp", {}),
+      wrong: await post("/mcp", { authorization: `Bearer tape-${"0".repeat(64)}` }),
+      webPage: await post("/mcp", { ...auth, origin: "https://example.com" }),
+      api: await post("/api/recordings", auth),
+    };
+    check(
+      "remote machine: no token and a wrong one get 401, a web page 403, and the daemon's API is not there",
+      JSON.stringify(guards) === JSON.stringify({ noToken: 401, wrong: 401, webPage: 403, api: 404 }),
+      JSON.stringify(guards),
+    );
+
+    await row.getByRole("button", { name: "Remove linux-box" }).click();
+    await row.waitFor({ state: "detached", timeout: 10_000 });
+    const after = { served: await served(), token: await post("/mcp", auth) };
+    check(
+      "remote machine: Remove shuts the last one out: its token gets no answer and the Tailscale address is gone",
+      Object.keys(after.served).length === 0 && after.token === "refused",
+      JSON.stringify(after),
+    );
+    await remote.close().catch(() => {});
+    await connectTab.close();
   }
 
   await writeFile(join(EVIDENCE, "recording-id.txt"), `${created.id}\n${created.ref}\n`);

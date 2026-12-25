@@ -46,7 +46,7 @@ if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
   exit 2
 fi
 
-mkdir -p "$RUN/home" "$RUN/fake-home" "$RUN/evidence"
+mkdir -p "$RUN/home" "$RUN/fake-home" "$RUN/evidence" "$RUN/bin"
 case "$RUN/home" in "$REAL_HOME_DATA"*) echo "refusing: TAPE_HOME would be the real library" >&2; exit 2 ;; esac
 
 MODEL="${TAPE_WHISPER_MODEL:-$REAL_HOME_DATA/models/ggml-large-v3-turbo.bin}"
@@ -80,6 +80,10 @@ if [[ -z "$APP" && "${TAPE_VERIFY_OCR:-1}" != "0" ]]; then
   fi
 fi
 
+# A stand-in for Tailscale: Connect agent → Remote machine must never change what the user's own Tailscale serves.
+cp "$SKILL_DIR/scripts/fake-tailscale.mjs" "$RUN/bin/tailscale.mjs"
+MACHINES_PORT="$(free_port)"
+
 cat >"$RUN/run.env" <<ENV
 TAPE_VERIFY_RUN='$RUN'
 TAPE_VERIFY_REPO='$REPO'
@@ -92,6 +96,8 @@ TAPE_VERIFY_APP='$APP'
 TAPE_VERIFY_SANDBOX='${APP:+$RUN/no-homebrew.sb}'
 TAPE_OCR_HELPER='$OCR_HELPER'
 TAPE_VERIFY_OCR='${TAPE_VERIFY_OCR:-}'
+TAPE_TAILSCALE='$RUN/bin/tailscale.mjs'
+TAPE_MACHINES_PORT='$MACHINES_PORT'
 ENV
 
 # The daemon gets a fake HOME so nothing it does can reach the user's real home directory.
@@ -102,6 +108,7 @@ else
     cd "$REPO"
     env HOME="$RUN/fake-home" TAPE_HOME="$RUN/home" TAPE_PORT="$PORT" TAPE_URL="http://localhost:$PORT" \
       TAPE_WHISPER_MODEL="$MODEL" TAPE_VAD_MODEL="$VAD" TAPE_OCR_HELPER="$OCR_HELPER" \
+      TAPE_TAILSCALE="$RUN/bin/tailscale.mjs" TAPE_MACHINES_PORT="$MACHINES_PORT" \
       PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" \
       nohup node apps/daemon/src/daemon/main.ts >"$RUN/daemon.log" 2>&1 &
     echo $! >"$RUN/daemon.pid"

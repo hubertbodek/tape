@@ -8,6 +8,7 @@ import {
   api,
   fixtureMode,
   type Health,
+  type MachinesView,
   type ModelState,
   type Recording,
   type RecordingMeta,
@@ -41,6 +42,7 @@ export const keys = {
   ocr: (id: string) => ["recording", id, "ocr"] as const,
   tokens: (id: string) => ["recording", id, "tokens"] as const,
   agents: ["agents"] as const,
+  machines: ["machines"] as const,
   setup: ["setup"] as const,
   titles: ["titles"] as const,
   settings: ["settings"] as const,
@@ -155,6 +157,39 @@ export function useAgents() {
     queryKey: keys.agents,
     queryFn: ({ signal }) => api.agents(signal),
     staleTime: 0,
+  });
+}
+
+/** The machines whose agents may read this library, and whether they can reach it. Tailscale changes outside Tape: recheck on open. */
+export function useMachines() {
+  return useQuery({
+    queryKey: keys.machines,
+    queryFn: ({ signal }) => api.machines(signal),
+    staleTime: 0,
+  });
+}
+
+/** Lets a machine read. The answer holds its token: keep it in the component that shows it, never in this cache. */
+export function useAddMachine() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => api.addMachine(name),
+    // The finished mutation would keep the token for five minutes after the dialog closes.
+    gcTime: 0,
+    // On the list at once: its setup shows only beside a machine that is on it, even when the recheck below fails.
+    onSuccess: async ({ machine }) => {
+      await qc.cancelQueries({ queryKey: keys.machines });
+      qc.setQueryData<MachinesView>(keys.machines, (v) => v && { ...v, machines: [...v.machines, machine] });
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.machines }),
+  });
+}
+
+export function useRemoveMachine() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.removeMachine(id),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.machines }),
   });
 }
 
@@ -334,6 +369,8 @@ const STREAM: Record<string, (data: unknown, qc: QueryClient) => void> = {
   },
   // The search index changed (a recording indexed, renamed or pruned): open searches ask again.
   indexed: (_data, qc) => void qc.invalidateQueries({ queryKey: keys.search() }),
+  // A machine was added, removed or read, or the way to this Mac changed.
+  machines: (_data, qc) => void qc.invalidateQueries({ queryKey: keys.machines }),
   // Settings saved, from this window or another one.
   settings: (data, qc) => qc.setQueryData(keys.settings, data as TapeSettings),
 };

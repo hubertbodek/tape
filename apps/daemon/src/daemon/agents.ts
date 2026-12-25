@@ -9,7 +9,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import type { AgentId, AgentStatus, Connection } from "../core/types.ts";
+import type { AgentId, AgentStatus, Connection, MachineSetup } from "../core/types.ts";
 import { defaultLauncher, ownsLauncher, writeLauncher } from "./launcher.ts";
 
 export type { AgentId, AgentStatus, Connection };
@@ -333,3 +333,70 @@ export function createAgents(opts: AgentOptions = {}) {
 }
 
 export type Agents = ReturnType<typeof createAgents>;
+
+const shellQuote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+
+/**
+ * How each agent on another machine reaches this Mac: remote MCP (Streamable HTTP) at `url` with the machine's token as
+ * a bearer header. One ready command or config per agent.
+ */
+export function remoteAgentSetup(url: string, secret: string): MachineSetup["agents"] {
+  const auth = `Bearer ${secret}`;
+  const headers = { Authorization: auth };
+  const json = (v: unknown) => JSON.stringify(v, null, 2);
+  return [
+    {
+      id: "claude-code",
+      name: "Claude Code",
+      manual: {
+        kind: "command",
+        text: `claude mcp add -s user --transport http ${SERVER_NAME} ${shellQuote(url)} --header ${shellQuote(`Authorization: ${auth}`)}`,
+      },
+    },
+    {
+      id: "codex",
+      name: "Codex",
+      manual: {
+        kind: "toml",
+        file: "~/.codex/config.toml",
+        text: `[mcp_servers.${SERVER_NAME}]\nurl = ${JSON.stringify(url)}\nhttp_headers = { Authorization = ${JSON.stringify(auth)} }\n`,
+      },
+    },
+    {
+      id: "cursor",
+      name: "Cursor",
+      manual: { kind: "json", file: "~/.cursor/mcp.json", text: json({ mcpServers: { [SERVER_NAME]: { url, headers } } }) },
+    },
+    {
+      id: "vscode",
+      name: "VS Code",
+      manual: { kind: "command", text: `code --add-mcp ${shellQuote(JSON.stringify({ name: SERVER_NAME, type: "http", url, headers }))}` },
+    },
+    {
+      id: "antigravity",
+      name: "Antigravity",
+      manual: {
+        kind: "json",
+        file: "~/.gemini/config/mcp_config.json",
+        text: json({ mcpServers: { [SERVER_NAME]: { serverUrl: url, headers } } }),
+      },
+    },
+    {
+      // Claude Desktop's config starts local servers only; mcp-remote bridges to an HTTP one.
+      id: "claude-desktop",
+      name: "Claude Desktop",
+      manual: {
+        kind: "json",
+        file: "claude_desktop_config.json",
+        text: json({
+          mcpServers: { [SERVER_NAME]: { command: "npx", args: ["-y", "mcp-remote", url, "--header", `Authorization:${auth}`] } },
+        }),
+      },
+    },
+    {
+      id: "other",
+      name: "Other agents",
+      manual: { kind: "json", text: json({ mcpServers: { [SERVER_NAME]: { type: "http", url, headers } } }) },
+    },
+  ];
+}

@@ -37,8 +37,10 @@ import type {
 import { createAgents, type AgentOptions } from "./agents.ts";
 import { createIndexer, type IndexerOptions } from "./indexer.ts";
 import { appOwningPort, browserLabel } from "./peer.ts";
+import { createMachines } from "./machines.ts";
 import { sanitizeEvents } from "./sanitize.ts";
 import { createScreenshots } from "./screenshots.ts";
+import { noTailscale, type Tailscale } from "./tailscale.ts";
 
 /** The built React UI (apps/ui/dist, or ui/ in the release bundle). TAPE_UI_DIR overrides it. */
 const UI_DIR = process.env.TAPE_UI_DIR ?? BUILT_UI_DIR;
@@ -86,6 +88,10 @@ export interface DaemonOptions {
   search?: Pick<IndexerOptions, "embed" | "embedder">;
   /** How long a browser gets to answer a screenshot's snapshot request (tests shorten it). */
   snapshotWaitMs?: number;
+  /** The way agents on other machines get here (machines.ts). Default: none; main.ts passes the user's Tailscale. */
+  tailscale?: Tailscale;
+  /** First port their listener tries; 0 takes a free one. Default: 47824. */
+  machinesPort?: number;
 }
 
 interface ExtensionClient {
@@ -253,6 +259,16 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
 
   const clients = new Set<ExtensionClient>();
   const sseClients = new Set<ServerResponse>();
+  const machines = await createMachines({
+    home,
+    store,
+    tailscale: opts.tailscale ?? noTailscale,
+    log,
+    changed: () => {
+      for (const res of sseClients) res.write("event: machines\ndata: {}\n\n");
+    },
+    port: opts.machinesPort,
+  });
   let activeId: string | null = null;
   /** A start between its check and activeId (store.create awaits); `closing` above also refuses new ones. */
   let starting = false;
@@ -446,7 +462,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   /** Copy Diagnostics: the setup report, health and the log's tail, redacted (core/diagnostics.ts). */
   async function diagnostics(): Promise<string> {
     const [setup, log] = await Promise.all([setupReport(), readTail(logFile())]);
-    return diagnosticsText({ health: health(), setup, release: RELEASE, node: process.version, logPath: logFile(), log });
+    return diagnosticsText({
+      health: health(),
+      setup,
+      release: RELEASE,
+      node: process.version,
+      logPath: logFile(),
+      log,
+      machines: machines.diagnostics(),
+    });
   }
 
   async function freezeEvents(recordingId: string): Promise<void> {
@@ -633,6 +657,16 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
         const view = await currentSettings();
         broadcastSettings(view); // another open window drops the notice or shows the new choice
         return json(res, 200, view);
+      }
+      if (path === "/api/machines" && method === "GET") return json(res, 200, await machines.view());
+      if (path === "/api/machines" && method === "POST") {
+        const body = (await readBody(req, 16 * 1024)) as { name?: unknown };
+        return json(res, 201, await machines.add(body.name));
+      }
+      const machineMatch = path.match(/^\/api\/machines\/([a-f0-9]{12})$/);
+      if (machineMatch && method === "DELETE") {
+        await machines.remove(machineMatch[1]!);
+        return json(res, 200, { ok: true });
       }
       if (path === "/api/models/download" && method === "POST") {
         startDownload();
@@ -871,7 +905,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     } catch (err) {
       const status = (err as { status?: number }).status ?? 500;
       if (status === 500) log(`error ${method} ${path}: ${(err as Error).stack ?? err}`);
-      if (!res.headersSent) json(res, status, { error: (err as Error).message });
+      const { link } = err as { link?: string }; // where the user can fix it (tailscale.ts)
+      if (!res.headersSent) json(res, status, { error: (err as Error).message, ...(link && { link }) });
     }
   });
 
@@ -998,6 +1033,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
   void applyRetention();
   transcribeWaiting();
   indexer.reconcile();
+  void machines.start().catch((err: Error) => log(`other machines: ${err.message}`));
 
   return {
     server,
@@ -1018,6 +1054,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<Daemon> {
     applyRetention,
     indexed: () => indexer.idle(),
     close: async () => {
+      await machines.close(); // first: no agent reads from a daemon on its way out, and its address goes with it
       clearInterval(heartbeat);
       clearInterval(retentionTimer);
       if (indexedTimer) clearTimeout(indexedTimer);

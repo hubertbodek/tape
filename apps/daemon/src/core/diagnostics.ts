@@ -107,6 +107,8 @@ export interface DiagnosticsInput {
   node: string;
   logPath: string;
   log: string | null;
+  /** daemon/machines.ts: how many other machines can read, without names or address. */
+  machines?: string;
 }
 
 function browser(s: CaptureSource): string {
@@ -129,6 +131,7 @@ export function diagnosticsText(d: DiagnosticsInput, home: string = homedir()): 
     `Browsers connected: ${setup.extension.connected.map(browser).join("; ") || "none"}`,
     `Models: ${setup.models.map((m) => `${m.id} ${m.status}${m.status === "present" ? ` (${JSON.stringify(m.path)})` : ""}${m.error ? `: ${m.error}` : ""}`).join(", ")}`,
     `Tools: ${setup.tools.map((t) => `${t.name} ${t.path ? JSON.stringify(t.path) : "not found"}`).join(", ")}`,
+    ...(d.machines ? [d.machines] : []),
     "",
     "GET /api/health",
     JSON.stringify(d.health, null, 2),

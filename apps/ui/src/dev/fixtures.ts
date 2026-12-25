@@ -3,7 +3,17 @@
 // "worst" is the realistic worst case: the longest values the daemon accepts, every status at once, missing optional
 // fields, non-Latin text, a three-hour recording with 1,400 events. It is the regression test for the next layout change.
 import { recordingRef } from "@tape/daemon/refs";
-import type { AgentList, Health, IndexedEvent, OcrFrame, Recording, SetupReport, TapeSettings, TranscriptSegment } from "../api.ts";
+import type {
+  AgentList,
+  Health,
+  IndexedEvent,
+  MachinesView,
+  OcrFrame,
+  Recording,
+  SetupReport,
+  TapeSettings,
+  TranscriptSegment,
+} from "../api.ts";
 
 export const DATASETS = ["demo", "worst", "empty", "one", "huge"] as const;
 export type Dataset = (typeof DATASETS)[number];
@@ -19,6 +29,8 @@ export interface Fixture {
   /** /api/setup and /api/settings; the demo's when absent. */
   setup?: SetupReport;
   settings?: TapeSettings;
+  /** /api/machines; the demo's when absent. */
+  machines?: MachinesView;
 }
 
 const NOW = Date.parse("2026-12-05T14:20:00Z");
@@ -788,6 +800,50 @@ const huge: Fixture = {
   events: Object.fromEntries(hugeRecordings.slice(0, 5).map((r) => [r.id, hugeEvents])),
   transcript: {},
   agents: agents(),
+};
+
+export const demoMachines: MachinesView = {
+  machines: [
+    {
+      id: "a1b2c3d4e5f6",
+      name: "build-box",
+      createdAt: ago(3 * 24 * HOUR),
+      lastUsedAt: ago(20 * MIN),
+    },
+  ],
+  route: { state: "ready", url: "https://studio.tail1234.ts.net:47824/mcp" },
+  peers: [
+    { name: "build-box", os: "linux", online: true },
+    { name: "linux-box", os: "linux", online: true },
+    { name: "old-laptop", os: "macOS", online: false },
+  ],
+};
+empty.machines = { machines: [], route: { state: "missing" }, peers: [] };
+one.machines = { machines: [], route: { state: "stopped" }, peers: [] };
+worst.machines = {
+  machines: [
+    {
+      id: "0000000000a1",
+      name: "aleksandra-wisniewska-kowalczyk-ubuntu-24-04-lts-gpu-workstation-warsaw-office-2",
+      createdAt: ago(HOUR),
+    },
+    {
+      id: "0000000000a2",
+      name: "x",
+      createdAt: ago(400 * 24 * HOUR),
+      lastUsedAt: ago(390 * 24 * HOUR),
+    },
+  ],
+  route: {
+    state: "failed",
+    error: "Tailscale needs your approval to give Tape an address.",
+    link: "https://login.tailscale.com/f/serve?node=nExampleNode1CNTRL",
+  },
+  peers: Array.from({ length: 24 }, (_, i) => ({
+    name: i ? `node-${i}` : "aleksandra-wisniewska-kowalczyk-ubuntu-24-04-lts-gpu-workstation-warsaw-office-3",
+    os: ["linux", "windows", "openbsd", ""][i % 4],
+    online: i < 9,
+  })),
 };
 
 export const fixtures: Record<Dataset, Fixture> = { demo, worst, empty, one, huge };

@@ -3,7 +3,7 @@
 import { recordingRef, viewerPathFor } from "@tape/daemon/refs";
 import { fold } from "@tape/daemon/search";
 import type { api as realApi, AgentStatus, IndexedEvent, OcrFrame, Recording, SearchHit, TranscriptSegment } from "../api.ts";
-import { DATASETS, demoSettings, fixtures, posters, setupOf, type Dataset } from "./fixtures.ts";
+import { DATASETS, demoMachines, demoSettings, fixtures, posters, setupOf, type Dataset } from "./fixtures.ts";
 
 const hostPath = (url: string) => {
   try {
@@ -133,6 +133,43 @@ export function withFixtures(real: Api): { api: Api; dataset: Dataset | null } {
             },
             800,
           ),
+    machines: () => later(f.machines ?? demoMachines),
+    // The daemon's own configs come from remoteAgentSetup (agents.ts); two are enough to show the shapes.
+    addMachine: (name) => {
+      const view = (f.machines ??= structuredClone(demoMachines));
+      if (view.route.state === "failed") return fail(view.route.error ?? "failed", 400);
+      if (view.machines.some((m) => m.name === name))
+        return fail(`${name} is already on the list. Remove it first to get a new token.`, 400);
+      const machine = {
+        id: Math.random().toString(16).slice(2, 14).padEnd(12, "0"),
+        name,
+        createdAt: new Date().toISOString(),
+      };
+      view.machines.push(machine);
+      const url = view.route.url ?? "https://studio.tail1234.ts.net:47824/mcp";
+      const auth = `Bearer tape-${"0123456789abcdef".repeat(4)}`;
+      const manual = {
+        kind: "command" as const,
+        text: `claude mcp add -s user --transport http tape ${url} --header 'Authorization: ${auth}'`,
+      };
+      const json = JSON.stringify({ mcpServers: { tape: { url, headers: { Authorization: auth } } } }, null, 2);
+      return later(
+        {
+          machine,
+          url,
+          agents: [
+            { id: "claude-code" as const, name: "Claude Code", manual },
+            { id: "cursor" as const, name: "Cursor", manual: { kind: "json" as const, file: "~/.cursor/mcp.json", text: json } },
+          ],
+        },
+        400,
+      );
+    },
+    removeMachine: (id) => {
+      const view = (f.machines ??= structuredClone(demoMachines));
+      view.machines = view.machines.filter((m) => m.id !== id);
+      return later({ ok: true });
+    },
     titles: () =>
       later({
         active: "deterministic",
